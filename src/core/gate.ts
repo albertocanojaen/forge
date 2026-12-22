@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ConfigError, parseConfig } from "./config.js";
+import { ConfigError, parseConfig, type Runtime } from "./config.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
 export const READY_LABEL = "forge:ready";
@@ -20,7 +20,8 @@ export type GateInput = {
   github: GateGitHub;
 };
 
-export type GateResult = { allowed: true; workItem: WorkItem } | { allowed: false; reason: string };
+export type GateResult =
+  { allowed: true; workItem: WorkItem; runtime: Runtime } | { allowed: false; reason: string };
 
 const labelEventSchema = z.object({
   action: z.literal("labeled"),
@@ -65,14 +66,14 @@ export async function runGate({ event, baseSha, github }: GateInput): Promise<Ga
   }
 
   try {
-    parseConfig(await github.readFile("forge.yml", baseSha));
+    const { agent } = parseConfig(await github.readFile("forge.yml", baseSha));
     const workItem = parseWorkItem({
       issue: issue.number,
       title: issue.title,
       body: issue.body,
       baseSha,
     });
-    return { allowed: true, workItem };
+    return { allowed: true, workItem, runtime: agent.runtime };
   } catch (error) {
     if (error instanceof WorkItemError || error instanceof ConfigError) {
       return refuse(`Forge did not start. ${error.message}`);

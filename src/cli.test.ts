@@ -91,6 +91,7 @@ describe("the built CLI", () => {
       const env = {
         GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
         GITHUB_EVENT_PATH: eventFile,
+        GITHUB_OUTPUT: join(outDir, "output"),
         GITHUB_REPOSITORY: "o/r",
         GITHUB_SHA: sha,
         GITHUB_TOKEN: "secret-token",
@@ -114,6 +115,7 @@ describe("the built CLI", () => {
         criteria: [{ id: "AC1", text: "one" }],
         baseSha: sha,
       });
+      expect(readFileSync(join(outDir, "output"), "utf8")).toBe("agent=claude-code\n");
       expect(requests).toEqual([
         "GET /repos/o/r/collaborators/ana/permission",
         `GET /repos/o/r/contents/forge.yml?ref=${sha}`,

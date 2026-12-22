@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { FAILURE_FILE } from "../core/failure.js";
 import { runGate } from "../core/gate.js";
@@ -7,13 +7,14 @@ import { createGitHubClient } from "./client.js";
 const envSchema = z.object({
   GITHUB_API_URL: z.url(),
   GITHUB_EVENT_PATH: z.string().min(1),
+  GITHUB_OUTPUT: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SHA: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
   GITHUB_TOKEN: z.string().min(1),
 });
 
 /**
- * The `gate` job: writes `work-item.json` and gives exit code 0 only when the run may start.
+ * The `gate` job: writes `work-item.json`, names the agent for the workflow, and gives exit code 0 only when the run may start.
  * Any other exit code stops the jobs that need this one.
  */
 export async function gateJob(
@@ -54,6 +55,8 @@ export async function gateJob(
     return 1;
   }
   writeFileSync(outFile, `${JSON.stringify(result.workItem, null, 2)}\n`);
+  // The workflow installs this agent and gives it its key. It is one of the names that Forge knows.
+  appendFileSync(data.GITHUB_OUTPUT, `agent=${result.runtime}\n`);
   log(`Issue #${result.workItem.issue} may start. Wrote ${outFile}.`);
   return 0;
 }

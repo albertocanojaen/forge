@@ -40,6 +40,15 @@ it.each(["admin", "write"])("AC1 gives the work item to a person with %s access"
   });
 });
 
+it.each([
+  [undefined, "claude-code"],
+  ["agent: { runtime: copilot }", "copilot"],
+])("AC5 takes the agent from forge.yml and not from the issue: %j", async (file, runtime) => {
+  const event = eventWith({ body: "agent: x\nruntime: x\n## Acceptance criteria\n- AC1: x" });
+  const { result } = await gate(event, { readFile: async () => file });
+  expect(result).toMatchObject({ allowed: true, runtime });
+});
+
 it("AC1 checks the person who added the label and reads forge.yml from the base commit", async () => {
   const { calls } = await gate(eventWith({ user: { id: 1, login: "author" } }));
   expect(calls).toEqual(["permission ana 7", `read forge.yml ${baseSha}`]);
