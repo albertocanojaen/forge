@@ -1,0 +1,144 @@
+# MVP specification
+
+## Promise
+
+> Add the label `forge:ready` to an issue that has acceptance criteria. Get a draft PR, and one comment that shows for each criterion the test and the screenshot that prove it.
+
+The MVP exists to answer one question: **do people merge these PRs?** Anything that does not help answer it waits.
+
+## Scope
+
+| In the MVP | Not in the MVP | Why it waits |
+| --- | --- | --- |
+| Trigger by label on a GitHub issue | Trigger by moving a card on the board | Board events do not start GitHub Actions; they need a GitHub App and a server to receive them |
+| Claude Code as the agent in CI | Codex, Aider and others in CI | One agent is enough to answer the question. Codex still helps you build Forge locally |
+| Tests, screenshots, one PR comment | Visual diffs, video, thumbnails in the comment | Links to the files are enough to judge a PR |
+| Config file with defaults | Setup wizard, Forge Studio | The first users are you and the pilot repo |
+| Hand-written `AGENTS.md` and `CLAUDE.md` | `forge env sync`, `forge doctor`, MCP management | Two short files do not drift enough to need a tool |
+| GitHub | Jira, GitLab, Linear | Same question, more adapters |
+
+The AI reviewer, the fix loop and splitting stories come right after Gate A, in M3.
+
+## Flow
+
+One workflow with five jobs. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
+
+| Job | Does | Token permissions | Secrets |
+| --- | --- | --- | --- |
+| `gate` | Checks who added the label, reads the issue, writes `work-item.json` | Read contents, write issues | None |
+| `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Model key |
+| `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
+| `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
+| `report` | Combines the files into one PR comment | Write pull requests and issues | None |
+
+The split is the main safety measure. The job that runs the agent cannot write to the repo, and the jobs that can write never run code that the agent produced.
+
+Any failure stops the run, adds the label `forge:blocked` and leaves a comment that says which job failed, why, and what to do.
+
+### Facts about GitHub that shape this
+
+- A PR opened with the built-in `GITHUB_TOKEN` starts the repo's normal CI only after a person approves the run. Forge therefore runs the tests in its own `verify` job.
+- `GITHUB_TOKEN` cannot read or change Projects. Updating the board needs a separate token, so it is optional and comes in M3.
+- The repo setting "Allow GitHub Actions to create and approve pull requests" must be on.
+
+## Contracts
+
+These types are the interface between jobs. Define them with Zod in `src/core/`.
+
+```ts
+type WorkItem = {
+  issue: number;
+  title: string;
+  story: string;
+  criteria: { id: string; text: string }[];   // id is "AC1", "AC2", …
+  baseSha: string;
+};
+
+type AgentRun = {
+  status: "ok" | "no_changes" | "limit_reached" | "failed";
+  summary: string;
+  costUsd: number;                             // an estimate reported by the agent
+  durationMs: number;
+};
+
+type TestReport = {
+  passed: number;
+  failed: number;
+  skipped: number;
+  tests: { name: string; status: "passed" | "failed" | "skipped"; criteria: string[] }[];
+};
+
+type CriterionResult = {
+  id: string;
+  text: string;
+  status: "proven" | "failed" | "no_proof";
+  tests: string[];
+  screenshots: string[];
+};
+```
+
+### How a criterion is proven
+
+- The issue lists criteria as `- AC1: Given …, when …, then …`.
+- A test proves a criterion when its name contains the id, for example `AC1 shows the total`.
+- A screenshot belongs to a criterion when its file name starts with the id: `AC1-cart.png`.
+- `proven` needs at least one passing test and no failing test with that id. Without a test the result is `no_proof`, never `proven`.
+- This shows that a test exists and passes, not that the test is a good one. A person checks that, and from M3 the AI reviewer does too.
+
+## Configuration
+
+`forge.yml` is optional. These are the defaults:
+
+```yaml
+version: 1
+agent:
+  model: claude-sonnet-5-6
+  max_turns: 60
+  max_usd: 5
+  timeout_minutes: 30
+app:
+  install: pnpm install --frozen-lockfile
+  test: pnpm test
+  junit: reports/junit.xml
+  screenshots: evidence/          # tests save files here; empty is allowed
+guardrails:
+  protected_paths: []             # added to the built-in list
+```
+
+The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `forge.yml`.
+
+## Rules that do not bend
+
+1. A run starts only when the person who added the label has write access to the repo.
+2. The agent never sees a token that can write.
+3. A patch that touches a protected path is not published.
+4. Forge never merges and never approves a PR.
+5. Every run has a limit on turns, money and time.
+6. Config and instructions come from the base commit, not from the agent's changes.
+
+**Known gap in the MVP:** the `implement` job has open network access, so a manipulated agent could leak the model key. Use a separate key with a low spending limit, and run Forge only on repos where you trust everyone who can edit issues.
+
+## Gates
+
+### Gate A: is it worth continuing?
+
+Run five real, small issues from a pilot repo. Write down for each: merged or not, minutes you spent on it, and cost.
+
+| Result | Decision |
+| --- | --- |
+| 3 or more merged, and each took you less time than writing it yourself | Go on to M3 |
+| 1 or 2 merged | Fix the most common cause, then run five more. Do this once |
+| 0 merged, or the second round still fails | Stop, or change the idea. Do not build M3 |
+
+### Gate B: is it ready for others?
+
+At least half of 10 PRs, from two different repos, are merged with small edits or none. Someone other than you installed Forge from the README. Then publish v0.1.
+
+## Decisions already made
+
+| Decision | Change it when |
+| --- | --- |
+| One package instead of a monorepo | A second package needs to share code with this one |
+| No `FORGE.md`; agents read `AGENTS.md` | A role needs instructions that people and other agents must not see |
+| Label as trigger | People ask to work from the board and accept hosting a GitHub App |
+| Tests are matched to criteria by name | Agents often forget the id, or tests cover many criteria at once |
