@@ -7,6 +7,8 @@ export const workItemSchema = z.strictObject({
   criteria: z
     .array(z.strictObject({ id: z.string().regex(/^AC[1-9]\d*$/), text: z.string().min(1) }))
     .min(1),
+  readFirst: z.string(),
+  outOfScope: z.string(),
   baseSha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
 });
 
@@ -34,6 +36,7 @@ export function parseWorkItem({ issue, title, body, baseSha }: IssueInput): Work
   const lines = removeHidden(body ?? "").split(/\r\n?|[\n\u2028\u2029]/);
   const headings = findHeadings(lines);
   const story = section(lines, headings, /^(user )?story$/i) ?? lines.slice(0, headings[0]?.line);
+  const textOf = (name: RegExp) => (section(lines, headings, name) ?? []).join("\n").trim();
   const criteria = parseCriteria(section(lines, headings, /^(acceptance )?criteria$/i) ?? []);
 
   return workItemSchema.parse({
@@ -41,6 +44,8 @@ export function parseWorkItem({ issue, title, body, baseSha }: IssueInput): Work
     title: visibleTitle,
     story: story.join("\n").trim(),
     criteria,
+    readFirst: textOf(/^read first$/i),
+    outOfScope: textOf(/^out of scope$/i),
     baseSha,
   });
 }
