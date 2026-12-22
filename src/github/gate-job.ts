@@ -1,5 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
+import { FAILURE_FILE } from "../core/failure.js";
 import { runGate } from "../core/gate.js";
 import { createGitHubClient } from "./client.js";
 
@@ -20,7 +21,7 @@ export async function gateJob(
   log: (line: string) => void,
 ): Promise<number> {
   const outFile = "work-item.json";
-  rmSync(outFile, { force: true });
+  for (const file of [outFile, FAILURE_FILE]) rmSync(file, { force: true });
 
   const env = envSchema.safeParse(environment);
   if (!env.success) {
@@ -49,7 +50,7 @@ export async function gateJob(
   });
   if (!result.allowed) {
     log(result.reason);
-    if (result.commentError) log(`The issue got no comment: ${result.commentError}`);
+    writeFileSync(FAILURE_FILE, JSON.stringify({ reason: result.reason }));
     return 1;
   }
   writeFileSync(outFile, `${JSON.stringify(result.workItem, null, 2)}\n`);

@@ -23,7 +23,7 @@ let root: string;
 let work: string;
 let baseSha: string;
 let pulls: Parameters<PublishGitHub["createDraftPullRequest"]>[0][];
-let comments: [number, string][];
+let reasons: string[];
 
 const git = (...args: string[]) =>
   execFileSync("git", ["-c", "user.name=ana", "-c", "user.email=ana@test", ...args], {
@@ -54,7 +54,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "forge-publish-test-"));
   work = join(root, "work");
   pulls = [];
-  comments = [];
+  reasons = [];
   mkdirSync(work);
   git("init", "--quiet", "--bare", remote());
   git("init", "--quiet", "--initial-branch=main");
@@ -90,6 +90,7 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
   save("work-item.json", { issue: 8, ...text, criteria, baseSha, ...item });
   save("run.json", { status: "ok", summary: "", costUsd: 0, durationMs: 1, ...run });
   writeFileSync(join(folder, "changes.patch"), patch);
+  save("failure.json", { reason: "from the agent" });
   const lines: string[] = [];
   const code = await publishJob({
     environment: {
@@ -106,9 +107,10 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
     github: {
       findOpenPullRequest: async () => (pulls.length > 0 ? 40 : undefined),
       createDraftPullRequest: async (input) => pulls.push(input) + 39,
-      comment: async (issue, body) => void comments.push([issue, body]),
     },
   });
+  const failureFile = join(folder, "failure.json");
+  if (existsSync(failureFile)) reasons.push(JSON.parse(readFileSync(failureFile, "utf8")).reason);
   const log = lines.join("\n");
   expect(log).not.toContain(TOKEN);
   expect(log).not.toContain(Buffer.from(`x-access-token:${TOKEN}`).toString("base64"));
@@ -148,7 +150,7 @@ it("AC1 pushes the exact changes and opens a PR that closes the issue", async ()
   git("fetch", "--quiet", remote(), BRANCH);
   expect(git("write-tree")).toBe(git("rev-parse", "FETCH_HEAD^{tree}"));
   expect(git("rev-parse", "FETCH_HEAD^").trim()).toBe(baseSha);
-  expect(comments).toEqual([]);
+  expect(reasons).toEqual([]);
 });
 
 const newFile = (path: string) =>
@@ -190,12 +192,12 @@ it.each<[string, () => Buffer | string, string]>([
   expect(code).toBe(1);
   expect(branches()).toEqual(["refs/heads/main"]);
   expect(pulls).toEqual([]);
-  expect(comments).toEqual([[8, expect.stringContaining(`\`"${path}" is`)]]);
+  expect(reasons).toEqual([expect.stringContaining(`\`"${path}" is`)]);
 });
 
 it("AC2 keeps a strange path inside the code span of the comment", async () => {
   await publish(patchOf(() => write("infra/`@ana\n## x", "x")));
-  expect(comments[0]?.[1]).toContain('- `"infra/\\u0060@ana\\n## x" is protected`');
+  expect(reasons[0]).toContain('- `"infra/\\u0060@ana\\n## x" is protected`');
 });
 
 it("AC2 stops when a person linked a protected path to a file of the agent", async () => {
@@ -207,7 +209,7 @@ it("AC2 stops when a person linked a protected path to a file of the agent", asy
   git("push", "--quiet", remote(), `HEAD:${BRANCH}`);
   expect((await publish(patchOf(() => write("new.md", "2\n")))).code).toBe(1);
   expect(git("ls-remote", remote(), BRANCH)).toContain(tip);
-  expect(comments[0]?.[1]).toContain('"new.md" is also "CLAUDE.md"');
+  expect(reasons[0]).toContain('"new.md" is also "CLAUDE.md"');
 });
 
 it("AC3 updates the same PR and keeps the commits of people over many runs", async () => {
@@ -261,7 +263,7 @@ it("AC3 refuses a run on an older base than the branch has", async () => {
   baseSha = oldSha;
   expect((await publish(patchOf(() => write("new.txt", "1\n")))).code).toBe(1);
   expect(git("ls-remote", remote(), BRANCH)).toBe(tip);
-  expect(comments[0]?.[1]).toMatch(/older.*remove the label `forge:ready` and add it again/s);
+  expect(reasons[0]).toContain("This run started from an older");
 });
 
 it("AC2 does not bring back a workflow that main reverted before a person merged it", async () => {
@@ -271,7 +273,7 @@ it("AC2 does not bring back a workflow that main reverted before a person merged
   baseSha = bad;
   expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(1);
   expect(show(CI)).toBe("on: push\n");
-  expect(comments).toHaveLength(1);
+  expect(reasons).toHaveLength(1);
 });
 
 it("AC2 does not bring back a workflow that main reverted after a person merged it", async () => {
@@ -308,7 +310,7 @@ it("AC2 refuses to redirect a protected link that has dots in the middle", async
   });
   expect((await publish(patch)).code).toBe(1);
   expect(branches()).toEqual(["refs/heads/main"]);
-  expect(comments[0]?.[1]).toContain('"docs" is also "CLAUDE.md"');
+  expect(reasons[0]).toContain('"docs" is also "CLAUDE.md"');
 });
 
 it("AC2 names the path when a patch writes through a link of the repo", async () => {
@@ -318,7 +320,7 @@ it("AC2 names the path when a patch writes through a link of the repo", async ()
   git("push", "--quiet", remote(), "main");
   expect((await publish(newFile("ci/x.yml"))).code).toBe(1);
   expect(branches()).toEqual(["refs/heads/main"]);
-  expect(comments[0]?.[1]).toContain('"ci/x.yml" is ".github/x.yml"');
+  expect(reasons[0]).toContain('"ci/x.yml" is ".github/x.yml"');
 });
 
 it("AC1 takes mentions and links to other issues out of the title", async () => {
@@ -336,14 +338,14 @@ it("AC3 pushes nothing when the new work conflicts with a commit of a person", a
   const tip = personCommits("a.txt", "person\n");
   expect((await publish(patchOf(() => write("a.txt", "agent 2\n")))).code).toBe(1);
   expect(git("ls-remote", remote(), BRANCH)).toContain(tip);
-  expect(comments[0]?.[1]).toContain('- `"a.txt"`');
+  expect(reasons[0]).toContain('- `"a.txt"`');
 });
 
 it("AC3 does not touch a branch without a commit of Forge", async () => {
   git("push", "--quiet", remote(), `main:refs/heads/${BRANCH}`);
   expect((await publish(patchOf(() => write("a.txt", "x")))).code).toBe(1);
   expect(git("ls-remote", remote(), BRANCH)).toContain(baseSha);
-  expect(comments[0]?.[1]).toContain("cannot find its own last commit");
+  expect(reasons[0]).toContain("cannot find its own last commit");
 });
 
 it("AC4 runs no hook, filter, merge driver or script from the repo, the patch or the machine", async () => {
@@ -431,4 +433,6 @@ it.each([
 ])("AC2 pushes nothing for a bad patch", async (patch) => {
   expect((await publish(patch)).code).toBe(1);
   expect(branches()).toEqual(["refs/heads/main"]);
+  // The output of git stays in the log, and so does a reason that the agent made up.
+  expect(reasons.join()).not.toMatch(/git |from the agent/);
 });

@@ -120,11 +120,12 @@ describe("the built CLI", () => {
       ]);
     });
 
-    it("AC2 fails, comments and leaves no work item for a person without write access", async () => {
+    it("AC2 fails, leaves a reason and no work item for a person without write access", async () => {
       const { code, requests } = await gate("read");
       expect(code).toBe(1);
       expect(existsSync(workItem())).toBe(false);
-      expect(requests[1]).toBe("POST /repos/o/r/issues/6/comments");
+      expect(requests).toHaveLength(1);
+      expect(readFileSync(join(outDir, "failure.json"), "utf8")).toContain("write access");
     });
 
     it("AC4 fails outside GitHub Actions", () => {

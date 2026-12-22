@@ -10,7 +10,6 @@ export type GateGitHub = {
   permissionOf(login: string, userId: number): Promise<string>;
   /** The text of a file at a commit, or `undefined` when that commit does not have it. */
   readFile(path: string, ref: string): Promise<string | undefined>;
-  comment(issue: number, body: string): Promise<void>;
 };
 
 export type GateInput = {
@@ -21,8 +20,7 @@ export type GateInput = {
   github: GateGitHub;
 };
 
-export type GateResult =
-  { allowed: true; workItem: WorkItem } | { allowed: false; reason: string; commentError?: string };
+export type GateResult = { allowed: true; workItem: WorkItem } | { allowed: false; reason: string };
 
 const labelEventSchema = z.object({
   action: z.literal("labeled"),
@@ -42,7 +40,6 @@ const CAN_WRITE: readonly string[] = ["admin", "write"];
 export async function runGate({ event, baseSha, github }: GateInput): Promise<GateResult> {
   const parsed = labelEventSchema.safeParse(event);
   if (!parsed.success) {
-    // Without a valid event there is no issue to trust, so nobody gets a comment.
     return {
       allowed: false,
       reason: `This is not a valid "${READY_LABEL}" label event. Start Forge by adding that label to an issue.`,
@@ -50,14 +47,8 @@ export async function runGate({ event, baseSha, github }: GateInput): Promise<Ga
   }
   const { issue, sender } = parsed.data;
 
-  const refuse = async (reason: string): Promise<GateResult> => {
-    try {
-      await github.comment(issue.number, reason);
-      return { allowed: false, reason };
-    } catch (error) {
-      return { allowed: false, reason, commentError: messageOf(error) };
-    }
-  };
+  // The `report` job puts the reason on the issue.
+  const refuse = (reason: string): GateResult => ({ allowed: false, reason });
 
   let permission: string;
   try {
@@ -84,16 +75,10 @@ export async function runGate({ event, baseSha, github }: GateInput): Promise<Ga
     return { allowed: true, workItem };
   } catch (error) {
     if (error instanceof WorkItemError || error instanceof ConfigError) {
-      return refuse(
-        `Forge did not start. ${error.message}\n\nTo run again, remove the label \`${READY_LABEL}\` and add it again.`,
-      );
+      return refuse(`Forge did not start. ${error.message}`);
     }
     return refuse(
       `Forge did not start, because it could not read \`forge.yml\` or this issue. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
     );
   }
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

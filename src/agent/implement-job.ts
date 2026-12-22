@@ -113,7 +113,8 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
 
   const result = agentRunSchema.parse({
     ...run,
-    summary: run.summary.replaceAll(modelKey, "[model key]"),
+    // The summary can get to the issue. The home folder of the agent is in `temp`.
+    summary: run.summary.replaceAll(modelKey, "[model key]").replaceAll(temp, "[temp]"),
     durationMs: Math.max(0, Math.round(now() - start)),
   });
   if (result.status === "ok" && patch) writeFileSync(patchFile, patch);

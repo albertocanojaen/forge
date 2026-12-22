@@ -3,7 +3,7 @@ import { ExplainedError } from "../core/failure.js";
 import type { GateGitHub } from "../core/gate.js";
 
 /** What `publish` needs from GitHub. */
-export type PublishGitHub = Pick<GateGitHub, "comment"> & {
+export type PublishGitHub = {
   /** The number of the open PR of a branch in this repo, not in a fork. */
   findOpenPullRequest(branch: string): Promise<number | undefined>;
   createDraftPullRequest(input: {

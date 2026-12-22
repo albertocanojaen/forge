@@ -57,6 +57,7 @@ jobs:
       issues: write
     outputs:
       artifact: ${{ steps.save.outputs.artifact-id }}
+      failure: ${{ steps.explain.outputs.artifact-id }}
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -76,6 +77,12 @@ jobs:
           name: work-item
           path: work-item.json
           if-no-files-found: error
+      - id: explain
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-failure
+          path: failure.json
 
   implement:
     needs: [build, gate]
@@ -126,6 +133,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    outputs:
+      failure: ${{ steps.explain.outputs.artifact-id }}
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -146,3 +155,70 @@ jobs:
       - run: node "$RUNNER_TEMP/forge/dist/cli.js" publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - id: explain
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publish-failure
+          path: failure.json
+
+  # Says on the issue why a run stopped, or clears the label forge:blocked after a good run.
+  report:
+    needs: [build, gate, implement, publish]
+    # Also after a failed or cancelled job, but not for other labels.
+    if: ${{ always() && github.event.label.name == 'forge:ready' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # Without an id this action gets every artifact, so each one is checked first.
+      - if: ${{ needs.gate.outputs.failure }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.gate.outputs.failure }}
+      - if: ${{ needs.implement.result == 'failure' && needs.implement.outputs.artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.implement.outputs.artifact }}
+      - if: ${{ needs.publish.outputs.failure }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.publish.outputs.failure }}
+      - if: ${{ needs.build.outputs.artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/forge
+      - if: ${{ needs.build.outputs.artifact }}
+        run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
+      - id: report
+        if: ${{ needs.build.outputs.artifact }}
+        run: node "$RUNNER_TEMP/forge/dist/cli.js" report
+        env:
+          FORGE_JOBS: build=${{ needs.build.result }} gate=${{ needs.gate.result }} implement=${{ needs.implement.result }} publish=${{ needs.publish.result }}
+          GITHUB_TOKEN: ${{ github.token }}
+      # Forge itself is missing, because build failed or a download above did.
+      - if: ${{ always() && steps.report.outcome == 'skipped' }}
+        run: |
+          job=report
+          for item in $FORGE_JOBS; do
+            if [ "${item#*=}" != success ]; then job="${item%%=*}"; break; fi
+          done
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          gh api --silent "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f "body=**Forge stopped in the job \`$job\`.**
+
+          **Reason:** The job failed or was cancelled, and Forge could not read why.
+
+          **Next step:** Read the log of \`$job\` in the run, then remove the label \`forge:ready\` from this issue and add it again.
+
+          [Open the run]($run)"
+          gh api --silent "repos/$GITHUB_REPOSITORY/issues/$ISSUE/labels" -f "labels[]=forge:blocked"
+        env:
+          FORGE_JOBS: build=${{ needs.build.result }} gate=${{ needs.gate.result }} implement=${{ needs.implement.result }} publish=${{ needs.publish.result }}
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
