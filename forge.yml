@@ -1,0 +1,6 @@
+# Forge is tried on the demo app. Only what differs from the defaults in docs/MVP.md is here.
+version: 1
+app:
+  test: pnpm test:demo
+  junit: examples/demo-app/reports/junit.xml
+  screenshots: examples/demo-app/evidence/
