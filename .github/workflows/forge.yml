@@ -231,7 +231,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      issues: write # also enough to comment on a pull request
+      issues: write
+      # GitHub answers 403 to a comment on a pull request without this, also with issues: write.
+      pull-requests: write
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

@@ -2,8 +2,9 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
 // The stories number their criteria from AC1. AC9 shows the naming rule without proving one of them.
-test("AC1 says the cart is empty when nothing was added", async ({ page }) => {
+test("AC1 says the cart is empty when nothing is in it", async ({ page }) => {
   await page.goto("/");
+
   await expect(page.getByText("Your cart is empty", { exact: true })).toBeVisible();
   await page.screenshot({ path: join(import.meta.dirname, "evidence/AC1-cart.png") });
 });
