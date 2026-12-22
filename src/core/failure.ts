@@ -1,0 +1,70 @@
+import { z } from "zod";
+import { READY_LABEL } from "./gate.js";
+
+export const BLOCKED_LABEL = "forge:blocked";
+
+/** Where `gate` and `publish` leave the reason for the `report` job. */
+export const FAILURE_FILE = "failure.json";
+export const failureSchema = z.strictObject({ reason: z.string() });
+
+/** An error whose message is written for people, without values that Forge did not choose. */
+export class ExplainedError extends Error {}
+
+/** What people see on the issue. `reason` is `undefined` when the job could not say why. */
+export function failureComment(input: {
+  job: string;
+  cancelled: boolean;
+  reason: string | undefined;
+  runUrl: string;
+}): string {
+  const { job, cancelled, runUrl } = input;
+  const again = `remove the label \`${READY_LABEL}\` from this issue and add it again`;
+  const reason = cancelled ? undefined : input.reason;
+  const why = cancelled
+    ? "The run was cancelled, or the job reached its time limit."
+    : "The job stopped before it could say why, for example by an error or its time limit.";
+  return `**Forge stopped in the job \`${job}\`.**
+
+**Reason:**${reason ? `\n\n${codeBlock(reason)}` : ` ${why}`}
+
+**Next step:** ${reason ? "Solve this" : `Read the log of \`${job}\` in the run`}, then ${again}.
+
+[Open the run](${runUrl})`;
+}
+
+// A line of a stack trace of Node, Java or Python, also when it is inside a JSON string.
+const TRACE =
+  /(^|\\n)[ \t]*at [^\n]*[:(]|Traceback \(most|^[ \t]*File "[^\n]+", line \d|\.[a-z]\w*:\d+(:\d+)?\)?:?$/m;
+
+/**
+ * Untrusted text without stack traces, invisible characters and the values of `environment`, and
+ * not too long. Empty when nothing is left.
+ */
+export function cleanReason(source: string, environment: NodeJS.ProcessEnv = {}): string {
+  let text = source.replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]/gu, "");
+  const values = Object.entries(environment)
+    .flatMap(([name, value]) => (value ? [{ name, value }] : []))
+    // Short values and plain words, such as "implement", also occur in normal text.
+    .filter(
+      ({ name, value }) =>
+        value.length >= 8 && (/KEY|TOKEN|SECRET|PASS/i.test(name) || /[^a-z-]/i.test(value)),
+    )
+    .sort((a, b) => b.value.length - a.value.length);
+  for (const { name, value } of values) text = text.replaceAll(value, `[${name}]`);
+
+  const kept = text
+    .slice(0, 20_000)
+    .split(/\n[ \t]*\n/)
+    .filter((paragraph) => paragraph.trim() && !TRACE.test(paragraph))
+    .join("\n\n");
+  const lines = kept.slice(0, 1_500).split("\n").slice(0, 40).join("\n").trimEnd();
+  return lines.length < kept.trimEnd().length ? `${lines}…` : lines;
+}
+
+/** In a code block GitHub does not act on mentions, links or Markdown. */
+function codeBlock(text: string): string {
+  const wrapped = text.replace(/(?=.{101})(.{1,100}) /g, "$1\n");
+  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}text\n${wrapped}\n${fence}`;
+}

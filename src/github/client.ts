@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ExplainedError } from "../core/failure.js";
 import type { GateGitHub } from "../core/gate.js";
 
 /** What `publish` needs from GitHub. */
@@ -11,6 +12,14 @@ export type PublishGitHub = Pick<GateGitHub, "comment"> & {
     base: string;
     body: string;
   }): Promise<number>;
+};
+
+/** What `report` needs from GitHub. */
+export type ReportGitHub = {
+  comment(issue: number, body: string): Promise<void>;
+  addLabel(issue: number, label: string): Promise<void>;
+  /** Also fine when the issue does not have the label. */
+  removeLabel(issue: number, label: string): Promise<void>;
 };
 
 export type ClientOptions = {
@@ -32,13 +41,15 @@ const pullRequestSchema = z.object({
   head: z.object({ ref: z.string(), repo: z.object({ full_name: z.string() }).nullable() }),
 });
 
-export function createGitHubClient(options: ClientOptions): GateGitHub & PublishGitHub {
+export function createGitHubClient(
+  options: ClientOptions,
+): GateGitHub & PublishGitHub & ReportGitHub {
   const { apiUrl, repo, token, fetch: send = fetch, timeoutMs = 10_000 } = options;
 
   /** Gives the status and text, or rejects on a network error, a redirect or a timeout. */
-  async function request(path: string, accept: string, body?: unknown) {
+  async function request(path: string, accept: string, body?: unknown, method?: string) {
     const response = await send(`${apiUrl}/repos/${repo}/${path}`, {
-      method: body === undefined ? "GET" : "POST",
+      method: method ?? (body === undefined ? "GET" : "POST"),
       headers: {
         accept,
         authorization: `Bearer ${token}`,
@@ -54,7 +65,7 @@ export function createGitHubClient(options: ClientOptions): GateGitHub & Publish
 
   function expectStatus(actual: number, expected: number, action: string) {
     if (actual !== expected) {
-      throw new Error(
+      throw new ExplainedError(
         `GitHub answered ${actual} when Forge tried to ${action}. Check the token permissions of the job and run again.`,
       );
     }
@@ -87,6 +98,17 @@ export function createGitHubClient(options: ClientOptions): GateGitHub & Publish
     async comment(issue, body) {
       const { status } = await request(`issues/${issue}/comments`, JSON_TYPE, { body });
       expectStatus(status, 201, "comment on the issue");
+    },
+
+    async addLabel(issue, label) {
+      const { status } = await request(`issues/${issue}/labels`, JSON_TYPE, { labels: [label] });
+      expectStatus(status, 200, "add a label to the issue");
+    },
+
+    async removeLabel(issue, label) {
+      const path = `issues/${issue}/labels/${encodeURIComponent(label)}`;
+      const { status } = await request(path, JSON_TYPE, undefined, "DELETE");
+      if (status !== 404) expectStatus(status, 200, "remove a label from the issue");
     },
 
     async findOpenPullRequest(branch) {
