@@ -54,7 +54,7 @@ Each milestone ends in something you can use, followed by a decision to go on, c
 | M0 Foundations | Build, test and lint with one command | CI is green |
 | M1 First PR | Label an issue and get a draft PR | It works three times in a row on the demo app |
 | M2 Proof of done | See each criterion with its test and screenshot | **Gate A:** see [docs/MVP.md](docs/MVP.md#gate-a-is-it-worth-continuing) |
-| M3 Version 0.1 | Get an AI review and install Forge in another repo | **Gate B:** at least half of the PRs can be merged |
+| M3 Version 0.1 | Install Forge in another repo, choose the agent, use a local page, and get specs and an AI review | **Gate B:** at least half of the PRs can be merged |
 | Later | Everything else | Someone asks for it |
 
 ## Where things are
