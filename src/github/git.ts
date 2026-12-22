@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { READY_LABEL } from "../core/gate.js";
 import type { Change, Link } from "../core/protected-paths.js";
 
 export type Git = ReturnType<typeof createGit>;
@@ -64,7 +66,9 @@ export function createGit(folder: string, url: string, token: string) {
     if (result.error || result.status === null || !okCodes.includes(result.status)) {
       const details = result.error?.message ?? result.stderr.trim().slice(-500);
       // As JSON, so git output cannot start a line that GitHub Actions reads as a command.
-      throw new Error(`git ${args[0]} failed: ${JSON.stringify(details)}. Run the job again.`);
+      throw new Error(
+        `git ${args[0]} failed: ${JSON.stringify(details)}. Run the job again. If that does not help, remove the label ${READY_LABEL} and add it again.`,
+      );
     }
     return { stdout: result.stdout, status: result.status };
   }
@@ -106,10 +110,14 @@ export function createGit(folder: string, url: string, token: string) {
       return git("cat-file", "blob", entry.id);
     },
     /** The paths that a patch names, also those that git refuses to apply. */
-    patchPaths: (file: string) =>
-      parts(git("apply", "--numstat", "-z", file)).map((line) =>
+    patchPaths(file: string): string[] {
+      const names = parts(git("apply", "--numstat", "-z", file)).map((line) =>
         line.split("\t").slice(2).join("\t"),
-      ),
+      );
+      // Git lists only the new name of a rename or copy.
+      const from = readFileSync(file, "utf8").matchAll(/^(?:rename|copy) from (.+)$/gm);
+      return [...names, ...[...from].map(([, name = ""]) => name)];
+    },
     /** The tree of `base` with the patch applied. Works on the index only. */
     applyPatch(base: string, file: string): string {
       git("read-tree", base);
@@ -155,6 +163,11 @@ export function createGit(folder: string, url: string, token: string) {
       }
       return { tree, conflicts };
     },
+    mergeBases: (a: string, b: string) =>
+      call(["merge-base", "--all", a, b], settings, [0, 1]).stdout.split("\n").filter(Boolean),
+    isAncestor: (old: string, commit: string) =>
+      call(["merge-base", "--is-ancestor", old, commit], settings, [0, 1]).status === 0,
+    parentsOf: (commit: string) => git("rev-parse", `${commit}^@`).split("\n").filter(Boolean),
     treeOf: (commit: string) => git("rev-parse", `${commit}^{tree}`).trim(),
   };
 }

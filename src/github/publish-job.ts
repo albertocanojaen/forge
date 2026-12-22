@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
 import { parseConfig } from "../core/config.js";
+import { READY_LABEL } from "../core/gate.js";
 import { findBadNames, findProblems, type Problem, quote } from "../core/protected-paths.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { createGitHubClient, type PublishGitHub } from "./client.js";
@@ -74,13 +75,13 @@ export async function publishJob(options: PublishOptions): Promise<number> {
   try {
     const url = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`;
     const git = createGit(gitDir, url, env.GITHUB_TOKEN);
-    pushPatch(git, workItem, branch, join(folder, "changes.patch"));
+    pushPatch(git, workItem, branch, env.GITHUB_REF_NAME, join(folder, "changes.patch"));
 
     const open = await github.findOpenPullRequest(branch);
     const number =
       open ??
       (await github.createDraftPullRequest({
-        title: title.slice(0, 200),
+        title: plainTitle(title),
         head: branch,
         base: env.GITHUB_REF_NAME,
         body: `Closes #${issue}\n\nMade by Forge. Review it like any other pull request.`,
@@ -91,7 +92,10 @@ export async function publishJob(options: PublishOptions): Promise<number> {
     log(`Error: ${messageOf(error)}`);
     if (error instanceof Refusal) {
       try {
-        await github.comment(issue, `Forge did not publish its changes. ${error.message}`);
+        await github.comment(
+          issue,
+          `Forge did not publish its changes. ${error.message}\n\nTo run again, remove the label \`${READY_LABEL}\` and add it again.`,
+        );
       } catch (commentError) {
         log(`The issue got no comment: ${messageOf(commentError)}`);
       }
@@ -106,25 +110,30 @@ function pushPatch(
   git: ReturnType<typeof createGit>,
   { issue, baseSha }: WorkItem,
   branch: string,
+  mainBranch: string,
   patchFile: string,
 ) {
   git.init(baseSha);
   const tip = git.remoteTip(branch);
-  git.fetch(tip ? [baseSha, tip] : [baseSha], { history: tip !== undefined });
+  const main = tip && git.remoteTip(mainBranch);
+  if (tip && !main) throw new Error("The default branch is gone. Check the repo and run again.");
+  git.fetch(tip && main ? [baseSha, tip, main] : [baseSha], { history: tip !== undefined });
   const patterns = parseConfig(git.readFile(baseSha, "forge.yml")).guardrails.protected_paths;
 
   // Git gives no clear reason when it refuses a path, so look at the names first.
-  refuseProblems(findBadNames(git.patchPaths(patchFile), patterns));
+  const before = git.files(baseSha);
+  refuseProblems(findBadNames(git.patchPaths(patchFile), before.links, patterns));
   const tree = git.applyPatch(baseSha, patchFile);
   const changes = git.changes(baseSha, tree);
   if (changes.length === 0) throw new Error("The patch changes nothing. Run Forge again.");
-  const next = git.files(tree);
-  const links = [...git.files(baseSha).links, ...next.links];
-  refuseProblems(findProblems({ changes, links, files: next.paths, patterns }));
+  const check = ({ links, paths }: ReturnType<typeof git.files>, all = changes) =>
+    refuseProblems(findProblems({ changes: all, links, files: paths, patterns }));
+  check(before);
+  check(git.files(tree));
 
   const message = (text: string) => `${text} #${issue}\n\nForge-Issue: ${issue}`;
   const work = git.commit(tree, [baseSha], message("Implement issue"));
-  if (!tip) {
+  if (!tip || !main) {
     git.push(work, branch);
     return;
   }
@@ -136,18 +145,36 @@ function pushPatch(
       `The branch \`${branch}\` exists, but Forge cannot find its own last commit there. Rename or delete the branch and run again.`,
     );
   }
-  // What people did since then stays, and the new work replaces the old work of Forge.
-  const merged = git.merge(last.parents[1] ?? last.id, tip, work);
+  // Where the branch is now on main. An older base would undo what the branch got from main.
+  const [mainPart = "", ...others] = git.mergeBases(tip, main);
+  const lastWork = last.parents[1] ?? last.id;
+  const [lastBase = ""] = last.parents[1] ? git.parentsOf(lastWork) : last.parents;
+  if (
+    !mainPart ||
+    others.length > 0 ||
+    !git.isAncestor(lastBase, mainPart) ||
+    !git.isAncestor(mainPart, baseSha)
+  ) {
+    throw new Refusal(
+      `This run started from an older or different commit of \`${mainBranch}\` than the one in \`${branch}\`, so it could undo newer work. Nothing was pushed. Running the same job again does not help; start a new run.`,
+    );
+  }
+  // The branch as it would be without people: the old work of Forge on that commit of main. Its
+  // conflicts do not matter, because it is only what the two sides are compared with.
+  const oldWork = git.merge(lastBase, lastWork, mainPart).tree;
+  const withoutPeople = git.commit(oldWork, [mainPart], "Old work");
+  // What people did stays, and the new work replaces the old work of Forge.
+  const merged = git.merge(withoutPeople, tip, work);
   if (merged.conflicts.length > 0) {
     throw new Refusal(
       `The new changes conflict with commits that people made on \`${branch}\`. Those commits are safe and nothing was pushed. Finish that pull request by hand, or rename the branch and run again.\n\n${list(merged.conflicts.map(quote))}`,
     );
   }
   if (merged.tree === git.treeOf(tip)) return;
-  // People can add links too, and the changes of the agent must not reach a protected path there.
-  const final = git.files(merged.tree);
-  const allLinks = [...links, ...final.links];
-  refuseProblems(findProblems({ changes, links: allLinks, files: final.paths, patterns }));
+  // Check all that the PR will show, except what people changed. People can add links too.
+  const known = new Set([...changes, ...git.changes(oldWork, tip)].map(({ path }) => path));
+  const shown = git.changes(baseSha, merged.tree).filter(({ path }) => !known.has(path));
+  check(git.files(merged.tree), [...changes, ...shown]);
   git.push(git.commit(merged.tree, [tip, work], message("Update the work on issue")), branch);
 }
 
@@ -156,6 +183,11 @@ function refuseProblems(problems: Problem[]) {
   throw new Refusal(
     `These paths cannot be changed by a run, so nothing was pushed. Change them by hand, or change the issue so that it does not need them, and run again.\n\n${list(problems.map(({ path, reason }) => `${quote(path)} ${reason}`))}`,
   );
+}
+
+/** Splits mentions and issue links with an invisible character, so GitHub does not act on them. */
+function plainTitle(title: string): string {
+  return title.slice(0, 200).replace(/[@#]|GH-|\/(?=\d)/gi, "$&\u200b");
 }
 
 /** Untrusted text goes in code spans, so it cannot mention people or close issues. */

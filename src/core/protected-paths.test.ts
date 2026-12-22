@@ -48,6 +48,23 @@ it.each([
     ],
   ],
   ["a parent of the target", "docs", [["CLAUDE.md", "docs/x.md"]]],
+  ["a folder before dots", "docs", [["CLAUDE.md", "docs/../rules.md"]]],
+  [
+    "dots after a link",
+    "sub/r.md",
+    [
+      ["CLAUDE.md", "docs/../r.md"],
+      ["docs", "sub/other"],
+    ],
+  ],
+  [
+    "a link used twice",
+    "rules.md",
+    [
+      ["CLAUDE.md", "loop/loop/rules.md"],
+      ["loop", "."],
+    ],
+  ],
 ])("AC2 finds %s", (_name, path, links) => {
   const all = links.map(([path = "", target = ""]) => ({ path, target }));
   expect(problems(path, { links: all })).toEqual([path]);
@@ -60,7 +77,6 @@ it.each([
   ["a protected path through another link", "other/workflows"],
   ["a place outside the repo", "../x"],
   ["an absolute path", "/etc/passwd"],
-  ["an unclear path", "a/../b"],
   ["itself", "link"],
 ])("AC2 refuses a new link to %s", (_name, target) => {
   const links = [
@@ -83,5 +99,6 @@ it("AC2 refuses a submodule", () => {
 
 it.each(["a/../.github/x", "/etc/x", "./a", "a//b", "a/.GIT/config"])(
   "AC2 finds the bad name %s",
-  (path) => expect(findBadNames([path, "src/ok..ts"], patterns).map((p) => p.path)).toEqual([path]),
+  (path) =>
+    expect(findBadNames([path, "src/ok..ts"], [], patterns).map((p) => p.path)).toEqual([path]),
 );

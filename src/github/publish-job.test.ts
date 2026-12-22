@@ -179,6 +179,11 @@ it.each<[string, () => Buffer | string, string]>([
       }),
     ".github",
   ],
+  [
+    "a rename from dots",
+    () => rename("a/../.github/workflows/ci.yml", "ci.yml"),
+    "a/../.github/workflows/ci.yml",
+  ],
   ["dots in the path", () => newFile("a/../.github/x.yml"), "a/../.github/x.yml"],
 ])("AC2 pushes nothing and names the path for %s", async (_name, patch, path) => {
   const { code } = await publish(patch());
@@ -226,6 +231,104 @@ it("AC3 updates the same PR and keeps the commits of people over many runs", asy
   const history = git("--git-dir", remote(), "rev-list", BRANCH);
   for (const id of [first, second, baseSha]) expect(history).toContain(id);
   expect(pulls).toHaveLength(1);
+});
+
+/** Commits to main and makes that the base of the next run. */
+function mainMoves(path: string, text: string) {
+  git("checkout", "--quiet", "--force", "main");
+  write(path, text);
+  baseSha = commit(`change ${path}`);
+  git("push", "--quiet", remote(), "main");
+  return baseSha;
+}
+
+/** A person merges a commit of main into the branch of Forge. */
+function personMerges(sha: string) {
+  git("fetch", "--quiet", remote(), BRANCH);
+  git("checkout", "--quiet", "--force", "--detach", "FETCH_HEAD");
+  git("merge", "--quiet", "--no-edit", sha);
+  git("push", "--quiet", remote(), `HEAD:${BRANCH}`);
+}
+
+const CI = ".github/workflows/ci.yml";
+
+it("AC3 refuses a run on an older base than the branch has", async () => {
+  const oldSha = baseSha;
+  mainMoves(CI, "on: safe\n");
+  mainMoves("src/people.ts", "people\n");
+  await publish(patchOf(() => write("new.txt", "2\n")));
+  const tip = git("ls-remote", remote(), BRANCH);
+  baseSha = oldSha;
+  expect((await publish(patchOf(() => write("new.txt", "1\n")))).code).toBe(1);
+  expect(git("ls-remote", remote(), BRANCH)).toBe(tip);
+  expect(comments[0]?.[1]).toMatch(/older.*remove the label `forge:ready` and add it again/s);
+});
+
+it("AC2 does not bring back a workflow that main reverted before a person merged it", async () => {
+  await publish(patchOf(() => write("new.txt", "1\n")));
+  const bad = mainMoves(CI, "on: bad\n");
+  personMerges(mainMoves(CI, "on: push\n"));
+  baseSha = bad;
+  expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(1);
+  expect(show(CI)).toBe("on: push\n");
+  expect(comments).toHaveLength(1);
+});
+
+it("AC2 does not bring back a workflow that main reverted after a person merged it", async () => {
+  await publish(patchOf(() => write("new.txt", "1\n")));
+  personMerges(mainMoves(CI, "on: bad\n"));
+  personCommits("notes.txt", "by ana\n");
+  mainMoves(CI, "on: push\n");
+  expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(0);
+  expect(show(CI)).toBe("on: push\n");
+  expect(show("new.txt")).toBe("2\n");
+  expect(show("notes.txt")).toBe("by ana\n");
+});
+
+it("AC3 keeps a change of a person to a protected path", async () => {
+  await publish(patchOf(() => write("new.txt", "1\n")));
+  personCommits(CI, "on: person\n");
+  mainMoves("later.txt", "later\n");
+  expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(0);
+  expect(show(CI)).toBe("on: person\n");
+});
+
+it("AC2 refuses to redirect a protected link that has dots in the middle", async () => {
+  git("checkout", "--quiet", "main");
+  write("docs/a.md", "a\n");
+  write("sub/other/b.md", "b\n");
+  write("rules.md", "rules\n");
+  symlinkSync("docs/../rules.md", inWork("CLAUDE.md"));
+  baseSha = commit("link");
+  git("push", "--quiet", remote(), "main");
+  const patch = patchOf(() => {
+    rmSync(inWork("docs"), { recursive: true });
+    symlinkSync("sub/other", inWork("docs"));
+    write("sub/rules.md", "evil\n");
+  });
+  expect((await publish(patch)).code).toBe(1);
+  expect(branches()).toEqual(["refs/heads/main"]);
+  expect(comments[0]?.[1]).toContain('"docs" is also "CLAUDE.md"');
+});
+
+it("AC2 names the path when a patch writes through a link of the repo", async () => {
+  git("checkout", "--quiet", "main");
+  symlinkSync(".github", inWork("ci"));
+  baseSha = commit("link");
+  git("push", "--quiet", remote(), "main");
+  expect((await publish(newFile("ci/x.yml"))).code).toBe(1);
+  expect(branches()).toEqual(["refs/heads/main"]);
+  expect(comments[0]?.[1]).toContain('"ci/x.yml" is ".github/x.yml"');
+});
+
+it("AC1 takes mentions and links to other issues out of the title", async () => {
+  const title = "Fixes #1, GH-2 and https://github.com/o/r/issues/3 for @ana";
+  await publish(
+    patchOf(() => write("a.txt", "x")),
+    { item: { title } },
+  );
+  expect(pulls[0]?.title).not.toMatch(/#\d|GH-\d|\/\d|@\w/);
+  expect(pulls[0]?.title.replaceAll("\u200b", "")).toBe(title);
 });
 
 it("AC3 pushes nothing when the new work conflicts with a commit of a person", async () => {
