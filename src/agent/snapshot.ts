@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 export type Snapshot = {
@@ -57,6 +57,13 @@ export function takeSnapshot(checkout: string, gitDir: string, baseSha: string):
         );
       }
       git("read-tree", baseSha);
+      // Git skips files in the folder of a submodule, so that work would be lost.
+      const submodule = findUsedSubmodule(checkout, git("ls-files", "--stage", "-z").toString());
+      if (submodule) {
+        throw new Error(
+          `There are files in the folder of the submodule ${JSON.stringify(submodule)}. Forge cannot change a submodule; keep the story to this repo and run again.`,
+        );
+      }
       git("add", "--all");
       return git(
         ...["diff", "--cached", "--binary", "--full-index", "--no-renames"],
@@ -88,4 +95,16 @@ function findNestedRepo(checkout: string): string | undefined {
     }
   }
   return undefined;
+}
+
+/** `index` is the output of `git ls-files --stage -z`: "mode id stage<tab>path" for each file. */
+function findUsedSubmodule(checkout: string, index: string): string | undefined {
+  return index
+    .split("\0")
+    .filter((line) => line.startsWith("160000 "))
+    .map((line) => line.slice(line.indexOf("\t") + 1))
+    .find((path) => {
+      const folder = join(checkout, path);
+      return existsSync(folder) && statSync(folder).isDirectory() && readdirSync(folder).length > 0;
+    });
 }

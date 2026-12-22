@@ -23,7 +23,8 @@ export type AgentExit = {
 /** The task for the agent. Only the text around the JSON comes from Forge. */
 export function buildPrompt(workItem: WorkItem, app: Config["app"]): string {
   const { title, story, criteria, readFirst, outOfScope } = workItem;
-  // Without "<" the issue text cannot close the tag that marks it as data.
+  // Without "<" the issue text cannot close the tag that marks it as data, and without "@" it
+  // cannot make Claude Code attach a file.
   const data = JSON.stringify({ title, story, criteria, readFirst, outOfScope }, null, 2);
   return `Implement the story in <issue-data> in this repo.
 
@@ -41,7 +42,7 @@ How to work here:
 - End with a short summary of what you changed, for the reviewer.
 
 <issue-data>
-${data.replaceAll("<", "\\u003c")}
+${data.replaceAll("<", "\\u003c").replaceAll("@", "\\u0040")}
 </issue-data>
 `;
 }
@@ -55,16 +56,16 @@ const resultSchema = z.object({
   total_cost_usd: z.number().nonnegative(),
 });
 
-const LIMITS: Partial<Record<string, string>> = {
-  error_max_turns: "max_turns",
-  error_max_budget_usd: "max_usd",
-};
+const LIMITS = new Map([
+  ["error_max_turns", "max_turns"],
+  ["error_max_budget_usd", "max_usd"],
+]);
 
 /** Reads what the agent reported. "ok" still has to become "no_changes" when the patch is empty. */
 export function readAgentExit(exit: AgentExit): Omit<AgentRun, "durationMs"> {
   const result = resultSchema.safeParse(parseJson(exit.stdout)).data;
   const costUsd = result?.total_cost_usd ?? 0;
-  const limit = exit.timedOut ? "timeout_minutes" : LIMITS[result?.subtype ?? ""];
+  const limit = exit.timedOut ? "timeout_minutes" : LIMITS.get(result?.subtype ?? "");
   if (limit) {
     const cost = result ? "" : " The cost is unknown, because the agent was stopped.";
     return {
