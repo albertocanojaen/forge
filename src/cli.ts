@@ -3,6 +3,7 @@ import { implementJob } from "./agent/implement-job.js";
 import { COMMANDS, isCommandName } from "./core/commands.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
+import { reportJob } from "./github/report-job.js";
 
 const HELP = `Usage: forge <command>
 
@@ -26,6 +27,8 @@ if (command === "--help" || command === "-h") {
   process.exitCode = await implementJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "publish") {
   process.exitCode = await publishJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "report") {
+  process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
 } else {
   if (command === undefined) {
     process.stderr.write(`Error: no command given.\n\n${HELP}`);

@@ -68,6 +68,28 @@ describe("comment", () => {
   });
 });
 
+describe("labels", () => {
+  it("AC1 AC3 adds a label, and removes one that may be gone", async () => {
+    const sent: unknown[] = [];
+    let status = 200;
+    const github = client(async (url, init) => {
+      sent.push([init?.method, url, init?.body]);
+      return new Response("[]", { status });
+    });
+    await github.addLabel(6, "forge:blocked");
+    await github.removeLabel(6, "forge:blocked");
+    status = 404;
+    await github.removeLabel(6, "forge:blocked");
+    await expect(github.addLabel(6, "x")).rejects.toThrow("answered 404");
+    status = 403;
+    await expect(github.removeLabel(6, "x")).rejects.toThrow("answered 403");
+    expect(sent.slice(0, 2)).toEqual([
+      ["POST", "https://api.test/repos/o/r/issues/6/labels", '{"labels":["forge:blocked"]}'],
+      ["DELETE", "https://api.test/repos/o/r/issues/6/labels/forge%3Ablocked", undefined],
+    ]);
+  });
+});
+
 describe("pull requests", () => {
   const pull = (number: number, full_name: string) => ({
     number,

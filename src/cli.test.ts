@@ -34,14 +34,11 @@ describe("the built CLI", () => {
     expect(listed).toEqual(commands);
   });
 
-  it.each(commands.slice(3))(
-    "AC2 %s exits with code 2 and says it is not implemented yet",
-    (command) => {
-      const result = run(command);
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain("not implemented yet");
-    },
-  );
+  it.each(["verify"])("AC2 %s exits with code 2 and says it is not implemented yet", (command) => {
+    const result = run(command);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("not implemented yet");
+  });
 
   it.each([[[]], [["toString"]]])("exits with code 2 and points to the help for %j", (args) => {
     const result = run(...args);
