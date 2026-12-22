@@ -21,6 +21,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { parseConfig } from "./core/config.js";
+import { PROOF_MARKER } from "./report/proof-comment.js";
 
 const repo = join(import.meta.dirname, "..");
 const workflows = join(repo, ".github/workflows");
@@ -81,13 +82,13 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
   );
   const download = "actions/download-artifact";
   const forge = expression("needs.build.outputs.artifact");
-  const agentRun = "needs.implement.result == 'failure' && needs.implement.outputs.artifact";
   expect(conditions).toEqual([
     ["gate", "explain", "gate-failure", expression("failure()")],
     ["implement", "save", "agent-run", expression("!cancelled()")],
     ["publish", "explain", "publish-failure", expression("failure()")],
     ["report", download, undefined, expression("needs.gate.outputs.failure")],
-    ["report", download, undefined, expression(agentRun)],
+    ["report", download, undefined, expression("needs.implement.outputs.artifact")],
+    ["report", download, undefined, expression("needs.gate.outputs.artifact")],
     ["report", download, undefined, expression("needs.publish.outputs.failure")],
     ["report", download, undefined, expression("needs.verify.outputs.artifact")],
     ["report", download, undefined, forge],
@@ -120,7 +121,15 @@ it("AC1 verify tests the commit that publish pushed, with the config of the base
     { ref: expression("github.sha"), path: "base", "persist-credentials": "false" },
     { ref: commit, path: "checkout", "persist-credentials": "false" },
   ]);
-  expect(workflow.jobs.publish?.outputs?.commit).toBe(expression("steps.publish.outputs.commit"));
+  expect(workflow.jobs.publish?.outputs).toEqual({
+    commit: expression("steps.publish.outputs.commit"),
+    pull: expression("steps.publish.outputs.pull"),
+    failure: expression("steps.explain.outputs.artifact-id"),
+  });
+  expect(workflow.jobs.verify?.outputs).toEqual({
+    artifact: expression("steps.save.outputs.artifact-id"),
+    screenshots: expression("steps.images.outputs.artifact-id"),
+  });
   expect(steps.flatMap(({ run }) => run ?? [])).toEqual([
     'tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"',
     "corepack enable pnpm",
@@ -146,13 +155,14 @@ it("AC2 goes on after an error only in the upload of the screenshots", () => {
   expect(source.match(/continue-on-error/g)).toHaveLength(1);
 });
 
-it("AC4 report keeps the files of verify away from the files of Forge", () => {
+it("AC4 report keeps the files of verify and of the agent away from the files of Forge", () => {
   const downloads = (workflow.jobs.report?.steps ?? []).filter(({ uses }) =>
     uses?.startsWith("actions/download-artifact@"),
   );
   expect(downloads.map((step) => step.with)).toEqual([
     { "artifact-ids": expression("needs.gate.outputs.failure") },
     { "artifact-ids": expression("needs.implement.outputs.artifact") },
+    { "artifact-ids": expression("needs.gate.outputs.artifact") },
     { "artifact-ids": expression("needs.publish.outputs.failure") },
     { "artifact-ids": expression("needs.verify.outputs.artifact"), path: "verify" },
     {
@@ -170,7 +180,8 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     implement: { contents: "read" },
     publish: { contents: "write", "pull-requests": "write" },
     verify: { contents: "read" },
-    report: { issues: "write" }, // the table also allows pull requests, which it does not need yet
+    // The table also allows pull requests, but that could approve one, and comments do not need it.
+    report: { issues: "write" },
   });
   const key = {
     ANTHROPIC_API_KEY: expect.stringMatching(/^\$\{\{ secrets\.ANTHROPIC_API_KEY \}\}$/),
@@ -191,6 +202,12 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     FORGE_CHECKOUT: "checkout",
     FORGE_COMMIT: expression("needs.publish.outputs.commit"),
   };
+  const proof = {
+    FORGE_COMMIT: expression("needs.publish.outputs.commit"),
+    FORGE_PULL: expression("needs.publish.outputs.pull"),
+    FORGE_RESULTS: expression("needs.verify.outputs.artifact"),
+    FORGE_SCREENSHOTS: expression("needs.verify.outputs.screenshots"),
+  };
   const withEnv = jobs.flatMap(([name, job]) =>
     job.steps.filter(({ env }) => Object.keys(env).length > 0).map((s) => [name, s.run, s.env]),
   );
@@ -199,7 +216,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["implement", cli("implement"), key],
     ["publish", cli("publish"), token],
     ["verify", cli("verify"), checkouts],
-    ["report", cli("report"), { FORGE_JOBS: results, ...token }],
+    ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
     ["report", expect.stringMatching(/^job=report\n/), fallback],
   ]);
   // So there is no other place that gets one, such as an input of an action.
@@ -282,12 +299,15 @@ type Scenario = {
   junit?: string;
   /** The files that it leaves in the folder for screenshots, with their bytes in base64. */
   screenshots?: Record<string, string>;
+  /** The comments that the pull request has already. */
+  comments?: object[];
   /** An artifact that is gone when a job wants it. */
   lose?: string;
   /** An artifact that cannot be uploaded. */
   refuse?: string;
 };
 
+const PNG = Buffer.from("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1").toString("base64");
 const PASSED = '<testsuite><testcase name="AC1 x"/></testsuite>';
 
 /** Runs the steps of every job like GitHub does, and gives what reached GitHub. */
@@ -298,6 +318,7 @@ async function runWorkflow(scenario: Scenario = {}) {
     cancel,
     junit = PASSED,
     screenshots = {},
+    comments = [],
     lose,
     refuse,
   } = scenario;
@@ -325,6 +346,9 @@ async function runWorkflow(scenario: Scenario = {}) {
       else if (request.url?.endsWith("/permission")) {
         response.end(JSON.stringify({ permission, user: { id: 7 } }));
       } else if (request.url?.includes("/pulls?")) response.end("[]");
+      else if (request.url?.includes("/issues/41/comments?"))
+        response.end(JSON.stringify(comments));
+      else if (request.method === "PATCH") response.end("{}");
       else response.writeHead(request.method === "DELETE" ? 200 : 404).end();
     });
   });
@@ -392,6 +416,8 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
 
     const needs: Record<string, { result: string; outputs: Record<string, string> }> = {};
     const errors: string[] = [];
+    /** The names of the artifacts. GitHub gives each one a number as id. */
+    const artifacts: string[] = [];
     const secrets = { token: "secret-token", key: "secret-key" };
     for (const [name, job] of jobs) {
       const steps: Record<string, { outcome: string; outputs: Record<string, string> }> = {};
@@ -462,9 +488,10 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
             const to = at("artifacts", id, isFolder ? "" : file);
             cpSync(join(folder, file), to, { recursive: true });
           }
-          if (found.length > 0) Object.assign(stepOutputs, { "artifact-id": id });
+          if (found.length > 0)
+            Object.assign(stepOutputs, { "artifact-id": String(artifacts.push(id)) });
         } else if (action === "actions/download-artifact") {
-          const from = input["artifact-ids"];
+          const from = artifacts[Number(input["artifact-ids"]) - 1];
           if (!from) throw new Error("This would download every artifact");
           if (from === lose && name === "report") throw new Error("not found");
           cpSync(at("artifacts", from), resolve(folder, input.path ?? ""), { recursive: true });
@@ -544,14 +571,36 @@ it("AC1 AC3 a good run turns an issue with shell code into a draft PR and clears
   expect(text).toBe("new");
   expect(writes).toEqual([
     "POST /repos/o/r/pulls",
+    "POST /repos/o/r/issues/41/comments",
     "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
   ]);
   expect(bodies[0]).toMatchObject({ draft: true, head: "forge/issue-9" });
 }, 60_000);
 
+it("AC1 AC2 AC4 AC5 updates the proof of an earlier run on the pull request", async () => {
+  const user = { login: "github-actions[bot]" };
+  const { errors, writes, bodies } = await runWorkflow({
+    comments: [{ id: 5, user, body: `old\n\n${PROOF_MARKER}` }],
+    screenshots: { "AC1-cart.png": PNG },
+  });
+  expect(errors).toEqual([]);
+  expect(writes).toEqual([
+    "POST /repos/o/r/pulls",
+    "PATCH /repos/o/r/issues/comments/5",
+    "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
+  ]);
+  const { body } = z.object({ body: z.string() }).parse(bodies[1]);
+  expect(body).toMatch(/^<table>\n/);
+  expect(body).toContain(
+    "<td>✅ proven</td><td><code>AC1 x</code></td><td><code>AC1-cart.png</code></td>",
+  );
+  expect(body).toMatch(/\*\*Time of the agent:\*\* 0 min \d+ s\. \*\*Estimated cost:\*\* unknown/);
+  expect(body).toMatch(/\[All test results\]\([^)]*\/runs\/77\/artifacts\/\d+\)/);
+  expect(body).toMatch(/\[All screenshots\]\([^)]*\/runs\/77\/artifacts\/\d+\)/);
+}, 60_000);
+
 it("AC1 uploads the screenshots on their own, and report gets only their names", async () => {
-  const png = Buffer.from("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1").toString("base64");
-  const screenshots = { "AC1-cart.png": png, "notes.txt": "eA==" };
+  const screenshots = { "AC1-cart.png": PNG, "notes.txt": "eA==" };
   const { errors, uploaded, inReport } = await runWorkflow({ screenshots });
   expect(errors).toEqual([]);
   const files = ["screenshots.json", "test-results.json"];
@@ -569,6 +618,7 @@ it("AC2 a failed upload of the screenshots does not stop the run", async () => {
   expect(uploaded.results).toEqual(["screenshots.json", "test-results.json"]);
   expect(writes).toEqual([
     "POST /repos/o/r/pulls",
+    "POST /repos/o/r/issues/41/comments",
     "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
   ]);
 }, 60_000);
@@ -590,7 +640,7 @@ it.each([
     const { errors, results, writes, bodies } = await runWorkflow({ junit });
     expect(errors).toEqual([]);
     expect([...new Set(results)]).toEqual(["success"]);
-    const comment = writes.indexOf("POST /repos/o/r/issues/9/comments");
+    const comment = writes.indexOf("POST /repos/o/r/issues/41/comments");
     expect(bodies[comment]).toEqual({ body: expect.stringContaining(text) });
     expect(writes).toContain("DELETE /repos/o/r/issues/9/labels/forge%3Ablocked");
     expect(writes).toHaveLength(3);

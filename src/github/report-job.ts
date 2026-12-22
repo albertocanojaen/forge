@@ -5,23 +5,32 @@ import { agentRunSchema } from "../core/agent-run.js";
 import {
   BLOCKED_LABEL,
   cleanReason,
+  ExplainedError,
   FAILURE_FILE,
   failureComment,
   failureSchema,
 } from "../core/failure.js";
-import {
-  MAX_RESULTS_BYTES,
-  RESULTS_FILE,
-  type TestResults,
-  testComment,
-  testResultsSchema,
-} from "../core/test-report.js";
+import { SCREENSHOTS_FILE, screenshotsSchema } from "../core/screenshots.js";
+import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
+import { workItemSchema } from "../core/work-item.js";
+import { PROOF_MARKER, proofComment } from "../report/proof-comment.js";
 import { readUntrustedFile } from "../report/untrusted-file.js";
 import { createGitHubClient, type ReportGitHub } from "./client.js";
+
+// More than the largest list that the schema of the screenshots allows.
+const MAX_LIST_BYTES = 2_000_000;
+/** Who writes with the token of the workflow. People cannot have a name with brackets. */
+const FORGE_AUTHOR = "github-actions[bot]";
 
 const envSchema = z.object({
   /** The jobs in the order they run, such as "build=success gate=failure". */
   FORGE_JOBS: z.string().regex(/^[a-z]+=[a-z]+( [a-z]+=[a-z]+)*$/),
+  /** From `publish`, so empty when the run stopped before its end. */
+  FORGE_COMMIT: z.string().regex(/^([0-9a-f]{40}([0-9a-f]{24})?)?$/),
+  FORGE_PULL: z.string().regex(/^([1-9]\d*)?$/),
+  /** Ids of artifacts, only for links. Code of the agent ran in the job that gives them. */
+  FORGE_RESULTS: z.string().regex(/^\d+$/).optional().catch(undefined),
+  FORGE_SCREENSHOTS: z.string().regex(/^\d+$/).optional().catch(undefined),
   GITHUB_API_URL: z.url(),
   GITHUB_EVENT_PATH: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
@@ -30,13 +39,14 @@ const envSchema = z.object({
   GITHUB_SERVER_URL: z.url(),
   GITHUB_TOKEN: z.string().min(1),
 });
+type Environment = z.infer<typeof envSchema>;
 const eventSchema = z.object({ issue: z.object({ number: z.int().positive() }) });
 
 export type ReportOptions = {
   environment: NodeJS.ProcessEnv;
   /**
-   * Where `failure.json` or `run.json` of the job that failed is, if it left one. What `verify`
-   * left is in the folder `verify`, so that it cannot replace those.
+   * Where `work-item.json`, `run.json` and the `failure.json` of a job that failed are, if they
+   * exist. What `verify` left is in the folder `verify`, so that it cannot replace those.
    */
   folder: string;
   log: (line: string) => void;
@@ -44,8 +54,9 @@ export type ReportOptions = {
 };
 
 /**
- * The `report` job: explains a failed run on the issue, or clears the label after a good one. Tests
- * that failed or gave no results are not a failure of the run, but the issue says so.
+ * The `report` job: explains a failed run on the issue, or posts the proof on the pull request and
+ * clears the label after a good one. Tests that failed or gave no results are not a failure of the
+ * run, but the proof says so.
  */
 export async function reportJob(options: ReportOptions): Promise<number> {
   const { environment, folder, log } = options;
@@ -72,12 +83,22 @@ export async function reportJob(options: ReportOptions): Promise<number> {
     });
 
   // Each job needs the ones before it, so the first one without success is the cause.
-  const [job, result] =
+  let [job, result] =
     env.FORGE_JOBS.split(" ")
       .map((item) => item.split("="))
       .find(([, result]) => result !== "success") ?? [];
   const runUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
-  const tests = job ? undefined : testComment(readResults(folder), runUrl);
+  let reason = job && readReason(folder, job, environment);
+  if (!job) {
+    try {
+      await postProof(github, env, folder, issue, runUrl);
+    } catch (error) {
+      // Without the proof the run did not do its work, so the issue has to say that.
+      log(`Error: ${messageOf(error)}`);
+      job = "report";
+      reason = error instanceof ExplainedError ? error.message : undefined;
+    }
+  }
   const calls = job
     ? [
         github.comment(
@@ -85,33 +106,72 @@ export async function reportJob(options: ReportOptions): Promise<number> {
           failureComment({
             job,
             cancelled: result === "cancelled",
-            reason: readReason(folder, job, environment),
+            reason,
             runUrl,
           }),
         ),
         github.addLabel(issue, BLOCKED_LABEL),
       ]
-    : [github.removeLabel(issue, BLOCKED_LABEL), ...(tests ? [github.comment(issue, tests)] : [])];
+    : [github.removeLabel(issue, BLOCKED_LABEL)];
   // One call that fails must not stop the other.
   const failed = (await Promise.allSettled(calls)).filter(({ status }) => status === "rejected");
   for (const { reason } of failed as PromiseRejectedResult[]) {
-    log(`Error: ${reason instanceof Error ? reason.message : String(reason)}`);
+    log(`Error: ${messageOf(reason)}`);
   }
-  if (failed.length > 0) return 1;
+  if (failed.length > 0 || job === "report") return 1;
   log(
     job ? `Issue #${issue} says why ${job} stopped.` : `The run for issue #${issue} is complete.`,
   );
   return 0;
 }
 
-/** Code of the agent ran in `verify`, so a file that is not exactly right counts as no results. */
-function readResults(folder: string): TestResults {
-  try {
-    const text = readUntrustedFile(folder, join("verify", RESULTS_FILE), MAX_RESULTS_BYTES);
-    return testResultsSchema.parse(JSON.parse(text ?? ""));
-  } catch {
-    return { problem: "bad_results" };
+/** Writes the proof on the pull request, over the proof of an earlier run if there is one. */
+async function postProof(
+  github: ReportGitHub,
+  env: Environment,
+  folder: string,
+  issue: number,
+  runUrl: string,
+) {
+  const { FORGE_COMMIT: commit, FORGE_PULL: pull, FORGE_RESULTS, FORGE_SCREENSHOTS } = env;
+  const workItem = readFile(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
+  if (!commit || !pull || workItem?.issue !== issue) {
+    throw new Error("The pull request, its commit or a good work-item.json is missing.");
   }
+  const results = join("verify", RESULTS_FILE);
+  const screenshots = join("verify", SCREENSHOTS_FILE);
+  const artifact = (id: string | undefined) =>
+    id && `${runUrl.replace(/\/attempts\/\d+$/, "")}/artifacts/${id}`;
+  const body = proofComment({
+    criteria: workItem.criteria,
+    // Code of the agent ran in `verify`, so a file that is not exactly right does not count.
+    results: readFile(folder, results, MAX_RESULTS_BYTES, testResultsSchema) ?? {
+      problem: "bad_results",
+    },
+    screenshots: readFile(folder, screenshots, MAX_LIST_BYTES, screenshotsSchema),
+    run: readFile(folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema),
+    commit,
+    runUrl,
+    resultsUrl: artifact(FORGE_RESULTS),
+    screenshotsUrl: artifact(FORGE_SCREENSHOTS),
+  });
+  // Anybody can write the marker, and other workflows write with the same name.
+  const old = (await github.listComments(Number(pull))).find(
+    ({ author, body }) => author === FORGE_AUTHOR && body.trimEnd().endsWith(PROOF_MARKER),
+  );
+  await (old ? github.updateComment(old.id, body) : github.comment(Number(pull), body));
+}
+
+function readFile<T>(folder: string, path: string, maxBytes: number, schema: z.ZodType<T>) {
+  try {
+    return schema.parse(JSON.parse(readUntrustedFile(folder, path, maxBytes) ?? ""));
+  } catch {
+    return undefined;
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** The reason that a job left in a file. The file can be missing, and its text is untrusted. */

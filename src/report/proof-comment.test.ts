@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { MAX_COMMENT, PROOF_MARKER, type Proof, proofComment } from "./proof-comment.js";
+import { PROOF_MARKER, type Proof, proofComment } from "./proof-comment.js";
 
 const test = (name: string, criteria: string[], status: "passed" | "failed" = "passed") => ({
   name,
@@ -49,10 +49,21 @@ it("AC1 has one row per criterion with its own status", () => {
   const text = comment({ criteria, results: report(...tests) });
   expect(rows(text)).toEqual([
     expect.stringContaining("✅ proven</td><td><code>AC1 a</code><br><code>AC1 b</code></td>"),
-    expect.stringContaining("❌ failed</td><td><code>AC2</code></td><td>none</td>"),
+    expect.stringContaining("❌ failed</td><td>❌ <code>AC2</code></td><td>none</td>"),
     expect.stringContaining("⚠️ no proof</td><td>none</td><td>none</td>"),
   ]);
   expect(text).toContain("**Tests failed:** 1 failed, 2 passed, 0 skipped.");
+});
+
+it("AC1 marks the tests that failed and puts them first, before the limit of names", () => {
+  const passed = Array.from({ length: 30 }, (_, i) => test(`AC1 ❌ ${i}`, ["AC1"]));
+  const failed = [test("AC1 <b>", ["AC1"], "failed"), test("AC1 ❌ 0", ["AC1"], "failed")];
+  const [row] = rows(comment({ results: report(...passed, ...failed) }));
+  expect(row).toContain(
+    "<td>❌ <code>AC1 ❌ 0</code><br>❌ <code>AC1 &lt;b&gt;</code><br><code>AC1 ❌ 1</code>",
+  );
+  expect(row?.match(/❌ <code>/g)).toHaveLength(2);
+  expect(row).toContain("<br>11 more</td>");
 });
 
 it("AC1 proves nothing without test results, and says why", () => {
@@ -139,7 +150,7 @@ it.each([
     results: report(...all),
     screenshots: { saved: [], skipped, complete: false },
   });
-  expect(text.length).toBeLessThanOrEqual(MAX_COMMENT);
+  expect(text.length).toBeLessThanOrEqual(65_536);
   expect(rows(text)).toHaveLength(Math.min(criterions, 250));
   expect(text).toMatch(/\d+ more/);
   expect(text).toContain("[All test results](https://github.test/results)");
@@ -147,4 +158,19 @@ it.each([
   if (criterions > 250) {
     expect(text).toContain("**4750 more criteria do not fit here:** 0 failed, 0 without proof");
   }
+});
+
+it("AC5 fits also when the text is only a little too long for GitHub", () => {
+  // Every criterion adds about 1,000 characters, so some of these are just over the limit.
+  const sizes = Array.from({ length: 60 }, (_, i) => {
+    const criteria = Array.from({ length: i + 30 }, (_, n) => ({
+      id: `AC${n + 1}`,
+      text: "x".repeat(300),
+    }));
+    const tests = criteria.flatMap(({ id }) =>
+      ["a", "b"].map((name) => test(`${id} ${name.repeat(280)}`, [id])),
+    );
+    return comment({ criteria, results: report(...tests) }).length;
+  });
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(65_536);
 });

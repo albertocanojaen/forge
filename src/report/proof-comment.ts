@@ -7,7 +7,7 @@ import type { WorkItem } from "../core/work-item.js";
 /** The last line of the comment. People do not see it, and Forge finds its comment by it. */
 export const PROOF_MARKER = "<!-- forge:proof -->";
 /** GitHub takes 65,536 characters. */
-export const MAX_COMMENT = 60_000;
+const MAX_COMMENT = 60_000;
 
 export type Proof = {
   criteria: WorkItem["criteria"];
@@ -61,7 +61,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
       const cells = [
         `${plain(row.id, 20)} ${plain(row.text, limit.characters)}`,
         STATUS[row.status],
-        names(row.tests, limit) || "none",
+        testNames(row, proof.results, limit) || "none",
         names(row.screenshots, limit) || noScreenshot,
       ];
       return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
@@ -136,8 +136,25 @@ function aboutRun(run: Proof["run"]): string {
   return `**Time of the agent:** ${duration}. **Estimated cost:** ${cost}.`;
 }
 
-function names(all: string[], limit: Limit): string {
-  const shown = all.slice(0, limit.names).map((name) => plain(name, limit.characters));
+/** The tests of a criterion, first the ones that failed, with a mark that no name can fake. */
+function testNames({ id, tests }: CriterionResult, results: TestResults, limit: Limit): string {
+  const all = "report" in results ? results.report.tests : [];
+  const failed = new Set(
+    all.flatMap(({ name, status, criteria }) =>
+      status === "failed" && criteria.includes(id) ? [name] : [],
+    ),
+  );
+  const sorted = [
+    ...tests.filter((name) => failed.has(name)),
+    ...tests.filter((name) => !failed.has(name)),
+  ];
+  return names(sorted, limit, (name) => (failed.has(name) ? "❌ " : ""));
+}
+
+function names(all: string[], limit: Limit, mark = (_name: string) => ""): string {
+  const shown = all
+    .slice(0, limit.names)
+    .map((name) => `${mark(name)}${plain(name, limit.characters)}`);
   const more = all.length - shown.length;
   return [...shown, ...(more > 0 ? [`${more} more`] : [])].join("<br>");
 }

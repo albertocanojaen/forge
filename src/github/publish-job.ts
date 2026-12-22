@@ -89,8 +89,9 @@ export async function publishJob(options: PublishOptions): Promise<number> {
         base: env.GITHUB_REF_NAME,
         body: `Closes #${issue}\n\nMade by Forge. Review it like any other pull request.`,
       }));
-    // `verify` tests this commit, also when somebody pushes to the branch in the meantime.
-    appendFileSync(env.GITHUB_OUTPUT, `commit=${commit}\n`);
+    // `verify` tests this commit, also when somebody pushes to the branch in the meantime, and
+    // `report` comments on this pull request.
+    appendFileSync(env.GITHUB_OUTPUT, `commit=${commit}\npull=${number}\n`);
     log(`${open ? "Updated" : "Opened draft"} PR #${number} from ${branch}.`);
     return 0;
   } catch (error) {

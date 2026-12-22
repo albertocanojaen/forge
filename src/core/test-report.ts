@@ -199,24 +199,3 @@ export const testResultsSchema = z.union([
 ]);
 
 export type TestResults = z.infer<typeof testResultsSchema>;
-
-/** What to say on the issue about the tests, or `undefined` when they passed. */
-export function testComment(results: TestResults, runUrl: string): string | undefined {
-  const link = `[Open the run](${runUrl})`;
-  if ("problem" in results) {
-    return `**Forge has no test results for this run, so nothing counts as passed.**
-
-**Reason:** ${TEST_PROBLEMS[results.problem]}
-
-**Next step:** Read the log of \`verify\` in the run. The draft pull request is open, but its tests prove nothing yet.
-
-${link}`;
-  }
-  const { passed, failed, skipped } = results.report;
-  if (failed === 0 && passed > 0) return undefined;
-  return `**${failed > 0 ? "Tests failed" : "No test passed"} on the draft pull request of this run.**
-
-${failed} failed, ${passed} passed, ${skipped} skipped. The log of \`verify\` has the details.
-
-${link}`;
-}
