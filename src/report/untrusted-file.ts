@@ -18,6 +18,15 @@ export function readUntrustedFile(
   path: string,
   maxBytes: number,
 ): string | undefined {
+  return readUntrustedBytes(folder, path, maxBytes)?.toString("utf8");
+}
+
+/** The same for a file that is not text. */
+export function readUntrustedBytes(
+  folder: string,
+  path: string,
+  maxBytes: number,
+): Buffer | undefined {
   const root = realpathSync(folder);
   const file = join(root, path);
   if (!file.startsWith(root + sep)) throw new Error("The path is outside the folder.");
@@ -38,7 +47,7 @@ export function readUntrustedFile(
     for (let read = -1; read !== 0 && length < size; length += read) {
       read = readSync(handle, buffer, length, size - length, null);
     }
-    return buffer.toString("utf8", 0, length);
+    return buffer.subarray(0, length);
   } finally {
     closeSync(handle);
   }
