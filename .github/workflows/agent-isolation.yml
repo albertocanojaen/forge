@@ -1,0 +1,71 @@
+name: Agent isolation
+
+# Costs money: it runs the real agent, so only for a new version of it. Never use
+# pull_request_target here: with pull_request, GitHub gives a fork no secret.
+on:
+  pull_request:
+    paths: [.github/workflows/forge.yml]
+
+permissions: {}
+
+concurrency:
+  group: agent-isolation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge of the PR and, as its first parent, the base branch
+          persist-credentials: false
+      # Without a version in the base there is no new version, so nothing is spent.
+      - id: compare
+        run: |
+          version() {
+            git show "$1:.github/workflows/forge.yml" | sed -n 's/.*@anthropic-ai\/claude-code@*//p'
+          }
+          git rev-parse --verify --quiet HEAD^1 > /dev/null
+          old="$(version HEAD^1)"
+          new="$(version HEAD)"
+          if [ -z "$old" ] || [ "$old" = "$new" ]; then
+            echo "The version of the agent did not change, so the paid test does not run."
+            exit 0
+          fi
+          if ! [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::forge.yml must install one exact version of @anthropic-ai/claude-code."
+            exit 1
+          fi
+          echo "changed=$new" >> "$GITHUB_OUTPUT"
+
+  real-agent:
+    needs: version
+    if: needs.version.outputs.changed != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: corepack enable pnpm # uses the version pinned in package.json
+      - run: pnpm install --frozen-lockfile
+      - run: npm install --global "@anthropic-ai/claude-code@$VERSION"
+        env:
+          VERSION: ${{ needs.version.outputs.changed }}
+      # Fails without a key, as in a PR from a fork: the test did not run, so it must not be green.
+      - run: pnpm test src/agent/isolation.test.ts
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORGE_PAID_TEST: "1"
