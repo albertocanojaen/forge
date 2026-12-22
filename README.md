@@ -43,7 +43,7 @@ The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge
 Forge is not on npm yet. To make a GitHub pre-release with the package:
 
 1. Set `version` in `package.json`, for example `0.1.0-alpha.1`, and merge that to `main`.
-2. Push a tag with the same version: `git tag v0.1.0-alpha.1 origin/main && git push origin v0.1.0-alpha.1`
+2. Push a tag with the same version: `git fetch origin && git tag v0.1.0-alpha.1 origin/main && git push origin v0.1.0-alpha.1`
 
 The pre-release shows the command that installs it.
 

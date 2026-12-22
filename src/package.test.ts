@@ -76,11 +76,48 @@ it("AC3 starts on a tag, and the job that can write only uploads the package", (
   expect(build.steps[0]?.with).toEqual({ "persist-credentials": false });
   expect(publish.permissions).toEqual({ contents: "write" });
   expect(publish.needs).toBe("build");
-  expect(publish.steps.map(({ uses, run }) => uses?.split("@")[0] ?? run?.split(" ")[0])).toEqual([
-    "actions/download-artifact",
-    expect.stringMatching(/^url=/),
+  // Every step with all its values, so that nothing can change the package after it was tried.
+  const list = ({ steps }: typeof build) =>
+    steps.map(({ id: _, uses, run, ...rest }) => [uses?.split("@")[0] ?? run?.trim(), rest]);
+  const file = `${expression("runner.temp")}/forge.tgz`;
+  expect(list(build)).toEqual([
+    ["actions/checkout", { with: { "persist-credentials": false } }],
+    [
+      "actions/setup-node",
+      { with: { "node-version-file": ".nvmrc", "package-manager-cache": false } },
+    ],
+    [expect.stringMatching(/^version=/), {}],
+    ["corepack enable pnpm", {}],
+    ["pnpm install --frozen-lockfile", {}],
+    ["pnpm check", {}],
+    ['pnpm pack --out "$RUNNER_TEMP/forge.tgz"', {}],
+    [expect.stringMatching(/^cd "\$\(mktemp -d\)"\n/), {}],
+    [
+      "actions/upload-artifact",
+      { with: { name: "package", path: file, "if-no-files-found": "error" } },
+    ],
   ]);
-  expect(source.match(/secrets\b|github\.token/g)).toEqual(["github.token"]);
+  expect(build.outputs).toEqual({ artifact: expression("steps.save.outputs.artifact-id") });
+  const artifact = expression("needs.build.outputs.artifact");
+  const notes = [
+    "Install it with Node 24 or newer:",
+    "",
+    "\\`\\`\\`sh",
+    "npm install --global $url",
+  ];
+  expect(list(publish)).toEqual([
+    ["actions/download-artifact", { with: { "artifact-ids": artifact } }],
+    [
+      [
+        'url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/forge.tgz"',
+        'gh release create "$GITHUB_REF_NAME" forge.tgz --repo "$GITHUB_REPOSITORY" --verify-tag \\',
+        `  --prerelease --title "Forge $GITHUB_REF_NAME" --notes "${notes.join("\n")}`,
+        '\\`\\`\\`"',
+      ].join("\n"),
+      { env: { GH_TOKEN: expression("github.token") } },
+    ],
+  ]);
+  expect(source.match(/secrets\b|github\b(?=.*token)/g)).toHaveLength(1);
   for (const { uses, run } of [...build.steps, ...publish.steps]) {
     if (uses) expect(uses).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
     // The tag reaches the shell only as a variable.
