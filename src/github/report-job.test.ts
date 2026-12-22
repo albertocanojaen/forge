@@ -117,6 +117,13 @@ it.each<[string, Partial<ReportGitHub>, object, string]>([
   },
 );
 
+it("AC1 posts no proof with the work item of another issue", async () => {
+  const text = { title: "x", story: "", readFirst: "", outOfScope: "", baseSha: COMMIT };
+  save("work-item.json", { issue: 9, ...text, criteria: [{ id: "AC1", text: "The total" }] });
+  expect((await report(GOOD)).code).toBe(1);
+  expect(calls).toEqual([expect.stringMatching(/^comment 8 .*`report`/), "add 8 forge:blocked"]);
+});
+
 it("AC1 says unknown for files that are broken, and follows no made-up artifact id", async () => {
   save(RESULTS, passing);
   save("verify/screenshots.json", { saved: ["AC1.png"], skipped: [], complete: "@ana" });
