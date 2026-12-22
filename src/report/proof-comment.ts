@@ -1,0 +1,158 @@
+import type { AgentRun } from "../core/agent-run.js";
+import { type CriterionResult, matchCriteria } from "../core/criteria.js";
+import { type Screenshots, SKIP_REASONS } from "../core/screenshots.js";
+import { TEST_PROBLEMS, type TestResults } from "../core/test-report.js";
+import type { WorkItem } from "../core/work-item.js";
+
+/** The last line of the comment. People do not see it, and Forge finds its comment by it. */
+export const PROOF_MARKER = "<!-- forge:proof -->";
+/** GitHub takes 65,536 characters. */
+export const MAX_COMMENT = 60_000;
+
+export type Proof = {
+  criteria: WorkItem["criteria"];
+  results: TestResults;
+  /** `undefined` when the list is missing or broken. That is not the same as no screenshots. */
+  screenshots: Screenshots | undefined;
+  /** `undefined` when `run.json` is missing or broken. */
+  run: Pick<AgentRun, "costUsd" | "durationMs"> | undefined;
+  /** The commit that was tested. */
+  commit: string;
+  runUrl: string;
+  /** Pages of the artifacts, or `undefined` when there is none. */
+  resultsUrl: string | undefined;
+  screenshotsUrl: string | undefined;
+};
+
+/** How much to show: names in one list, characters in one text, and rows. */
+type Limit = { names: number; characters: number; rows: number };
+
+// The first one that fits is used. The last one always fits.
+const LIMITS: Limit[] = [
+  { names: 20, characters: 300, rows: 300 },
+  { names: 5, characters: 150, rows: 300 },
+  { names: 1, characters: 80, rows: 300 },
+  { names: 0, characters: 20, rows: 250 },
+];
+
+const STATUS = { proven: "✅ proven", failed: "❌ failed", no_proof: "⚠️ no proof" };
+
+/** The comment on the pull request: one row per criterion, and what a person needs to judge it. */
+export function proofComment(proof: Proof): string {
+  const rows = matchCriteria(proof.criteria, proof.results, proof.screenshots?.saved ?? []);
+  let comment = "";
+  for (const limit of LIMITS) {
+    comment = render(proof, rows, limit);
+    if (comment.length <= MAX_COMMENT) break;
+  }
+  return comment;
+}
+
+function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
+  const { screenshots, commit, runUrl, resultsUrl, screenshotsUrl } = proof;
+  const noScreenshot = screenshots?.complete ? "none" : "unknown";
+  const hidden = rows.slice(limit.rows);
+  // HTML and not Markdown, because no text can end a cell of it once "<" and "&" are escaped. It
+  // must not have an empty line, which would end the HTML.
+  const table = [
+    "<table>",
+    "<tr><th>Criterion</th><th>Status</th><th>Tests</th><th>Screenshots</th></tr>",
+    ...rows.slice(0, limit.rows).map((row) => {
+      const cells = [
+        `${plain(row.id, 20)} ${plain(row.text, limit.characters)}`,
+        STATUS[row.status],
+        names(row.tests, limit) || "none",
+        names(row.screenshots, limit) || noScreenshot,
+      ];
+      return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
+    }),
+    "</table>",
+  ].join("\n");
+  const count = (status: CriterionResult["status"]) =>
+    hidden.filter((row) => row.status === status).length;
+  const links = [
+    `[Open the run](${runUrl})`,
+    ...(resultsUrl ? [`[All test results](${resultsUrl})`] : []),
+    ...(screenshotsUrl ? [`[All screenshots](${screenshotsUrl})`] : []),
+  ];
+  return [
+    table,
+    hidden.length > 0 &&
+      `**${hidden.length} more criteria do not fit here:** ${count("failed")} failed, ${count("no_proof")} without proof, ${count("proven")} proven.`,
+    "**Proven** means that a test with this id passed. It does not mean that a person checked it, or that the test is a good one.",
+    aboutTests(proof.results),
+    aboutScreenshots(proof, limit),
+    aboutRun(proof.run),
+    `Tested commit: ${commit}`,
+    links.join(" · "),
+    PROOF_MARKER,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function aboutTests(results: TestResults): string {
+  if ("problem" in results) {
+    return `**There are no test results, so nothing counts as proven.** ${TEST_PROBLEMS[results.problem]} Read the log of \`verify\` in the run.`;
+  }
+  const { passed, failed, skipped } = results.report;
+  const title = failed > 0 ? "Tests failed" : passed > 0 ? "Tests" : "No test passed";
+  return `**${title}:** ${failed} failed, ${passed} passed, ${skipped} skipped.`;
+}
+
+function aboutScreenshots({ screenshots, screenshotsUrl }: Proof, limit: Limit): string {
+  if (!screenshots) {
+    return "**Screenshots:** unknown, because the list of them is missing or not valid.";
+  }
+  const { saved, skipped, complete } = screenshots;
+  const notes = [
+    ...(complete ? [] : ["Forge could not look at all files, so some may be missing here."]),
+    ...(saved.length > 0 && !screenshotsUrl
+      ? ["The files could not be uploaded, so there are only names."]
+      : []),
+  ];
+  const lines = notes.length > 0 ? [`**Screenshots:** ${notes.join(" ")}`] : [];
+  if (skipped.length > 0) {
+    const items = skipped.slice(0, limit.names).map(({ file, reason }) => {
+      const why = SKIP_REASONS[reason].replace(/`([^`]+)`/g, "<code>$1</code>");
+      return `<li>${plain(file, limit.characters)}: ${why}</li>`;
+    });
+    const more = skipped.length - items.length;
+    if (more > 0) items.push(`<li>${more} more, named in the file with the test results</li>`);
+    lines.push(["<p>Skipped screenshots:</p>", "<ul>", ...items, "</ul>"].join("\n"));
+  }
+  return lines.join("\n\n");
+}
+
+function aboutRun(run: Proof["run"]): string {
+  // 0 is what a run has that ended before it could report its cost.
+  const cost = !run?.costUsd
+    ? "unknown"
+    : run.costUsd < 0.01
+      ? "less than $0.01"
+      : `about $${run.costUsd.toFixed(2)}`;
+  const seconds = Math.round((run?.durationMs ?? 0) / 1_000);
+  const duration = run ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : "unknown";
+  return `**Time of the agent:** ${duration}. **Estimated cost:** ${cost}.`;
+}
+
+function names(all: string[], limit: Limit): string {
+  const shown = all.slice(0, limit.names).map((name) => plain(name, limit.characters));
+  const more = all.length - shown.length;
+  return [...shown, ...(more > 0 ? [`${more} more`] : [])].join("<br>");
+}
+
+/**
+ * Untrusted text for HTML, on one line and without characters that nobody sees. In `<code>` GitHub
+ * does not act on mentions, issue numbers or links.
+ */
+function plain(text: string, characters: number): string {
+  const visible = text
+    .replace(/\s+/g, " ")
+    .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "")
+    .trim();
+  if (!visible) return "(a name without visible characters)";
+  const all = [...visible];
+  const short = all.length > characters ? `${all.slice(0, characters).join("")}…` : visible;
+  return `<code>${short.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</code>`;
+}
