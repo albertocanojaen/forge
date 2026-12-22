@@ -91,11 +91,13 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
   save("run.json", { status: "ok", summary: "", costUsd: 0, durationMs: 1, ...run });
   writeFileSync(join(folder, "changes.patch"), patch);
   save("failure.json", { reason: "from the agent" });
+  rmSync(join(folder, "output"), { force: true });
   const lines: string[] = [];
   const code = await publishJob({
     environment: {
       GITHUB_API_URL: "https://api.test",
       GITHUB_EVENT_PATH: join(folder, "event.json"),
+      GITHUB_OUTPUT: join(folder, "output"),
       GITHUB_REF_NAME: "main",
       GITHUB_REPOSITORY: "o/r",
       GITHUB_SERVER_URL: `file://${root}`,
@@ -112,6 +114,11 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
   const failureFile = join(folder, "failure.json");
   if (existsSync(failureFile)) reasons.push(JSON.parse(readFileSync(failureFile, "utf8")).reason);
   const log = lines.join("\n");
+  // The next job tests exactly the commit that the branch has now, and nothing after a failure.
+  const outputFile = join(folder, "output");
+  const output = existsSync(outputFile) ? readFileSync(outputFile, "utf8") : "";
+  const tip = () => git("--git-dir", remote(), "rev-parse", BRANCH);
+  expect(output).toBe(code === 0 ? `commit=${tip()}` : "");
   expect(log).not.toContain(TOKEN);
   expect(log).not.toContain(Buffer.from(`x-access-token:${TOKEN}`).toString("base64"));
   return { code, log };

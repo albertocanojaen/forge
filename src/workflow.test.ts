@@ -14,7 +14,7 @@ import {
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -64,10 +64,11 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["gate", undefined, "build"],
     ["implement", undefined, ["build", "gate"]],
     ["publish", undefined, ["build", "gate", "implement"]],
+    ["verify", undefined, ["build", "publish"]],
     [
       "report",
       expression("always() && github.event.label.name == 'forge:ready'"),
-      ["build", "gate", "implement", "publish"],
+      ["build", "gate", "implement", "publish", "verify"],
     ],
   ]);
   // Only the uploads that explain a failure and the last way to say it go on after a failure.
@@ -86,6 +87,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["report", download, undefined, expression("needs.gate.outputs.failure")],
     ["report", download, undefined, expression(agentRun)],
     ["report", download, undefined, expression("needs.publish.outputs.failure")],
+    ["report", download, undefined, expression("needs.verify.outputs.artifact")],
     ["report", download, undefined, forge],
     ["report", undefined, undefined, forge],
     ["report", "report", undefined, forge],
@@ -107,6 +109,42 @@ it("AC2 publish puts the work item and Forge over the files of the agent", () =>
   ]);
 });
 
+it("AC1 verify tests the commit that publish pushed, with the config of the base commit", () => {
+  const steps = workflow.jobs.verify?.steps ?? [];
+  const inputs = (action: string) =>
+    steps.filter(({ uses }) => uses?.startsWith(`${action}@`)).map((step) => step.with);
+  const commit = expression("needs.publish.outputs.commit");
+  expect(inputs("actions/checkout")).toEqual([
+    { ref: expression("github.sha"), path: "base", "persist-credentials": "false" },
+    { ref: commit, path: "checkout", "persist-credentials": "false" },
+  ]);
+  expect(workflow.jobs.publish?.outputs?.commit).toBe(expression("steps.publish.outputs.commit"));
+  expect(steps.flatMap(({ run }) => run ?? [])).toEqual([
+    'tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"',
+    "corepack enable pnpm",
+    'node "$RUNNER_TEMP/forge/dist/cli.js" verify',
+  ]);
+  expect(inputs("actions/upload-artifact")).toEqual([
+    { name: "test-results", path: "test-results.json", "if-no-files-found": "error" },
+  ]);
+});
+
+it("AC4 report keeps the files of verify away from the files of Forge", () => {
+  const downloads = (workflow.jobs.report?.steps ?? []).filter(({ uses }) =>
+    uses?.startsWith("actions/download-artifact@"),
+  );
+  expect(downloads.map((step) => step.with)).toEqual([
+    { "artifact-ids": expression("needs.gate.outputs.failure") },
+    { "artifact-ids": expression("needs.implement.outputs.artifact") },
+    { "artifact-ids": expression("needs.publish.outputs.failure") },
+    { "artifact-ids": expression("needs.verify.outputs.artifact"), path: "verify" },
+    {
+      "artifact-ids": expression("needs.build.outputs.artifact"),
+      path: `${expression("runner.temp")}/forge`,
+    },
+  ]);
+});
+
 it("AC2 gives each job the permissions and secrets of the table and nothing else", () => {
   expect(workflow.permissions).toEqual({});
   expect(Object.fromEntries(jobs.map(([name, job]) => [name, job.permissions]))).toEqual({
@@ -114,6 +152,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     gate: { contents: "read", issues: "write" },
     implement: { contents: "read" },
     publish: { contents: "write", "pull-requests": "write" },
+    verify: { contents: "read" },
     report: { issues: "write" }, // the table also allows pull requests, which it does not need yet
   });
   const key = {
@@ -122,13 +161,18 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
   };
   const token = { GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ github\.token \}\}$/) };
   const cli = (name: string) => `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`;
-  const results = ["build", "gate", "implement", "publish"]
+  const results = ["build", "gate", "implement", "publish", "verify"]
     .map((name) => `${name}=${expression(`needs.${name}.result`)}`)
     .join(" ");
   const fallback = {
     FORGE_JOBS: results,
     GH_TOKEN: expression("github.token"),
     ISSUE: expression("github.event.issue.number"),
+  };
+  const checkouts = {
+    FORGE_BASE: "base",
+    FORGE_CHECKOUT: "checkout",
+    FORGE_COMMIT: expression("needs.publish.outputs.commit"),
   };
   const withEnv = jobs.flatMap(([name, job]) =>
     job.steps.filter(({ env }) => Object.keys(env).length > 0).map((s) => [name, s.run, s.env]),
@@ -137,6 +181,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["gate", cli("gate"), token],
     ["implement", cli("implement"), key],
     ["publish", cli("publish"), token],
+    ["verify", cli("verify"), checkouts],
     ["report", cli("report"), { FORGE_JOBS: results, ...token }],
     ["report", expect.stringMatching(/^job=report\n/), fallback],
   ]);
@@ -155,7 +200,7 @@ it("AC2 pins every action by commit and saves no token in a checkout", () => {
   const checkouts = jobs.flatMap(([, job]) =>
     job.steps.filter(({ uses }) => uses?.startsWith("actions/checkout@")),
   );
-  expect(checkouts.map((step) => step.with["persist-credentials"])).toEqual(["false", "false"]);
+  expect(checkouts.map((step) => step.with["persist-credentials"])).toEqual(Array(4).fill("false"));
 });
 
 const LAST_WAY = [
@@ -216,12 +261,17 @@ type Scenario = {
   permission?: string;
   /** A job that is cancelled before its first step. */
   cancel?: string;
+  /** What `pnpm test` leaves as the JUnit file; "" for no file. */
+  junit?: string;
   /** An artifact that is gone when a job wants it. */
   lose?: string;
 };
 
+const PASSED = '<testsuite><testcase name="AC1 x"/></testsuite>';
+
 /** Runs the steps of every job like GitHub does, and gives what reached GitHub. */
-async function runWorkflow({ programs = {}, permission = "write", cancel, lose }: Scenario = {}) {
+async function runWorkflow(scenario: Scenario = {}) {
+  const { programs = {}, permission = "write", cancel, junit = PASSED, lose } = scenario;
   const root = mkdtempSync(join(tmpdir(), "forge-workflow-test-"));
   const at = (...path: string[]) => join(root, ...path);
   const git = (...args: string[]) =>
@@ -276,7 +326,19 @@ async function runWorkflow({ programs = {}, permission = "write", cancel, lose }
       writeFileSync(at("bin", name), `#!${process.execPath}\n${script}`);
       chmodSync(at("bin", name), 0o755);
     };
-    for (const name of ["corepack", "pnpm", "npm"]) program(name, "");
+    for (const name of ["corepack", "npm"]) program(name, "");
+    // The tests see the change of the agent, and not what somebody pushed after it.
+    program(
+      "pnpm",
+      `const fs = require("node:fs");
+if (process.argv[2] === "test") {
+  if (fs.readFileSync("a.txt", "utf8") !== "new\\n") process.exit(1);
+  fs.mkdirSync("reports");
+  const junit = ${JSON.stringify(junit)};
+  if (junit) fs.writeFileSync("reports/junit.xml", junit);
+  if (junit.includes("<failure")) process.exit(1);
+}`,
+    );
     const answer = { type: "result", subtype: "success", is_error: false, result: code };
     program(
       "claude",
@@ -340,6 +402,8 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
         const action = step.uses?.split("@")[0];
         if (action === "actions/checkout") {
           git("clone", "--quiet", "o/r.git", target);
+          if (!input.ref) throw new Error("This would check out the default branch");
+          git("-C", target, "checkout", "--quiet", "--detach", input.ref);
           if (name === "build") {
             const args = [
               "-p",
@@ -364,13 +428,16 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
           const from = input["artifact-ids"];
           if (!from) throw new Error("This would download every artifact");
           if (from === lose && name === "report") throw new Error("not found");
-          cpSync(at("artifacts", from), input.path ?? folder, { recursive: true });
+          cpSync(at("artifacts", from), resolve(folder, input.path ?? ""), { recursive: true });
         } else if (step.run) {
+          const outputFile = join(temp, "output");
+          writeFileSync(outputFile, "");
           await promisify(execFile)("bash", ["-e", "-c", fill(step.run)], {
             cwd: folder,
             env: {
               GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
               GITHUB_EVENT_PATH: at("event.json"),
+              GITHUB_OUTPUT: outputFile,
               GITHUB_REF_NAME: "main",
               GITHUB_REPOSITORY: "o/r",
               GITHUB_RUN_ATTEMPT: "2",
@@ -382,6 +449,8 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
               ...Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, fill(v)])),
             },
           });
+          const lines = readFileSync(outputFile, "utf8").split("\n").filter(Boolean);
+          Object.assign(stepOutputs, Object.fromEntries(lines.map((line) => line.split("="))));
         }
       };
       for (const [i, step] of job.steps.entries()) {
@@ -399,6 +468,13 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       }
       needs[name].result = failed ? "failure" : "success";
       for (const [key, value] of Object.entries(job.outputs ?? {})) outputs[key] = fill(value);
+      if (name === "publish" && !failed) {
+        // Somebody pushes to the branch before the tests run.
+        git("clone", "--quiet", "--branch=forge/issue-9", "o/r.git", "person");
+        writeFileSync(at("person/a.txt"), "by a person\n");
+        git("-C", "person", "commit", "--quiet", "--all", "--message", "later");
+        git("-C", "person", "push", "--quiet");
+      }
     }
 
     const files = readdirSync(root, { recursive: true, encoding: "utf8" });
@@ -410,7 +486,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       results: Object.values(needs).map(({ result }) => result),
       writes: writes.map(({ url }) => url),
       bodies: writes.map(({ body }): unknown => (body ? JSON.parse(body) : undefined)),
-      text: pushed ? git("--git-dir", "o/r.git", "show", "forge/issue-9:a.txt") : undefined,
+      text: pushed ? git("--git-dir", "o/r.git", "show", "forge/issue-9~1:a.txt") : undefined,
     };
   } finally {
     server.close();
@@ -429,6 +505,24 @@ it("AC1 AC3 a good run turns an issue with shell code into a draft PR and clears
   expect(bodies[0]).toMatchObject({ draft: true, head: "forge/issue-9" });
 }, 60_000);
 
+it.each([
+  ["AC3 tests fail", PASSED.replace("/>", "><failure/></testcase>"), "1 failed, 0 passed"],
+  ["AC4 there is no JUnit file", "", "left no JUnit file"],
+  ["AC4 the JUnit file is broken", "<testsuite>", "The JUnit file is broken"],
+])(
+  "%s and the run still goes on to the report, which says so",
+  async (_name, junit, text) => {
+    const { errors, results, writes, bodies } = await runWorkflow({ junit });
+    expect(errors).toEqual([]);
+    expect([...new Set(results)]).toEqual(["success"]);
+    const comment = writes.indexOf("POST /repos/o/r/issues/9/comments");
+    expect(bodies[comment]).toEqual({ body: expect.stringContaining(text) });
+    expect(writes).toContain("DELETE /repos/o/r/issues/9/labels/forge%3Ablocked");
+    expect(writes).toHaveLength(3);
+  },
+  60_000,
+);
+
 const crash = `console.error("Error: boom\\n    at run (/x/a.js:1:2)\\n\\n" + process.env.HOME);
 process.exit(1);`;
 const protectedChange = `require("node:fs").mkdirSync(".github");
@@ -446,6 +540,7 @@ it.each<[string, Scenario, string, string]>([
   ["the agent crashes", { programs: { claude: crash } }, "implement", "stopped with an error"],
   ["the patch is refused", { programs: { claude: protectedChange } }, "publish", "is protected"],
   ["publish crashes", { programs: { git: crashInPublish } }, "publish", "before it could say why"],
+  ["the tests are cancelled", { cancel: "verify" }, "verify", "cancelled, or the job reached"],
   ["a job is cancelled", { cancel: "implement" }, "implement", "cancelled, or the job reached"],
   [
     "the reason is gone",

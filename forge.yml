@@ -1,6 +1,8 @@
 # Forge is tried on the demo app. Only what differs from the defaults in docs/MVP.md is here.
 version: 1
 app:
+  # The tests need a browser. Forge knows nothing about that, so installing it belongs here.
+  install: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps --only-shell chromium
   test: pnpm test:demo
   junit: examples/demo-app/reports/junit.xml
   screenshots: examples/demo-app/evidence/
