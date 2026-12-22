@@ -180,7 +180,7 @@ export const RESULTS_FILE = "test-results.json";
 export const MAX_RESULTS_BYTES = 5_000_000;
 
 /** Fixed texts, because code of the agent could write any other text into the file. */
-const PROBLEMS = {
+export const TEST_PROBLEMS = {
   install_failed: "The install command failed or took too long, so no test ran.",
   no_junit: "The test command left no JUnit file at the path `app.junit` of `forge.yml`.",
   bad_junit: "The JUnit file is broken, too large or not complete.",
@@ -189,11 +189,13 @@ const PROBLEMS = {
   bad_results: "The file with the test results is missing or not valid.",
 } as const;
 
-export type TestProblem = keyof typeof PROBLEMS;
+export type TestProblem = keyof typeof TEST_PROBLEMS;
 
 export const testResultsSchema = z.union([
   z.strictObject({ report: testReportSchema }),
-  z.strictObject({ problem: z.enum(Object.keys(PROBLEMS) as [TestProblem, ...TestProblem[]]) }),
+  z.strictObject({
+    problem: z.enum(Object.keys(TEST_PROBLEMS) as [TestProblem, ...TestProblem[]]),
+  }),
 ]);
 
 export type TestResults = z.infer<typeof testResultsSchema>;
@@ -204,7 +206,7 @@ export function testComment(results: TestResults, runUrl: string): string | unde
   if ("problem" in results) {
     return `**Forge has no test results for this run, so nothing counts as passed.**
 
-**Reason:** ${PROBLEMS[results.problem]}
+**Reason:** ${TEST_PROBLEMS[results.problem]}
 
 **Next step:** Read the log of \`verify\` in the run. The draft pull request is open, but its tests prove nothing yet.
 
