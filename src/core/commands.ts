@@ -6,9 +6,3 @@ export const COMMANDS = {
   verify: "Run the project's checks and collect test results",
   report: "Say on the issue why a run stopped",
 } as const;
-
-export type CommandName = keyof typeof COMMANDS;
-
-export function isCommandName(value: string): value is CommandName {
-  return Object.hasOwn(COMMANDS, value);
-}
