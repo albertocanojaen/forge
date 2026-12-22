@@ -8,6 +8,10 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 **Use it only where you trust everyone who can edit issues, and read an issue before you label it.** Its text goes to the agent, and a manipulated agent could leak the model key.
 
+Run `forge init` in the root of your repo (see [how to get the package](#make-a-trial-version)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
+
+Or do it by hand:
+
 1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a full commit id from the `main` branch of this repo, so that the version cannot change by itself.
 2. In the settings of your repo, under Actions > General, turn on "Allow GitHub Actions to create and approve pull requests".
 3. There, under Secrets and variables > Actions, add `ANTHROPIC_API_KEY`. Use a separate key with a low spending limit.

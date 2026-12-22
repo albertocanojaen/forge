@@ -13,13 +13,14 @@
     "forge": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    ".github/ISSUE_TEMPLATE/story.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "lint": "biome check --error-on-warnings",
-    "prepack": "rm -rf dist && pnpm build",
+    "prepack": "rm -rf dist && pnpm build && git describe --always --dirty --abbrev=64 --exclude='*' > dist/commit",
     "test": "vitest run",
     "test:demo": "playwright test -c examples/demo-app",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/core && tsc -p examples/demo-app"

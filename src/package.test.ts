@@ -42,7 +42,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-it("AC1 packs only the built code, the license, the readme and package.json", () => {
+it("AC1 packs only the built code, its commit, the story template, the license, the readme and package.json", () => {
   // A file from an older build must not get into the package.
   mkdirSync(join(repo, "dist"), { recursive: true });
   writeFileSync(join(repo, "dist/old.test.js"), "");
@@ -53,8 +53,13 @@ it("AC1 packs only the built code, the license, the readme and package.json", ()
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
     .map((name) => `package/dist/${name.replace(/\.ts$/, ".js")}`);
   // npm and pnpm always add the readme.
-  const rest = ["LICENSE", "README.md", "package.json"].map((name) => `package/${name}`);
+  const added = ["dist/commit", ".github/ISSUE_TEMPLATE/story.md"];
+  const rest = [...added, "LICENSE", "README.md", "package.json"].map((name) => `package/${name}`);
   expect(packed.sort()).toEqual([...code, ...rest].sort());
+  // `forge init` accepts only a clean id, so a package built with uncommitted changes asks for one.
+  const commit = execFileSync("tar", ["-xzOf", file, "package/dist/commit"], { encoding: "utf8" });
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  expect([head, `${head}-dirty`]).toContain(commit.trim());
 }, 60_000);
 
 it("AC2 CI and the release install the package in an empty folder and run it", () => {

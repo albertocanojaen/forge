@@ -1,5 +1,6 @@
-/** The CLI commands, one per CI job, in the order the jobs run. */
+/** The CLI commands: `init` for a person, then one per CI job, in the order the jobs run. */
 export const COMMANDS = {
+  init: "Set up Forge in this repo: workflow, forge.yml and story template",
   gate: "Check who asked and turn the issue into a task",
   implement: "Run the coding agent and save its patch",
   publish: "Push the patch and open a draft PR",

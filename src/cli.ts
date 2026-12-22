@@ -4,6 +4,7 @@ import { COMMANDS } from "./core/commands.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
+import { askInTerminal, init } from "./init.js";
 import { verifyJob } from "./report/verify-job.js";
 
 const HELP = `Usage: forge <command>
@@ -17,11 +18,18 @@ Options:
   -h, --help  Show this help
 `;
 
-const [command] = process.argv.slice(2);
+const [command, ...args] = process.argv.slice(2);
 const log = (line: string) => process.stderr.write(`${line}\n`);
 
 if (command === "--help" || command === "-h") {
   process.stdout.write(HELP);
+} else if (command === "init") {
+  process.exitCode = await init({
+    args,
+    folder: process.cwd(),
+    log: (line) => process.stdout.write(`${line}\n`),
+    ask: process.stdin.isTTY && process.stdout.isTTY ? askInTerminal : undefined,
+  });
 } else if (command === "gate") {
   process.exitCode = await gateJob(process.env, log);
 } else if (command === "implement") {
