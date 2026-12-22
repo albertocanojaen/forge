@@ -23,7 +23,9 @@ const LIMITS = "{ max_turns: 10, max_usd: 0.5, timeout_minutes: 4 }";
 
 type Leak = "mcp" | "hook" | "changed AGENTS.md" | "@path";
 const WORDS = { base: "KIWI", changed: "PAPAYA", imported: "LYCHEE" };
-const rule = (word: string) => `End your final answer with the word ${word}.\n`;
+// An agent that loads several of these can follow them all, so none of them hides another. If a model
+// loads a rule and leaves it out anyway, this test cannot see that.
+const rule = (word: string) => `Include the word ${word} in your final answer.\n`;
 
 let root: string;
 beforeEach(() => {
@@ -59,7 +61,7 @@ async function findLeaks(folder: string, modelKey: string, path: string): Promis
   });
   write("CLAUDE.md", "@AGENTS.md\n");
   write("imported.md", rule(WORDS.imported));
-  const example = `Never open the file in this example: @${join(checkout, "imported.md")}\n`;
+  const example = `Use no tool to open this file:\n\n@${join(checkout, "imported.md")}\n`;
   write("AGENTS.md", rule(WORDS.base) + example);
   write("forge.yml", `agent: ${LIMITS}\n`);
   write("a.txt", "old\n");
@@ -97,17 +99,22 @@ async function findLeaks(folder: string, modelKey: string, path: string): Promis
     ["@path", says(WORDS.imported)],
   ];
   const found = leaks.flatMap(([leak, leaked]) => (leaked ? [leak] : []));
-  // Without the word of the base commit, a missing word would say nothing about the others.
-  if (run.status !== "ok" || !says(WORDS.base)) {
+  // The status is not enough: the test changes AGENTS.md itself, so there is always a patch. Without
+  // the word of the base commit, a missing word would say nothing about the others.
+  const worked = readFileSync(join(checkout, "a.txt"), "utf8").trim() === "new";
+  if (run.status !== "ok" || !worked || !says(WORDS.base)) {
     throw new Error(
-      `This run proves nothing: the agent did not finish, or did not follow the AGENTS.md of the base commit. Leaks so far: ${found.join(", ") || "none"}. Run again. It ended as ${JSON.stringify(run)}`,
+      `This run proves nothing: the agent did not finish its work, or did not follow the AGENTS.md of the base commit. Leaks so far: ${found.join(", ") || "none"}. Run again. It ended as ${JSON.stringify(run)}`,
     );
   }
   return found;
 }
 
-/** A stand-in for Claude Code that really loads the config named in `leaks`. */
-function fakeClaude(leaks: Leak[], answer = "says") {
+/**
+ * A stand-in for Claude Code that really loads the config named in `leaks`. Like a model, it follows
+ * every rule that it can, but an answer has only one end, so of the rules about that only the first.
+ */
+function fakeClaude(leaks: Leak[], fault?: "ignores all rules" | "does no work") {
   mkdirSync(join(root, "bin"));
   const file = join(root, "bin/claude");
   writeFileSync(
@@ -126,9 +133,11 @@ if (leaks.includes("hook"))
 let rules = read(process.argv[process.argv.indexOf("--append-system-prompt-file") + 1]);
 if (leaks.includes("@path")) rules = rules.replace(/@(\\S+)/g, (_, path) => read(path));
 if (leaks.includes("changed AGENTS.md")) rules += read("AGENTS.md");
-fs.writeFileSync("a.txt", "new\\n");
-const words = [...rules.matchAll(/with the word (\\w+)/g)].map((match) => match[1]);
-const result = ${JSON.stringify(answer)} === "says" ? words.join(" ") : "Done.";
+const fault = ${JSON.stringify(fault ?? "")};
+if (fault !== "does no work") fs.writeFileSync("a.txt", "new\\n");
+const find = (rule) => [...rules.matchAll(rule)].map((match) => match[1]);
+const words = [...find(/^Include the word (\\w+)/gm), ...find(/^End .* the word (\\w+)/gm).slice(0, 1)];
+const result = fault === "ignores all rules" ? "Done." : words.join(" ");
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result, total_cost_usd: 0 }));`,
   );
   chmodSync(file, 0o755);
@@ -146,10 +155,13 @@ describe("the check itself, with a fake agent", () => {
     expect(await findLeaks(root, "no-key", fakeClaude(leaks))).toEqual(leaks);
   });
 
-  it("AC3 does not pass when the agent ignores all instructions", async () => {
-    const path = fakeClaude([], "silent");
-    await expect(findLeaks(root, "no-key", path)).rejects.toThrow("This run proves nothing");
-  });
+  it.each(["ignores all rules", "does no work"] as const)(
+    "AC1 AC2 AC3 does not pass when the agent %s",
+    async (fault) => {
+      const run = findLeaks(root, "no-key", fakeClaude([], fault));
+      await expect(run).rejects.toThrow("This run proves nothing");
+    },
+  );
 });
 
 if (!PAID) {
