@@ -17,10 +17,12 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "lint": "biome check --error-on-warnings",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/core"
+    "test:demo": "playwright test -c examples/demo-app",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/core && tsc -p examples/demo-app"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"

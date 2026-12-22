@@ -27,3 +27,6 @@ jobs:
       - run: corepack enable pnpm # uses the version pinned in package.json
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm test:demo
+      - run: ls examples/demo-app/reports/junit.xml examples/demo-app/evidence/AC[0-9]*.png
