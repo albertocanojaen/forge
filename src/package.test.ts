@@ -1,0 +1,126 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { parse } from "yaml";
+import { z } from "zod";
+
+const repo = join(import.meta.dirname, "..");
+const stepSchema = z.strictObject({
+  id: z.string().optional(),
+  uses: z.string().optional(),
+  run: z.string().optional(),
+  with: z.record(z.string(), z.unknown()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+});
+const jobSchema = z.strictObject({
+  needs: z.string().optional(),
+  "runs-on": z.literal("ubuntu-latest"),
+  "timeout-minutes": z.number(),
+  permissions: z.record(z.string(), z.string()).optional(),
+  outputs: z.record(z.string(), z.string()).optional(),
+  steps: z.array(stepSchema),
+});
+const readWorkflow = (name: string) => readFileSync(join(repo, ".github/workflows", name), "utf8");
+const source = readWorkflow("release.yml");
+const release = z
+  .strictObject({
+    name: z.string(),
+    on: z.unknown(),
+    permissions: z.unknown(),
+    jobs: z.strictObject({ build: jobSchema, publish: jobSchema }),
+  })
+  .parse(parse(source));
+const { build, publish } = release.jobs;
+const ci = z.object({ jobs: z.object({ check: jobSchema }) }).parse(parse(readWorkflow("ci.yml")));
+const expression = (code: string) => `\u0024{{ ${code} }}`;
+
+let root: string;
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), "forge-package-test-"));
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+it("AC1 packs only the built code, the license, the readme and package.json", () => {
+  // A file from an older build must not get into the package.
+  mkdirSync(join(repo, "dist"), { recursive: true });
+  writeFileSync(join(repo, "dist/old.test.js"), "");
+  const file = join(root, "packed.tgz");
+  execFileSync("pnpm", ["pack", "--out", file], { cwd: repo, stdio: "pipe" });
+  const packed = execFileSync("tar", ["-tzf", file], { encoding: "utf8" }).trim().split("\n");
+  const code = readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+    .map((name) => `package/dist/${name.replace(/\.ts$/, ".js")}`);
+  // npm and pnpm always add the readme.
+  const rest = ["LICENSE", "README.md", "package.json"].map((name) => `package/${name}`);
+  expect(packed.sort()).toEqual([...code, ...rest].sort());
+}, 60_000);
+
+it("AC2 CI and the release install the package in an empty folder and run it", () => {
+  const install = [
+    'pnpm pack --out "$RUNNER_TEMP/forge.tgz"',
+    'cd "$(mktemp -d)"\nnpm install --global "$RUNNER_TEMP/forge.tgz"\nforge --help\n',
+  ];
+  for (const { steps } of [ci.jobs.check, build]) {
+    const commands = steps.map(({ run }) => run);
+    const start = commands.indexOf(install[0]);
+    expect(commands.slice(start, start + 2)).toEqual(install);
+  }
+});
+
+it("AC3 starts on a tag, and the job that can write only uploads the package", () => {
+  expect(release.on).toEqual({ push: { tags: ["v*"] } });
+  expect(release.permissions).toEqual({});
+  expect(build.permissions).toEqual({ contents: "read" });
+  expect(build.steps[0]?.with).toEqual({ "persist-credentials": false });
+  expect(publish.permissions).toEqual({ contents: "write" });
+  expect(publish.needs).toBe("build");
+  expect(publish.steps.map(({ uses, run }) => uses?.split("@")[0] ?? run?.split(" ")[0])).toEqual([
+    "actions/download-artifact",
+    expect.stringMatching(/^url=/),
+  ]);
+  expect(source.match(/secrets\b|github\.token/g)).toEqual(["github.token"]);
+  for (const { uses, run } of [...build.steps, ...publish.steps]) {
+    if (uses) expect(uses).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+    // The tag reaches the shell only as a variable.
+    expect(run ?? "").not.toContain(expression("").slice(0, 3));
+  }
+});
+
+it.each([
+  ["v0.1.0-alpha.1", 0],
+  ["v0.1.0-alpha.2", 1],
+  ["0.1.0-alpha.1", 1],
+  ["v$(touch hacked)", 1],
+])("AC3 compares the tag %s with the version in package.json", (tag, status) => {
+  const folder = mkdtempSync(join(root, "tag-"));
+  writeFileSync(join(folder, "package.json"), '{ "type": "module", "version": "0.1.0-alpha.1" }');
+  const script = build.steps.find(({ id }) => id === "tag")?.run ?? "exit 9";
+  const env = { ...process.env, GITHUB_REF_NAME: tag };
+  const result = spawnSync("bash", ["-e", "-c", script], { cwd: folder, env, encoding: "utf8" });
+  expect(result.status).toBe(status);
+  expect(result.stdout.includes("::error::The tag is not v0.1.0-alpha.1")).toBe(status === 1);
+  expect(readdirSync(folder)).toEqual(["package.json"]);
+});
+
+it("AC3 makes a pre-release with the package and one command to install it", () => {
+  const bin = mkdtempSync(join(root, "bin-"));
+  const args = join(bin, "args");
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\0' "$@" > "$ARGS"\n`, { mode: 0o755 });
+  execFileSync("bash", ["-e", "-c", publish.steps[1]?.run ?? "exit 9"], {
+    env: {
+      ARGS: args,
+      GITHUB_REF_NAME: "v0.1.0-alpha.1",
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_SERVER_URL: "https://github.com",
+      PATH: `${bin}:${process.env.PATH}`,
+    },
+  });
+  const url = "https://github.com/o/r/releases/download/v0.1.0-alpha.1/forge.tgz";
+  expect(readFileSync(args, "utf8").split("\0").slice(0, -1)).toEqual([
+    ...["release", "create", "v0.1.0-alpha.1", "forge.tgz", "--repo", "o/r", "--verify-tag"],
+    ...["--prerelease", "--title", "Forge v0.1.0-alpha.1", "--notes"],
+    `Install it with Node 24 or newer:\n\n\`\`\`sh\nnpm install --global ${url}\n\`\`\``,
+  ]);
+});

@@ -38,6 +38,15 @@ Before the first run, check that:
 
 The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
+## Make a trial version
+
+Forge is not on npm yet. To make a GitHub pre-release with the package:
+
+1. Set `version` in `package.json`, for example `0.1.0-alpha.1`, and merge that to `main`.
+2. Push a tag with the same version: `git tag v0.1.0-alpha.1 origin/main && git push origin v0.1.0-alpha.1`
+
+The pre-release shows the command that installs it.
+
 ## Set up the project (once)
 
 You need Node 24, pnpm, Git, the [GitHub CLI](https://cli.github.com) and Claude Code or Codex.
@@ -103,4 +112,4 @@ Each milestone ends in something you can use, followed by a decision to go on, c
 
 ## License
 
-Apache-2.0
+[Apache-2.0](LICENSE)
