@@ -1,6 +1,6 @@
 {
   "files": {
-    "includes": ["src/**", "*.json", "*.ts"]
+    "includes": ["src/**", "examples/**", "*.json", "*.ts"]
   },
   "formatter": {
     "indentStyle": "space",
