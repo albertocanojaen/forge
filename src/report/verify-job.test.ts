@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -25,7 +33,11 @@ beforeEach(() => {
   mkdirSync(at("base"));
   git("init", "--quiet");
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  // Some tests leave folders that cannot be emptied.
+  execFileSync("chmod", ["-R", "u+rwX", root]);
+  rmSync(root, { recursive: true, force: true });
+});
 
 const xml = (inside = "") => `<testsuite><testcase name="AC1 x">${inside}</testcase></testsuite>`;
 const good = { passed: 1, failed: 0, skipped: 0 };
@@ -174,4 +186,35 @@ it("AC3 names a skipped file in the data and safely in the log", async () => {
   expect(screenshots?.skipped).toEqual([{ file: "a\n::error::b.png", reason: "bad_name" }]);
   expect(log).toContain('Skipped "a\\n::error::b.png": Its name');
   expect(log).not.toMatch(/^::error/m);
+});
+
+it("AC3 prints no name that the runner reads as a command in the old form", async () => {
+  const { screenshots, log } = await verify({
+    test: "mkdir evidence; echo > 'evidence/##[error]a.png'",
+  });
+  expect(screenshots?.skipped).toEqual([{ file: "##[error]a.png", reason: "not_image" }]);
+  expect(log).toContain('Skipped "#\\u0023[error]a.png"');
+  // The command itself comes from the base commit.
+  expect(log.replace(/^Running: .*/gm, "")).not.toContain("##[");
+});
+
+it.each(["screenshots", "screenshots.json", "test-results.json"])(
+  "AC2 keeps the results when the tests leave a folder %s that cannot be removed",
+  async (name) => {
+    const plant = `mkdir -p ../${name}/d; touch ../${name}/d/x.png; chmod 500 ../${name}/d`;
+    const test = `${save("good.xml")}; ${shot("AC1.png")}; ${plant}`;
+    const result = await verify({ test, screenshots: "shots" });
+    expect(result).toMatchObject({ code: 0, results: { report: good } });
+    expect(result.screenshots).toEqual({ saved: ["AC1.png"], skipped: [], complete: true });
+    // Nothing that was planted gets into the upload.
+    expect(readdirSync(at("screenshots"))).toEqual(["AC1.png"]);
+  },
+);
+
+it("AC2 records an incomplete list when the screenshots cannot be collected at all", async () => {
+  const result = await verify({ test: 'rm -rf "$PWD"' });
+  expect(result).toMatchObject({ code: 0, results: { problem: "bad_junit" } });
+  const skipped = [{ file: "evidence/", reason: "unreadable" }];
+  expect(result.screenshots).toEqual({ saved: [], skipped, complete: false });
+  expect(result.log).toContain("The screenshots cannot be collected");
 });

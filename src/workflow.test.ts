@@ -25,7 +25,7 @@ import { parseConfig } from "./core/config.js";
 const repo = join(import.meta.dirname, "..");
 const workflows = join(repo, ".github/workflows");
 const text = z.union([z.string(), z.number(), z.boolean()]).transform(String);
-// Strict, so that a key nobody checks, such as `continue-on-error`, fails here.
+// Strict, so that a key nobody checks, such as `shell`, fails here.
 const jobSchema = z.strictObject({
   if: z.string().optional(),
   needs: z.union([z.string(), z.array(z.string())]).optional(),
@@ -39,6 +39,7 @@ const jobSchema = z.strictObject({
       if: z.string().optional(),
       uses: z.string().optional(),
       run: z.string().optional(),
+      "continue-on-error": z.literal(true).optional(),
       with: z.record(z.string(), text).default({}),
       env: z.record(z.string(), text).default({}),
     }),
@@ -133,6 +134,16 @@ it("AC1 verify tests the commit that publish pushed, with the config of the base
     },
     { name: "screenshots", path: "screenshots", "if-no-files-found": "ignore" },
   ]);
+});
+
+it("AC2 goes on after an error only in the upload of the screenshots", () => {
+  const steps = jobs.flatMap(([name, job]) =>
+    job.steps.flatMap((step) =>
+      step["continue-on-error"] ? [[name, step.uses?.split("@")[0], step.with.name]] : [],
+    ),
+  );
+  expect(steps).toEqual([["verify", "actions/upload-artifact", "screenshots"]]);
+  expect(source.match(/continue-on-error/g)).toHaveLength(1);
 });
 
 it("AC4 report keeps the files of verify away from the files of Forge", () => {
@@ -273,6 +284,8 @@ type Scenario = {
   screenshots?: Record<string, string>;
   /** An artifact that is gone when a job wants it. */
   lose?: string;
+  /** An artifact that cannot be uploaded. */
+  refuse?: string;
 };
 
 const PASSED = '<testsuite><testcase name="AC1 x"/></testsuite>';
@@ -286,6 +299,7 @@ async function runWorkflow(scenario: Scenario = {}) {
     junit = PASSED,
     screenshots = {},
     lose,
+    refuse,
   } = scenario;
   const root = mkdtempSync(join(tmpdir(), "forge-workflow-test-"));
   const at = (...path: string[]) => join(root, ...path);
@@ -441,6 +455,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
           if (found.length === 0 && input["if-no-files-found"] === "error")
             throw new Error("empty");
           const id = input.name ?? "";
+          if (id === refuse) throw new Error("upload failed");
           for (const file of found) {
             // A folder that is the only path gives its files without its own name.
             const isFolder = files.length === 1 && statSync(join(folder, file)).isDirectory();
@@ -487,7 +502,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
         } catch (error) {
           errors.push(`${name}: ${error}`);
           state.outcome = "failure";
-          failed = true;
+          if (!step["continue-on-error"]) failed = true;
         }
       }
       needs[name].result = failed ? "failure" : "success";
@@ -542,6 +557,20 @@ it("AC1 uploads the screenshots on their own, and report gets only their names",
   const files = ["screenshots.json", "test-results.json"];
   expect(uploaded).toEqual({ results: files, screenshots: ["AC1-cart.png"] });
   expect(inReport).toEqual(files);
+}, 60_000);
+
+it("AC2 a failed upload of the screenshots does not stop the run", async () => {
+  const { errors, results, uploaded, writes } = await runWorkflow({
+    screenshots: { "AC1.png": "iVBORw0KGgoAAAANSUhEUg==" },
+    refuse: "screenshots",
+  });
+  expect(errors).toEqual(["verify: Error: upload failed"]);
+  expect([...new Set(results)]).toEqual(["success"]);
+  expect(uploaded.results).toEqual(["screenshots.json", "test-results.json"]);
+  expect(writes).toEqual([
+    "POST /repos/o/r/pulls",
+    "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
+  ]);
 }, 60_000);
 
 it("AC2 goes on to the report without an upload when there are no screenshots", async () => {

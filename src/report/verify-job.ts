@@ -1,11 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import { type Config, parseConfig } from "../core/config.js";
 import {
+  SCREENSHOT_LIMITS,
   SCREENSHOTS_FILE,
   SCREENSHOTS_FOLDER,
   type Screenshots,
@@ -90,23 +91,22 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
       if (xml === undefined) return problem("no_junit");
       report = parseJUnit(xml);
     } catch (error) {
-      log(`The JUnit file cannot be used: ${JSON.stringify(messageOf(error))}`);
+      log(`The JUnit file cannot be used: ${inLog(messageOf(error))}`);
       return problem("bad_junit");
     }
     return !testsOk && report.failed === 0 ? problem("tests_incomplete") : { report };
   };
 
   let results: TestResults;
-  let screenshots: Screenshots = { saved: [], skipped: [], complete: true };
+  /** When the tests started, or `undefined` when they did not. */
+  let since: number | undefined;
   if (await run(app.install, limits.installMs)) {
     // The branch can hold an old or made-up file, which would count when the tests write none.
     removeFile(join(checkout, app.junit));
     // The clock of the file system is a few milliseconds behind, so leave a gap around this moment.
-    const since = Date.now() + 10;
+    since = Date.now() + 10;
     await wait(30);
     results = collect(await run(app.test, limits.testMs));
-    const target = join(folder, SCREENSHOTS_FOLDER);
-    screenshots = collectScreenshots({ checkout, path: app.screenshots, target, since });
   } else {
     results = problem("install_failed");
   }
@@ -115,27 +115,61 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     results = problem("bad_junit");
     text = JSON.stringify(results);
   }
-  for (const [name, content] of [
-    [RESULTS_FILE, text],
-    [SCREENSHOTS_FILE, JSON.stringify(screenshots)],
-  ] as const) {
-    const file = join(folder, name);
-    rmSync(file, { recursive: true, force: true });
-    // "wx" never writes through a link.
-    writeFileSync(file, content, { flag: "wx" });
-  }
+  // Before the screenshots, so that no trouble with those can lose the results.
+  writeNew(join(folder, RESULTS_FILE), text);
   if ("problem" in results) {
     log(`There are no test results: ${results.problem}.`);
   } else {
     const { passed, failed, skipped } = results.report;
     log(`Tests: ${passed} passed, ${failed} failed, ${skipped} skipped.`);
   }
+
+  let screenshots: Screenshots = { saved: [], skipped: [], complete: true };
+  try {
+    const target = join(folder, SCREENSHOTS_FOLDER);
+    setAside(target);
+    if (since !== undefined) {
+      screenshots = collectScreenshots({ checkout, path: app.screenshots, target, since });
+    }
+  } catch (error) {
+    log(`The screenshots cannot be collected: ${inLog(messageOf(error))}`);
+    const file = app.screenshots.slice(0, SCREENSHOT_LIMITS.path);
+    screenshots = { saved: [], skipped: [{ file, reason: "unreadable" }], complete: false };
+  }
+  try {
+    writeNew(join(folder, SCREENSHOTS_FILE), JSON.stringify(screenshots));
+  } catch (error) {
+    log(`The list of screenshots cannot be written: ${inLog(messageOf(error))}`);
+  }
   log(`Screenshots: ${screenshots.saved.length || "none"}.`);
   for (const { file, reason } of screenshots.skipped) {
-    log(`Skipped ${JSON.stringify(file)}: ${SKIP_REASONS[reason]}`);
+    log(`Skipped ${inLog(file)}: ${SKIP_REASONS[reason]}`);
   }
-  if (!screenshots.complete) log("There were too many files to look at all of them.");
+  if (!screenshots.complete) log("Forge could not look at all files, so some may be missing here.");
   return 0;
+}
+
+/**
+ * Moves away what the tests left at a path of Forge. They can make a folder that cannot be removed,
+ * but it can still get another name.
+ */
+function setAside(path: string) {
+  try {
+    renameSync(path, `${path}.${randomUUID()}`);
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
+}
+
+function writeNew(file: string, text: string) {
+  setAside(file);
+  // "wx" never writes through a link.
+  writeFileSync(file, text, { flag: "wx" });
+}
+
+/** Untrusted text on one line, without "##[", which the runner reads as a command anywhere. */
+function inLog(text: string): string {
+  return JSON.stringify(text).replaceAll("##[", "#\\u0023[");
 }
 
 const problem = (name: TestProblem): TestResults => ({ problem: name });

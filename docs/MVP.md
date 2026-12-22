@@ -77,7 +77,7 @@ type TestResults = { report: TestReport } | { problem: string };
 type Screenshots = {
   saved: string[];                             // empty when there are none
   skipped: { file: string; reason: string }[];
-  complete: boolean;                           // false when there were too many files to look at
+  complete: boolean;                           // false when Forge could not look at all files
 };
 
 type CriterionResult = {
