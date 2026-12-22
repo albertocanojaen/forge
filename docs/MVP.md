@@ -31,6 +31,8 @@ One workflow with five jobs. Each job is one CLI command, and passes a JSON file
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
 | `report` | Combines the files into one PR comment | Write pull requests and issues | None |
 
+The jobs are in `.github/workflows/forge.yml`, which every repo calls from a small workflow, this one from `forge-ready.yml`. The caller gives the sum of these permissions and the model key, and each job takes only its part. A job `build` with read access and no secret comes first: it packs Forge from the commit of the Forge repo that the caller names.
+
 The split is the main safety measure. The job that runs the agent cannot write to the repo, and the jobs that can write never run code that the agent produced.
 
 Any failure stops the run, adds the label `forge:blocked` and leaves a comment that says which job failed, why, and what to do.

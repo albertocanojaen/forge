@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -58,10 +58,16 @@ const workflow = z
   })
   .parse(raw);
 const jobs = Object.entries(workflow.jobs);
+const caller: unknown = parse(readFileSync(join(workflows, "forge-ready.yml"), "utf8"));
 const expression = (text: string) => `\u0024{{ ${text} }}`;
 
 it("AC1 starts when the label forge:ready is added, and only report runs after a job that fails", () => {
-  expect(workflow.on).toEqual({ issues: { types: ["labeled"] } });
+  expect(caller).toMatchObject({ on: { issues: { types: ["labeled"] } } });
+  expect(workflow.on).toEqual({
+    workflow_call: {
+      secrets: { ANTHROPIC_API_KEY: { description: expect.any(String), required: true } },
+    },
+  });
   expect(jobs.map(([name, job]) => [name, job.if, job.needs])).toEqual([
     ["build", "github.event.label.name == 'forge:ready'", undefined],
     ["gate", undefined, "build"],
@@ -96,6 +102,54 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["report", "report", undefined, forge],
     ["report", undefined, undefined, expression("always() && steps.report.outcome == 'skipped'")],
   ]);
+});
+
+it("AC1 AC3 AC4 this repo and the README call the jobs with one key and just enough permissions", () => {
+  const rank = ["none", "read", "write"];
+  const most: Record<string, string> = {};
+  for (const [name, access] of jobs.flatMap(([, job]) => Object.entries(job.permissions)))
+    if (rank.indexOf(access) > rank.indexOf(most[name] ?? "none")) most[name] = access;
+  const call = (uses: unknown) => ({
+    name: "Forge",
+    on: { issues: { types: ["labeled"] } },
+    permissions: {},
+    jobs: {
+      forge: {
+        permissions: most,
+        uses,
+        secrets: { ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY") },
+      },
+    },
+  });
+  expect(caller).toEqual(call("./.github/workflows/forge.yml"));
+  const example = /^```yaml\n([\s\S]*?)^```$/m.exec(readFileSync(join(repo, "README.md"), "utf8"));
+  const lines = example?.[1] ?? "";
+  expect(lines.trimEnd().split("\n").length).toBeLessThanOrEqual(25);
+  // A commit, because a branch or a tag can move.
+  expect(parse(lines)).toEqual(
+    call("albertocanojaen/forge/.github/workflows/forge.yml@FULL_COMMIT_SHA"),
+  );
+});
+
+it("AC2 builds Forge from the commit of its own workflow, never from the repo that calls", () => {
+  const own = {
+    repository: expression("job.workflow_repository"),
+    commit: expression("job.workflow_sha"),
+  };
+  const [guard, checkout] = workflow.jobs.build?.steps ?? [];
+  expect(checkout?.with).toEqual({
+    repository: own.repository,
+    ref: own.commit,
+    "persist-credentials": "false",
+  });
+  expect(guard?.env).toEqual({ REPOSITORY: own.repository, COMMIT: own.commit });
+  const run = (REPOSITORY: string, COMMIT: string) =>
+    spawnSync("bash", ["-e", "-c", guard?.run ?? ""], { env: { REPOSITORY, COMMIT } }).status;
+  expect([run("f/forge", "abc"), run("", "abc"), run("f/forge", "")]).toEqual([0, 1, 1]);
+  // The other jobs check out only the repo that calls, which is the default.
+  const others = jobs.filter(([name]) => name !== "build").flatMap(([, job]) => job.steps);
+  expect(others.filter((step) => "repository" in step.with)).toEqual([]);
+  expect(source.match(/\bjob\.\w+ \}\}/g)).toHaveLength(4);
 });
 
 it("AC2 publish puts the work item and Forge over the files of the agent", () => {
@@ -211,7 +265,12 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
   const withEnv = jobs.flatMap(([name, job]) =>
     job.steps.filter(({ env }) => Object.keys(env).length > 0).map((s) => [name, s.run, s.env]),
   );
+  const own = {
+    REPOSITORY: expression("job.workflow_repository"),
+    COMMIT: expression("job.workflow_sha"),
+  };
   expect(withEnv).toEqual([
+    ["build", expect.stringMatching(/^if \[ -z /), own],
     ["gate", cli("gate"), token],
     ["implement", cli("implement"), key],
     ["publish", cli("publish"), token],
@@ -219,9 +278,10 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
     ["report", expect.stringMatching(/^job=report\n/), fallback],
   ]);
-  // So there is no other place that gets one, such as an input of an action.
+  // So there is no other place that gets one, such as an input of an action. The first one is the
+  // secret that the caller has to give.
   expect(source.match(/secrets\b|github\.token|github-token/g)).toEqual([
-    ...["github.token", "secrets", "github.token", "github.token", "github.token"],
+    ...["secrets", "github.token", "secrets", "github.token", "github.token", "github.token"],
   ]);
 });
 
@@ -229,6 +289,10 @@ it("AC2 pins every action by commit and saves no token in a checkout", () => {
   for (const file of readdirSync(workflows)) {
     const uses = readFileSync(join(workflows, file), "utf8").match(/\buses:.*/g) ?? [];
     expect(uses.length).toBeGreaterThan(0);
+    if (file === "forge-ready.yml") {
+      expect(uses).toEqual(["uses: ./.github/workflows/forge.yml"]); // the same commit
+      continue;
+    }
     for (const use of uses) expect(use).toMatch(/^uses: actions\/[\w-]+@[0-9a-f]{40} # v[\d.]+$/);
   }
   const checkouts = jobs.flatMap(([, job]) =>
@@ -362,6 +426,11 @@ async function runWorkflow(scenario: Scenario = {}) {
     git("-C", "work", "commit", "--quiet", "--message", "base");
     git("clone", "--quiet", "--bare", "work", "o/r.git");
     const sha = git("-C", "work", "rev-parse", "HEAD");
+    // The repo of Forge, which is another one.
+    git("init", "--quiet", "--initial-branch=main", "forge");
+    git("-C", "forge", "commit", "--quiet", "--allow-empty", "--message", "forge");
+    git("clone", "--quiet", "--bare", "forge", "f/forge.git");
+    const forgeSha = git("-C", "forge", "rev-parse", "HEAD");
 
     const code = "\"'; touch pwned-1 #' \" `touch pwned-2` $(touch pwned-3)";
     const issue = {
@@ -428,6 +497,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
           steps,
           runner: { temp: at(name, "temp") },
           github: { event, sha, token: secrets.token },
+          job: { workflow_repository: "f/forge", workflow_sha: forgeSha },
           secrets: { ANTHROPIC_API_KEY: secrets.key },
           always: () => true,
           cancelled: () => false,
@@ -460,10 +530,10 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
         const target = join(folder, input.path ?? "");
         const action = step.uses?.split("@")[0];
         if (action === "actions/checkout") {
-          git("clone", "--quiet", "o/r.git", target);
+          git("clone", "--quiet", `${input.repository ?? "o/r"}.git`, target);
           if (!input.ref) throw new Error("This would check out the default branch");
           git("-C", target, "checkout", "--quiet", "--detach", input.ref);
-          if (name === "build") {
+          if (input.repository === "f/forge") {
             const args = [
               "-p",
               join(repo, "tsconfig.build.json"),
