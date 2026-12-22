@@ -180,8 +180,8 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     implement: { contents: "read" },
     publish: { contents: "write", "pull-requests": "write" },
     verify: { contents: "read" },
-    // The table also allows pull requests, but that could approve one, and comments do not need it.
-    report: { issues: "write" },
+    // Seen in a real run: without pull-requests, the proof on the pull request gets a 403.
+    report: { issues: "write", "pull-requests": "write" },
   });
   const key = {
     ANTHROPIC_API_KEY: expect.stringMatching(/^\$\{\{ secrets\.ANTHROPIC_API_KEY \}\}$/),
