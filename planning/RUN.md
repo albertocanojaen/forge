@@ -2,7 +2,7 @@
 
 Instructions for the agent that coordinates the work. You choose the next issue, hand it to a fresh agent, check the result and move the card. The state is on GitHub, not in this chat, so any new session can continue from here.
 
-**Merge policy: ask**
+**Merge policy: auto**
 
 - `ask`: a person merges every PR.
 - `auto`: you may merge a PR when its checks pass and the review found nothing that blocks it. PRs for issues labelled `security` still need a person.
