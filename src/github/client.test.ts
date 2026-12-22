@@ -67,3 +67,34 @@ describe("comment", () => {
     await expect(answer(403, "").comment(6, "x")).rejects.toThrow("answered 403");
   });
 });
+
+describe("pull requests", () => {
+  const pull = (number: number, full_name: string) => ({
+    number,
+    head: { ref: "forge/issue-8", repo: { full_name } },
+  });
+
+  it("AC3 finds the open PR of the branch, but not one from a fork", async () => {
+    const urls: unknown[] = [];
+    const github = client(async (url) => {
+      urls.push(url);
+      return new Response(JSON.stringify([pull(1, "x/r"), pull(2, "O/r")]));
+    });
+    expect(await github.findOpenPullRequest("forge/issue-8")).toBe(2);
+    expect(urls).toEqual(["https://api.test/repos/o/r/pulls?state=open&head=o%3Aforge%2Fissue-8"]);
+    expect(await answer(200, "[]").findOpenPullRequest("forge/issue-8")).toBeUndefined();
+    await expect(answer(500, "[]").findOpenPullRequest("x")).rejects.toThrow("answered 500");
+  });
+
+  it("AC1 opens the PR as a draft", async () => {
+    const input = { title: "t", head: "forge/issue-8", base: "main", body: "Closes #8" };
+    let sent: unknown;
+    const github = client(async (url, init) => {
+      sent = [url, init?.method, JSON.parse(String(init?.body))];
+      return new Response(JSON.stringify(pull(3, "o/r")), { status: 201 });
+    });
+    expect(await github.createDraftPullRequest(input)).toBe(3);
+    expect(sent).toEqual(["https://api.test/repos/o/r/pulls", "POST", { ...input, draft: true }]);
+    await expect(answer(403, "").createDraftPullRequest(input)).rejects.toThrow("repo setting");
+  });
+});

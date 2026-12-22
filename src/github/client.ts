@@ -1,6 +1,18 @@
 import { z } from "zod";
 import type { GateGitHub } from "../core/gate.js";
 
+/** What `publish` needs from GitHub. */
+export type PublishGitHub = Pick<GateGitHub, "comment"> & {
+  /** The number of the open PR of a branch in this repo, not in a fork. */
+  findOpenPullRequest(branch: string): Promise<number | undefined>;
+  createDraftPullRequest(input: {
+    title: string;
+    head: string;
+    base: string;
+    body: string;
+  }): Promise<number>;
+};
+
 export type ClientOptions = {
   apiUrl: string;
   /** "owner/name" */
@@ -15,7 +27,12 @@ const permissionSchema = z.object({
   user: z.object({ id: z.int() }),
 });
 
-export function createGitHubClient(options: ClientOptions): GateGitHub {
+const pullRequestSchema = z.object({
+  number: z.int().positive(),
+  head: z.object({ ref: z.string(), repo: z.object({ full_name: z.string() }).nullable() }),
+});
+
+export function createGitHubClient(options: ClientOptions): GateGitHub & PublishGitHub {
   const { apiUrl, repo, token, fetch: send = fetch, timeoutMs = 10_000 } = options;
 
   /** Gives the status and text, or rejects on a network error, a redirect or a timeout. */
@@ -70,6 +87,27 @@ export function createGitHubClient(options: ClientOptions): GateGitHub {
     async comment(issue, body) {
       const { status } = await request(`issues/${issue}/comments`, JSON_TYPE, { body });
       expectStatus(status, 201, "comment on the issue");
+    },
+
+    async findOpenPullRequest(branch) {
+      const head = encodeURIComponent(`${repo.split("/")[0]}:${branch}`);
+      const { status, text } = await request(`pulls?state=open&head=${head}`, JSON_TYPE);
+      expectStatus(status, 200, "look for the pull request");
+      const found = z.array(pullRequestSchema).parse(JSON.parse(text));
+      return found.find(
+        ({ head }) =>
+          head.ref === branch && head.repo?.full_name.toLowerCase() === repo.toLowerCase(),
+      )?.number;
+    },
+
+    async createDraftPullRequest(input) {
+      const { status, text } = await request("pulls", JSON_TYPE, { ...input, draft: true });
+      expectStatus(
+        status,
+        201,
+        'open a draft pull request (the repo setting "Allow GitHub Actions to create and approve pull requests" must be on)',
+      );
+      return pullRequestSchema.parse(JSON.parse(text)).number;
     },
   };
 }

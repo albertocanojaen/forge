@@ -1,0 +1,331 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { PublishGitHub } from "./client.js";
+import { publishJob } from "./publish-job.js";
+
+const TOKEN = "secret-token";
+const BRANCH = "forge/issue-8";
+
+let root: string;
+let work: string;
+let baseSha: string;
+let pulls: Parameters<PublishGitHub["createDraftPullRequest"]>[0][];
+let comments: [number, string][];
+
+const git = (...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=ana", "-c", "user.email=ana@test", ...args], {
+    cwd: work,
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+const remote = () => join(root, "o/r.git");
+const inWork = (path: string) => join(work, path);
+const write = (path: string, text: string | Buffer) => {
+  mkdirSync(dirname(inWork(path)), { recursive: true });
+  writeFileSync(inWork(path), text);
+};
+const branches = () =>
+  git("ls-remote", "--heads", remote())
+    .trim()
+    .split("\n")
+    .map((l) => l.split("\t")[1]);
+const show = (path: string) => git("--git-dir", remote(), "show", `${BRANCH}:${path}`);
+
+function commit(message: string) {
+  git("add", "--all");
+  git("commit", "--quiet", "--message", message);
+  return git("rev-parse", "HEAD").trim();
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "forge-publish-test-"));
+  work = join(root, "work");
+  pulls = [];
+  comments = [];
+  mkdirSync(work);
+  git("init", "--quiet", "--bare", remote());
+  git("init", "--quiet", "--initial-branch=main");
+  write("a.txt", "one\ntwo\nthree\nfour\nfive\n");
+  write("gone.txt", "bye\n");
+  write(".github/workflows/ci.yml", "on: push\n");
+  write("forge.yml", 'guardrails: { protected_paths: ["infra/**"] }\n');
+  baseSha = commit("base");
+  git("push", "--quiet", remote(), "main");
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+/** A patch with what `change` does to the base commit, made like the `implement` job does. */
+function patchOf(change: () => void): Buffer {
+  git("checkout", "--quiet", "--force", "--detach", baseSha);
+  change();
+  git("add", "--all");
+  const args = ["diff", "--cached", "--binary", "--full-index", "--no-renames", baseSha];
+  const patch = execFileSync("git", args, { cwd: work });
+  git("reset", "--quiet", "--hard", baseSha);
+  return patch;
+}
+
+async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
+  const folder = join(root, "artifacts");
+  mkdirSync(folder, { recursive: true });
+  const save = (name: string, value: unknown) =>
+    writeFileSync(join(folder, name), JSON.stringify(value));
+  const criteria = [{ id: "AC1", text: "x" }];
+  const text = { title: "Show $(touch pwned) `x`", story: "", readFirst: "", outOfScope: "" };
+  save("event.json", { issue: { number: 8 } });
+  save("work-item.json", { issue: 8, ...text, criteria, baseSha, ...item });
+  save("run.json", { status: "ok", summary: "", costUsd: 0, durationMs: 1, ...run });
+  writeFileSync(join(folder, "changes.patch"), patch);
+  const lines: string[] = [];
+  const code = await publishJob({
+    environment: {
+      GITHUB_API_URL: "https://api.test",
+      GITHUB_EVENT_PATH: join(folder, "event.json"),
+      GITHUB_REF_NAME: "main",
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_SERVER_URL: `file://${root}`,
+      GITHUB_SHA: baseSha,
+      GITHUB_TOKEN: TOKEN,
+    },
+    folder,
+    log: (line) => lines.push(line),
+    github: {
+      findOpenPullRequest: async () => (pulls.length > 0 ? 40 : undefined),
+      createDraftPullRequest: async (input) => pulls.push(input) + 39,
+      comment: async (issue, body) => void comments.push([issue, body]),
+    },
+  });
+  const log = lines.join("\n");
+  expect(log).not.toContain(TOKEN);
+  expect(log).not.toContain(Buffer.from(`x-access-token:${TOKEN}`).toString("base64"));
+  return { code, log };
+}
+
+/** A person adds a commit to the branch of Forge. */
+function personCommits(path: string, text: string) {
+  git("fetch", "--quiet", remote(), BRANCH);
+  git("checkout", "--quiet", "--force", "--detach", "FETCH_HEAD");
+  write(path, text);
+  const id = commit("by a person");
+  git("push", "--quiet", remote(), `HEAD:${BRANCH}`);
+  return id;
+}
+
+it("AC1 pushes the exact changes and opens a PR that closes the issue", async () => {
+  const image = Buffer.from([0, 255, 1, 254, 10, 13]);
+  const patch = patchOf(() => {
+    write("a.txt", "ONE\r\n");
+    write("evidence/AC1.png", image);
+    write("run.sh", "#!/bin/sh\n");
+    chmodSync(inWork("run.sh"), 0o755);
+    symlinkSync("a.txt", inWork("link"));
+    rmSync(inWork("gone.txt"));
+  });
+  expect(await publish(patch)).toMatchObject({ code: 0 });
+  expect(pulls).toEqual([
+    {
+      title: "Show $(touch pwned) `x`",
+      head: BRANCH,
+      base: "main",
+      body: expect.stringMatching(/^Closes #8\n/),
+    },
+  ]);
+  git("apply", "--index", join(root, "artifacts/changes.patch"));
+  git("fetch", "--quiet", remote(), BRANCH);
+  expect(git("write-tree")).toBe(git("rev-parse", "FETCH_HEAD^{tree}"));
+  expect(git("rev-parse", "FETCH_HEAD^").trim()).toBe(baseSha);
+  expect(comments).toEqual([]);
+});
+
+const newFile = (path: string) =>
+  `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1 @@\n+x\n`;
+const rename = (from: string, to: string) =>
+  `diff --git a/${from} b/${to}\nsimilarity index 100%\nrename from ${from}\nrename to ${to}\n`;
+
+it.each<[string, () => Buffer | string, string]>([
+  [
+    "a change",
+    () => patchOf(() => write(".github/workflows/ci.yml", "x")),
+    ".github/workflows/ci.yml",
+  ],
+  ["a path of forge.yml", () => patchOf(() => write("infra/a.tf", "x")), "infra/a.tf"],
+  [
+    "a rename from it",
+    () => rename(".github/workflows/ci.yml", "ci.yml"),
+    ".github/workflows/ci.yml",
+  ],
+  ["a rename to it", () => rename("a.txt", ".github/a.txt"), ".github/a.txt"],
+  ["a link to it", () => patchOf(() => symlinkSync(".github", inWork("ci"))), "ci"],
+  [
+    "a link in its place",
+    () =>
+      patchOf(() => {
+        renameSync(inWork(".github"), inWork("ci"));
+        symlinkSync("ci", inWork(".github"));
+      }),
+    ".github",
+  ],
+  ["dots in the path", () => newFile("a/../.github/x.yml"), "a/../.github/x.yml"],
+])("AC2 pushes nothing and names the path for %s", async (_name, patch, path) => {
+  const { code } = await publish(patch());
+  expect(code).toBe(1);
+  expect(branches()).toEqual(["refs/heads/main"]);
+  expect(pulls).toEqual([]);
+  expect(comments).toEqual([[8, expect.stringContaining(`\`"${path}" is`)]]);
+});
+
+it("AC2 keeps a strange path inside the code span of the comment", async () => {
+  await publish(patchOf(() => write("infra/`@ana\n## x", "x")));
+  expect(comments[0]?.[1]).toContain('- `"infra/\\u0060@ana\\n## x" is protected`');
+});
+
+it("AC2 stops when a person linked a protected path to a file of the agent", async () => {
+  await publish(patchOf(() => write("new.md", "1\n")));
+  git("fetch", "--quiet", remote(), BRANCH);
+  git("checkout", "--quiet", "--force", "--detach", "FETCH_HEAD");
+  symlinkSync("new.md", inWork("CLAUDE.md"));
+  const tip = commit("link");
+  git("push", "--quiet", remote(), `HEAD:${BRANCH}`);
+  expect((await publish(patchOf(() => write("new.md", "2\n")))).code).toBe(1);
+  expect(git("ls-remote", remote(), BRANCH)).toContain(tip);
+  expect(comments[0]?.[1]).toContain('"new.md" is also "CLAUDE.md"');
+});
+
+it("AC3 updates the same PR and keeps the commits of people over many runs", async () => {
+  await publish(patchOf(() => write("a.txt", "ONE\ntwo\nthree\nfour\nfive\n")));
+  const first = personCommits("a.txt", "ONE\ntwo\nthree\nfour\nFIVE by ana\n");
+  // The base moves on too.
+  git("checkout", "--quiet", "--force", "main");
+  write("later.txt", "later\n");
+  baseSha = commit("later");
+  git("push", "--quiet", remote(), "main");
+
+  await publish(patchOf(() => write("a.txt", "1\ntwo\nthree\nfour\nfive\n")));
+  expect(show("a.txt")).toBe("1\ntwo\nthree\nfour\nFIVE by ana\n");
+  expect(show("later.txt")).toBe("later\n");
+  const second = personCommits("notes.txt", "by ana\n");
+
+  // This run does not repeat the change to the first line, so only that change goes away.
+  expect((await publish(patchOf(() => write("new.txt", "3\n")))).log).toContain("Updated PR #40");
+  expect(show("a.txt")).toBe("one\ntwo\nthree\nfour\nFIVE by ana\n");
+  expect(show("notes.txt")).toBe("by ana\n");
+  const history = git("--git-dir", remote(), "rev-list", BRANCH);
+  for (const id of [first, second, baseSha]) expect(history).toContain(id);
+  expect(pulls).toHaveLength(1);
+});
+
+it("AC3 pushes nothing when the new work conflicts with a commit of a person", async () => {
+  await publish(patchOf(() => write("a.txt", "agent\n")));
+  const tip = personCommits("a.txt", "person\n");
+  expect((await publish(patchOf(() => write("a.txt", "agent 2\n")))).code).toBe(1);
+  expect(git("ls-remote", remote(), BRANCH)).toContain(tip);
+  expect(comments[0]?.[1]).toContain('- `"a.txt"`');
+});
+
+it("AC3 does not touch a branch without a commit of Forge", async () => {
+  git("push", "--quiet", remote(), `main:refs/heads/${BRANCH}`);
+  expect((await publish(patchOf(() => write("a.txt", "x")))).code).toBe(1);
+  expect(git("ls-remote", remote(), BRANCH)).toContain(baseSha);
+  expect(comments[0]?.[1]).toContain("cannot find its own last commit");
+});
+
+it("AC4 runs no hook, filter, merge driver or script from the repo, the patch or the machine", async () => {
+  const pwned = join(root, "pwned");
+  const script = `#!/bin/sh\ntouch ${pwned}\ncat\n`;
+  const hooks = join(root, "hooks");
+  mkdirSync(hooks);
+  for (const name of ["pre-push", "post-index-change", "reference-transaction"]) {
+    writeFileSync(join(hooks, name), script, { mode: 0o755 });
+  }
+  const config = `[core]\n hooksPath = ${hooks}\n[filter "x"]\n clean = ${hooks}/pre-push\n smudge = ${hooks}/pre-push\n[merge "x"]\n driver = ${hooks}/pre-push\n`;
+  const home = process.env.HOME;
+  process.env.HOME = root;
+  try {
+    const evil = (text: string) =>
+      patchOf(() => {
+        write(".gitattributes", "* filter=x merge=x diff=x\n");
+        write("package.json", `{"scripts":{"preinstall":"touch ${pwned}"}}`);
+        write("a.txt", text);
+      });
+    const patches = [evil("1\ntwo\nthree\nfour\nfive\n"), evil("2\ntwo\nthree\nfour\nfive\n")];
+    writeFileSync(join(root, ".gitconfig"), config);
+    expect((await publish(patches[0] ?? "")).code).toBe(0);
+    rmSync(join(root, ".gitconfig"));
+    personCommits("a.txt", "1\ntwo\nthree\nfour\n5\n");
+    writeFileSync(join(root, ".gitconfig"), config);
+    expect((await publish(patches[1] ?? "")).code).toBe(0);
+    rmSync(join(root, ".gitconfig"));
+  } finally {
+    process.env.HOME = home;
+  }
+  expect(existsSync(pwned)).toBe(false);
+  expect(show("a.txt")).toBe("2\ntwo\nthree\nfour\n5\n");
+});
+
+it("AC4 gives the token only to the git calls that talk to GitHub, in their environment", async () => {
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const seen = join(root, "seen");
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh\ncase "$(env)" in *"Authorization: Basic"*) t=token;; *) t=none;; esac\necho "$t $*" >> ${seen}\n${real} "$@"; code=$?\ncat "$GIT_DIR/config" >> ${seen} 2>/dev/null\nexit $code\n`,
+    { mode: 0o755 },
+  );
+  const patch = patchOf(() => write("a.txt", "x"));
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    expect((await publish(patch)).code).toBe(0);
+  } finally {
+    process.env.PATH = path;
+  }
+  const calls = readFileSync(seen, "utf8");
+  expect([...calls.matchAll(/^token (\S+)/gm)].map((match) => match[1])).toEqual([
+    "ls-remote",
+    "fetch",
+    "push",
+  ]);
+  expect(calls).not.toMatch(/Authorization|secret-token/);
+  expect(calls).not.toMatch(/checkout|install|--force/);
+});
+
+it.each([
+  ["a run that did not end well", { run: { status: "limit_reached" } }],
+  ["a work item for another issue", { item: { issue: 9 } }],
+  ["a work item for another commit", { item: { baseSha: "0".repeat(40) } }],
+])("AC2 pushes nothing for %s", async (_name, files) => {
+  expect(
+    (
+      await publish(
+        patchOf(() => write("a.txt", "x")),
+        files,
+      )
+    ).code,
+  ).toBe(1);
+  expect(branches()).toEqual(["refs/heads/main"]);
+});
+
+it.each([
+  "",
+  "not a patch",
+  newFile("a.txt"),
+  newFile(".github/x.yml").replace(/^diff.*/, "diff --git a/ok.txt b/ok.txt"),
+])("AC2 pushes nothing for a bad patch", async (patch) => {
+  expect((await publish(patch)).code).toBe(1);
+  expect(branches()).toEqual(["refs/heads/main"]);
+});

@@ -14,9 +14,14 @@ export const BUILT_IN_PROTECTED_PATHS = [
 
 const text = z.string().trim().min(1);
 
-const protectedPath = text.refine((path) => !path.startsWith("!"), {
-  error: 'a path cannot start with "!", because the protected list cannot be shortened',
-});
+const protectedPath = text
+  .refine((path) => !path.startsWith("!"), {
+    error: 'a path cannot start with "!", because the protected list cannot be shortened',
+  })
+  // Anything else would protect nothing without a warning.
+  .refine((path) => !/[{}\\]|(^|\/)\.\.(\/|$)/.test(path), {
+    error: 'use only names, "*", "**" and "?"; write one path per line instead of "{a,b}"',
+  });
 
 const configSchema = z.strictObject({
   version: z.literal(1).default(1),

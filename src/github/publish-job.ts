@@ -1,0 +1,172 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import { agentRunSchema } from "../core/agent-run.js";
+import { parseConfig } from "../core/config.js";
+import { findBadNames, findProblems, type Problem, quote } from "../core/protected-paths.js";
+import { type WorkItem, workItemSchema } from "../core/work-item.js";
+import { createGitHubClient, type PublishGitHub } from "./client.js";
+import { createGit } from "./git.js";
+
+const envSchema = z.object({
+  GITHUB_API_URL: z.url(),
+  GITHUB_EVENT_PATH: z.string().min(1),
+  /** For an `issues` event this is the default branch. */
+  GITHUB_REF_NAME: z.string().min(1),
+  GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  GITHUB_SERVER_URL: z.url(),
+  GITHUB_SHA: z.string(),
+  GITHUB_TOKEN: z.string().min(1),
+});
+const eventSchema = z.object({ issue: z.object({ number: z.int().positive() }) });
+
+export type PublishOptions = {
+  environment: NodeJS.ProcessEnv;
+  /** Where `work-item.json`, `run.json` and `changes.patch` are. */
+  folder: string;
+  log: (line: string) => void;
+  github?: PublishGitHub;
+};
+
+/** A refusal that a person has to solve. The message goes to the issue. */
+class Refusal extends Error {}
+
+/** The `publish` job: pushes the patch to `forge/issue-N` and opens a draft PR. */
+export async function publishJob(options: PublishOptions): Promise<number> {
+  const { environment, folder, log } = options;
+  const parsed = envSchema.safeParse(environment);
+  if (!parsed.success) {
+    const names = parsed.error.issues.map((issue) => issue.path.join(".")).join(", ");
+    log(`Error: missing or wrong environment variables: ${names}. Run this in GitHub Actions.`);
+    return 1;
+  }
+  const env = parsed.data;
+
+  let workItem: WorkItem;
+  try {
+    const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
+    const event = eventSchema.parse(read(env.GITHUB_EVENT_PATH));
+    workItem = workItemSchema.parse(read(join(folder, "work-item.json")));
+    const { status } = agentRunSchema.parse(read(join(folder, "run.json")));
+    // GitHub sets the event and the commit, so the files cannot choose another issue or config.
+    if (workItem.issue !== event.issue.number || workItem.baseSha !== env.GITHUB_SHA) {
+      throw new Error("work-item.json is from another run");
+    }
+    if (status !== "ok") throw new Error("the agent run did not end well");
+  } catch {
+    log(
+      "Error: work-item.json, run.json or the event is missing, not valid or not from a good run. Run `forge gate` and `forge implement` first.",
+    );
+    return 1;
+  }
+
+  const { issue, title } = workItem;
+  const branch = `forge/issue-${issue}`;
+  const github =
+    options.github ??
+    createGitHubClient({
+      apiUrl: env.GITHUB_API_URL,
+      repo: env.GITHUB_REPOSITORY,
+      token: env.GITHUB_TOKEN,
+    });
+  const gitDir = mkdtempSync(join(tmpdir(), "forge-publish-"));
+  try {
+    const url = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`;
+    const git = createGit(gitDir, url, env.GITHUB_TOKEN);
+    pushPatch(git, workItem, branch, join(folder, "changes.patch"));
+
+    const open = await github.findOpenPullRequest(branch);
+    const number =
+      open ??
+      (await github.createDraftPullRequest({
+        title: title.slice(0, 200),
+        head: branch,
+        base: env.GITHUB_REF_NAME,
+        body: `Closes #${issue}\n\nMade by Forge. Review it like any other pull request.`,
+      }));
+    log(`${open ? "Updated" : "Opened draft"} PR #${number} from ${branch}.`);
+    return 0;
+  } catch (error) {
+    log(`Error: ${messageOf(error)}`);
+    if (error instanceof Refusal) {
+      try {
+        await github.comment(issue, `Forge did not publish its changes. ${error.message}`);
+      } catch (commentError) {
+        log(`The issue got no comment: ${messageOf(commentError)}`);
+      }
+    }
+    return 1;
+  } finally {
+    rmSync(gitDir, { recursive: true, force: true });
+  }
+}
+
+function pushPatch(
+  git: ReturnType<typeof createGit>,
+  { issue, baseSha }: WorkItem,
+  branch: string,
+  patchFile: string,
+) {
+  git.init(baseSha);
+  const tip = git.remoteTip(branch);
+  git.fetch(tip ? [baseSha, tip] : [baseSha], { history: tip !== undefined });
+  const patterns = parseConfig(git.readFile(baseSha, "forge.yml")).guardrails.protected_paths;
+
+  // Git gives no clear reason when it refuses a path, so look at the names first.
+  refuseProblems(findBadNames(git.patchPaths(patchFile), patterns));
+  const tree = git.applyPatch(baseSha, patchFile);
+  const changes = git.changes(baseSha, tree);
+  if (changes.length === 0) throw new Error("The patch changes nothing. Run Forge again.");
+  const next = git.files(tree);
+  const links = [...git.files(baseSha).links, ...next.links];
+  refuseProblems(findProblems({ changes, links, files: next.paths, patterns }));
+
+  const message = (text: string) => `${text} #${issue}\n\nForge-Issue: ${issue}`;
+  const work = git.commit(tree, [baseSha], message("Implement issue"));
+  if (!tip) {
+    git.push(work, branch);
+    return;
+  }
+
+  // The last commit of Forge is its work alone, or a merge that has that work as second parent.
+  const last = git.ownCommits(tip, "Forge-Issue", String(issue))[0];
+  if (!last) {
+    throw new Refusal(
+      `The branch \`${branch}\` exists, but Forge cannot find its own last commit there. Rename or delete the branch and run again.`,
+    );
+  }
+  // What people did since then stays, and the new work replaces the old work of Forge.
+  const merged = git.merge(last.parents[1] ?? last.id, tip, work);
+  if (merged.conflicts.length > 0) {
+    throw new Refusal(
+      `The new changes conflict with commits that people made on \`${branch}\`. Those commits are safe and nothing was pushed. Finish that pull request by hand, or rename the branch and run again.\n\n${list(merged.conflicts.map(quote))}`,
+    );
+  }
+  if (merged.tree === git.treeOf(tip)) return;
+  // People can add links too, and the changes of the agent must not reach a protected path there.
+  const final = git.files(merged.tree);
+  const allLinks = [...links, ...final.links];
+  refuseProblems(findProblems({ changes, links: allLinks, files: final.paths, patterns }));
+  git.push(git.commit(merged.tree, [tip, work], message("Update the work on issue")), branch);
+}
+
+function refuseProblems(problems: Problem[]) {
+  if (problems.length === 0) return;
+  throw new Refusal(
+    `These paths cannot be changed by a run, so nothing was pushed. Change them by hand, or change the issue so that it does not need them, and run again.\n\n${list(problems.map(({ path, reason }) => `${quote(path)} ${reason}`))}`,
+  );
+}
+
+/** Untrusted text goes in code spans, so it cannot mention people or close issues. */
+function list(lines: string[]): string {
+  const more = lines.length > 20 ? `\n- and ${lines.length - 20} more` : "";
+  return `${lines
+    .slice(0, 20)
+    .map((line) => `- \`${line}\``)
+    .join("\n")}${more}`;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
