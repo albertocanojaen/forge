@@ -116,4 +116,8 @@ describe("protected paths", () => {
       "cannot be shortened",
     );
   });
+
+  it.each(["{infra,db}/**", "infra/../db"])("AC2 rejects %s, which would match nothing", (path) => {
+    expect(errorFor(`guardrails: { protected_paths: ["${path}"] }`)).toContain("use only names");
+  });
 });

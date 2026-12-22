@@ -25,7 +25,7 @@ describe("the built CLI", () => {
   afterAll(() => rmSync(outDir, { recursive: true, force: true }));
 
   const run = (...args: string[]) =>
-    spawnSync(process.execPath, [join(outDir, "cli.js"), ...args], { encoding: "utf8" });
+    spawnSync(process.execPath, [join(outDir, "cli.js"), ...args], { encoding: "utf8", env: {} });
 
   it("AC2 lists every command with --help", () => {
     const result = run("--help");
@@ -34,7 +34,7 @@ describe("the built CLI", () => {
     expect(listed).toEqual(commands);
   });
 
-  it.each(commands.slice(2))(
+  it.each(commands.slice(3))(
     "AC2 %s exits with code 2 and says it is not implemented yet",
     (command) => {
       const result = run(command);
@@ -58,6 +58,12 @@ describe("the built CLI", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("GITHUB_TOKEN is set");
     expect(result.stderr).not.toContain("secret");
+  });
+
+  it("AC4 publish stops outside GitHub Actions", () => {
+    const result = run("publish");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("missing or wrong environment variables");
   });
 
   describe("gate", () => {
