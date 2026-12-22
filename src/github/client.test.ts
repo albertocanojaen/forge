@@ -68,6 +68,42 @@ describe("comment", () => {
   });
 });
 
+describe("the comments of a pull request", () => {
+  const found = (id: number, user: object | null = { login: "ana" }) => ({ id, user, body: "x" });
+
+  it("AC2 reads every page, also with an account that is gone", async () => {
+    const urls: unknown[] = [];
+    const github = client(async (url) => {
+      urls.push(url);
+      const first = Array.from({ length: 100 }, (_, i) => found(i + 1));
+      return new Response(JSON.stringify(urls.length === 1 ? first : [found(101, null)]));
+    });
+    const comments = await github.listComments(41);
+    expect(comments).toHaveLength(101);
+    expect(comments[0]).toEqual({ id: 1, author: "ana", body: "x" });
+    expect(comments[100]).toEqual({ id: 101, author: undefined, body: "x" });
+    expect(urls).toEqual(
+      [1, 2].map((n) => `https://api.test/repos/o/r/issues/41/comments?per_page=100&page=${n}`),
+    );
+    await expect(answer(500, "[]").listComments(41)).rejects.toThrow("answered 500");
+  });
+
+  it("AC2 updates a comment in its place", async () => {
+    let sent: unknown;
+    const github = client(async (url, init) => {
+      sent = [init?.method, url, init?.body];
+      return new Response("{}");
+    });
+    await github.updateComment(5, "new");
+    expect(sent).toEqual([
+      "PATCH",
+      "https://api.test/repos/o/r/issues/comments/5",
+      '{"body":"new"}',
+    ]);
+    await expect(answer(404, "").updateComment(5, "new")).rejects.toThrow("answered 404");
+  });
+});
+
 describe("labels", () => {
   it("AC1 AC3 adds a label, and removes one that may be gone", async () => {
     const sent: unknown[] = [];

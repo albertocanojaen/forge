@@ -14,9 +14,16 @@ export type PublishGitHub = {
   }): Promise<number>;
 };
 
+/** `author` is `undefined` when the account is gone. */
+export type Comment = { id: number; author: string | undefined; body: string };
+
 /** What `report` needs from GitHub. */
 export type ReportGitHub = {
+  /** Also for a pull request, which GitHub counts as an issue. */
   comment(issue: number, body: string): Promise<void>;
+  /** All comments, oldest first. */
+  listComments(issue: number): Promise<Comment[]>;
+  updateComment(id: number, body: string): Promise<void>;
   addLabel(issue: number, label: string): Promise<void>;
   /** Also fine when the issue does not have the label. */
   removeLabel(issue: number, label: string): Promise<void>;
@@ -40,6 +47,15 @@ const pullRequestSchema = z.object({
   number: z.int().positive(),
   head: z.object({ ref: z.string(), repo: z.object({ full_name: z.string() }).nullable() }),
 });
+
+const commentsSchema = z.array(
+  z.object({
+    id: z.int().positive(),
+    user: z.object({ login: z.string() }).nullable(),
+    body: z.string().nullish(),
+  }),
+);
+const PAGE = 100;
 
 export function createGitHubClient(
   options: ClientOptions,
@@ -97,7 +113,26 @@ export function createGitHubClient(
 
     async comment(issue, body) {
       const { status } = await request(`issues/${issue}/comments`, JSON_TYPE, { body });
-      expectStatus(status, 201, "comment on the issue");
+      expectStatus(status, 201, `comment on #${issue}`);
+    },
+
+    async listComments(issue) {
+      const comments: Comment[] = [];
+      for (let page = 1; ; page += 1) {
+        const path = `issues/${issue}/comments?per_page=${PAGE}&page=${page}`;
+        const { status, text } = await request(path, JSON_TYPE);
+        expectStatus(status, 200, `read the comments of #${issue}`);
+        const found = commentsSchema.parse(JSON.parse(text));
+        for (const { id, user, body } of found) {
+          comments.push({ id, author: user?.login, body: body ?? "" });
+        }
+        if (found.length < PAGE) return comments;
+      }
+    },
+
+    async updateComment(id, body) {
+      const { status } = await request(`issues/comments/${id}`, JSON_TYPE, { body }, "PATCH");
+      expectStatus(status, 200, "update its comment");
     },
 
     async addLabel(issue, label) {

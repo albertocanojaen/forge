@@ -135,6 +135,7 @@ jobs:
       pull-requests: write
     outputs:
       commit: ${{ steps.publish.outputs.commit }}
+      pull: ${{ steps.publish.outputs.pull }}
       failure: ${{ steps.explain.outputs.artifact-id }}
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -175,6 +176,7 @@ jobs:
       contents: read
     outputs:
       artifact: ${{ steps.save.outputs.artifact-id }}
+      screenshots: ${{ steps.images.outputs.artifact-id }}
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -212,14 +214,16 @@ jobs:
           if-no-files-found: error
       # On their own, so that the job that can write never downloads them. The test results count
       # without them, so a failed upload must not stop the run.
-      - continue-on-error: true
+      - id: images
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots
           path: screenshots
           if-no-files-found: ignore
 
-  # Says on the issue why a run stopped, or clears the label forge:blocked after a good run.
+  # Says on the issue why a run stopped. After a good run it posts the proof on the pull request and
+  # clears the label forge:blocked.
   report:
     needs: [build, gate, implement, publish, verify]
     # Also after a failed or cancelled job, but not for other labels.
@@ -228,6 +232,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       issues: write
+      pull-requests: write
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -238,10 +243,15 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.gate.outputs.failure }}
-      - if: ${{ needs.implement.result == 'failure' && needs.implement.outputs.artifact }}
+      - if: ${{ needs.implement.outputs.artifact }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.implement.outputs.artifact }}
+      # After the files of the agent, so that those cannot replace the work item.
+      - if: ${{ needs.gate.outputs.artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.gate.outputs.artifact }}
       - if: ${{ needs.publish.outputs.failure }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -264,6 +274,10 @@ jobs:
         run: node "$RUNNER_TEMP/forge/dist/cli.js" report
         env:
           FORGE_JOBS: build=${{ needs.build.result }} gate=${{ needs.gate.result }} implement=${{ needs.implement.result }} publish=${{ needs.publish.result }} verify=${{ needs.verify.result }}
+          FORGE_COMMIT: ${{ needs.publish.outputs.commit }}
+          FORGE_PULL: ${{ needs.publish.outputs.pull }}
+          FORGE_RESULTS: ${{ needs.verify.outputs.artifact }}
+          FORGE_SCREENSHOTS: ${{ needs.verify.outputs.screenshots }}
           GITHUB_TOKEN: ${{ github.token }}
       # Forge itself is missing, because build failed or a download above did.
       - if: ${{ always() && steps.report.outcome == 'skipped' }}

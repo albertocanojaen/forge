@@ -118,7 +118,7 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
   const outputFile = join(folder, "output");
   const output = existsSync(outputFile) ? readFileSync(outputFile, "utf8") : "";
   const tip = () => git("--git-dir", remote(), "rev-parse", BRANCH);
-  expect(output).toBe(code === 0 ? `commit=${tip()}` : "");
+  expect(output).toBe(code === 0 ? `commit=${tip()}pull=40\n` : "");
   expect(log).not.toContain(TOKEN);
   expect(log).not.toContain(Buffer.from(`x-access-token:${TOKEN}`).toString("base64"));
   return { code, log };

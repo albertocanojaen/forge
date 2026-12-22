@@ -2,19 +2,26 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { ReportGitHub } from "./client.js";
+import { ExplainedError } from "../core/failure.js";
+import { PROOF_MARKER } from "../report/proof-comment.js";
+import type { Comment, ReportGitHub } from "./client.js";
 import { reportJob } from "./report-job.js";
 
 const RESULTS = "verify/test-results.json";
 const HOME = "/home/runner";
+const COMMIT = "a".repeat(40);
 let folder: string;
 let calls: string[];
+let comments: Comment[];
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "forge-report-test-"));
   calls = [];
+  comments = [];
   save("event.json", { issue: { number: 8 } });
   mkdirSync(join(folder, "verify"));
+  const text = { title: "x", story: "", readFirst: "", outOfScope: "", baseSha: COMMIT };
+  save("work-item.json", { issue: 8, ...text, criteria: [{ id: "AC1", text: "The total" }] });
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
@@ -22,11 +29,15 @@ const save = (name: string, value: unknown) =>
   writeFileSync(join(folder, name), JSON.stringify(value));
 const run = (status: string, summary: string) => ({ status, summary, costUsd: 0, durationMs: 1 });
 
-async function report(jobs: string, github: Partial<ReportGitHub> = {}) {
+async function report(jobs: string, github: Partial<ReportGitHub> = {}, environment = {}) {
   const lines: string[] = [];
   const code = await reportJob({
     environment: {
       FORGE_JOBS: jobs,
+      FORGE_COMMIT: COMMIT,
+      FORGE_PULL: "41",
+      FORGE_RESULTS: "61",
+      FORGE_SCREENSHOTS: "62",
       GITHUB_API_URL: "https://api.test",
       GITHUB_EVENT_PATH: join(folder, "event.json"),
       GITHUB_REPOSITORY: "o/r",
@@ -35,11 +46,14 @@ async function report(jobs: string, github: Partial<ReportGitHub> = {}) {
       GITHUB_SERVER_URL: "https://github.test",
       GITHUB_TOKEN: "secret-token",
       HOME,
+      ...environment,
     },
     folder,
     log: (line) => lines.push(line),
     github: {
       comment: async (issue, body) => void calls.push(`comment ${issue} ${body}`),
+      listComments: async (issue) => (issue === 41 ? comments : []),
+      updateComment: async (id, body) => void calls.push(`update ${id} ${body}`),
       addLabel: async (issue, label) => void calls.push(`add ${issue} ${label}`),
       removeLabel: async (issue, label) => void calls.push(`remove ${issue} ${label}`),
       ...github,
@@ -52,10 +66,65 @@ const IMPLEMENT = "build=success gate=success implement=failure publish=skipped"
 const test = (status: string, name = "x") => ({ name, status, criteria: [] });
 const passing = { report: { passed: 1, failed: 0, skipped: 0, tests: [test("passed")] } };
 
-it("AC3 only removes the label after a good run", async () => {
-  save("verify/test-results.json", passing);
-  expect((await report("build=success gate=success")).code).toBe(0);
-  expect(calls).toEqual(["remove 8 forge:blocked"]);
+const GOOD = "build=success verify=success";
+
+it("AC1 AC4 AC5 posts the proof on the pull request after a good run", async () => {
+  const tests = [{ name: "AC1 total", status: "passed", criteria: ["AC1"] }];
+  save(RESULTS, { report: { passed: 1, failed: 0, skipped: 0, tests } });
+  save("verify/screenshots.json", { saved: ["AC1.png"], skipped: [], complete: true });
+  save("run.json", { ...run("ok", "done"), costUsd: 1.5, durationMs: 61_000 });
+  expect((await report(GOOD)).code).toBe(0);
+  expect(calls).toEqual([expect.stringMatching(/^comment 41 <table>\n/), "remove 8 forge:blocked"]);
+  expect(calls[0]).toContain("✅ proven</td><td><code>AC1 total</code></td><td><code>AC1.png<");
+  expect(calls[0]).toContain("1 min 1 s. **Estimated cost:** about $1.50.");
+  expect(calls[0]).toContain(`Tested commit: ${COMMIT}`);
+  const actions = "https://github.test/o/r/actions/runs/5";
+  expect(calls[0]).toContain(`(${actions}/attempts/1)`);
+  expect(calls[0]).toContain(`(${actions}/artifacts/61)`);
+  expect(calls[0]).toContain(`(${actions}/artifacts/62)`);
+});
+
+it("AC2 updates its own comment and never the comment of somebody else", async () => {
+  const bot = "github-actions[bot]";
+  comments = [
+    { id: 1, author: "ana", body: `Look: ${PROOF_MARKER}` },
+    { id: 2, author: undefined, body: PROOF_MARKER },
+    { id: 3, author: bot, body: `${PROOF_MARKER} was in a comment` },
+  ];
+  await report(GOOD);
+  expect(calls[0]).toMatch(/^comment 41 /);
+  comments.push({ id: 4, author: bot, body: calls[0] ?? "" });
+  calls = [];
+  expect((await report(GOOD)).code).toBe(0);
+  expect(calls).toEqual([expect.stringMatching(/^update 4 <table>/), "remove 8 forge:blocked"]);
+});
+
+const refuse = async () => {
+  throw new ExplainedError("GitHub answered 403");
+};
+it.each<[string, Partial<ReportGitHub>, object, string]>([
+  ["GitHub gives no comments", { listComments: refuse }, {}, "GitHub answered 403"],
+  ["there is no pull request", {}, { FORGE_PULL: "" }, "before it could say why"],
+])(
+  "AC2 posts no proof when %s, and says it once on the issue",
+  async (_name, github, environment, reason) => {
+    expect((await report(GOOD, github, environment)).code).toBe(1);
+    expect(calls).toEqual([
+      expect.stringMatching(/^comment 8 \*\*Forge stopped in the job `report`/),
+      "add 8 forge:blocked",
+    ]);
+    expect(calls[0]).toContain(reason);
+  },
+);
+
+it("AC1 says unknown for files that are broken, and follows no made-up artifact id", async () => {
+  save(RESULTS, passing);
+  save("verify/screenshots.json", { saved: ["AC1.png"], skipped: [], complete: "@ana" });
+  save("run.json", { costUsd: "@ana" });
+  expect((await report(GOOD, {}, { FORGE_SCREENSHOTS: "1) @ana" })).code).toBe(0);
+  expect(calls[0]).toContain("<td>none</td><td>unknown</td>");
+  expect(calls[0]).toContain("**Time of the agent:** unknown. **Estimated cost:** unknown.");
+  expect(calls[0]).not.toMatch(/@ana|All screenshots/);
 });
 
 it("AC2 takes the words of the agent without the values of the environment", async () => {
@@ -94,10 +163,10 @@ it("AC1 still adds the label when the comment fails, and fails itself", async ()
 it("AC3 says that tests failed, and that is not a failure of Forge", async () => {
   const tests = [test("failed", "@ana"), test("passed")];
   save("verify/test-results.json", { report: { passed: 1, failed: 1, skipped: 0, tests } });
-  expect((await report("build=success verify=success")).code).toBe(0);
+  expect((await report(GOOD)).code).toBe(0);
   expect(calls).toEqual([
-    "remove 8 forge:blocked",
     expect.stringMatching(/Tests failed[^@]*1 failed, 1 passed, 0 skipped[^@]*\/runs\/5/),
+    "remove 8 forge:blocked",
   ]);
 });
 
@@ -124,9 +193,9 @@ it.each<[string, () => void, string]>([
   ],
 ])("AC4 never says passed when %s", async (_name, prepare, reason) => {
   prepare();
-  expect((await report("build=success verify=success")).code).toBe(0);
-  expect(calls).toEqual(["remove 8 forge:blocked", expect.stringContaining(reason)]);
-  expect(calls[1]).not.toContain("@ana");
+  expect((await report(GOOD)).code).toBe(0);
+  expect(calls).toEqual([expect.stringContaining(reason), "remove 8 forge:blocked"]);
+  expect(calls[0]).not.toMatch(/@ana|✅/);
 });
 
 it("AC4 takes no reason from the job that ran the code of the agent", async () => {
