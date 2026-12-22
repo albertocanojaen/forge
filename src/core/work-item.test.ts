@@ -1,0 +1,180 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseWorkItem, WorkItemError, workItemSchema } from "./work-item.js";
+
+const root = join(import.meta.dirname, "../..");
+const baseSha = "0123456789abcdef0123456789abcdef01234567";
+
+const parse = (body: string | null, title = "A title") =>
+  parseWorkItem({ issue: 5, title, body, baseSha });
+const criteriaOf = (section: string) => parse(`## Acceptance criteria\n\n${section}`).criteria;
+
+function errorFor(body: string | null, title?: string): string {
+  try {
+    parse(body, title);
+  } catch (error) {
+    expect(error).toBeInstanceOf(WorkItemError);
+    return (error as WorkItemError).message;
+  }
+  throw new Error("expected parseWorkItem to fail");
+}
+
+describe("the story template", () => {
+  it("AC1 gives the title, the story and every criterion with its id", () => {
+    const body = readFileSync(join(root, "examples/demo-app/stories/new-test.md"), "utf8");
+    const item = parse(body, " Discount on a large cart ");
+    expect(item).toEqual({
+      issue: 5,
+      title: "Discount on a large cart",
+      story:
+        "As a customer, I want a discount on a large cart, so that I have a reason to buy more.",
+      criteria: [
+        {
+          id: "AC1",
+          text: "Given a cart of €20.00 or more, when the total is calculated, then it is 10% lower: 8 breads cost €18.00.",
+        },
+        {
+          id: "AC2",
+          text: "Given a cart below €20.00, when the total is calculated, then it does not change: 39 apples cost €19.50.",
+        },
+        {
+          id: "AC3",
+          text: 'Given 8 breads in the cart, when I look at the demo shop, then the page shows "Discount: €2.00".',
+        },
+      ],
+      baseSha,
+    });
+    expect(workItemSchema.parse(JSON.parse(JSON.stringify(item)))).toEqual(item);
+  });
+
+  it("AC1 reads the headings of the template file, also with Windows line ends", () => {
+    const template = readFileSync(join(root, ".github/ISSUE_TEMPLATE/story.md"), "utf8");
+    const item = parse(template.replace(/^---[\s\S]*?---\n/, "").replaceAll("\n", "\r\n"));
+    expect(item.story).toBe("As a …, I want …, so that …");
+    expect(item.criteria).toEqual([
+      { id: "AC1", text: "Given …, when …, then …" },
+      { id: "AC2", text: "Given …, when …, then …" },
+    ]);
+  });
+
+  it("AC1 keeps ids as written, with gaps, bold or lower case", () => {
+    expect(criteriaOf("- **AC2:** two\n- **AC4**: four\n- [ ] ac7: seven")).toEqual([
+      { id: "AC2", text: "two" },
+      { id: "AC4", text: "four" },
+      { id: "AC7", text: "seven" },
+    ]);
+  });
+
+  it("AC1 keeps the wrapped lines and nested points of a criterion together", () => {
+    expect(criteriaOf("- AC1: one\n  wrapped\n  - nested\n\n- AC2: two")).toEqual([
+      { id: "AC1", text: "one wrapped - nested" },
+      { id: "AC2", text: "two" },
+    ]);
+  });
+
+  it("AC1 does not take a heading inside a code block for a section", () => {
+    const code = "```md\n## Acceptance criteria\n- wrong\n```";
+    const item = parse(`## Story\n\n${code}\n\n## Acceptance criteria\n\n- right`);
+    expect(item.story).toBe(code);
+    expect(item.criteria).toEqual([{ id: "AC1", text: "right" }]);
+  });
+
+  it("AC1 uses the text above the first heading when there is no story section", () => {
+    expect(parse("Show the total.\n\n### Acceptance Criteria:\n- one").story).toBe(
+      "Show the total.",
+    );
+  });
+
+  it("AC1 rejects an id that is used twice", () => {
+    expect(errorFor("## Acceptance criteria\n- AC1: one\n- AC1: two")).toContain(
+      "AC1 is used more than once",
+    );
+  });
+});
+
+describe("criteria without ids", () => {
+  it.each([
+    ["bullets", "- one\n* two\n+ three"],
+    ["numbers", "1. one\n2. two\n3) three"],
+    ["checkboxes", "- [ ] one\n- [x] two\n- [ ] three"],
+    ["paragraphs", "one\n\ntwo\n\nthree"],
+    ["groups", "### Happy path\n- one\n- two\n### Errors\n- three"],
+  ])("AC2 numbers %s in order", (_name, section) => {
+    expect(criteriaOf(section)).toEqual([
+      { id: "AC1", text: "one" },
+      { id: "AC2", text: "two" },
+      { id: "AC3", text: "three" },
+    ]);
+  });
+
+  it("AC2 gives free numbers when only some criteria have an id", () => {
+    const ids = criteriaOf("- one\n- AC1: two\n- three").map(({ id }) => id);
+    expect(ids).toEqual(["AC2", "AC1", "AC3"]);
+  });
+});
+
+describe("no criteria", () => {
+  it.each([
+    ["no body", null],
+    ["no section", "## Story\n\nAs a user"],
+    ["an empty section", "## Acceptance criteria\n\n## Out of scope\n\n- this"],
+    ["only empty items", "## Acceptance criteria\n\n- \n- AC2:\n"],
+    ["only a hidden comment", "## Acceptance criteria\n\n<!-- - AC1: hidden -->"],
+  ])("AC3 explains how to add one for %s", (_name, body) => {
+    const message = errorFor(body);
+    expect(message).toContain("no acceptance criteria");
+    expect(message).toContain("## Acceptance criteria\n\n- AC1: Given");
+  });
+});
+
+describe("hidden text", () => {
+  it("AC4 removes HTML comments from the title, the story and the criteria", () => {
+    const item = parse(
+      "## Story\nBuy<!-- a\n## b --> more\n## Acceptance criteria\n- one<!-- c -->\n<!--\n- d\n-->\n- two<!---->",
+      "Cart<!-- e -->",
+    );
+    expect(item).toMatchObject({ title: "Cart", story: "Buy more" });
+    expect(item.criteria.map(({ text }) => text)).toEqual(["one", "two"]);
+  });
+
+  it.each([
+    ["zero-width space", 0x200b],
+    ["zero-width joiner", 0x200d],
+    ["byte order mark", 0xfeff],
+    ["word joiner", 0x2060],
+    ["right-to-left override", 0x202e],
+    ["tag letter", 0xe0061],
+    ["variation selector", 0xe0100],
+  ])("AC4 removes a %s", (_name, code) => {
+    const hidden = String.fromCodePoint(code);
+    const item = parse(
+      `## Sto${hidden}ry\nBuy${hidden}\n## Acceptance criteria\n- A${hidden}C3: o${hidden}ne`,
+      `Ca${hidden}rt`,
+    );
+    expect(item).toMatchObject({
+      title: "Cart",
+      story: "Buy",
+      criteria: [{ id: "AC3", text: "one" }],
+    });
+  });
+
+  it.each([
+    ["split by a zero-width character", "<!\u200b-- x -->"],
+    ["put together by removing another one", "<!<!-- a -->-- x -->"],
+  ])("AC4 removes a comment %s", (_name, comment) => {
+    expect(criteriaOf(`- one${comment}`)).toEqual([{ id: "AC1", text: "one" }]);
+  });
+
+  it("AC4 keeps the visible text after an empty comment", () => {
+    expect(criteriaOf("- one<!--> two <!-- x -->")).toEqual([{ id: "AC1", text: "one two" }]);
+  });
+
+  it("AC4 rejects a comment that is never closed", () => {
+    expect(errorFor("## Acceptance criteria\n- one\n<!-- x\n- two")).toContain("never closed");
+  });
+
+  it("AC4 rejects a title with nothing visible in it", () => {
+    expect(errorFor("## Acceptance criteria\n- one", "\u200b")).toContain("title is empty");
+  });
+});
