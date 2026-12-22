@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { implementJob } from "./agent/implement-job.js";
-import { COMMANDS, isCommandName } from "./core/commands.js";
+import { COMMANDS } from "./core/commands.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
+import { verifyJob } from "./report/verify-job.js";
 
 const HELP = `Usage: forge <command>
 
@@ -27,13 +28,13 @@ if (command === "--help" || command === "-h") {
   process.exitCode = await implementJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "publish") {
   process.exitCode = await publishJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "verify") {
+  process.exitCode = await verifyJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "report") {
   process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
 } else {
   if (command === undefined) {
     process.stderr.write(`Error: no command given.\n\n${HELP}`);
-  } else if (isCommandName(command)) {
-    process.stderr.write(`Error: "${command}" is not implemented yet.\n`);
   } else {
     process.stderr.write(
       `Error: unknown command "${command}". Run "forge --help" to see the commands.\n`,

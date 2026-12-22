@@ -70,6 +70,9 @@ type TestReport = {
   tests: { name: string; status: "passed" | "failed" | "skipped"; criteria: string[] }[];
 };
 
+// What `verify` leaves: a report, or a code that says why there is none. The second never counts as passed.
+type TestResults = { report: TestReport } | { problem: string };
+
 type CriterionResult = {
   id: string;
   text: string;

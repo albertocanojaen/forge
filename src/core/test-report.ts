@@ -178,3 +178,26 @@ function decode(text: string): string {
 function criteriaIn(name: string): string[] {
   return [...new Set(name.match(/(?<![A-Za-z0-9])AC[1-9]\d*(?![A-Za-z0-9])/g))];
 }
+
+/** What `verify` leaves for the jobs after it. */
+export const RESULTS_FILE = "test-results.json";
+export const MAX_RESULTS_BYTES = 5_000_000;
+
+/** Fixed texts, because code of the agent could write any other text into the file. */
+const PROBLEMS = {
+  install_failed: "The install command failed or took too long, so no test ran.",
+  no_junit: "The test command left no JUnit file at the path `app.junit` of `forge.yml`.",
+  bad_junit: "The JUnit file is broken, too large or not complete.",
+  tests_incomplete:
+    "The test command failed or took too long, but the JUnit file has no failed test. Some tests may not have run.",
+  bad_results: "The file with the test results is missing or not valid.",
+} as const;
+
+export type TestProblem = keyof typeof PROBLEMS;
+
+export const testResultsSchema = z.union([
+  z.strictObject({ report: testReportSchema }),
+  z.strictObject({ problem: z.enum(Object.keys(PROBLEMS) as [TestProblem, ...TestProblem[]]) }),
+]);
+
+export type TestResults = z.infer<typeof testResultsSchema>;
