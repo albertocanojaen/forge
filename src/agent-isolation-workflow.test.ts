@@ -31,21 +31,28 @@ const workflow = z
     on: z.unknown(),
     permissions: z.unknown(),
     concurrency: z.unknown(),
-    jobs: z.strictObject({ version: jobSchema, "real-agent": jobSchema }),
+    jobs: z.strictObject({
+      version: jobSchema,
+      "real-agent": jobSchema,
+      "real-copilot": jobSchema,
+    }),
   })
   .parse(parse(source));
-const { version, "real-agent": realAgent } = workflow.jobs;
+const { version, "real-agent": realAgent, "real-copilot": realCopilot } = workflow.jobs;
 const expression = (code: string) => `\u0024{{ ${code} }}`;
 
-it("AC4 runs only on pull requests, can only read, and gives the key only to the test", () => {
+it("AC4 runs only on pull requests, can only read, and gives each key only to its test", () => {
   expect(workflow.on).toEqual({ pull_request: { paths: [".github/workflows/forge.yml"] } });
   expect(workflow.permissions).toEqual({});
-  for (const job of [version, realAgent]) {
+  for (const job of [version, realAgent, realCopilot]) {
     expect(job.permissions).toEqual({ contents: "read" });
     const checkouts = job.steps.filter(({ uses }) => uses?.startsWith("actions/checkout@"));
     expect(checkouts.map((step) => step.with?.["persist-credentials"])).toEqual([false]);
   }
-  expect(version.outputs).toEqual({ changed: expression("steps.compare.outputs.changed") });
+  expect(version.outputs).toEqual({
+    changed: expression("steps.compare.outputs.changed"),
+    copilot: expression("steps.compare.outputs.copilot"),
+  });
   expect([realAgent.needs, realAgent.if]).toEqual([
     "version",
     "needs.version.outputs.changed != ''",
@@ -54,16 +61,57 @@ it("AC4 runs only on pull requests, can only read, and gives the key only to the
     run: "pnpm test src/agent/isolation.test.ts",
     env: { ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY"), FORGE_PAID_TEST: "1" },
   });
-  expect(source.match(/secrets\b|github\.token/g)).toEqual(["secrets"]);
+  expect([realCopilot.needs, realCopilot.if]).toEqual([
+    "version",
+    "needs.version.outputs.copilot != ''",
+  ]);
+  expect(realCopilot.steps.at(-1)).toEqual({
+    run: "pnpm test src/agent/isolation.test.ts",
+    env: {
+      COPILOT_GITHUB_TOKEN: expression("secrets.COPILOT_GITHUB_TOKEN"),
+      FORGE_PAID_TEST: "1",
+      FORGE_PAID_AGENT: "copilot",
+    },
+  });
+  const installs = [realAgent, realCopilot].flatMap(({ steps }) =>
+    steps.filter(({ run }) => run?.startsWith("npm ")).map(({ run, env }) => [run, env]),
+  );
+  expect(installs).toEqual([
+    [
+      'npm install --global "@anthropic-ai/claude-code@$VERSION"',
+      { VERSION: expression("needs.version.outputs.changed") },
+    ],
+    [
+      'npm install --global "@github/copilot@$VERSION"',
+      { VERSION: expression("needs.version.outputs.copilot") },
+    ],
+  ]);
+  expect(source.match(/secrets\b|github\.token/g)).toEqual(["secrets", "secrets"]);
 });
 
 const PIN = "      - run: npm install --global @anthropic-ai/claude-code";
+const COPILOT = "        run: npm install --global @github/copilot";
 it.each([
   ["runs for a new version", `${PIN}@2.1.1`, `${PIN}@2.1.2`, 0, "changed=2.1.2\n"],
   ["does not run for another change", `${PIN}@2.1.1`, `# x\n${PIN}@2.1.1`, 0, ""],
   ["does not run when the base has no forge.yml", undefined, `${PIN}@2.1.1`, 0, ""],
   ["fails for a version that can move", `${PIN}@2.1.1`, `${PIN}@latest`, 1, ""],
   ["fails when the version is gone", `${PIN}@2.1.1`, PIN, 1, ""],
+  [
+    "runs only for the agent with a new version",
+    `${PIN}@2.1.1\n${COPILOT}@1.0.1`,
+    `${PIN}@2.1.1\n${COPILOT}@1.0.2`,
+    0,
+    "copilot=1.0.2\n",
+  ],
+  [
+    "runs for both agents",
+    `${PIN}@2.1.1\n${COPILOT}@1.0.1`,
+    `${PIN}@2.1.2\n${COPILOT}@1.0.2`,
+    0,
+    "changed=2.1.2\ncopilot=1.0.2\n",
+  ],
+  ["fails for a Copilot that can move", `${COPILOT}@1.0.1`, `${COPILOT}@latest`, 1, ""],
 ])("AC4 %s", (_name, before, after, status, output) => {
   const root = mkdtempSync(join(tmpdir(), "forge-isolation-workflow-test-"));
   try {
