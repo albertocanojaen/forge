@@ -1,0 +1,89 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { parse } from "yaml";
+import { z } from "zod";
+
+const workflows = join(import.meta.dirname, "../.github/workflows");
+const source = readFileSync(join(workflows, "agent-isolation.yml"), "utf8");
+const jobSchema = z.strictObject({
+  needs: z.string().optional(),
+  if: z.string().optional(),
+  "runs-on": z.literal("ubuntu-latest"),
+  "timeout-minutes": z.number(),
+  permissions: z.unknown(),
+  outputs: z.unknown().optional(),
+  steps: z.array(
+    z.strictObject({
+      id: z.string().optional(),
+      uses: z.string().optional(),
+      run: z.string().optional(),
+      with: z.record(z.string(), z.unknown()).optional(),
+      env: z.record(z.string(), z.string()).optional(),
+    }),
+  ),
+});
+const workflow = z
+  .strictObject({
+    name: z.string(),
+    on: z.unknown(),
+    permissions: z.unknown(),
+    concurrency: z.unknown(),
+    jobs: z.strictObject({ version: jobSchema, "real-agent": jobSchema }),
+  })
+  .parse(parse(source));
+const { version, "real-agent": realAgent } = workflow.jobs;
+const expression = (code: string) => `\u0024{{ ${code} }}`;
+
+it("AC4 runs only on pull requests, can only read, and gives the key only to the test", () => {
+  expect(workflow.on).toEqual({ pull_request: { paths: [".github/workflows/forge.yml"] } });
+  expect(workflow.permissions).toEqual({});
+  for (const job of [version, realAgent]) {
+    expect(job.permissions).toEqual({ contents: "read" });
+    const checkouts = job.steps.filter(({ uses }) => uses?.startsWith("actions/checkout@"));
+    expect(checkouts.map((step) => step.with?.["persist-credentials"])).toEqual([false]);
+  }
+  expect(version.outputs).toEqual({ changed: expression("steps.compare.outputs.changed") });
+  expect([realAgent.needs, realAgent.if]).toEqual([
+    "version",
+    "needs.version.outputs.changed != ''",
+  ]);
+  expect(realAgent.steps.at(-1)).toEqual({
+    run: "pnpm test src/agent/isolation.test.ts",
+    env: { ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY"), FORGE_PAID_TEST: "1" },
+  });
+  expect(source.match(/secrets\b|github\.token/g)).toEqual(["secrets"]);
+});
+
+const PIN = "      - run: npm install --global @anthropic-ai/claude-code";
+it.each([
+  ["runs for a new version", `${PIN}@2.1.1`, `${PIN}@2.1.2`, 0, "changed=2.1.2\n"],
+  ["does not run for another change", `${PIN}@2.1.1`, `# x\n${PIN}@2.1.1`, 0, ""],
+  ["does not run when the base has no forge.yml", undefined, `${PIN}@2.1.1`, 0, ""],
+  ["fails for a version that can move", `${PIN}@2.1.1`, `${PIN}@latest`, 1, ""],
+  ["fails when the version is gone", `${PIN}@2.1.1`, PIN, 1, ""],
+])("AC4 %s", (_name, before, after, status, output) => {
+  const root = mkdtempSync(join(tmpdir(), "forge-isolation-workflow-test-"));
+  try {
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
+    git("init", "--quiet");
+    mkdirSync(join(root, ".github/workflows"), { recursive: true });
+    for (const content of [before, after]) {
+      if (content) writeFileSync(join(root, ".github/workflows/forge.yml"), `${content}\n`);
+      git("add", "--all");
+      git("commit", "--quiet", "--allow-empty", "--message", "x");
+    }
+    const outputFile = join(root, "output");
+    writeFileSync(outputFile, "");
+    const script = version.steps.find(({ id }) => id === "compare")?.run ?? "exit 9";
+    const env = { ...process.env, GITHUB_OUTPUT: outputFile };
+    const result = spawnSync("bash", ["-e", "-c", script], { cwd: root, env });
+    expect(result.status).toBe(status);
+    expect(readFileSync(outputFile, "utf8")).toBe(output);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
