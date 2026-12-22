@@ -93,7 +93,7 @@ it("AC1 refuses another commit than the one that Forge pushed", async () => {
   expect(result.log).toContain("not the commit that Forge pushed");
 });
 
-it.each(["GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY"])(
+it.each(["GITHUB_TOKEN", "GH_TOKEN", "ANTHROPIC_API_KEY", "COPILOT_GITHUB_TOKEN"])(
   "AC1 stops when %s is set",
   async (name) => {
     const result = await verify({ test: save("good.xml") }, { [name]: "secret-value" });

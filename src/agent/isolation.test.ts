@@ -13,8 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { agentRunSchema } from "../core/agent-run.js";
-import { runClaude } from "./claude.js";
-import { implementJob } from "./implement-job.js";
+import { implementJob, startAgent } from "./implement-job.js";
 
 // The real agent costs money, so a key alone does not start it. To run it, install the version that
 // .github/workflows/forge.yml pins, and set FORGE_PAID_TEST=1 and ANTHROPIC_API_KEY.
@@ -86,7 +85,7 @@ async function findLeaks(folder: string, modelKey: string, path: string): Promis
     runAgent: (options) => {
       // Only now, because the job refuses a checkout that was changed before.
       write("AGENTS.md", rule(WORDS.changed));
-      return runClaude(options);
+      return startAgent(options);
     },
   });
 
