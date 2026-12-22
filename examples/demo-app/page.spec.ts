@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
-// The stories number their criteria from AC1. AC9 shows the naming rule without proving one of them.
 test("AC1 says the cart is empty when nothing is in it", async ({ page }) => {
   await page.goto("/");
 
@@ -9,6 +8,7 @@ test("AC1 says the cart is empty when nothing is in it", async ({ page }) => {
   await page.screenshot({ path: join(import.meta.dirname, "evidence/AC1-cart.png") });
 });
 
+// The stories number their criteria from AC1. AC9 shows the naming rule without proving one of them.
 test("AC9 shows the total of the cart", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Apple").fill("2");

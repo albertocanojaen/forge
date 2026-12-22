@@ -1,10 +1,16 @@
-name: Forge
+name: Forge jobs
 
+# Called by a small workflow, here forge-ready.yml, that starts when an issue gets a label. In these
+# jobs, `github` is about the repo that calls, and `job.workflow_*` about the repo of this file.
 on:
-  issues:
-    types: [labeled]
+  workflow_call:
+    secrets:
+      ANTHROPIC_API_KEY:
+        description: The key for the model. Only the job that runs the agent gets it.
+        required: true
 
-# Each job asks for what it needs; docs/MVP.md has the table.
+# Each job asks for what it needs; docs/MVP.md has the table. When the caller gives less, GitHub does
+# not start the run and names the missing permission.
 permissions: {}
 
 # A second run on the same issue waits for the first. The label is in the group so that adding
@@ -27,9 +33,19 @@ jobs:
     outputs:
       artifact: ${{ steps.save.outputs.artifact-id }}
     steps:
+      # With an empty value, the checkout below would take the code of the repo that calls.
+      - run: |
+          if [ -z "$REPOSITORY" ] || [ -z "$COMMIT" ]; then
+            echo "::error::GitHub did not say which version of Forge this is. Run Forge on github.com, not on GitHub Enterprise Server."
+            exit 1
+          fi
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          COMMIT: ${{ job.workflow_sha }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
