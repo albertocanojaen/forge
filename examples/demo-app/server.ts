@@ -12,6 +12,7 @@ function page(cart: Cart): string {
   <head><meta charset="utf-8"><title>Demo shop</title></head>
   <body>
     <h1>Demo shop</h1>
+    <p>${escapeHtml(breadNote)}</p>
     <form>
       ${rows.join("\n      ")}
       <button>Update cart</button>
@@ -20,6 +21,17 @@ function page(cart: Cart): string {
   </body>
 </html>
 `;
+}
+
+const breadNote = "Today's \"fresh\" bread costs `less` than $(cheese).";
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 const port = Number(process.env.PORT ?? 4310);
