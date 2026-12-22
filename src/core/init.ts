@@ -39,7 +39,8 @@ const packageSchema = z.object({
 
 const MANAGERS = {
   npm: { locks: ["package-lock.json", "npm-shrinkwrap.json"], test: "npm test", args: " --" },
-  pnpm: { locks: ["pnpm-lock.yaml"], test: "pnpm test", args: "" },
+  // Before version 10, `pnpm test` reads the added flags itself.
+  pnpm: { locks: ["pnpm-lock.yaml"], test: "pnpm run test", args: "" },
   yarn: { locks: ["yarn.lock"], test: "yarn test", args: "" },
   // `bun test` is another program than the script `test`.
   bun: { locks: ["bun.lock", "bun.lockb"], test: "bun run test", args: "" },
@@ -58,9 +59,10 @@ const TOOLS = {
   Vitest: {
     package: "vitest",
     command: "vitest run",
-    script: /^vitest(?! (bench|dev|watch)\b)(?!\S)/,
+    script: /^vitest(?! (bench|dev|watch)\b)(?!\S)(?!.* -w(?!\S))/,
     env: "",
-    flags: `--reporter=default --reporter=junit --outputFile.junit=${JUNIT}`,
+    // A full path, because Vitest starts from its own root, which can be another folder.
+    flags: `--reporter=default --reporter=junit --outputFile.junit="$PWD/${JUNIT}"`,
   },
   Playwright: {
     package: "@playwright/test",

@@ -93,3 +93,25 @@ it("AC1 stops outside the root of a repo, without a known commit and on a wrong 
   expect((await run()).output).toContain("root folder of a Git repo");
   expect(paths.some((path) => existsSync(join(folder, path)))).toBe(false);
 });
+
+it("AC2 accepts Windows line ends, and says what to do when a file cannot be written", async () => {
+  await run();
+  writeFileSync(join(folder, "forge.yml"), read("forge.yml").replaceAll("\n", "\r\n"));
+  expect((await run()).output).toContain("Already right: forge.yml");
+
+  writeFileSync(join(folder, "forge.yml"), "old");
+  const changed = await run(async () => {
+    writeFileSync(join(folder, "forge.yml"), "new");
+    return true;
+  });
+  expect(changed.code).toBe(1);
+  expect(changed.output).toContain("Could not write forge.yml. It changed in the meantime.");
+  expect(changed.output).toContain('run "forge init" again');
+});
+
+it("AC2 shows no control characters of package.json in an error", async () => {
+  writeFileSync(join(folder, "package.json"), '{ "scripts": { "a\\u001b[2J": 1 } }');
+  const { code, output } = await run();
+  expect(code).toBe(1);
+  expect(output).toContain("scripts.a\uFFFD[2J");
+});

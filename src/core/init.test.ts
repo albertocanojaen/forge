@@ -6,7 +6,7 @@ import { lineDiff, planInit } from "./init.js";
 const commit = "0123456789abcdef".repeat(4);
 const vitest = { devDependencies: { vitest: "^5" }, scripts: { test: "vitest run" } };
 const vitestFlags =
-  "--reporter=default --reporter=junit --outputFile.junit=reports/junit.xml" as const;
+  '--reporter=default --reporter=junit --outputFile.junit="$PWD/reports/junit.xml"' as const;
 
 function plan(project: object, rootFiles: string[], yarnLock?: string) {
   const facts = { packageJson: JSON.stringify(project), rootFiles, yarnLock };
@@ -34,8 +34,8 @@ it.each(["", "main", commit.slice(24), `${commit}-dirty`])("AC1 refuses the comm
 
 it.each([
   [undefined, "package-lock.json", "", "npm ci", "npm test --"],
-  [undefined, "pnpm-lock.yaml", "", "pnpm install --frozen-lockfile", "pnpm test"],
-  ["pnpm@10.1.0", "yarn.lock", "", "pnpm install --frozen-lockfile", "pnpm test"],
+  [undefined, "pnpm-lock.yaml", "", "pnpm install --frozen-lockfile", "pnpm run test"],
+  ["pnpm@10.1.0", "yarn.lock", "", "pnpm install --frozen-lockfile", "pnpm run test"],
   [undefined, "yarn.lock", "# yarn lockfile v1", "yarn install --frozen-lockfile", "yarn test"],
   ["yarn@4.1.0+sha224.ab", "yarn.lock", "__metadata:", "yarn install --immutable", "yarn test"],
   ["bun@1.2.3", "bun.lock", "", "npm install --global bun@1.2.3 && bun install", "bun run test"],
@@ -76,6 +76,7 @@ it.each([
   "vitest run && eslint .",
   "vitest run && playwright test",
   "vitest --watch",
+  "vitest -w",
   "vitest run | tee log",
   "npm run test:unit",
 ])("AC1 does not guess the JUnit flags for the script %j", (test) => {

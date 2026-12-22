@@ -43,7 +43,8 @@ export async function init(options: InitOptions): Promise<number> {
     for (const line of plan.found) log(line);
 
     for (const { path, content, old } of files) {
-      if (old === content) {
+      // Git on Windows can change the line ends.
+      if (old?.replaceAll("\r\n", "\n") === content) {
         log(`Already right: ${path}`);
         continue;
       }
@@ -54,13 +55,22 @@ export async function init(options: InitOptions): Promise<number> {
           continue;
         }
       }
-      write(folder, path, content, old);
+      try {
+        write(folder, path, content, old);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `Could not write ${path}. ${reason} Solve this and run "forge init" again; it goes on where it stopped.`,
+        );
+      }
       log(`Written: ${path}`);
     }
     log(`\nStill to do:\n${plan.todo.map((step, i) => `${i + 1}. ${step}`).join("\n")}`);
     return 0;
   } catch (error) {
-    log(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    // The message can have text of the repo, which must not send commands to the terminal.
+    const reason = error instanceof Error ? error.message : String(error);
+    log(`Error: ${reason.replace(/[^\P{Cc}\n\t]/gu, "\uFFFD")}`);
     return 1;
   }
 }
@@ -115,7 +125,7 @@ function readTarget(folder: string, path: string): string | undefined {
 function write(folder: string, path: string, content: string, old: string | undefined) {
   // The yes was for what the person saw.
   if (readTarget(folder, path) !== old) {
-    throw new Error(`${path} changed in the meantime. Run this again.`);
+    throw new Error("It changed in the meantime.");
   }
   mkdirSync(dirname(join(folder, path)), { recursive: true });
   const { O_NOFOLLOW, O_TRUNC, O_WRONLY } = constants;
