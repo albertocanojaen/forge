@@ -1,5 +1,9 @@
 # Forge is tried on the demo app. Only what differs from the defaults in docs/MVP.md is here.
 version: 1
+agent:
+  # Cheap model and low limit for the first demo runs. Remove both before Gate A, which judges the defaults.
+  model: claude-haiku-5-5
+  max_usd: 0.5
 app:
   # The tests need a browser. Forge knows nothing about that, so installing it belongs here.
   install: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps --only-shell chromium
