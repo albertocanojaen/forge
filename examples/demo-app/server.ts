@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
-import { type Cart, formatPrice, readCart, totalCents } from "./cart.ts";
+import { type Cart, discountCents, formatPrice, readCart, totalCents } from "./cart.ts";
 
 function page(cart: Cart): string {
+  const discount = discountCents(cart);
   const rows = cart.map(
     ({ id, name, cents, quantity }) =>
       `<p><label>${name} (${formatPrice(cents)})
@@ -16,6 +17,7 @@ function page(cart: Cart): string {
       ${rows.join("\n      ")}
       <button>Update cart</button>
     </form>
+    ${discount > 0 ? `<p>Discount: ${formatPrice(discount)}</p>` : ""}
     <p>Total: <output>${formatPrice(totalCents(cart))}</output></p>
   </body>
 </html>
