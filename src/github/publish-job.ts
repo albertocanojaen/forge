@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
 import { parseConfig } from "../core/config.js";
-import { READY_LABEL } from "../core/gate.js";
+import { ExplainedError, FAILURE_FILE } from "../core/failure.js";
 import { findBadNames, findProblems, type Problem, quote } from "../core/protected-paths.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { createGitHubClient, type PublishGitHub } from "./client.js";
@@ -30,12 +30,12 @@ export type PublishOptions = {
   github?: PublishGitHub;
 };
 
-/** A refusal that a person has to solve. The message goes to the issue. */
-class Refusal extends Error {}
-
 /** The `publish` job: pushes the patch to `forge/issue-N` and opens a draft PR. */
 export async function publishJob(options: PublishOptions): Promise<number> {
   const { environment, folder, log } = options;
+  const failureFile = join(folder, FAILURE_FILE);
+  // The files of the agent are in this folder too, and only Forge may write this one.
+  rmSync(failureFile, { force: true });
   const parsed = envSchema.safeParse(environment);
   if (!parsed.success) {
     const names = parsed.error.issues.map((issue) => issue.path.join(".")).join(", ");
@@ -90,15 +90,9 @@ export async function publishJob(options: PublishOptions): Promise<number> {
     return 0;
   } catch (error) {
     log(`Error: ${messageOf(error)}`);
-    if (error instanceof Refusal) {
-      try {
-        await github.comment(
-          issue,
-          `Forge did not publish its changes. ${error.message}\n\nTo run again, remove the label \`${READY_LABEL}\` and add it again.`,
-        );
-      } catch (commentError) {
-        log(`The issue got no comment: ${messageOf(commentError)}`);
-      }
+    // Other errors can hold paths and output of programs, so they stay in the log.
+    if (error instanceof ExplainedError) {
+      writeFileSync(failureFile, JSON.stringify({ reason: error.message }));
     }
     return 1;
   } finally {
@@ -116,7 +110,8 @@ function pushPatch(
   git.init(baseSha);
   const tip = git.remoteTip(branch);
   const main = tip && git.remoteTip(mainBranch);
-  if (tip && !main) throw new Error("The default branch is gone. Check the repo and run again.");
+  if (tip && !main)
+    throw new ExplainedError("The default branch is gone. Check the repo and run again.");
   git.fetch(tip && main ? [baseSha, tip, main] : [baseSha], { history: tip !== undefined });
   const patterns = parseConfig(git.readFile(baseSha, "forge.yml")).guardrails.protected_paths;
 
@@ -125,7 +120,7 @@ function pushPatch(
   refuseProblems(findBadNames(git.patchPaths(patchFile), before.links, patterns));
   const tree = git.applyPatch(baseSha, patchFile);
   const changes = git.changes(baseSha, tree);
-  if (changes.length === 0) throw new Error("The patch changes nothing. Run Forge again.");
+  if (changes.length === 0) throw new ExplainedError("The patch changes nothing. Run Forge again.");
   const check = ({ links, paths }: ReturnType<typeof git.files>, all = changes) =>
     refuseProblems(findProblems({ changes: all, links, files: paths, patterns }));
   check(before);
@@ -141,7 +136,7 @@ function pushPatch(
   // The last commit of Forge is its work alone, or a merge that has that work as second parent.
   const last = git.ownCommits(tip, "Forge-Issue", String(issue))[0];
   if (!last) {
-    throw new Refusal(
+    throw new ExplainedError(
       `The branch \`${branch}\` exists, but Forge cannot find its own last commit there. Rename or delete the branch and run again.`,
     );
   }
@@ -155,7 +150,7 @@ function pushPatch(
     !git.isAncestor(lastBase, mainPart) ||
     !git.isAncestor(mainPart, baseSha)
   ) {
-    throw new Refusal(
+    throw new ExplainedError(
       `This run started from an older or different commit of \`${mainBranch}\` than the one in \`${branch}\`, so it could undo newer work. Nothing was pushed. Running the same job again does not help; start a new run.`,
     );
   }
@@ -166,7 +161,7 @@ function pushPatch(
   // What people did stays, and the new work replaces the old work of Forge.
   const merged = git.merge(withoutPeople, tip, work);
   if (merged.conflicts.length > 0) {
-    throw new Refusal(
+    throw new ExplainedError(
       `The new changes conflict with commits that people made on \`${branch}\`. Those commits are safe and nothing was pushed. Finish that pull request by hand, or rename the branch and run again.\n\n${list(merged.conflicts.map(quote))}`,
     );
   }
@@ -180,7 +175,7 @@ function pushPatch(
 
 function refuseProblems(problems: Problem[]) {
   if (problems.length === 0) return;
-  throw new Refusal(
+  throw new ExplainedError(
     `These paths cannot be changed by a run, so nothing was pushed. Change them by hand, or change the issue so that it does not need them, and run again.\n\n${list(problems.map(({ path, reason }) => `${quote(path)} ${reason}`))}`,
   );
 }

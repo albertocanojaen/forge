@@ -55,21 +55,41 @@ const workflow = z
   })
   .parse(raw);
 const jobs = Object.entries(workflow.jobs);
+const expression = (text: string) => `\u0024{{ ${text} }}`;
 
-it("AC1 starts when the label forge:ready is added, and stops at the first job that fails", () => {
+it("AC1 starts when the label forge:ready is added, and only report runs after a job that fails", () => {
   expect(workflow.on).toEqual({ issues: { types: ["labeled"] } });
   expect(jobs.map(([name, job]) => [name, job.if, job.needs])).toEqual([
     ["build", "github.event.label.name == 'forge:ready'", undefined],
     ["gate", undefined, "build"],
     ["implement", undefined, ["build", "gate"]],
     ["publish", undefined, ["build", "gate", "implement"]],
+    [
+      "report",
+      expression("always() && github.event.label.name == 'forge:ready'"),
+      ["build", "gate", "implement", "publish"],
+    ],
   ]);
-  // Only the upload that explains a failed agent run goes on after a failure.
+  // Only the uploads that explain a failure and the last way to say it go on after a failure.
   const conditions = jobs.flatMap(([name, job]) =>
-    job.steps.flatMap((step) => (step.if ? [[name, step.id, step.with.name, step.if]] : [])),
+    job.steps.flatMap(({ id, uses, if: condition, with: input }) =>
+      condition ? [[name, id ?? uses?.split("@")[0], input.name, condition]] : [],
+    ),
   );
+  const download = "actions/download-artifact";
+  const forge = expression("needs.build.outputs.artifact");
+  const agentRun = "needs.implement.result == 'failure' && needs.implement.outputs.artifact";
   expect(conditions).toEqual([
-    ["implement", "save", "agent-run", expect.stringMatching(/^\$\{\{ !cancelled\(\) \}\}$/)],
+    ["gate", "explain", "gate-failure", expression("failure()")],
+    ["implement", "save", "agent-run", expression("!cancelled()")],
+    ["publish", "explain", "publish-failure", expression("failure()")],
+    ["report", download, undefined, expression("needs.gate.outputs.failure")],
+    ["report", download, undefined, expression(agentRun)],
+    ["report", download, undefined, expression("needs.publish.outputs.failure")],
+    ["report", download, undefined, forge],
+    ["report", undefined, undefined, forge],
+    ["report", "report", undefined, forge],
+    ["report", undefined, undefined, expression("always() && steps.report.outcome == 'skipped'")],
   ]);
 });
 
@@ -94,6 +114,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     gate: { contents: "read", issues: "write" },
     implement: { contents: "read" },
     publish: { contents: "write", "pull-requests": "write" },
+    report: { issues: "write" }, // the table also allows pull requests, which it does not need yet
   });
   const key = {
     ANTHROPIC_API_KEY: expect.stringMatching(/^\$\{\{ secrets\.ANTHROPIC_API_KEY \}\}$/),
@@ -101,6 +122,14 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
   };
   const token = { GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ github\.token \}\}$/) };
   const cli = (name: string) => `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`;
+  const results = ["build", "gate", "implement", "publish"]
+    .map((name) => `${name}=${expression(`needs.${name}.result`)}`)
+    .join(" ");
+  const fallback = {
+    FORGE_JOBS: results,
+    GH_TOKEN: expression("github.token"),
+    ISSUE: expression("github.event.issue.number"),
+  };
   const withEnv = jobs.flatMap(([name, job]) =>
     job.steps.filter(({ env }) => Object.keys(env).length > 0).map((s) => [name, s.run, s.env]),
   );
@@ -108,10 +137,12 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["gate", cli("gate"), token],
     ["implement", cli("implement"), key],
     ["publish", cli("publish"), token],
+    ["report", cli("report"), { FORGE_JOBS: results, ...token }],
+    ["report", expect.stringMatching(/^job=report\n/), fallback],
   ]);
   // So there is no other place that gets one, such as an input of an action.
   expect(source.match(/secrets\b|github\.token|github-token/g)).toEqual([
-    ...["github.token", "secrets", "github.token"],
+    ...["github.token", "secrets", "github.token", "github.token", "github.token"],
   ]);
 });
 
@@ -127,10 +158,31 @@ it("AC2 pins every action by commit and saves no token in a checkout", () => {
   expect(checkouts.map((step) => step.with["persist-credentials"])).toEqual(["false", "false"]);
 });
 
+const LAST_WAY = [
+  "job=report",
+  "for item in $FORGE_JOBS; do",
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: this is shell, not a template
+  '  if [ "${item#*=}" != success ]; then job="${item%%=*}"; break; fi',
+  "done",
+  'run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"',
+  'gh api --silent "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" -f "body=**Forge stopped in the job \\`$job\\`.**',
+  "",
+  "**Reason:** The job failed or was cancelled, and Forge could not read why.",
+  "",
+  "**Next step:** Read the log of \\`$job\\` in the run, then remove the label \\`forge:ready\\` from this issue and add it again.",
+  "",
+  '[Open the run]($run)"',
+  'gh api --silent "repos/$GITHUB_REPOSITORY/issues/$ISSUE/labels" -f "labels[]=forge:blocked"',
+  "",
+];
+
 it("AC2 installs nothing and checks nothing out in a job that can write", () => {
-  for (const name of ["gate", "publish"]) {
+  for (const name of ["gate", "publish", "report"]) {
     const steps = workflow.jobs[name]?.steps ?? [];
-    expect(steps.flatMap(({ run }) => run ?? [])).toEqual([
+    const runs = steps.flatMap(({ run }) => run ?? []);
+    // The last way to say it uses only the shell and the GitHub CLI of the runner.
+    if (name === "report") expect(runs.pop()?.split("\n")).toEqual(LAST_WAY);
+    expect(runs).toEqual([
       'tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"',
       `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`,
     ]);
@@ -158,7 +210,18 @@ it("AC4 lets a second run on the same issue wait, and other labels do not replac
   });
 });
 
-it("AC1 AC3 the steps turn an issue with shell code in it into a draft PR", async () => {
+type Scenario = {
+  /** Scripts that replace the stand-ins for programs. */
+  programs?: Record<string, string>;
+  permission?: string;
+  /** A job that is cancelled before its first step. */
+  cancel?: string;
+  /** An artifact that is gone when a job wants it. */
+  lose?: string;
+};
+
+/** Runs the steps of every job like GitHub does, and gives what reached GitHub. */
+async function runWorkflow({ programs = {}, permission = "write", cancel, lose }: Scenario = {}) {
   const root = mkdtempSync(join(tmpdir(), "forge-workflow-test-"));
   const at = (...path: string[]) => join(root, ...path);
   const git = (...args: string[]) =>
@@ -178,12 +241,12 @@ it("AC1 AC3 the steps turn an issue with shell code in it into a draft PR", asyn
       requests.push({ url: `${request.method} ${request.url}`, body });
       if (post)
         response
-          .writeHead(201)
+          .writeHead(request.url?.endsWith("/labels") ? 200 : 201)
           .end('{ "number": 41, "head": { "ref": "forge/issue-9", "repo": null } }');
       else if (request.url?.endsWith("/permission")) {
-        response.end('{ "permission": "write", "user": { "id": 7 } }');
+        response.end(JSON.stringify({ permission, user: { id: 7 } }));
       } else if (request.url?.includes("/pulls?")) response.end("[]");
-      else response.writeHead(404).end();
+      else response.writeHead(request.method === "DELETE" ? 200 : 404).end();
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -221,23 +284,57 @@ it("AC1 AC3 the steps turn an issue with shell code in it into a draft PR", asyn
 console.log(${JSON.stringify(JSON.stringify({ ...answer, total_cost_usd: 0 }))});`,
     );
 
+    // The real one takes the address of GitHub from the runner.
+    program(
+      "gh",
+      `const [, , api, , path, , field] = process.argv;
+const [, name, value] = /^(\\w+)(?:\\[\\])?=(.*)$/s.exec(field);
+const body = JSON.stringify({ [name]: field.includes("[]=") ? [value] : value });
+if (api !== "api" || !process.env.GH_TOKEN) process.exit(1);
+fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
+    );
+    for (const [name, script] of Object.entries(programs)) program(name, script);
+
+    const needs: Record<string, { result: string; outputs: Record<string, string> }> = {};
+    const errors: string[] = [];
     const secrets = { token: "secret-token", key: "secret-key" };
     for (const [name, job] of jobs) {
+      const steps: Record<string, { outcome: string; outputs: Record<string, string> }> = {};
+      let failed = [job.needs ?? []].flat().some((need) => needs[need]?.result !== "success");
+      const evaluate = (code: string): unknown => {
+        const context = {
+          needs,
+          steps,
+          runner: { temp: at(name, "temp") },
+          github: { event, sha, token: secrets.token },
+          secrets: { ANTHROPIC_API_KEY: secrets.key },
+          always: () => true,
+          cancelled: () => false,
+          failure: () => failed,
+        };
+        const script = code.replaceAll(".artifact-id", '["artifact-id"]');
+        return new Function(...Object.keys(context), `return ${script}`)(...Object.values(context));
+      };
+      /** Without a status function, a condition also asks that nothing failed. */
+      const applies = (condition = "true") => {
+        const code = condition.replace(/^\$\{\{ (.*) \}\}$/, "$1");
+        return (/(always|cancelled|failure)\(/.test(code) || !failed) && Boolean(evaluate(code));
+      };
+      const outputs: Record<string, string> = {};
+      needs[name] = { result: "skipped", outputs };
+      if (!applies(job.if)) continue;
+      if (name === cancel) {
+        needs[name].result = "cancelled";
+        continue;
+      }
+      failed = false;
       const folder = at(name, "workspace");
       const temp = at(name, "temp");
       mkdirSync(folder, { recursive: true });
       mkdirSync(temp);
       const fill = (value: string) =>
-        value.replace(/\$\{\{ (.+?) \}\}/g, (_, expression: string) => {
-          const from = /^needs\.(\w+)\.outputs\.artifact$/.exec(expression)?.[1];
-          if (from) return from;
-          if (expression === "runner.temp") return temp;
-          if (expression === "github.sha") return sha;
-          if (expression === "github.token") return secrets.token;
-          if (expression === "secrets.ANTHROPIC_API_KEY") return secrets.key;
-          throw new Error(`Unknown expression: ${expression}`);
-        });
-      for (const step of job.steps) {
+        value.replace(/\$\{\{ (.+?) \}\}/g, (_, code: string) => String(evaluate(code) ?? ""));
+      const runStep = async (step: (typeof job.steps)[number], stepOutputs: object) => {
         const input = Object.fromEntries(Object.entries(step.with).map(([k, v]) => [k, fill(v)]));
         const target = join(folder, input.path ?? "");
         const action = step.uses?.split("@")[0];
@@ -256,11 +353,17 @@ console.log(${JSON.stringify(JSON.stringify({ ...answer, total_cost_usd: 0 }))})
             symlinkSync(join(repo, "node_modules"), join(folder, "node_modules"));
           }
         } else if (action === "actions/upload-artifact") {
-          for (const file of (input.path ?? "").trim().split("\n")) {
-            cpSync(join(folder, file), at("artifacts", name, file));
-          }
+          const files = (input.path ?? "").trim().split("\n");
+          const found = files.filter((file) => existsSync(join(folder, file)));
+          if (found.length === 0 && input["if-no-files-found"] === "error")
+            throw new Error("empty");
+          const id = input.name ?? "";
+          for (const file of found) cpSync(join(folder, file), at("artifacts", id, file));
+          if (found.length > 0) Object.assign(stepOutputs, { "artifact-id": id });
         } else if (action === "actions/download-artifact") {
-          const from = input["artifact-ids"] ?? "";
+          const from = input["artifact-ids"];
+          if (!from) throw new Error("This would download every artifact");
+          if (from === lose && name === "report") throw new Error("not found");
           cpSync(at("artifacts", from), input.path ?? folder, { recursive: true });
         } else if (step.run) {
           await promisify(execFile)("bash", ["-e", "-c", fill(step.run)], {
@@ -270,6 +373,8 @@ console.log(${JSON.stringify(JSON.stringify({ ...answer, total_cost_usd: 0 }))})
               GITHUB_EVENT_PATH: at("event.json"),
               GITHUB_REF_NAME: "main",
               GITHUB_REPOSITORY: "o/r",
+              GITHUB_RUN_ATTEMPT: "2",
+              GITHUB_RUN_ID: "77",
               GITHUB_SERVER_URL: `file://${root}`,
               GITHUB_SHA: sha,
               PATH: `${at("bin")}:${process.env.PATH}`,
@@ -278,20 +383,97 @@ console.log(${JSON.stringify(JSON.stringify({ ...answer, total_cost_usd: 0 }))})
             },
           });
         }
+      };
+      for (const [i, step] of job.steps.entries()) {
+        const state = { outcome: "skipped", outputs: {} };
+        steps[step.id ?? i] = state;
+        if (!applies(step.if)) continue;
+        try {
+          await runStep(step, state.outputs);
+          state.outcome = "success";
+        } catch (error) {
+          errors.push(`${name}: ${error}`);
+          state.outcome = "failure";
+          failed = true;
+        }
       }
+      needs[name].result = failed ? "failure" : "success";
+      for (const [key, value] of Object.entries(job.outputs ?? {})) outputs[key] = fill(value);
     }
 
-    expect(git("--git-dir", "o/r.git", "show", "forge/issue-9:a.txt")).toBe("new");
-    const posts = requests.filter(({ url }) => url.startsWith("POST"));
-    expect(posts.map(({ url }) => url)).toEqual(["POST /repos/o/r/pulls"]);
-    expect(JSON.parse(posts[0]?.body ?? "")).toMatchObject({ draft: true, head: "forge/issue-9" });
     const files = readdirSync(root, { recursive: true, encoding: "utf8" });
     expect(files.filter((file) => file.includes("pwned"))).toEqual([]);
+    const writes = requests.filter(({ url }) => !url.startsWith("GET"));
+    const pushed = git("--git-dir", "o/r.git", "branch", "--list", "forge/issue-9") !== "";
+    return {
+      errors,
+      results: Object.values(needs).map(({ result }) => result),
+      writes: writes.map(({ url }) => url),
+      bodies: writes.map(({ body }): unknown => (body ? JSON.parse(body) : undefined)),
+      text: pushed ? git("--git-dir", "o/r.git", "show", "forge/issue-9:a.txt") : undefined,
+    };
   } finally {
     server.close();
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+it("AC1 AC3 a good run turns an issue with shell code into a draft PR and clears the label", async () => {
+  const { errors, writes, bodies, text } = await runWorkflow();
+  expect(errors).toEqual([]);
+  expect(text).toBe("new");
+  expect(writes).toEqual([
+    "POST /repos/o/r/pulls",
+    "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
+  ]);
+  expect(bodies[0]).toMatchObject({ draft: true, head: "forge/issue-9" });
 }, 60_000);
+
+const crash = `console.error("Error: boom\\n    at run (/x/a.js:1:2)\\n\\n" + process.env.HOME);
+process.exit(1);`;
+const protectedChange = `require("node:fs").mkdirSync(".github");
+require("node:fs").writeFileSync(".github/x.yml", "x");
+console.log('{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}');`;
+
+const crashInPublish = `if (process.env.GIT_DIR?.includes("forge-publish-")) { ${crash} }
+const env = { ...process.env, PATH: process.env.PATH.split(":").slice(1).join(":") };
+const options = { env, stdio: "inherit" };
+process.exit(require("node:child_process").spawnSync("git", process.argv.slice(2), options).status);`;
+
+it.each<[string, Scenario, string, string]>([
+  ["build fails", { programs: { pnpm: crash } }, "build", "could not read why"],
+  ["the gate refuses", { permission: "read" }, "gate", "only people with write access"],
+  ["the agent crashes", { programs: { claude: crash } }, "implement", "stopped with an error"],
+  ["the patch is refused", { programs: { claude: protectedChange } }, "publish", "is protected"],
+  ["publish crashes", { programs: { git: crashInPublish } }, "publish", "before it could say why"],
+  ["a job is cancelled", { cancel: "implement" }, "implement", "cancelled, or the job reached"],
+  [
+    "the reason is gone",
+    { permission: "read", lose: "gate-failure" },
+    "gate",
+    "could not read why",
+  ],
+  ["Forge is gone", { permission: "read", lose: "forge-cli" }, "gate", "could not read why"],
+  ["only the report fails", { lose: "forge-cli" }, "report", "could not read why"],
+])(
+  "AC1 AC2 leaves one comment and the label when %s",
+  async (_name, scenario, job, reason) => {
+    const { writes, bodies } = await runWorkflow(scenario);
+    const issue = writes.flatMap((url, i) => (url.includes("/issues/") ? [[url, bodies[i]]] : []));
+    expect(issue.sort()).toEqual([
+      ["POST /repos/o/r/issues/9/comments", { body: expect.stringContaining(reason) }],
+      ["POST /repos/o/r/issues/9/labels", { labels: ["forge:blocked"] }],
+    ]);
+    const comment = JSON.stringify(issue);
+    expect(comment).toContain(`Forge stopped in the job \`${job}\``);
+    expect(comment).toMatch(
+      /Next step:.*remove the label `forge:ready` from this issue and add it/,
+    );
+    expect(comment).toMatch(/\(file:[^)]*\/o\/r\/actions\/runs\/77\/attempts\/2\)/);
+    expect(comment).not.toMatch(/boom|a\.js|forge-implement-|secret-/);
+  },
+  60_000,
+);
 
 it("the forge.yml of this repo points at files of the demo app", () => {
   const { app } = parseConfig(readFileSync(join(repo, "forge.yml"), "utf8"));

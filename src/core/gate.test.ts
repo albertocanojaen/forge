@@ -14,7 +14,6 @@ const eventWith = (issue: object = {}, event: object = {}) => ({
 
 async function gate(event: unknown, github: Partial<GateGitHub> = {}) {
   const calls: string[] = [];
-  const comments: string[] = [];
   const result = await runGate({
     event,
     baseSha,
@@ -27,22 +26,18 @@ async function gate(event: unknown, github: Partial<GateGitHub> = {}) {
         calls.push(`read ${path} ${ref}`);
         return undefined;
       },
-      comment: async (issue, text) => {
-        comments.push(`#${issue} ${text}`);
-      },
       ...github,
     },
   });
-  return { result, calls, comments };
+  return { result, calls, reason: result.allowed ? "" : result.reason };
 }
 
 it.each(["admin", "write"])("AC1 gives the work item to a person with %s access", async (level) => {
-  const { result, comments } = await gate(eventWith(), { permissionOf: async () => level });
+  const { result } = await gate(eventWith(), { permissionOf: async () => level });
   expect(result).toMatchObject({
     allowed: true,
     workItem: { issue: 6, criteria: [{ id: "AC1" }], baseSha },
   });
-  expect(comments).toEqual([]);
 });
 
 it("AC1 checks the person who added the label and reads forge.yml from the base commit", async () => {
@@ -51,25 +46,22 @@ it("AC1 checks the person who added the label and reads forge.yml from the base 
 });
 
 it.each(["read", "triage", "none", "", "WRITE", "constructor"])(
-  'AC2 refuses the permission "%s" with a polite comment and reads nothing else',
+  'AC2 refuses the permission "%s" with a polite reason and reads nothing else',
   async (level) => {
-    const { result, calls, comments } = await gate(eventWith({ body: null }), {
+    const { result, calls, reason } = await gate(eventWith({ body: null }), {
       permissionOf: async () => level,
     });
     expect(result.allowed).toBe(false);
     expect(calls).toEqual([]);
-    expect(comments).toEqual([
-      expect.stringMatching(/^#6 Thanks for your interest, @ana!.*only people with write access/),
-    ]);
+    expect(reason).toMatch(/^Thanks for your interest, @ana!.*only people with write access/);
   },
 );
 
 it("AC3 refuses an issue without criteria and shows how to write them", async () => {
-  const { result, comments } = await gate(eventWith({ body: "Just do it" }));
+  const { result, reason } = await gate(eventWith({ body: "Just do it" }));
   expect(result.allowed).toBe(false);
-  expect(comments).toHaveLength(1);
-  expect(comments[0]).toContain("no acceptance criteria");
-  expect(comments[0]).toContain("## Acceptance criteria\n\n- AC1: Given");
+  expect(reason).toContain("no acceptance criteria");
+  expect(reason).toContain("## Acceptance criteria\n\n- AC1: Given");
 });
 
 const fail = async () => {
@@ -77,29 +69,24 @@ const fail = async () => {
 };
 
 describe("AC4 the answer is no", () => {
-  it("AC4 when the permission check fails, without the details in the comment", async () => {
-    const { result, calls, comments } = await gate(eventWith(), { permissionOf: fail });
+  it("AC4 when the permission check fails, without the details in the reason", async () => {
+    const { result, calls, reason } = await gate(eventWith(), { permissionOf: fail });
     expect(result.allowed).toBe(false);
     expect(calls).toEqual([]);
-    expect(comments[0]).toContain("could not check if @ana has write access");
-    expect(comments[0]).not.toContain("secret");
+    expect(reason).toContain("could not check if @ana has write access");
+    expect(reason).not.toContain("secret");
   });
 
   it("AC4 when forge.yml cannot be read", async () => {
-    const { result, comments } = await gate(eventWith(), { readFile: fail });
+    const { result, reason } = await gate(eventWith(), { readFile: fail });
     expect(result.allowed).toBe(false);
-    expect(comments[0]).not.toContain("secret");
+    expect(reason).not.toContain("secret");
   });
 
   it("AC4 when forge.yml is not valid", async () => {
-    const { result, comments } = await gate(eventWith(), { readFile: async () => "nope: 1" });
+    const { result, reason } = await gate(eventWith(), { readFile: async () => "nope: 1" });
     expect(result.allowed).toBe(false);
-    expect(comments[0]).toContain("nope: unknown key");
-  });
-
-  it("AC4 when the comment fails too", async () => {
-    const { result } = await gate(eventWith(), { permissionOf: fail, comment: fail });
-    expect(result).toMatchObject({ allowed: false, commentError: "secret detail" });
+    expect(reason).toContain("nope: unknown key");
   });
 
   it.each([
@@ -109,8 +96,8 @@ describe("AC4 the answer is no", () => {
     ["a strange login", eventWith({}, { sender: { id: 7, login: "../../x" } })],
     ["no event", null],
   ])("AC4 for %s, without any call", async (_name, event) => {
-    const { result, calls, comments } = await gate(event);
+    const { result, calls } = await gate(event);
     expect(result.allowed).toBe(false);
-    expect([...calls, ...comments]).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });
