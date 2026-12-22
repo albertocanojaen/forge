@@ -73,7 +73,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["gate", undefined, "build"],
     ["implement", undefined, ["build", "gate"]],
     ["publish", undefined, ["build", "gate", "implement"]],
-    ["verify", undefined, ["build", "publish"]],
+    ["verify", undefined, ["build", "gate", "publish"]],
     [
       "report",
       expression("always() && github.event.label.name == 'forge:ready'"),
@@ -184,7 +184,11 @@ it("AC1 verify tests the commit that publish pushed, with the config of the base
     steps.filter(({ uses }) => uses?.startsWith(`${action}@`)).map((step) => step.with);
   const commit = expression("needs.publish.outputs.commit");
   expect(inputs("actions/checkout")).toEqual([
-    { ref: expression("github.sha"), path: "base", "persist-credentials": "false" },
+    {
+      ref: expression("needs.gate.outputs.base_sha"),
+      path: "base",
+      "persist-credentials": "false",
+    },
     { ref: commit, path: "checkout", "persist-credentials": "false" },
   ]);
   expect(workflow.jobs.publish?.outputs).toEqual({
@@ -209,6 +213,27 @@ it("AC1 verify tests the commit that publish pushed, with the config of the base
     },
     { name: "screenshots", path: "screenshots", "if-no-files-found": "ignore" },
   ]);
+});
+
+it("AC2 every job works from the commit that the gate fixed, and none from the commit of the event", () => {
+  expect(workflow.jobs.gate?.outputs).toEqual({
+    artifact: expression("steps.save.outputs.artifact-id"),
+    base_branch: expression("steps.gate.outputs.base_branch"),
+    base_sha: expression("steps.gate.outputs.base_sha"),
+    failure: expression("steps.explain.outputs.artifact-id"),
+  });
+  const refs = jobs.flatMap(([name, job]) =>
+    job.steps.flatMap(({ uses, with: { ref } }) =>
+      uses?.startsWith("actions/checkout@") ? [[name, ref]] : [],
+    ),
+  );
+  expect(refs).toEqual([
+    ["build", expression("job.workflow_sha")],
+    ["implement", expression("needs.gate.outputs.base_sha")],
+    ["verify", expression("needs.gate.outputs.base_sha")],
+    ["verify", expression("needs.publish.outputs.commit")],
+  ]);
+  expect(source).not.toMatch(/github\.(sha|ref)|GITHUB_(SHA|REF)/);
 });
 
 it("AC2 goes on after an error only in the upload of the screenshots", () => {
@@ -268,6 +293,10 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     FORGE_CHECKOUT: "checkout",
     FORGE_COMMIT: expression("needs.publish.outputs.commit"),
   };
+  const base = {
+    FORGE_BASE_BRANCH: expression("needs.gate.outputs.base_branch"),
+    FORGE_BASE_SHA: expression("needs.gate.outputs.base_sha"),
+  };
   const proof = {
     FORGE_COMMIT: expression("needs.publish.outputs.commit"),
     FORGE_PULL: expression("needs.publish.outputs.pull"),
@@ -285,7 +314,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["build", expect.stringMatching(/^if \[ -z /), own],
     ["gate", cli("gate"), token],
     ["implement", cli("implement"), key],
-    ["publish", cli("publish"), token],
+    ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
     ["report", expect.stringMatching(/^job=report\n/), fallback],
