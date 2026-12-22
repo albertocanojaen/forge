@@ -34,7 +34,7 @@ describe("the built CLI", () => {
     expect(listed).toEqual(commands);
   });
 
-  it.each(commands.slice(1))(
+  it.each(commands.slice(2))(
     "AC2 %s exits with code 2 and says it is not implemented yet",
     (command) => {
       const result = run(command);
@@ -47,6 +47,17 @@ describe("the built CLI", () => {
     const result = run(...args);
     expect(result.status).toBe(2);
     expect(result.stderr).toMatch(/Usage: forge|forge --help/);
+  });
+
+  it("AC5 implement stops when the job has a GitHub token", () => {
+    const result = spawnSync(process.execPath, [join(outDir, "cli.js"), "implement"], {
+      cwd: outDir,
+      env: { ANTHROPIC_API_KEY: "k", FORGE_CHECKOUT: root, GITHUB_TOKEN: "secret", PATH: "/bin" },
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("GITHUB_TOKEN is set");
+    expect(result.stderr).not.toContain("secret");
   });
 
   describe("gate", () => {

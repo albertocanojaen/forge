@@ -1,0 +1,128 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative } from "node:path";
+import { z } from "zod";
+import { type AgentRun, agentRunSchema, buildPrompt, readAgentExit } from "../core/agent-run.js";
+import { parseConfig } from "../core/config.js";
+import { type WorkItem, workItemSchema } from "../core/work-item.js";
+import { runClaude } from "./claude.js";
+import { takeSnapshot } from "./snapshot.js";
+
+const envSchema = z.object({
+  ANTHROPIC_API_KEY: z.string().min(1),
+  /** The clean checkout of the base commit that the agent works in. */
+  FORGE_CHECKOUT: z.string().min(1),
+  PATH: z.string().min(1),
+});
+
+export type ImplementOptions = {
+  environment: NodeJS.ProcessEnv;
+  /** Where `work-item.json` is, and where the results go. Must be outside the checkout. */
+  folder: string;
+  log: (line: string) => void;
+  runAgent?: typeof runClaude;
+  now?: () => number;
+};
+
+/**
+ * The `implement` job: writes `run.json`, and `changes.patch` only when the status is "ok".
+ * Any exit code other than 0 stops the jobs that need this one.
+ */
+export async function implementJob(options: ImplementOptions): Promise<number> {
+  const { environment, folder, log, runAgent = runClaude, now = Date.now } = options;
+  const patchFile = join(folder, "changes.patch");
+  const runFile = join(folder, "run.json");
+  for (const file of [patchFile, runFile]) rmSync(file, { force: true });
+
+  const env = envSchema.safeParse(environment);
+  if (!env.success) {
+    const names = env.error.issues.map((issue) => issue.path.join(".")).join(", ");
+    log(`Error: missing or wrong environment variables: ${names}. Run this in GitHub Actions.`);
+    return 1;
+  }
+  // A child can read the environment of its parent, so leaving the token out of its own is not enough.
+  const token = ["GITHUB_TOKEN", "GH_TOKEN"].find((name) => environment[name]);
+  if (token) {
+    log(`Error: ${token} is set, and the agent must not get it. Remove it from this job.`);
+    return 1;
+  }
+  const { ANTHROPIC_API_KEY: modelKey, PATH: path } = env.data;
+
+  let checkout: string;
+  let workItem: WorkItem;
+  try {
+    checkout = realpathSync(env.data.FORGE_CHECKOUT);
+    workItem = workItemSchema.parse(
+      JSON.parse(readFileSync(join(folder, "work-item.json"), "utf8")),
+    );
+  } catch {
+    log("Error: FORGE_CHECKOUT or work-item.json is missing or not valid. Run `forge gate` first.");
+    return 1;
+  }
+  const fromCheckout = relative(checkout, realpathSync(folder));
+  if (!fromCheckout.startsWith("..") && !isAbsolute(fromCheckout)) {
+    log("Error: the results would land in the checkout. Run this from a folder outside it.");
+    return 1;
+  }
+
+  const start = now();
+  const temp = mkdtempSync(join(tmpdir(), "forge-implement-"));
+  let run: Omit<AgentRun, "durationMs">;
+  let patch: Buffer | undefined;
+  try {
+    const snapshot = takeSnapshot(checkout, join(temp, "base.git"), workItem.baseSha);
+    if (snapshot.diff().length > 0) {
+      throw new Error("The checkout is not a clean copy of the base commit. Check it out again.");
+    }
+    const config = parseConfig(snapshot.readFile("forge.yml"));
+    const instructionsFile = join(temp, "AGENTS.md");
+    writeFileSync(instructionsFile, snapshot.readFile("AGENTS.md") ?? "");
+    const home = join(temp, "home");
+    mkdirSync(home);
+
+    run = readAgentExit(
+      await runAgent({
+        checkout,
+        home,
+        instructionsFile,
+        prompt: buildPrompt(workItem, config.app),
+        limits: config.agent,
+        modelKey,
+        path,
+        timeoutMs: config.agent.timeout_minutes * 60_000,
+      }),
+    );
+    if (run.status === "ok") {
+      try {
+        patch = snapshot.diff();
+        if (patch.length === 0) run.status = "no_changes";
+        if (patch.includes(modelKey)) {
+          throw new Error(
+            "The changes contain the model key, so they are not used. Replace the key.",
+          );
+        }
+      } catch (error) {
+        run = { ...run, status: "failed", summary: messageOf(error) };
+      }
+    }
+  } catch (error) {
+    run = { status: "failed", summary: messageOf(error), costUsd: 0 };
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+
+  const result = agentRunSchema.parse({
+    ...run,
+    summary: run.summary.replaceAll(modelKey, "[model key]"),
+    durationMs: Math.max(0, Math.round(now() - start)),
+  });
+  if (result.status === "ok" && patch) writeFileSync(patchFile, patch);
+  writeFileSync(runFile, `${JSON.stringify(result, null, 2)}\n`);
+  // The summary can hold agent output, which GitHub Actions could read as a command in the log.
+  log(`The agent run ended as "${result.status}". The summary is in run.json.`);
+  return result.status === "ok" ? 0 : 1;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

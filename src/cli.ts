@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { implementJob } from "./agent/implement-job.js";
 import { COMMANDS, isCommandName } from "./core/commands.js";
 import { gateJob } from "./github/gate-job.js";
 
@@ -14,11 +15,14 @@ Options:
 `;
 
 const [command] = process.argv.slice(2);
+const log = (line: string) => process.stderr.write(`${line}\n`);
 
 if (command === "--help" || command === "-h") {
   process.stdout.write(HELP);
 } else if (command === "gate") {
-  process.exitCode = await gateJob(process.env, (line) => process.stderr.write(`${line}\n`));
+  process.exitCode = await gateJob(process.env, log);
+} else if (command === "implement") {
+  process.exitCode = await implementJob({ environment: process.env, folder: process.cwd(), log });
 } else {
   if (command === undefined) {
     process.stderr.write(`Error: no command given.\n\n${HELP}`);
