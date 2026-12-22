@@ -1,0 +1,19 @@
+# Runs Forge on this repo, as any other repo does; the README has the same file for those.
+name: Forge
+
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  forge:
+    # The most that a job of Forge gets. Each job takes only its part of this.
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/forge.yml
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
