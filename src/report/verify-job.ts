@@ -2,8 +2,15 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import { type Config, parseConfig } from "../core/config.js";
+import {
+  SCREENSHOTS_FILE,
+  SCREENSHOTS_FOLDER,
+  type Screenshots,
+  SKIP_REASONS,
+} from "../core/screenshots.js";
 import {
   MAX_RESULTS_BYTES,
   parseJUnit,
@@ -12,6 +19,7 @@ import {
   type TestReport,
   type TestResults,
 } from "../core/test-report.js";
+import { collectScreenshots } from "./screenshots.js";
 import { readUntrustedFile } from "./untrusted-file.js";
 
 const envSchema = z.object({
@@ -35,7 +43,8 @@ export type VerifyOptions = {
 
 /**
  * The `verify` job: runs the project's own commands on the code of the agent and writes
- * `test-results.json`. Failing tests and missing results are results too, so they give exit code 0.
+ * `test-results.json`, `screenshots.json` and the folder `screenshots`. Failing tests and missing
+ * results are results too, so they give exit code 0.
  */
 export async function verifyJob(options: VerifyOptions): Promise<number> {
   const { environment, folder, log } = options;
@@ -88,10 +97,16 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   };
 
   let results: TestResults;
+  let screenshots: Screenshots = { saved: [], skipped: [], complete: true };
   if (await run(app.install, limits.installMs)) {
     // The branch can hold an old or made-up file, which would count when the tests write none.
     removeFile(join(checkout, app.junit));
+    // The clock of the file system is a few milliseconds behind, so leave a gap around this moment.
+    const since = Date.now() + 10;
+    await wait(30);
     results = collect(await run(app.test, limits.testMs));
+    const target = join(folder, SCREENSHOTS_FOLDER);
+    screenshots = collectScreenshots({ checkout, path: app.screenshots, target, since });
   } else {
     results = problem("install_failed");
   }
@@ -100,16 +115,26 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     results = problem("bad_junit");
     text = JSON.stringify(results);
   }
-  const file = join(folder, RESULTS_FILE);
-  rmSync(file, { recursive: true, force: true });
-  // "wx" never writes through a link.
-  writeFileSync(file, text, { flag: "wx" });
+  for (const [name, content] of [
+    [RESULTS_FILE, text],
+    [SCREENSHOTS_FILE, JSON.stringify(screenshots)],
+  ] as const) {
+    const file = join(folder, name);
+    rmSync(file, { recursive: true, force: true });
+    // "wx" never writes through a link.
+    writeFileSync(file, content, { flag: "wx" });
+  }
   if ("problem" in results) {
     log(`There are no test results: ${results.problem}.`);
   } else {
     const { passed, failed, skipped } = results.report;
     log(`Tests: ${passed} passed, ${failed} failed, ${skipped} skipped.`);
   }
+  log(`Screenshots: ${screenshots.saved.length || "none"}.`);
+  for (const { file, reason } of screenshots.skipped) {
+    log(`Skipped ${JSON.stringify(file)}: ${SKIP_REASONS[reason]}`);
+  }
+  if (!screenshots.complete) log("There were too many files to look at all of them.");
   return 0;
 }
 

@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { matchCriteria } from "../core/criteria.js";
+import { screenshotsSchema } from "../core/screenshots.js";
 import { verifyJob } from "./verify-job.js";
 
 let root: string;
@@ -50,7 +52,11 @@ async function verify(app: Record<string, string>, environment: NodeJS.ProcessEn
   });
   const file = at("test-results.json");
   const results: unknown = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
-  return { code, results, log: lines.join("\n") };
+  const list = at("screenshots.json");
+  const screenshots = existsSync(list)
+    ? screenshotsSchema.parse(JSON.parse(readFileSync(list, "utf8")))
+    : undefined;
+  return { code, results, screenshots, log: lines.join("\n") };
 }
 const save = (file: string) => `mkdir -p out && cp ${file} out/j.xml`;
 
@@ -120,4 +126,52 @@ it("AC4 stops what the tests leave behind, and writes the results through no lin
   expect(readFileSync(at("other.txt"), "utf8")).toBe("keep");
   await new Promise((resolve) => setTimeout(resolve, 1_300));
   expect(existsSync(at("checkout/late"))).toBe(false);
+});
+
+const PNG = "\\x89PNG\\r\\n\\x1a\\n\\0\\0\\0\\rIHDR";
+const shot = (name: string) => `mkdir -p shots && printf '${PNG}' > shots/${name}`;
+
+it("AC1 collects the screenshots of the run, which belong to a criterion by name", async () => {
+  write("checkout/forge.yml", '{ "app": { "screenshots": "wrong/" } }');
+  write("checkout/shots/AC1-old.png", "\x89PNG");
+  const app = {
+    install: shot("AC1-install.png"),
+    test: `${save("bad.xml")}; ${shot("AC1-cart.png")}; ${shot("AC10.png")}; exit 1`,
+    screenshots: "shots/",
+  };
+  const { code, results, screenshots } = await verify(app);
+  expect(code).toBe(0);
+  expect(screenshots).toEqual({
+    saved: ["AC1-cart.png", "AC10.png"],
+    skipped: [
+      { file: "AC1-install.png", reason: "old" },
+      { file: "AC1-old.png", reason: "old" },
+    ],
+    complete: true,
+  });
+  expect(existsSync(at("screenshots/AC1-cart.png"))).toBe(true);
+  const criteria = [{ id: "AC1", text: "x" }];
+  const [matched] = matchCriteria(criteria, results as never, screenshots?.saved ?? []);
+  expect(matched?.screenshots).toEqual(["AC1-cart.png"]);
+});
+
+it.each([
+  ["the tests make none", { test: save("good.xml") }],
+  ["the folder is empty", { test: `mkdir evidence; ${save("good.xml")}` }],
+  ["install fails", { install: "exit 1" }],
+])("AC2 ends well and says that there are none when %s", async (_name, app) => {
+  const result = await verify(app);
+  expect(result.code).toBe(0);
+  expect(result.screenshots).toEqual({ saved: [], skipped: [], complete: true });
+  expect(result.log).toContain("Screenshots: none.");
+  expect(existsSync(at("screenshots"))).toBe(false);
+});
+
+it("AC3 names a skipped file in the data and safely in the log", async () => {
+  const test = "mkdir evidence; echo x > $'evidence/a\\n::error::b.png'";
+  const { code, screenshots, log } = await verify({ test });
+  expect(code).toBe(0);
+  expect(screenshots?.skipped).toEqual([{ file: "a\n::error::b.png", reason: "bad_name" }]);
+  expect(log).toContain('Skipped "a\\n::error::b.png": Its name');
+  expect(log).not.toMatch(/^::error/m);
 });
