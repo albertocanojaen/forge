@@ -123,6 +123,7 @@ it("AC3 shows a name that has only invisible characters", () => {
 it.each([
   [undefined, "unknown", "unknown"],
   [{ costUsd: 0, durationMs: 59_000 }, "0 min 59 s", "unknown"],
+  [{ costUsd: null, durationMs: 59_000 }, "0 min 59 s", "unknown"],
   [{ costUsd: 0.001, durationMs: 3_600_000 }, "60 min 0 s", "less than $0.01"],
 ])("AC4 shows the time and cost of %j", (run, time, cost) => {
   expect(comment({ run })).toContain(

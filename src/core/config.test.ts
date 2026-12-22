@@ -46,13 +46,22 @@ describe("defaults", () => {
   });
 });
 
+it("AC2 has other defaults and limits for Copilot", () => {
+  expect(parseConfig("agent: { runtime: copilot }").agent).toEqual({
+    runtime: "copilot",
+    model: "auto",
+    max_credits: 500,
+    timeout_minutes: 30,
+  });
+});
+
 describe("invalid files", () => {
   it.each([
     [
       "an unknown key",
       "agents: {}",
       "agents: unknown key",
-      "agent:\n      model: claude-sonnet-5-6",
+      "agent:\n      runtime: claude-code\n      model: claude-sonnet-5-6",
     ],
     [
       "an unknown nested key",
@@ -68,6 +77,36 @@ describe("invalid files", () => {
     ],
     ["a limit of zero", "agent: { max_usd: 0 }", "agent.max_usd: Too small", "max_usd: 5"],
     ["an endless limit", "agent: { max_usd: .inf }", "agent.max_usd: Invalid input", "max_usd: 5"],
+    [
+      "an unknown agent",
+      "agent: { runtime: codex }",
+      'agent.runtime: use "claude-code" or "copilot"',
+      "runtime: claude-code",
+    ],
+    [
+      "a limit on turns for Copilot",
+      "agent: { runtime: copilot, max_turns: 9 }",
+      "agent.max_turns: Copilot CLI has no limit on turns",
+      "max_credits: 500",
+    ],
+    [
+      "a limit in dollars for Copilot",
+      "agent: { runtime: copilot, max_usd: 9 }",
+      "agent.max_usd: Copilot CLI has no limit in dollars",
+      "max_credits: 500",
+    ],
+    [
+      "a limit in credits for Claude Code",
+      "agent: { max_credits: 90 }",
+      'agent.max_credits: only for "runtime: copilot"',
+      "max_usd: 5",
+    ],
+    [
+      "fewer credits than Copilot accepts",
+      "agent: { runtime: copilot, max_credits: 29 }",
+      "agent.max_credits: Too small",
+      "max_credits: 500",
+    ],
     ["another version", "version: 2", "version: Invalid input: expected 1", "version: 1"],
     [
       "a section without keys",

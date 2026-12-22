@@ -23,16 +23,34 @@ const protectedPath = text
     error: 'use only names, "*", "**" and "?"; write one path per line instead of "{a,b}"',
   });
 
-const configSchema = z.strictObject({
-  version: z.literal(1).default(1),
-  agent: z
-    .strictObject({
+const timeout = z.int().positive().default(30);
+/** Each agent has only the limits that it can enforce, so none is ignored without a word. */
+const agentSchema = z.discriminatedUnion(
+  "runtime",
+  [
+    z.strictObject({
+      runtime: z.literal("claude-code").default("claude-code"),
       model: text.default("claude-sonnet-5-6"),
       max_turns: z.int().positive().default(60),
       max_usd: z.number().positive().default(5),
-      timeout_minutes: z.int().positive().default(30),
-    })
-    .prefault({}),
+      timeout_minutes: timeout,
+    }),
+    z.strictObject({
+      runtime: z.literal("copilot"),
+      model: text.default("auto"),
+      // Copilot CLI takes no lower limit than 30.
+      max_credits: z.int().min(30).default(500),
+      timeout_minutes: timeout,
+    }),
+  ],
+  {
+    error: ({ code }) => (code === "invalid_union" ? 'use "claude-code" or "copilot"' : undefined),
+  },
+);
+
+const configSchema = z.strictObject({
+  version: z.literal(1).default(1),
+  agent: agentSchema.prefault({}),
   app: z
     .strictObject({
       install: text.default("pnpm install --frozen-lockfile"),
@@ -52,11 +70,14 @@ const configSchema = z.strictObject({
 });
 
 export type Config = z.infer<typeof configSchema>;
+export type Runtime = Config["agent"]["runtime"];
 
-const EXAMPLE = {
-  ...configSchema.parse({}),
-  guardrails: { protected_paths: ["infra/**"] },
-};
+/** Limits that only the other agent has, and what to do about it. */
+const OTHER_LIMITS = new Map([
+  ["copilot max_turns", "Copilot CLI has no limit on turns. Use max_credits and timeout_minutes"],
+  ["copilot max_usd", "Copilot CLI has no limit in dollars. Use max_credits; 1 credit is $0.01"],
+  ["claude-code max_credits", 'only for "runtime: copilot". Use max_usd and max_turns'],
+]);
 
 export class ConfigError extends Error {
   override name = "ConfigError";
@@ -64,13 +85,23 @@ export class ConfigError extends Error {
 
 /** Reads the text of `forge.yml`. Pass `undefined` when the repo has no such file. */
 export function parseConfig(source: string | undefined): Config {
-  const result = configSchema.safeParse(parseYaml(source ?? "") ?? {});
+  const file = parseYaml(source ?? "") ?? {};
+  const result = configSchema.safeParse(file);
   if (result.success) return result.data;
 
+  const agent = isRecord(file) && isRecord(file.agent) ? file.agent : {};
+  const runtime = agent.runtime === "copilot" ? "copilot" : "claude-code";
+  const example = {
+    ...configSchema.parse({ agent: { runtime } }),
+    guardrails: { protected_paths: ["infra/**"] },
+  };
   const problems = result.error.issues.flatMap((issue) =>
     issue.code === "unrecognized_keys"
-      ? issue.keys.map((key) => describe([...issue.path, key], "unknown key"))
-      : [describe(issue.path, issue.message)],
+      ? issue.keys.map((key) => {
+          const other = issue.path[0] === "agent" && OTHER_LIMITS.get(`${runtime} ${key}`);
+          return describe([...issue.path, key], other || "unknown key", example);
+        })
+      : [describe(issue.path, issue.message, example)],
   );
   throw new ConfigError(
     `forge.yml is not valid. Fix this and run again:\n\n${problems.join("\n")}`,
@@ -88,9 +119,9 @@ function parseYaml(source: string): unknown {
   }
 }
 
-function describe(path: PropertyKey[], problem: string): string {
+function describe(path: PropertyKey[], problem: string, whole: unknown): string {
   const key = path.map(String).join(".") || "(whole file)";
-  const example = stringify(exampleFor(path, EXAMPLE)).trimEnd().replaceAll("\n", "\n    ");
+  const example = stringify(exampleFor(path, whole)).trimEnd().replaceAll("\n", "\n    ");
   return `- ${key}: ${problem}\n  Valid example:\n    ${example}\n`;
 }
 

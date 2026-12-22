@@ -75,6 +75,8 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
       throw new Error("The checkout is not a clean copy of the base commit. Check it out again.");
     }
     const config = parseConfig(snapshot.readFile("forge.yml"));
+    const { agent: limits } = config;
+    if (limits.runtime !== "claude-code") throw new Error("Forge cannot run Copilot yet.");
     const instructionsFile = join(temp, "AGENTS.md");
     writeFileSync(instructionsFile, snapshot.readFile("AGENTS.md") ?? "");
     const home = join(temp, "home");
@@ -86,7 +88,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
         home,
         instructionsFile,
         prompt: buildPrompt(workItem, config.app),
-        limits: config.agent,
+        limits,
         modelKey,
         path,
         timeoutMs: config.agent.timeout_minutes * 60_000,
@@ -106,7 +108,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
       }
     }
   } catch (error) {
-    run = { status: "failed", summary: messageOf(error), costUsd: 0 };
+    run = { status: "failed", summary: messageOf(error), costUsd: null };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

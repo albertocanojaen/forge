@@ -76,7 +76,7 @@ type WorkItem = {
 type AgentRun = {
   status: "ok" | "no_changes" | "limit_reached" | "failed";
   summary: string;
-  costUsd: number;                             // an estimate reported by the agent
+  costUsd: number | null;                      // an estimate reported by the agent; null when it reports none
   durationMs: number;
 };
 
@@ -122,6 +122,7 @@ type CriterionResult = {
 ```yaml
 version: 1
 agent:
+  runtime: claude-code
   model: claude-sonnet-5-6
   max_turns: 60
   max_usd: 5
