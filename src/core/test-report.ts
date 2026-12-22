@@ -129,6 +129,15 @@ export function parseJUnit(xml: string): TestReport {
   return { ...totals, tests };
 }
 
+/** All tests of several reports as one. */
+export function joinReports(reports: TestReport[]): TestReport {
+  const totals: Totals = { passed: 0, failed: 0, skipped: 0 };
+  for (const report of reports) {
+    for (const status of STATUSES) totals[status] += report[status];
+  }
+  return { ...totals, tests: reports.flatMap(({ tests }) => tests) };
+}
+
 function isSuite(tag: string): boolean {
   return tag === "testsuites" || tag === "testsuite";
 }

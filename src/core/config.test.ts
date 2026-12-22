@@ -99,6 +99,25 @@ describe("invalid files", () => {
   });
 });
 
+describe("app.junit", () => {
+  it.each(["reports/junit.xml", "{apps,packages}/*/junit.xml", ["a.xml", "b/*.xml"]])(
+    "AC1 AC4 keeps %j as it is",
+    (junit) => {
+      expect(parseConfig(JSON.stringify({ app: { junit } })).app.junit).toEqual(junit);
+    },
+  );
+
+  it.each([
+    ["**/junit.xml", "app.junit: use one"],
+    [["a.xml", "{a,{b,c}}/j.xml"], "app.junit.1: write"],
+    ["{a}/j.xml", "app.junit: write"],
+    ["{..,a}/*/j.xml", 'app.junit: a path with "*" cannot have ".."'],
+    [[], "app.junit: Too small"],
+  ])("AC1 refuses %j and says why", (junit, problem) => {
+    expect(errorFor(JSON.stringify({ app: { junit } }))).toContain(problem);
+  });
+});
+
 describe("protected paths", () => {
   it("AC3 adds the paths of the file to the built-in list", () => {
     const config = parseConfig('guardrails:\n  protected_paths: ["infra/**", AGENTS.md]\n');

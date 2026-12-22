@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
@@ -14,14 +14,13 @@ import {
 } from "../core/screenshots.js";
 import {
   MAX_RESULTS_BYTES,
-  parseJUnit,
   RESULTS_FILE,
   type TestProblem,
   type TestReport,
   type TestResults,
 } from "../core/test-report.js";
+import { readJUnitFiles, removeJUnitFiles } from "./junit-files.js";
 import { collectScreenshots } from "./screenshots.js";
-import { readUntrustedFile } from "./untrusted-file.js";
 
 const envSchema = z.object({
   /** A checkout of the base commit. Only its `forge.yml` is used. */
@@ -31,7 +30,6 @@ const envSchema = z.object({
   FORGE_COMMIT: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
 });
 const SECRETS = ["ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GH_TOKEN"];
-const MAX_JUNIT_BYTES = 20_000_000;
 const MINUTE = 60_000;
 
 export type VerifyOptions = {
@@ -84,16 +82,15 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     log(`\n::${pause}::\nThe command ${ended.ok ? "went well" : ended.reason}.`);
     return ended.ok;
   };
-  const collect = (testsOk: boolean): TestResults => {
-    let report: TestReport;
+  const collect = (testsOk: boolean, since: number): TestResults => {
+    let report: TestReport | undefined;
     try {
-      const xml = readUntrustedFile(checkout, app.junit, MAX_JUNIT_BYTES);
-      if (xml === undefined) return problem("no_junit");
-      report = parseJUnit(xml);
+      report = readJUnitFiles({ checkout, junit: app.junit, since });
     } catch (error) {
       log(`The JUnit file cannot be used: ${inLog(messageOf(error))}`);
       return problem("bad_junit");
     }
+    if (!report) return problem("no_junit");
     return !testsOk && report.failed === 0 ? problem("tests_incomplete") : { report };
   };
 
@@ -101,12 +98,12 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   /** When the tests started, or `undefined` when they did not. */
   let since: number | undefined;
   if (await run(app.install, limits.installMs)) {
-    // The branch can hold an old or made-up file, which would count when the tests write none.
-    removeFile(join(checkout, app.junit));
+    // The branch can hold old or made-up files, which would count when the tests write none.
+    removeJUnitFiles({ checkout, junit: app.junit });
     // The clock of the file system is a few milliseconds behind, so leave a gap around this moment.
     since = Date.now() + 10;
     await wait(30);
-    results = collect(await run(app.test, limits.testMs));
+    results = collect(await run(app.test, limits.testMs), since);
   } else {
     results = problem("install_failed");
   }
@@ -180,14 +177,6 @@ function readConfig(base: string): string | undefined {
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
-  }
-}
-
-function removeFile(file: string) {
-  try {
-    rmSync(file, { force: true });
-  } catch {
-    // It is a folder or behind a file, so it does not count as a JUnit file later either.
   }
 }
 

@@ -54,6 +54,10 @@ const ADD = {
   bun: "bun add --dev",
 } as const;
 
+/** For the test runner of Node. It goes through the environment, so it also gets to a script. */
+const nodeOptions = (file: string) =>
+  `NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${file}" `;
+
 /** How each test tool writes a JUnit file without a change to its own config. */
 const TOOLS = {
   Vitest: {
@@ -77,6 +81,17 @@ const TOOLS = {
     script: /^jest(?!\S)/,
     env: `JEST_JUNIT_OUTPUT_FILE=${JUNIT} `,
     flags: "--reporters=default --reporters=jest-junit",
+  },
+  "Node test runner": {
+    // Part of Node, so a script is the only sign of it.
+    package: "",
+    command: "node --test",
+    // A script with its own reporters or NODE_OPTIONS would not work together with ours.
+    script:
+      /^(node|tsx)( (--import|--require|-r|--loader|--tsconfig|--conditions|-C) \S+| -\S+)*? --test(?!\S)(?!.* --test-reporter)/,
+    // Node does not make the folder.
+    env: `mkdir -p reports && ${nodeOptions(JUNIT)}`,
+    flags: "",
   },
 } as const;
 type Tool = keyof typeof TOOLS;
@@ -182,12 +197,12 @@ function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
   let found: string;
   if (tool) {
     const { env, flags, command: direct } = TOOLS[tool];
-    command = `${env}${script ? test + args : `${EXEC[manager]} ${direct}`} ${flags}`;
+    command = `${env}${script ? test + args : `${EXEC[manager]} ${direct}`} ${flags}`.trimEnd();
     found = `Tests: ${tool} (${script ? "script" : "no script"} "test")`;
     const others = installed.filter((name) => name !== tool);
     if (others.length > 0) {
       todo.push(
-        `Only the results of ${tool} count as proof. ${others.join(" and ")} is installed too, but the script "test" does not run it, and Forge reads one JUnit file.`,
+        `Only the results of ${tool} count as proof. ${others.join(" and ")} is installed too, but the script "test" does not run it. To count both, make each write its own JUnit file and list them in app.junit.`,
       );
     }
   } else if (script) {
@@ -196,6 +211,9 @@ function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
     todo.push(
       `Make "${test}" write a JUnit file to ${JUNIT}, or change app.test in forge.yml. Without that file Forge can prove nothing.${hints.join("")}`,
     );
+    if (!/\b(vitest|playwright|jest)\b/.test(script)) {
+      todo.push(severalPackages(script, test, args));
+    }
   } else {
     found = 'Tests: none found (no script "test")';
     todo.push(
@@ -210,6 +228,20 @@ function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
   return { command, install, found, todo };
 }
 
+/** What to put in forge.yml when the packages of the repo run their own tests. */
+function severalPackages(script: string, test: string, args: string): string {
+  // Turbo starts no test that it has in its cache, stops the others when one fails, and before
+  // version 2.3 keeps NODE_OPTIONS for itself.
+  const turbo = /^turbo (?!.*([|;&<>`$()#]| -- ))/.test(script)
+    ? `${test}${args} --force --continue --env-mode=loose`
+    : undefined;
+  const app = {
+    test: `${nodeOptions("junit.xml")}${turbo ?? test}`,
+    junit: ["apps/*/junit.xml", "packages/*/junit.xml"],
+  };
+  return `If the script "test" starts "node --test" or "tsx --test" in several packages${turbo ? "" : " (with Turbo, also add --force --continue --env-mode=loose to its command)"}, put this under "app" in forge.yml, with the folders of your packages:\n   ${stringify(app, { lineWidth: 0 }).trimEnd().replaceAll("\n", "\n   ")}`;
+}
+
 /** The tool that gets the flags when they are added to the end of a script, if that is certain. */
 function toolOf(script: string): Tool | undefined {
   const parts = script.split("&&").map((part) =>
@@ -221,7 +253,9 @@ function toolOf(script: string): Tool | undefined {
   const last = parts.pop() ?? "";
   if (/[|;&<>`$()#]| -- |--(watch|watchAll|ui)(?!\S)/.test(last)) return undefined;
   // The results of an earlier tool would be missing.
-  if (parts.some((part) => /\b(vitest|playwright|jest)\b/.test(part))) return undefined;
+  if (parts.some((part) => /\b(vitest|playwright|jest)\b| --test(?!\S)/.test(part)))
+    return undefined;
+  if (script.includes("NODE_OPTIONS=") && /^(node|tsx) /.test(last)) return undefined;
   return TOOL_NAMES.find((name) => TOOLS[name].script.test(last));
 }
 

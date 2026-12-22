@@ -43,7 +43,7 @@ const xml = (inside = "") => `<testsuite><testcase name="AC1 x">${inside}</testc
 const good = { passed: 1, failed: 0, skipped: 0 };
 
 /** Runs the job with these commands in the base commit's config, and gives what it leaves. */
-async function verify(app: Record<string, string>, environment: NodeJS.ProcessEnv = {}) {
+async function verify(app: Record<string, string | string[]>, environment: NodeJS.ProcessEnv = {}) {
   write("base/forge.yml", JSON.stringify({ app: { install: "true", junit: "out/j.xml", ...app } }));
   write("checkout/good.xml", xml());
   write("checkout/bad.xml", xml("<failure/>"));
@@ -127,6 +127,23 @@ it.each([
   ["only an old file is there", { test: "true", junit: "good.xml" }, "no_junit"],
 ])("AC4 ends well without a report when %s", async (_name, app, problem) => {
   expect(await verify(app)).toMatchObject({ code: 0, results: { problem } });
+});
+
+const PACKAGES = { junit: "{apps,packages}/*/j.xml" };
+const both = "cp good.xml packages/a/j.xml; cp bad.xml apps/b/j.xml";
+
+it.each([
+  ["all files count", `${both}; exit 1`, { report: { passed: 1, failed: 1, skipped: 0 } }],
+  ["one is broken", `${both}; echo '<testsuite>' > apps/b/j.xml`, { problem: "bad_junit" }],
+  ["only old files are there", "true", { problem: "no_junit" }],
+  [
+    "an old file comes back with its folder",
+    "cp good.xml packages/a/j.xml; mv old apps/c",
+    { problem: "bad_junit" },
+  ],
+])("#83 AC1 AC2 AC3 with several packages: %s", async (_name, test, results) => {
+  for (const path of ["packages/a", "apps/b", "old"]) write(`checkout/${path}/j.xml`, xml());
+  expect(await verify({ ...PACKAGES, test })).toMatchObject({ code: 0, results });
 });
 
 it("AC4 stops what the tests leave behind, and writes the results through no link", async () => {
