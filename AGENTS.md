@@ -21,7 +21,10 @@ One package. Do not add a workspace or a second package.
 - `src/github/`: everything that calls GitHub.
 - `src/agent/`: everything that starts a coding agent.
 - `src/report/`: test results and the PR comment.
-- `src/cli.ts`: one command per CI job; thin, it only connects the parts above.
+- `src/server/`: the local server of `forge ui`.
+- `src/ui/`: the React page. It is built into `dist/` and imports only types from the other folders.
+- `src/daemon/`: installs and runs the service in WSL2.
+- `src/cli.ts`: one command per CI job, and the commands for people; thin, it only connects the parts above.
 - `examples/demo-app/`: the small app that Forge is tried on.
 
 `src/core/` never imports from the other folders.
