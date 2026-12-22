@@ -1,6 +1,6 @@
 {
   "name": "forge",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "description": "Turns a labelled GitHub issue into a draft PR with proof for each acceptance criterion",
   "license": "Apache-2.0",
@@ -12,10 +12,14 @@
   "bin": {
     "forge": "dist/cli.js"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "lint": "biome check --error-on-warnings",
+    "prepack": "rm -rf dist && pnpm build",
     "test": "vitest run",
     "test:demo": "playwright test -c examples/demo-app",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/core && tsc -p examples/demo-app"
