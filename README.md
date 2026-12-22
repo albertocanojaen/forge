@@ -6,7 +6,9 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 ## Use Forge in another repo
 
-1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a commit of this repo, so that the version cannot change by itself.
+**Use it only where you trust everyone who can edit issues, and read an issue before you label it.** Its text goes to the agent, and a manipulated agent could leak the model key.
+
+1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a full commit id from the `main` branch of this repo, so that the version cannot change by itself.
 2. In the settings of your repo, under Actions > General, turn on "Allow GitHub Actions to create and approve pull requests".
 3. There, under Secrets and variables > Actions, add `ANTHROPIC_API_KEY`. Use a separate key with a low spending limit.
 4. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
@@ -28,7 +30,13 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-The defaults expect pnpm; change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. If a permission is missing, the run does not start, and its page under Actions names the permission.
+Before the first run, check that:
+
+- A private repo has GitHub Team or Enterprise. Forge opens draft PRs, which GitHub Free does not have for private repos.
+- The Actions settings of your repo or organization allow this repo and `actions/*`, if they limit what can run.
+- Your tests run on Node 24.
+
+The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
 ## Set up the project (once)
 

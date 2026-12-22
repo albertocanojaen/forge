@@ -146,6 +146,18 @@ it("AC2 builds Forge from the commit of its own workflow, never from the repo th
   const run = (REPOSITORY: string, COMMIT: string) =>
     spawnSync("bash", ["-e", "-c", guard?.run ?? ""], { env: { REPOSITORY, COMMIT } }).status;
   expect([run("f/forge", "abc"), run("", "abc"), run("f/forge", "")]).toEqual([0, 1, 1]);
+  // Every step, because one more command or a cache, which belongs to the repo that calls, could
+  // change Forge.
+  const steps = workflow.jobs.build?.steps.slice(2) ?? [];
+  expect(steps.map((step) => step.run ?? [step.uses?.split("@")[0], step.with])).toEqual([
+    ["actions/setup-node", { "node-version": "24", "package-manager-cache": "false" }],
+    "corepack enable pnpm",
+    "pnpm install --frozen-lockfile",
+    "pnpm build",
+    "pnpm prune --prod",
+    "tar -czf forge.tgz package.json dist node_modules",
+    ["actions/upload-artifact", expect.objectContaining({ path: "forge.tgz" })],
+  ]);
   // The other jobs check out only the repo that calls, which is the default.
   const others = jobs.filter(([name]) => name !== "build").flatMap(([, job]) => job.steps);
   expect(others.filter((step) => "repository" in step.with)).toEqual([]);
