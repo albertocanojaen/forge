@@ -111,7 +111,7 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           path: ${{ runner.temp }}/forge
       - run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
-      - run: npm install --global @anthropic-ai/claude-code@2.1.355
+      - run: npm install --global @anthropic-ai/claude-code@2.1.356
       - run: node "$RUNNER_TEMP/forge/dist/cli.js" implement
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
