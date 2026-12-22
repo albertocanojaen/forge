@@ -1,0 +1,8 @@
+{
+  // rootDir makes any import from outside src/core/ a type error.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "."
+  },
+  "include": ["."]
+}
