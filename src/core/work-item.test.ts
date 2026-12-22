@@ -43,6 +43,9 @@ describe("the story template", () => {
           text: 'Given 8 breads in the cart, when I look at the demo shop, then the page shows "Discount: €2.00".',
         },
       ],
+      readFirst:
+        "- `examples/demo-app/cart.ts`\n- `examples/demo-app/cart.spec.ts`\n- `examples/demo-app/page.spec.ts`",
+      outOfScope: "- Discount codes\n- Changes outside `examples/demo-app/`",
       baseSha,
     });
     expect(workItemSchema.parse(JSON.parse(JSON.stringify(item)))).toEqual(item);
@@ -90,6 +93,42 @@ describe("the story template", () => {
     expect(errorFor("## Acceptance criteria\n- AC1: one\n- AC1: two")).toContain(
       "AC1 is used more than once",
     );
+  });
+});
+
+describe("Read first and Out of scope", () => {
+  const criteria = "## Acceptance criteria\n- one\n";
+
+  it("AC1 reads both sections of the template file, also with Windows line ends", () => {
+    const template = readFileSync(join(root, ".github/ISSUE_TEMPLATE/story.md"), "utf8");
+    expect(parse(template.replaceAll("\n", "\r\n"))).toMatchObject({
+      readFirst: '- File or document section that matters, or "nothing"',
+      outOfScope: "- What not to do here",
+    });
+  });
+
+  it.each([
+    ["both sections", "", "", ""],
+    ["Read first", "## Out of scope\n- b", "", "- b"],
+    ["Out of scope", "## Read first\n- a", "- a", ""],
+    ["the text of both", "## Read first\n\n## Out of scope\n", "", ""],
+  ])("AC2 accepts an issue without %s", (_name, sections, readFirst, outOfScope) => {
+    expect(parse(criteria + sections)).toMatchObject({ readFirst, outOfScope });
+  });
+
+  it("AC3 removes HTML comments and zero-width characters", () => {
+    const body = `${criteria}## Read\u200b first\n- a\u200b.ts<!-- x\n- y -->\n## Out of <!-- z -->scope\n- b\ufeff<!-- c -->`;
+    expect(parse(body)).toMatchObject({ readFirst: "- a.ts", outOfScope: "- b" });
+  });
+});
+
+describe("the MVP document", () => {
+  it("AC4 lists the same work item fields as the schema", () => {
+    const mvp = readFileSync(join(root, "docs/MVP.md"), "utf8");
+    const type = /^type WorkItem = \{\n([\s\S]*?)^\};/m.exec(mvp)?.[1] ?? "";
+    const fields = [...type.matchAll(/^ {2}(\w+):/gm)].map(([, name]) => name);
+    expect(fields).toEqual(Object.keys(workItemSchema.shape));
+    expect(fields).toEqual(expect.arrayContaining(["readFirst", "outOfScope"]));
   });
 });
 

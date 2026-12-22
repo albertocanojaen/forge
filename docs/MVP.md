@@ -51,6 +51,8 @@ type WorkItem = {
   title: string;
   story: string;
   criteria: { id: string; text: string }[];   // id is "AC1", "AC2", …
+  readFirst: string;                           // "" when the issue has no such section
+  outOfScope: string;                          // "" when the issue has no such section
   baseSha: string;
 };
 
