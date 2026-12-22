@@ -134,6 +134,7 @@ jobs:
       contents: write
       pull-requests: write
     outputs:
+      commit: ${{ steps.publish.outputs.commit }}
       failure: ${{ steps.explain.outputs.artifact-id }}
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -152,7 +153,8 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           path: ${{ runner.temp }}/forge
       - run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
-      - run: node "$RUNNER_TEMP/forge/dist/cli.js" publish
+      - id: publish
+        run: node "$RUNNER_TEMP/forge/dist/cli.js" publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - id: explain
@@ -162,9 +164,54 @@ jobs:
           name: publish-failure
           path: failure.json
 
+  # Runs code that the agent wrote, so it has no secret and no saved token, and the next job does not
+  # trust what it leaves.
+  verify:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    # Must be longer than the limits in src/report/verify-job.ts together.
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact-id }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The commands and paths come from here and not from the branch of the agent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.publish.outputs.commit }}
+          path: checkout
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/forge
+      - run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
+      - run: corepack enable pnpm
+      - run: node "$RUNNER_TEMP/forge/dist/cli.js" verify
+        env:
+          FORGE_BASE: base
+          FORGE_CHECKOUT: checkout
+          FORGE_COMMIT: ${{ needs.publish.outputs.commit }}
+      - id: save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: test-results.json
+          if-no-files-found: error
+
   # Says on the issue why a run stopped, or clears the label forge:blocked after a good run.
   report:
-    needs: [build, gate, implement, publish]
+    needs: [build, gate, implement, publish, verify]
     # Also after a failed or cancelled job, but not for other labels.
     if: ${{ always() && github.event.label.name == 'forge:ready' }}
     runs-on: ubuntu-latest
@@ -189,6 +236,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.publish.outputs.failure }}
+      # In its own folder, so that it cannot replace a file of Forge.
+      - if: ${{ needs.verify.outputs.artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          path: verify
       - if: ${{ needs.build.outputs.artifact }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -200,7 +253,7 @@ jobs:
         if: ${{ needs.build.outputs.artifact }}
         run: node "$RUNNER_TEMP/forge/dist/cli.js" report
         env:
-          FORGE_JOBS: build=${{ needs.build.result }} gate=${{ needs.gate.result }} implement=${{ needs.implement.result }} publish=${{ needs.publish.result }}
+          FORGE_JOBS: build=${{ needs.build.result }} gate=${{ needs.gate.result }} implement=${{ needs.implement.result }} publish=${{ needs.publish.result }} verify=${{ needs.verify.result }}
           GITHUB_TOKEN: ${{ github.token }}
       # Forge itself is missing, because build failed or a download above did.
       - if: ${{ always() && steps.report.outcome == 'skipped' }}
@@ -219,6 +272,6 @@ jobs:
           [Open the run]($run)"
           gh api --silent "repos/$GITHUB_REPOSITORY/issues/$ISSUE/labels" -f "labels[]=forge:blocked"
         env:
-          FORGE_JOBS: build=${{ needs.build.result }} gate=${{ needs.gate.result }} implement=${{ needs.implement.result }} publish=${{ needs.publish.result }}
+          FORGE_JOBS: build=${{ needs.build.result }} gate=${{ needs.gate.result }} implement=${{ needs.implement.result }} publish=${{ needs.publish.result }} verify=${{ needs.verify.result }}
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number }}

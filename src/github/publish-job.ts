@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -15,6 +15,8 @@ const envSchema = z.object({
   GITHUB_EVENT_PATH: z.string().min(1),
   /** For an `issues` event this is the default branch. */
   GITHUB_REF_NAME: z.string().min(1),
+  /** Where a step leaves its outputs. */
+  GITHUB_OUTPUT: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SERVER_URL: z.url(),
   GITHUB_SHA: z.string(),
@@ -75,7 +77,8 @@ export async function publishJob(options: PublishOptions): Promise<number> {
   try {
     const url = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`;
     const git = createGit(gitDir, url, env.GITHUB_TOKEN);
-    pushPatch(git, workItem, branch, env.GITHUB_REF_NAME, join(folder, "changes.patch"));
+    const patchFile = join(folder, "changes.patch");
+    const commit = pushPatch(git, workItem, branch, env.GITHUB_REF_NAME, patchFile);
 
     const open = await github.findOpenPullRequest(branch);
     const number =
@@ -86,6 +89,8 @@ export async function publishJob(options: PublishOptions): Promise<number> {
         base: env.GITHUB_REF_NAME,
         body: `Closes #${issue}\n\nMade by Forge. Review it like any other pull request.`,
       }));
+    // `verify` tests this commit, also when somebody pushes to the branch in the meantime.
+    appendFileSync(env.GITHUB_OUTPUT, `commit=${commit}\n`);
     log(`${open ? "Updated" : "Opened draft"} PR #${number} from ${branch}.`);
     return 0;
   } catch (error) {
@@ -100,13 +105,14 @@ export async function publishJob(options: PublishOptions): Promise<number> {
   }
 }
 
+/** Gives the commit that the branch has now. */
 function pushPatch(
   git: ReturnType<typeof createGit>,
   { issue, baseSha }: WorkItem,
   branch: string,
   mainBranch: string,
   patchFile: string,
-) {
+): string {
   git.init(baseSha);
   const tip = git.remoteTip(branch);
   const main = tip && git.remoteTip(mainBranch);
@@ -130,7 +136,7 @@ function pushPatch(
   const work = git.commit(tree, [baseSha], message("Implement issue"));
   if (!tip || !main) {
     git.push(work, branch);
-    return;
+    return work;
   }
 
   // The last commit of Forge is its work alone, or a merge that has that work as second parent.
@@ -165,12 +171,14 @@ function pushPatch(
       `The new changes conflict with commits that people made on \`${branch}\`. Those commits are safe and nothing was pushed. Finish that pull request by hand, or rename the branch and run again.\n\n${list(merged.conflicts.map(quote))}`,
     );
   }
-  if (merged.tree === git.treeOf(tip)) return;
+  if (merged.tree === git.treeOf(tip)) return tip;
   // Check all that the PR will show, except what people changed. People can add links too.
   const known = new Set([...changes, ...git.changes(oldWork, tip)].map(({ path }) => path));
   const shown = git.changes(baseSha, merged.tree).filter(({ path }) => !known.has(path));
   check(git.files(merged.tree), [...changes, ...shown]);
-  git.push(git.commit(merged.tree, [tip, work], message("Update the work on issue")), branch);
+  const update = git.commit(merged.tree, [tip, work], message("Update the work on issue"));
+  git.push(update, branch);
+  return update;
 }
 
 function refuseProblems(problems: Problem[]) {
