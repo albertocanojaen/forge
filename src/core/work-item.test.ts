@@ -178,3 +178,39 @@ describe("hidden text", () => {
     expect(errorFor("## Acceptance criteria\n- one", "\u200b")).toContain("title is empty");
   });
 });
+
+describe("crafted text of the largest size GitHub accepts", () => {
+  const SIZE = 65_536;
+  const start = "## Acceptance criteria\n- a";
+  const fill = (part: string, size = SIZE) => part.repeat(Math.floor(size / part.length));
+  const third = SIZE / 3;
+
+  // Each of these takes well under 100 ms; the slow versions took seconds to minutes.
+  it.each([
+    [
+      "comments that keep joining",
+      `${start}${fill("<!", third / 4)}<!-- -->${fill("-- -->", (third * 3) / 4)}${fill("<!--", third)}`,
+    ],
+    ["comments that are never closed", `${start}${fill("<!--")}`],
+    ["a long heading", `# ${fill("#")}x\n${start}`],
+    ["a heading with many spaces", `# a${fill(" ")}x\n${start}`],
+    ["a list item with a line separator", `${start}\n- ${fill(" ")}x\u2028y`],
+    ["many blank lines", `## Acceptance criteria\na${fill("\n ")}x`],
+    ["many list items", `${start}${fill("\n- b")}`],
+    ["a long id", `${start}\n- AC${fill("1")}x`],
+  ])("AC4 parses %s in linear time", (_name, body) => {
+    const before = performance.now();
+    try {
+      parse(body);
+    } catch (error) {
+      expect(error).toBeInstanceOf(WorkItemError);
+    }
+    expect(performance.now() - before).toBeLessThan(1_000);
+  });
+
+  it("AC4 removes comments nested to the full size", () => {
+    const depth = Math.floor((SIZE - 100) / 8);
+    const nested = `${"<!".repeat(depth)}<!-- x -->${"-- -->".repeat(depth)}`;
+    expect(criteriaOf(`- one${nested}`)).toEqual([{ id: "AC1", text: "one" }]);
+  });
+});

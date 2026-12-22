@@ -31,7 +31,7 @@ export function parseWorkItem({ issue, title, body, baseSha }: IssueInput): Work
   if (!visibleTitle) {
     throw new WorkItemError("The issue title is empty. Write a title and run again.");
   }
-  const lines = removeHidden(body ?? "").split(/\r\n?|\n/);
+  const lines = removeHidden(body ?? "").split(/\r\n?|[\n\u2028\u2029]/);
   const headings = findHeadings(lines);
   const story = section(lines, headings, /^(user )?story$/i) ?? lines.slice(0, headings[0]?.line);
   const criteria = parseCriteria(section(lines, headings, /^(acceptance )?criteria$/i) ?? []);
@@ -47,18 +47,29 @@ export function parseWorkItem({ issue, title, body, baseSha }: IssueInput): Work
 
 /** Removes what a person does not see on GitHub: invisible characters and HTML comments. */
 function removeHidden(source: string): string {
-  let text = source.replace(/[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB]/gu, "");
-  // Removing one comment can put the two halves of another together.
-  for (let before = ""; before !== text; ) {
-    before = text;
-    text = text.replace(/<!--(?:-?>|[\s\S]*?-->)/g, "");
+  const text = source.replace(/[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB]/gu, "");
+  // One pass, so crafted text cannot make it slow. Checking the end of what is kept, not the
+  // source, also finds a comment whose halves meet when the one between them is removed.
+  const kept: string[] = [];
+  const endsWith = (mark: string) =>
+    [...mark].every((char, i) => kept[kept.length - mark.length + i] === char);
+  let open: number | undefined;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text.charAt(i);
+    kept.push(char);
+    if (open === undefined) {
+      if (char === "-" && endsWith("<!--")) open = kept.length - 4;
+    } else if (char === ">" && endsWith("-->")) {
+      kept.length = open;
+      open = undefined;
+    }
   }
-  if (text.includes("<!--")) {
+  if (open !== undefined) {
     throw new WorkItemError(
       'The issue has an HTML comment that is never closed. Add "-->" or remove "<!--" and run again.',
     );
   }
-  return text;
+  return kept.join("");
 }
 
 type Heading = { line: number; level: number; name: string };
@@ -78,7 +89,11 @@ function findHeadings(lines: string[]): Heading[] {
     }
     const [, hashes, name = ""] = /^ {0,3}(#{1,6})\s+(.*)$/.exec(text) ?? [];
     if (hashes) {
-      headings.push({ line, level: hashes.length, name: name.replace(/[\s#:*]+$|^\*+/g, "") });
+      headings.push({
+        line,
+        level: hashes.length,
+        name: name.replace(/(?<![\s#:*])[\s#:*]+$|^\*+/g, ""),
+      });
     }
   }
   return headings;
