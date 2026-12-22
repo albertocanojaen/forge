@@ -1,5 +1,4 @@
-# Forge (working name)
-
+# Forge
 Forge turns a GitHub issue into a reviewed pull request that proves it is done. You write the acceptance criteria and add a label. Forge runs a coding agent in your own CI, opens a draft PR, and posts one comment that shows each criterion next to the test and screenshot that prove it. A human always merges.
 
 **Status:** pre-alpha. We are building the MVP described in [docs/MVP.md](docs/MVP.md). Nothing here is ready for production use.
