@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { criteriaIn } from "./criteria.js";
 
 const testSchema = z.strictObject({
   name: z.string(),
@@ -172,11 +173,6 @@ function decode(text: string): string {
       return String.fromCodePoint(code);
     },
   );
-}
-
-/** The ids in a name. "AC10" is not "AC1", and neither is "XAC1". */
-function criteriaIn(name: string): string[] {
-  return [...new Set(name.match(/(?<![A-Za-z0-9])AC[1-9]\d*(?![A-Za-z0-9])/g))];
 }
 
 /** What `verify` leaves for the jobs after it. */
