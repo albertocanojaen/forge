@@ -1,5 +1,7 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,6 +16,7 @@ describe("the built CLI", () => {
   beforeAll(() => {
     outDir = mkdtempSync(join(tmpdir(), "forge-build-"));
     writeFileSync(join(outDir, "package.json"), '{ "type": "module" }');
+    symlinkSync(join(root, "node_modules"), join(outDir, "node_modules"));
     execFileSync(process.execPath, [tsc, "-p", "tsconfig.build.json", "--outDir", outDir], {
       cwd: root,
     });
@@ -31,15 +34,90 @@ describe("the built CLI", () => {
     expect(listed).toEqual(commands);
   });
 
-  it.each(commands)("AC2 %s exits with code 2 and says it is not implemented yet", (command) => {
-    const result = run(command);
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("not implemented yet");
-  });
+  it.each(commands.slice(1))(
+    "AC2 %s exits with code 2 and says it is not implemented yet",
+    (command) => {
+      const result = run(command);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("not implemented yet");
+    },
+  );
 
   it.each([[[]], [["toString"]]])("exits with code 2 and points to the help for %j", (args) => {
     const result = run(...args);
     expect(result.status).toBe(2);
     expect(result.stderr).toMatch(/Usage: forge|forge --help/);
+  });
+
+  describe("gate", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const workItem = () => join(outDir, "work-item.json");
+
+    /** Runs the gate against a fake GitHub on this machine. */
+    async function gate(permission: string) {
+      const requests: string[] = [];
+      const server = createServer((request, response) => {
+        requests.push(`${request.method} ${request.url}`);
+        if (request.url?.endsWith("/permission")) {
+          response.end(JSON.stringify({ permission, user: { id: 7 } }));
+        } else {
+          response.writeHead(request.method === "POST" ? 201 : 404).end("{}");
+        }
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const eventFile = join(outDir, "event.json");
+      const event = {
+        action: "labeled",
+        label: { name: "forge:ready" },
+        issue: { number: 6, title: "A title", body: "## Acceptance criteria\n- one" },
+        sender: { id: 7, login: "ana" },
+      };
+      writeFileSync(eventFile, JSON.stringify(event));
+      writeFileSync(workItem(), "left from an earlier run");
+      const env = {
+        GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        GITHUB_EVENT_PATH: eventFile,
+        GITHUB_REPOSITORY: "o/r",
+        GITHUB_SHA: sha,
+        GITHUB_TOKEN: "secret-token",
+      };
+      const args = [join(outDir, "cli.js"), "gate"];
+      const result = await new Promise<{ code: unknown; stderr: string }>((resolve) => {
+        execFile(process.execPath, args, { cwd: outDir, env }, (error, _stdout, stderr) =>
+          resolve({ code: error ? error.code : 0, stderr }),
+        );
+      });
+      server.close();
+      expect(result.stderr).not.toContain("secret-token");
+      return { ...result, requests };
+    }
+
+    it("AC1 writes work-item.json with the base commit for a person with write access", async () => {
+      const { code, requests } = await gate("write");
+      expect(code).toBe(0);
+      expect(JSON.parse(readFileSync(workItem(), "utf8"))).toMatchObject({
+        issue: 6,
+        criteria: [{ id: "AC1", text: "one" }],
+        baseSha: sha,
+      });
+      expect(requests).toEqual([
+        "GET /repos/o/r/collaborators/ana/permission",
+        `GET /repos/o/r/contents/forge.yml?ref=${sha}`,
+      ]);
+    });
+
+    it("AC2 fails, comments and leaves no work item for a person without write access", async () => {
+      const { code, requests } = await gate("read");
+      expect(code).toBe(1);
+      expect(existsSync(workItem())).toBe(false);
+      expect(requests[1]).toBe("POST /repos/o/r/issues/6/comments");
+    });
+
+    it("AC4 fails outside GitHub Actions", () => {
+      const args = [join(outDir, "cli.js"), "gate"];
+      const result = spawnSync(process.execPath, args, { cwd: outDir, env: {}, encoding: "utf8" });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("GITHUB_TOKEN");
+    });
   });
 });
