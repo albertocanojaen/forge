@@ -1,5 +1,4 @@
-# Forge (working name)
-
+# Forge
 Forge turns a GitHub issue into a reviewed pull request that proves it is done. You write the acceptance criteria and add a label. Forge runs a coding agent in your own CI, opens a draft PR, and posts one comment that shows each criterion next to the test and screenshot that prove it. A human always merges.
 
 **Status:** pre-alpha. We are building the MVP described in [docs/MVP.md](docs/MVP.md). Nothing here is ready for production use.
@@ -47,7 +46,7 @@ The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge
 Forge is not on npm yet. To make a GitHub pre-release with the package:
 
 1. Set `version` in `package.json`, for example `0.1.0-alpha.1`, and merge that to `main`.
-2. Push a tag with the same version: `git tag v0.1.0-alpha.1 origin/main && git push origin v0.1.0-alpha.1`
+2. Push a tag with the same version: `git fetch origin && git tag v0.1.0-alpha.1 origin/main && git push origin v0.1.0-alpha.1`
 
 The pre-release shows the command that installs it.
 
@@ -101,7 +100,7 @@ Each milestone ends in something you can use, followed by a decision to go on, c
 | M0 Foundations | Build, test and lint with one command | CI is green |
 | M1 First PR | Label an issue and get a draft PR | It works three times in a row on the demo app |
 | M2 Proof of done | See each criterion with its test and screenshot | **Gate A:** see [docs/MVP.md](docs/MVP.md#gate-a-is-it-worth-continuing) |
-| M3 Version 0.1 | Get an AI review and install Forge in another repo | **Gate B:** at least half of the PRs can be merged |
+| M3 Version 0.1 | Install Forge in another repo, choose the agent, use a local page, and get specs and an AI review | **Gate B:** at least half of the PRs can be merged |
 | Later | Everything else | Someone asks for it |
 
 ## Where things are

@@ -19,6 +19,21 @@ The MVP exists to answer one question: **do people merge these PRs?** Anything t
 
 The AI reviewer, the fix loop and splitting stories come right after Gate A, in M3.
 
+### Version 0.1
+
+The maintainer added these to version 0.1. The table above is about the MVP.
+
+| Part | How | Waits for Gate A |
+| --- | --- | --- |
+| Use in other repos | A small workflow that calls Forge at a fixed version, `forge init`, a trial package | No, Gate A runs with it |
+| More agents | GitHub Copilot, then OpenCode, chosen in `forge.yml` | No |
+| Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
+| Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
+| Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | Yes |
+| Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |
+
+The last two make many runs without a person, so they wait until Gate A shows that people merge the PRs. The agent always runs in CI, never in the daemon.
+
 ## Flow
 
 One workflow with five jobs. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
@@ -141,9 +156,9 @@ Run five real, small issues from a pilot repo. Write down for each: merged or no
 
 | Result | Decision |
 | --- | --- |
-| 3 or more merged, and each took you less time than writing it yourself | Go on to M3 |
+| 3 or more merged, and each took you less time than writing it yourself | Go on with the rest of M3 |
 | 1 or 2 merged | Fix the most common cause, then run five more. Do this once |
-| 0 merged, or the second round still fails | Stop, or change the idea. Do not build M3 |
+| 0 merged, or the second round still fails | Stop, or change the idea. Do not build what waits for Gate A |
 
 ### Gate B: is it ready for others?
 
@@ -153,6 +168,8 @@ At least half of 10 PRs, from two different repos, are merged with small edits o
 
 | Decision | Change it when |
 | --- | --- |
+| Hono for the local server, React and Vite only to build the page | The page needs something they cannot do |
+| Settings in YAML files, history on GitHub, no database | Reading the history from GitHub is too slow |
 | One package instead of a monorepo | A second package needs to share code with this one |
 | No `FORGE.md`; agents read `AGENTS.md` | A role needs instructions that people and other agents must not see |
 | Label as trigger | People ask to work from the board and accept hosting a GitHub App |
