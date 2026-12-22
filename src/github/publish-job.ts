@@ -16,6 +16,8 @@ const envSchema = z.object({
   FORGE_BASE_SHA: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
   GITHUB_API_URL: z.url(),
   GITHUB_EVENT_PATH: z.string().min(1),
+  /** For an `issues` event this is the default branch. */
+  GITHUB_REF_NAME: z.string().min(1),
   /** Where a step leaves its outputs. */
   GITHUB_OUTPUT: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
@@ -78,16 +80,22 @@ export async function publishJob(options: PublishOptions): Promise<number> {
     const url = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`;
     const git = createGit(gitDir, url, env.GITHUB_TOKEN);
     const patchFile = join(folder, "changes.patch");
-    const commit = pushPatch(git, workItem, branch, env.FORGE_BASE_BRANCH, patchFile);
-
-    const open = await github.findOpenPullRequest(branch);
+    const base = env.FORGE_BASE_BRANCH;
+    // Before the push, which would fill a PR to another branch with commits that are not its own.
+    const open = await github.findOpenPullRequest(branch, base);
+    if (open && open.base !== base) {
+      throw new ExplainedError(
+        `Pull request #${open.number} of \`${branch}\` goes to \`${open.base}\`, but this run works from \`${base}\`. Nothing was pushed. Close that pull request, rename or delete its branch, and run again.`,
+      );
+    }
+    const commit = pushPatch(git, workItem, branch, base, patchFile);
     const number =
-      open ??
+      open?.number ??
       (await github.createDraftPullRequest({
         title: plainTitle(title),
         head: branch,
-        base: env.FORGE_BASE_BRANCH,
-        body: `Closes #${issue}\n\nMade by Forge. Review it like any other pull request.`,
+        base,
+        body: pullBody(issue, base, env.GITHUB_REF_NAME),
       }));
     // `verify` tests this commit, also when somebody pushes to the branch in the meantime, and
     // `report` comments on this pull request.
@@ -158,7 +166,7 @@ function pushPatch(
     !git.isAncestor(mainPart, baseSha)
   ) {
     throw new ExplainedError(
-      `This run started from an older or different commit of \`${baseBranch}\` than the one in \`${branch}\`, so it could undo newer work. Nothing was pushed. Running the same job again does not help; start a new run.`,
+      `This run started from an older or different commit of \`${baseBranch}\` than the one in \`${branch}\`, so it could undo newer work. Nothing was pushed. Running the same job again does not help; start a new run. If \`${branch}\` was made for another base branch, rename or delete it first.`,
     );
   }
   // The branch as it would be without people: the old work of Forge on that commit of main. Its
@@ -187,6 +195,13 @@ function refuseProblems(problems: Problem[]) {
   throw new ExplainedError(
     `These paths cannot be changed by a run, so nothing was pushed. Change them by hand, or change the issue so that it does not need them, and run again.\n\n${list(problems.map(({ path, reason }) => `${quote(path)} ${reason}`))}`,
   );
+}
+
+/** GitHub closes an issue only from a pull request to the default branch, so do not promise it. */
+function pullBody(issue: number, base: string, defaultBranch: string): string {
+  const about = "Made by Forge. Review it like any other pull request.";
+  if (base === defaultBranch) return `Closes #${issue}\n\n${about}`;
+  return `For #${issue}\n\n${about}\n\n**Close the issue by hand:** this pull request goes to \`${base}\`, and GitHub closes issues only from pull requests to the default branch.`;
 }
 
 /** Splits mentions and issue links with an invisible character, so GitHub does not act on them. */

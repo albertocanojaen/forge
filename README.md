@@ -39,7 +39,7 @@ Before the first run, check that:
 - The Actions settings of your repo or organization allow this repo and `actions/*`, if they limit what can run.
 - Your tests run on Node 24.
 
-The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. If a permission is missing, the run does not start, and its page under Actions names the permission.
+The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. To work from a branch such as `staging`, set [`base_branch`](docs/MVP.md#another-base-branch) there. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
 ## Make a trial version
 

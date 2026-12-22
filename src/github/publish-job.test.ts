@@ -22,6 +22,9 @@ const BRANCH = "forge/issue-8";
 let root: string;
 let work: string;
 let baseSha: string;
+let baseBranch: string;
+/** Where the open PR goes. */
+let openBase: string;
 let pulls: Parameters<PublishGitHub["createDraftPullRequest"]>[0][];
 let reasons: string[];
 
@@ -55,6 +58,8 @@ beforeEach(() => {
   work = join(root, "work");
   pulls = [];
   reasons = [];
+  baseBranch = "main";
+  openBase = "main";
   mkdirSync(work);
   git("init", "--quiet", "--bare", remote());
   git("init", "--quiet", "--initial-branch=main");
@@ -95,11 +100,12 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
   const lines: string[] = [];
   const code = await publishJob({
     environment: {
-      FORGE_BASE_BRANCH: "main",
+      FORGE_BASE_BRANCH: baseBranch,
       FORGE_BASE_SHA: baseSha,
       GITHUB_API_URL: "https://api.test",
       GITHUB_EVENT_PATH: join(folder, "event.json"),
       GITHUB_OUTPUT: join(folder, "output"),
+      GITHUB_REF_NAME: "main",
       GITHUB_REPOSITORY: "o/r",
       GITHUB_SERVER_URL: `file://${root}`,
       GITHUB_TOKEN: TOKEN,
@@ -107,7 +113,8 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
     folder,
     log: (line) => lines.push(line),
     github: {
-      findOpenPullRequest: async () => (pulls.length > 0 ? 40 : undefined),
+      findOpenPullRequest: async () =>
+        pulls.length > 0 ? { number: 40, base: openBase } : undefined,
       createDraftPullRequest: async (input) => pulls.push(input) + 39,
     },
   });
@@ -442,4 +449,67 @@ it.each([
   expect(branches()).toEqual(["refs/heads/main"]);
   // The output of git stays in the log, and so does a reason that the agent made up.
   expect(reasons.join()).not.toMatch(/git |from the agent/);
+});
+
+/** The next run works from a new commit of staging, which main does not have. */
+function useStaging() {
+  git("checkout", "--quiet", "--force", "-B", "staging", "main");
+  write("staging.txt", "x\n");
+  baseSha = commit("staging");
+  git("push", "--quiet", remote(), "staging");
+  baseBranch = "staging";
+}
+
+it("AC1 AC2 opens the PR to the base branch from the fixed commit, and says who closes the issue", async () => {
+  useStaging();
+  const patch = patchOf(() => write("new.txt", "1\n"));
+  git("checkout", "--quiet", "--force", "staging");
+  write("forge.yml", "not: valid\n");
+  commit("moves during the run");
+  git("push", "--quiet", remote(), "staging");
+  expect((await publish(patch)).code).toBe(0);
+  expect(pulls).toMatchObject([{ base: "staging", body: expect.stringMatching(/^For #8\n/) }]);
+  expect(pulls[0]?.body).toContain(
+    "**Close the issue by hand:** this pull request goes to `staging`",
+  );
+  expect(pulls[0]?.body).not.toMatch(/closes #/i);
+  git("fetch", "--quiet", remote(), BRANCH);
+  expect(git("rev-parse", "FETCH_HEAD^").trim()).toBe(baseSha);
+
+  // A second run updates the same PR.
+  openBase = "staging";
+  expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(0);
+  expect(pulls).toHaveLength(1);
+});
+
+it("AC1 pushes nothing when the PR of an earlier run goes to another base", async () => {
+  await publish(patchOf(() => write("new.txt", "1\n")));
+  const tip = git("ls-remote", remote(), BRANCH);
+  useStaging();
+  expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(1);
+  expect(git("ls-remote", remote(), BRANCH)).toBe(tip);
+  expect(reasons[0]).toContain(
+    "#40 of `forge/issue-8` goes to `main`, but this run works from `st",
+  );
+});
+
+it("AC1 pushes nothing to an old branch without a PR when its base is not in the new one", async () => {
+  mainMoves("later.txt", "later\n");
+  await publish(patchOf(() => write("new.txt", "1\n")));
+  const tip = git("ls-remote", remote(), BRANCH);
+  pulls = [];
+  git("branch", "--force", "main", "main~1");
+  useStaging();
+  expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(1);
+  expect(git("ls-remote", remote(), BRANCH)).toBe(tip);
+  expect(reasons[0]).toContain("was made for another base branch, rename or delete it");
+});
+
+it("AC5 the agent cannot name another branch in forge.yml or in the work item", async () => {
+  const patch = patchOf(() => write("forge.yml", "base_branch: evil\n"));
+  expect((await publish(patch)).code).toBe(1);
+  expect(reasons[0]).toContain('"forge.yml" is protected');
+  const good = patchOf(() => write("a.txt", "x"));
+  expect((await publish(good, { item: { baseBranch: "evil" } })).code).toBe(1);
+  expect(pulls).toEqual([]);
 });

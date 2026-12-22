@@ -121,3 +121,22 @@ describe("protected paths", () => {
     expect(errorFor(`guardrails: { protected_paths: ["${path}"] }`)).toContain("use only names");
   });
 });
+
+describe("base_branch", () => {
+  it.each(["staging", "release/1.x", "2.0-next", "team/a_b", "forge/other"])(
+    "AC1 takes the branch %s",
+    (name) => {
+      expect(parseConfig(`base_branch: "${name}"`).base_branch).toBe(name);
+    },
+  );
+
+  it.each([
+    ...["", "--x", "-x", ".x", "/x", "x/", "x.", "a..b", "a//b", "a/.b", "x.lock", "x.lock/y"],
+    ...["refs/heads/main", "HEAD", "a b", "a\\nb", "a:b", "a~1", "a^", "a*", "@", "a@{1}", "a`b"],
+    ...["$(x)", "a;b", "a=b", "é", "x".repeat(201), "forge/issue-8", "Forge/Issue-8/x"],
+  ])('AC3 refuses the name "%s" and shows a good one', (name) => {
+    const message = errorFor(`base_branch: "${name}"`);
+    expect(message).toContain("- base_branch: ");
+    expect(message).toContain("base_branch: staging");
+  });
+});

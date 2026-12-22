@@ -40,7 +40,7 @@ One workflow with five jobs. Each job is one CLI command, and passes a JSON file
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
-| `gate` | Checks who added the label, reads the issue, writes `work-item.json` | Read contents, write issues | None |
+| `gate` | Checks who added the label, reads the issue, fixes the base commit, writes `work-item.json` | Read contents, write issues | None |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Model key |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
@@ -70,7 +70,7 @@ type WorkItem = {
   criteria: { id: string; text: string }[];   // id is "AC1", "AC2", …
   readFirst: string;                           // "" when the issue has no such section
   outOfScope: string;                          // "" when the issue has no such section
-  baseSha: string;
+  baseSha: string;                             // the commit that every job works from
 };
 
 type AgentRun = {
@@ -135,6 +135,32 @@ guardrails:
   protected_paths: []             # added to the built-in list
 ```
 
+### Another base branch
+
+Without this, a run works from the default branch. To work from another one, and to send the PR there, name it in the `forge.yml` of the default branch:
+
+```yaml
+base_branch: staging
+```
+
+The gate looks up the newest commit of that branch once. All jobs use that commit, also when the branch moves during the run.
+
+| What | Which version wins |
+| --- | --- |
+| The workflow, the version of Forge and `base_branch` | The default branch, at the commit of the event |
+| All other settings in `forge.yml`, also limits and protected paths | The fixed commit of the base branch |
+| `AGENTS.md`, the code that the agent starts from, and the parent of its commit | The fixed commit of the base branch |
+| The tests that run | The commit that Forge pushed, with the commands of the fixed commit |
+
+- A `base_branch` in the file of the base branch does nothing, and neither does a branch that an issue or the agent names.
+- The base branch needs its own `forge.yml`, or the run stops. The defaults would drop your limits and protected paths without a word.
+- GitHub closes an issue only from a PR to the default branch. The PR says so; close the issue by hand.
+- When the issue already has an open PR to another branch, the run stops and changes nothing.
+
+Someone who can push to the base branch but not to the default one cannot change the workflow, the version of Forge or where the PR goes. They can change the limits, commands and instructions of a run. With write access to the repo that is no gain: they can already push a branch with a workflow of their own that reads the same key. It is a gain for an app that may push code but no workflows, or when a rule keeps people from pushing to `.github/`. In those cases protect the base branch like the default one.
+
+### Protected paths
+
 The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `forge.yml`.
 
 ## Rules that do not bend
@@ -144,7 +170,7 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 3. A patch that touches a protected path is not published.
 4. Forge never merges and never approves a PR.
 5. Every run has a limit on turns, money and time.
-6. Config and instructions come from the base commit, not from the agent's changes.
+6. Config and instructions come from one base commit, fixed by the gate, not from the agent's changes.
 
 **Known gap in the MVP:** the `implement` job has open network access, so a manipulated agent could leak the model key. Use a separate key with a low spending limit, and run Forge only on repos where you trust everyone who can edit issues.
 

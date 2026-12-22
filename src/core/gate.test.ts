@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type GateGitHub, runGate } from "./gate.js";
 
 const baseSha = "0123456789abcdef0123456789abcdef01234567";
+const stagingSha = "f".repeat(40);
 const body = "## Acceptance criteria\n\n- AC1: Given a, when b, then c";
 
 const eventWith = (issue: object = {}, event: object = {}) => ({
@@ -17,6 +18,7 @@ async function gate(event: unknown, github: Partial<GateGitHub> = {}) {
   const result = await runGate({
     event,
     baseSha,
+    defaultBranch: "main",
     github: {
       permissionOf: async (login, id) => {
         calls.push(`permission ${login} ${id}`);
@@ -25,6 +27,10 @@ async function gate(event: unknown, github: Partial<GateGitHub> = {}) {
       readFile: async (path, ref) => {
         calls.push(`read ${path} ${ref}`);
         return undefined;
+      },
+      branchTip: async (branch) => {
+        calls.push(`tip ${branch}`);
+        return stagingSha;
       },
       ...github,
     },
@@ -99,5 +105,51 @@ describe("AC4 the answer is no", () => {
     const { result, calls } = await gate(event);
     expect(result.allowed).toBe(false);
     expect(calls).toEqual([]);
+  });
+});
+
+/** The `forge.yml` of the default branch and of the newest commit of staging. */
+const files = (main: string, staging?: string): Partial<GateGitHub> => ({
+  readFile: async (_path, ref) => (ref === baseSha ? main : staging),
+});
+
+describe("the base branch", () => {
+  it("AC1 AC2 AC5 is the one of the default branch, at one commit, whatever others say", async () => {
+    const evil = "base_branch: evil";
+    const { result, calls } = await gate(
+      eventWith({ title: evil, body: `${evil}\n\n## Base branch\nevil\n\n${body}\n${evil}` }),
+      files("base_branch: staging", evil),
+    );
+    expect(result).toMatchObject({
+      allowed: true,
+      baseBranch: "staging",
+      workItem: { baseSha: stagingSha },
+    });
+    expect(calls).toEqual(["permission ana 7", "tip staging"]);
+  });
+
+  it.each(["", "base_branch: main"])(
+    'AC4 is the commit of the event for the config "%s"',
+    async (config) => {
+      const { result, calls } = await gate(eventWith(), files(config));
+      expect(result).toMatchObject({ baseBranch: "main", workItem: { baseSha } });
+      expect(calls).toEqual(["permission ana 7"]);
+    },
+  );
+
+  it.each<[string, Partial<GateGitHub>, string]>([
+    ["does not exist", { branchTip: async () => undefined }, "`staging` of `base_branch`"],
+    ["cannot be looked up", { branchTip: fail }, "could not read `forge.yml`"],
+    ["has no forge.yml", files("base_branch: staging"), "`staging` has no `forge.yml`"],
+    ["has a bad forge.yml", files("base_branch: staging", "a: 1"), "`staging`: forge.yml is not"],
+    ["is not a valid name", files('base_branch: "--x"'), "- base_branch: use the plain name"],
+  ])("AC3 says why when it %s", async (_name, github, text) => {
+    const { result, reason } = await gate(eventWith(), {
+      ...files("base_branch: staging", ""),
+      ...github,
+    });
+    expect(result.allowed).toBe(false);
+    expect(reason).toContain(text);
+    expect(reason).not.toContain("secret");
   });
 });

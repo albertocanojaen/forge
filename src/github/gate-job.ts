@@ -45,6 +45,7 @@ export async function gateJob(
   const result = await runGate({
     event,
     baseSha: data.GITHUB_SHA,
+    defaultBranch: data.GITHUB_REF_NAME,
     github: createGitHubClient({
       apiUrl: data.GITHUB_API_URL,
       repo: data.GITHUB_REPOSITORY,
@@ -59,7 +60,7 @@ export async function gateJob(
   writeFileSync(outFile, `${JSON.stringify(result.workItem, null, 2)}\n`);
   // The other jobs use this commit and not the one of the event or the newest one of the branch.
   const { baseSha } = result.workItem;
-  appendFileSync(data.GITHUB_OUTPUT, `base_sha=${baseSha}\nbase_branch=${data.GITHUB_REF_NAME}\n`);
+  appendFileSync(data.GITHUB_OUTPUT, `base_sha=${baseSha}\nbase_branch=${result.baseBranch}\n`);
   log(`Issue #${result.workItem.issue} may start. Wrote ${outFile}.`);
   return 0;
 }
