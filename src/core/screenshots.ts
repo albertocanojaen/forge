@@ -41,7 +41,7 @@ export const screenshotsSchema = z.strictObject({
       }),
     )
     .max(SCREENSHOT_LIMITS.entries),
-  /** False when there were too many files to look at, so some are in neither list. */
+  /** False when Forge could not look at all files, so some can be in neither list. */
   complete: z.boolean(),
 });
 

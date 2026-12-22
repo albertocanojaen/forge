@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -24,7 +25,7 @@ import { parseConfig } from "./core/config.js";
 const repo = join(import.meta.dirname, "..");
 const workflows = join(repo, ".github/workflows");
 const text = z.union([z.string(), z.number(), z.boolean()]).transform(String);
-// Strict, so that a key nobody checks, such as `continue-on-error`, fails here.
+// Strict, so that a key nobody checks, such as `shell`, fails here.
 const jobSchema = z.strictObject({
   if: z.string().optional(),
   needs: z.union([z.string(), z.array(z.string())]).optional(),
@@ -38,6 +39,7 @@ const jobSchema = z.strictObject({
       if: z.string().optional(),
       uses: z.string().optional(),
       run: z.string().optional(),
+      "continue-on-error": z.literal(true).optional(),
       with: z.record(z.string(), text).default({}),
       env: z.record(z.string(), text).default({}),
     }),
@@ -125,8 +127,23 @@ it("AC1 verify tests the commit that publish pushed, with the config of the base
     'node "$RUNNER_TEMP/forge/dist/cli.js" verify',
   ]);
   expect(inputs("actions/upload-artifact")).toEqual([
-    { name: "test-results", path: "test-results.json", "if-no-files-found": "error" },
+    {
+      name: "test-results",
+      path: "test-results.json\nscreenshots.json\n",
+      "if-no-files-found": "error",
+    },
+    { name: "screenshots", path: "screenshots", "if-no-files-found": "ignore" },
   ]);
+});
+
+it("AC2 goes on after an error only in the upload of the screenshots", () => {
+  const steps = jobs.flatMap(([name, job]) =>
+    job.steps.flatMap((step) =>
+      step["continue-on-error"] ? [[name, step.uses?.split("@")[0], step.with.name]] : [],
+    ),
+  );
+  expect(steps).toEqual([["verify", "actions/upload-artifact", "screenshots"]]);
+  expect(source.match(/continue-on-error/g)).toHaveLength(1);
 });
 
 it("AC4 report keeps the files of verify away from the files of Forge", () => {
@@ -263,15 +280,27 @@ type Scenario = {
   cancel?: string;
   /** What `pnpm test` leaves as the JUnit file; "" for no file. */
   junit?: string;
+  /** The files that it leaves in the folder for screenshots, with their bytes in base64. */
+  screenshots?: Record<string, string>;
   /** An artifact that is gone when a job wants it. */
   lose?: string;
+  /** An artifact that cannot be uploaded. */
+  refuse?: string;
 };
 
 const PASSED = '<testsuite><testcase name="AC1 x"/></testsuite>';
 
 /** Runs the steps of every job like GitHub does, and gives what reached GitHub. */
 async function runWorkflow(scenario: Scenario = {}) {
-  const { programs = {}, permission = "write", cancel, junit = PASSED, lose } = scenario;
+  const {
+    programs = {},
+    permission = "write",
+    cancel,
+    junit = PASSED,
+    screenshots = {},
+    lose,
+    refuse,
+  } = scenario;
   const root = mkdtempSync(join(tmpdir(), "forge-workflow-test-"));
   const at = (...path: string[]) => join(root, ...path);
   const git = (...args: string[]) =>
@@ -336,6 +365,10 @@ if (process.argv[2] === "test") {
   fs.mkdirSync("reports");
   const junit = ${JSON.stringify(junit)};
   if (junit) fs.writeFileSync("reports/junit.xml", junit);
+  for (const [name, bytes] of Object.entries(${JSON.stringify(screenshots)})) {
+    fs.mkdirSync("evidence", { recursive: true });
+    fs.writeFileSync("evidence/" + name, bytes, "base64");
+  }
   if (junit.includes("<failure")) process.exit(1);
 }`,
     );
@@ -422,7 +455,13 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
           if (found.length === 0 && input["if-no-files-found"] === "error")
             throw new Error("empty");
           const id = input.name ?? "";
-          for (const file of found) cpSync(join(folder, file), at("artifacts", id, file));
+          if (id === refuse) throw new Error("upload failed");
+          for (const file of found) {
+            // A folder that is the only path gives its files without its own name.
+            const isFolder = files.length === 1 && statSync(join(folder, file)).isDirectory();
+            const to = at("artifacts", id, isFolder ? "" : file);
+            cpSync(join(folder, file), to, { recursive: true });
+          }
           if (found.length > 0) Object.assign(stepOutputs, { "artifact-id": id });
         } else if (action === "actions/download-artifact") {
           const from = input["artifact-ids"];
@@ -463,7 +502,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
         } catch (error) {
           errors.push(`${name}: ${error}`);
           state.outcome = "failure";
-          failed = true;
+          if (!step["continue-on-error"]) failed = true;
         }
       }
       needs[name].result = failed ? "failure" : "success";
@@ -481,8 +520,13 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
     expect(files.filter((file) => file.includes("pwned"))).toEqual([]);
     const writes = requests.filter(({ url }) => !url.startsWith("GET"));
     const pushed = git("--git-dir", "o/r.git", "branch", "--list", "forge/issue-9") !== "";
+    const artifact = (id: string) =>
+      existsSync(at("artifacts", id)) ? readdirSync(at("artifacts", id)).sort() : undefined;
+    const reportFolder = at("report", "workspace", "verify");
     return {
       errors,
+      uploaded: { results: artifact("test-results"), screenshots: artifact("screenshots") },
+      inReport: existsSync(reportFolder) ? readdirSync(reportFolder).sort() : undefined,
       results: Object.values(needs).map(({ result }) => result),
       writes: writes.map(({ url }) => url),
       bodies: writes.map(({ body }): unknown => (body ? JSON.parse(body) : undefined)),
@@ -503,6 +547,37 @@ it("AC1 AC3 a good run turns an issue with shell code into a draft PR and clears
     "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
   ]);
   expect(bodies[0]).toMatchObject({ draft: true, head: "forge/issue-9" });
+}, 60_000);
+
+it("AC1 uploads the screenshots on their own, and report gets only their names", async () => {
+  const png = Buffer.from("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1").toString("base64");
+  const screenshots = { "AC1-cart.png": png, "notes.txt": "eA==" };
+  const { errors, uploaded, inReport } = await runWorkflow({ screenshots });
+  expect(errors).toEqual([]);
+  const files = ["screenshots.json", "test-results.json"];
+  expect(uploaded).toEqual({ results: files, screenshots: ["AC1-cart.png"] });
+  expect(inReport).toEqual(files);
+}, 60_000);
+
+it("AC2 a failed upload of the screenshots does not stop the run", async () => {
+  const { errors, results, uploaded, writes } = await runWorkflow({
+    screenshots: { "AC1.png": "iVBORw0KGgoAAAANSUhEUg==" },
+    refuse: "screenshots",
+  });
+  expect(errors).toEqual(["verify: Error: upload failed"]);
+  expect([...new Set(results)]).toEqual(["success"]);
+  expect(uploaded.results).toEqual(["screenshots.json", "test-results.json"]);
+  expect(writes).toEqual([
+    "POST /repos/o/r/pulls",
+    "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
+  ]);
+}, 60_000);
+
+it("AC2 goes on to the report without an upload when there are no screenshots", async () => {
+  const { errors, results, uploaded } = await runWorkflow();
+  expect(errors).toEqual([]);
+  expect([...new Set(results)]).toEqual(["success"]);
+  expect(uploaded.screenshots).toBeUndefined();
 }, 60_000);
 
 it.each([

@@ -73,6 +73,13 @@ type TestReport = {
 // What `verify` leaves: a report, or a code that says why there is none. The second never counts as passed.
 type TestResults = { report: TestReport } | { problem: string };
 
+// Also from `verify`. The files in `saved` are in the artifact `screenshots`.
+type Screenshots = {
+  saved: string[];                             // empty when there are none
+  skipped: { file: string; reason: string }[];
+  complete: boolean;                           // false when Forge could not look at all files
+};
+
 type CriterionResult = {
   id: string;
   text: string;
@@ -87,6 +94,7 @@ type CriterionResult = {
 - The issue lists criteria as `- AC1: Given …, when …, then …`.
 - A test proves a criterion when its name contains the id, for example `AC1 shows the total`.
 - A screenshot belongs to a criterion when its file name starts with the id: `AC1-cart.png`.
+- Only PNG, JPEG, GIF and WebP files of up to 5 MB that the tests wrote in this run count, at most 50 files and 50 MB. Others are skipped and named with the reason.
 - `proven` needs at least one passing test and no failing test with that id. Without a test the result is `no_proof`, never `proven`.
 - This shows that a test exists and passes, not that the test is a good one. A person checks that, and from M3 the AI reviewer does too.
 
