@@ -24,11 +24,18 @@ import { parseConfig } from "./core/config.js";
 const repo = join(import.meta.dirname, "..");
 const workflows = join(repo, ".github/workflows");
 const text = z.union([z.string(), z.number(), z.boolean()]).transform(String);
-const jobSchema = z.object({
+// Strict, so that a key nobody checks, such as `continue-on-error`, fails here.
+const jobSchema = z.strictObject({
   if: z.string().optional(),
+  needs: z.union([z.string(), z.array(z.string())]).optional(),
+  "runs-on": z.literal("ubuntu-latest"),
+  "timeout-minutes": z.number(),
   permissions: z.record(z.string(), z.string()),
+  outputs: z.record(z.string(), z.string()).optional(),
   steps: z.array(
-    z.object({
+    z.strictObject({
+      id: z.string().optional(),
+      if: z.string().optional(),
       uses: z.string().optional(),
       run: z.string().optional(),
       with: z.record(z.string(), text).default({}),
@@ -39,7 +46,8 @@ const jobSchema = z.object({
 const source = readFileSync(join(workflows, "forge.yml"), "utf8");
 const raw: unknown = parse(source);
 const workflow = z
-  .object({
+  .strictObject({
+    name: z.string(),
     on: z.unknown(),
     permissions: z.unknown(),
     concurrency: z.unknown(),
@@ -50,11 +58,32 @@ const jobs = Object.entries(workflow.jobs);
 
 it("AC1 starts when the label forge:ready is added, and stops at the first job that fails", () => {
   expect(workflow.on).toEqual({ issues: { types: ["labeled"] } });
-  expect(jobs.map(([name, job]) => [name, job.if])).toEqual([
-    ["build", "github.event.label.name == 'forge:ready'"],
-    ["gate", undefined],
-    ["implement", undefined],
-    ["publish", undefined],
+  expect(jobs.map(([name, job]) => [name, job.if, job.needs])).toEqual([
+    ["build", "github.event.label.name == 'forge:ready'", undefined],
+    ["gate", undefined, "build"],
+    ["implement", undefined, ["build", "gate"]],
+    ["publish", undefined, ["build", "gate", "implement"]],
+  ]);
+  // Only the upload that explains a failed agent run goes on after a failure.
+  const conditions = jobs.flatMap(([name, job]) =>
+    job.steps.flatMap((step) => (step.if ? [[name, step.id, step.with.name, step.if]] : [])),
+  );
+  expect(conditions).toEqual([
+    ["implement", "save", "agent-run", expect.stringMatching(/^\$\{\{ !cancelled\(\) \}\}$/)],
+  ]);
+});
+
+it("AC2 publish puts the work item and Forge over the files of the agent", () => {
+  const downloads = (workflow.jobs.publish?.steps ?? []).filter(({ uses }) =>
+    uses?.startsWith("actions/download-artifact@"),
+  );
+  expect(downloads.map((step) => step.with)).toEqual([
+    { "artifact-ids": expect.stringContaining(" needs.implement.outputs.artifact ") },
+    { "artifact-ids": expect.stringContaining(" needs.gate.outputs.artifact ") },
+    {
+      "artifact-ids": expect.stringContaining(" needs.build.outputs.artifact "),
+      path: expect.stringMatching(/^\$\{\{ runner\.temp \}\}\/forge$/),
+    },
   ]);
 });
 
