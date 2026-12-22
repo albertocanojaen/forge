@@ -7,11 +7,13 @@ function page(cart: Cart): string {
       `<p><label>${name} (${formatPrice(cents)})
         <input type="number" name="${id}" min="0" max="99" value="${quantity}"></label></p>`,
   );
+  const empty = cart.every((line) => line.quantity === 0);
   return `<!doctype html>
 <html lang="en">
   <head><meta charset="utf-8"><title>Demo shop</title></head>
   <body>
     <h1>Demo shop</h1>
+    ${empty ? "<p>Your cart is empty</p>" : ""}
     <form>
       ${rows.join("\n      ")}
       <button>Update cart</button>
