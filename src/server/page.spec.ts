@@ -14,8 +14,16 @@ const web = "https://github.com/o/shop";
 const bot = { login: "github-actions", __typename: "Bot" };
 const TITLE = "Show <img src=x onerror=alert(1)> as text";
 
+const WAITING = {
+  number: 3,
+  title: "Show the price",
+  url: `${web}/issues/3`,
+  body: "## Acceptance criteria\n\n- AC1: Given a cart, then it has a price.\n\n<!-- hidden -->",
+  labels: { nodes: [] },
+};
+
 /** What the fake GitHub knows. A test can change it while the page is open. */
-let github: { login: boolean; running: boolean };
+let github: { login: boolean; running: boolean; writes: string[] };
 let shop: ReturnType<typeof fakeRepo>;
 let active: boolean;
 let folder: string;
@@ -59,6 +67,11 @@ const proof = proofComment({
 
 const answer: typeof fetch = async (address, init) => {
   const path = String(address);
+  const { method = "GET" } = init ?? {};
+  if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
+    if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
+    return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
+  }
   if (path.includes("/user/repos")) {
     return Response.json([
       { full_name: "o/shop", private: true, archived: false },
@@ -78,6 +91,10 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
   const { query } = JSON.parse(String(init?.body));
+  if (query.includes("states: OPEN")) {
+    const nodes = [WAITING, { ...WAITING, number: 4, title: "Only an idea", body: "Later" }];
+    return Response.json({ data: { repository: { issues: { nodes } } } });
+  }
   const issues = [issue(1, "Say when the cart is empty"), issue(2, TITLE, true)];
   const pull = {
     number: 12,
@@ -93,7 +110,7 @@ const answer: typeof fetch = async (address, init) => {
 };
 
 test.beforeEach(async () => {
-  github = { login: true, running: true };
+  github = { login: true, running: true, writes: [] };
   active = true;
   shop = fakeRepo(
     {
@@ -240,6 +257,43 @@ test("AC1 AC2 AC3 AC5 of #103 groups repos in a workspace with all their stories
   await page.getByRole("button", { name: "Remove workspace" }).click();
   await expect(page.locator(".space")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "o/shop" }).first()).toBeVisible();
+});
+
+test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit, and stops a run", async ({
+  page,
+}) => {
+  shop = fakeRepo({
+    "forge.yml": "agent: { max_usd: 2 }\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+  });
+  const save = (parallel: number) =>
+    writeFileSync(
+      join(folder, "config.yaml"),
+      `repos: [o/shop]\nworkspaces: [{ name: Shop, repos: [o/shop], parallel: ${parallel} }]\n`,
+    );
+  save(1);
+  await page.goto(`${url}#w/Shop/backlog`);
+  await expect(page.getByText("1 of 1 run going on. Wait until one ends")).toBeVisible();
+  await expect(page.getByLabel("Choose Show the price")).toBeDisabled();
+  save(2);
+  await page.reload();
+  await expect(page.getByLabel("Choose Only an idea")).toBeDisabled();
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: "Read and start" }).click();
+  await expect(page.getByText("<!-- hidden -->")).toBeVisible();
+  await expect(page.getByText("up to about $2.00")).toBeVisible();
+  expect(github.writes).toEqual([]);
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  expect(github.writes).toEqual(["POST o/shop/issues/3/labels"]);
+
+  await page.getByRole("link", { name: "See the stories" }).click();
+  await page.getByText("Say when the cart is empty").click();
+  await page.getByRole("button", { name: "Stop this run" }).click();
+  expect(github.writes).toHaveLength(1);
+  await page.getByRole("button", { name: "Stop it" }).click();
+  await expect(page.getByText("GitHub is stopping the run")).toBeVisible();
+  expect(github.writes[1]).toBe("POST o/shop/actions/runs/71/cancel");
 });
 
 test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {

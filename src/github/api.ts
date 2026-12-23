@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 
 const API = "https://api.github.com";
@@ -15,14 +15,19 @@ export type Api = ReturnType<typeof createApi>;
 /** GitHub with the login of a person, for the local page. The jobs in CI use `client.ts`. */
 export function createApi({ token, fetch: send = fetch, timeoutMs = 15_000 }: ApiOptions) {
   /** Gives the answer for a good status, and explains every other one. */
-  async function request<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+  async function request<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    body?: unknown,
+    method = body === undefined ? "GET" : "POST",
+  ): Promise<T> {
     const authorization = `Bearer ${await token()}`;
     let status: number;
     let headers: Headers;
     let text: string;
     try {
       const response = await send(`${API}/${path}`, {
-        method: body === undefined ? "GET" : "POST",
+        method,
         headers: {
           accept: "application/vnd.github+json",
           authorization,
@@ -64,6 +69,7 @@ export function createApi({ token, fetch: send = fetch, timeoutMs = 15_000 }: Ap
   return {
     get: request as <T>(path: string, schema: z.ZodType<T>) => Promise<T>,
     post: request as <T>(path: string, schema: z.ZodType<T>, body: unknown) => Promise<T>,
+    remove: (path: string) => request(path, z.unknown(), undefined, "DELETE"),
     query: <T>(query: string, variables: Record<string, unknown>, schema: z.ZodType<T>) =>
       request("graphql", schema, { query, variables }),
   };

@@ -33,6 +33,26 @@ export function Out({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
+type TabsProps = {
+  views: readonly (readonly [path: string, name: string])[];
+  view: string;
+  link: (path: string) => string;
+};
+export const Tabs = ({ views, view, link }: TabsProps) => (
+  <div className="tabs">
+    {views.map(([path, name]) => (
+      <a
+        key={path}
+        className="tab"
+        href={link(path)}
+        aria-current={view === path ? "page" : undefined}
+      >
+        {name}
+      </a>
+    ))}
+  </div>
+);
+
 export const Skeleton = ({ rows }: { rows: number }) => (
   <div className="skeleton" role="status" aria-label="Loading">
     {Array.from({ length: rows }, (_, i) => (

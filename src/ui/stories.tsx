@@ -1,5 +1,6 @@
+import { useState } from "react";
 import type { Story, StoryState } from "../core/stories.js";
-import { type Loaded, useLoad } from "./api.js";
+import { call, type Loaded, messageOf, useLoad } from "./api.js";
 import { Icon, Out, Problem, Skeleton, Text } from "./parts.js";
 
 export type Stories = { stories: Story[] };
@@ -38,22 +39,25 @@ export function StoryList({ repo, loaded }: { repo: string; loaded: Loaded<Stori
         <div className="empty">
           <h3>No stories yet</h3>
           <p>
-            Write an issue with acceptance criteria and add the label <code>forge:ready</code>. It
-            shows up here with its state and proof. The first time, look at{" "}
-            <a href={`#${repo}/setup`}>what this repo needs</a>.
+            Write an issue with acceptance criteria and start it from the{" "}
+            <a href={`#${repo}/backlog`}>backlog</a>. It shows up here with its state and proof. The
+            first time, look at <a href={`#${repo}/setup`}>what this repo needs</a>.
           </p>
           <Out href={`https://github.com/${repo}/issues/new/choose`}>Write an issue on GitHub</Out>
         </div>
       )}
-      <StoryGroups stories={data?.stories ?? []} />
+      <StoryGroups
+        stories={data?.stories.map((story) => ({ ...story, repo })) ?? []}
+        onStop={reload}
+      />
     </>
   );
 }
 
-/** A story with its repo, when the list has more than one. */
-type Listed = Story & { repo?: string };
+type Listed = Story & { repo: string };
+type Shown = { showRepo?: boolean; onStop: () => void };
 
-export function StoryGroups({ stories }: { stories: Listed[] }) {
+export function StoryGroups({ stories, ...shown }: { stories: Listed[] } & Shown) {
   return GROUPS.map(([title, states]) => {
     const found = stories.filter(({ state }) => states.includes(state));
     if (found.length === 0) return null;
@@ -64,7 +68,7 @@ export function StoryGroups({ stories }: { stories: Listed[] }) {
         </h3>
         <ul className="stories">
           {found.map((story) => (
-            <StoryRow key={story.url} story={story} />
+            <StoryRow key={story.url} story={story} {...shown} />
           ))}
         </ul>
       </section>
@@ -72,7 +76,7 @@ export function StoryGroups({ stories }: { stories: Listed[] }) {
   });
 }
 
-function StoryRow({ story }: { story: Listed }) {
+function StoryRow({ story, showRepo, onStop }: { story: Listed } & Shown) {
   const { number, title, url, state, pull, run, proof, reason, repo } = story;
   const proven = proof?.criteria.filter(({ status }) => status === "proven").length;
   return (
@@ -85,7 +89,7 @@ function StoryRow({ story }: { story: Listed }) {
           </span>
           <span className="title">
             {title}
-            {repo && <span className="repo">{repo}</span>}
+            {showRepo && <span className="repo">{repo}</span>}
           </span>
           <span className="number">{proof && `${proven} of ${proof.criteria.length} proven`}</span>
           <span className="number">{proof && costOf(proof.cost)}</span>
@@ -132,15 +136,57 @@ function StoryRow({ story }: { story: Listed }) {
             {run && <Out href={run.url}>Run</Out>}
             <Out href={url}>Issue #{number}</Out>
           </p>
+          {state === "running" && (
+            <StopRun path={`repos/${repo}/stories/${number}/stop`} onStop={onStop} />
+          )}
         </div>
       </details>
     </li>
   );
 }
 
+/** Asks once more, because what the run did until now is lost. */
+function StopRun({ path, onStop }: { path: string; onStop: () => void }) {
+  const [step, setStep] = useState<"start" | "ask" | "busy" | "done">("start");
+  const [problem, setProblem] = useState<string>();
+  async function stop() {
+    setStep("busy");
+    setProblem(undefined);
+    try {
+      await call(path, "POST");
+      setStep("done");
+    } catch (error) {
+      setProblem(messageOf(error));
+      setStep("start");
+    }
+    onStop();
+  }
+  if (step === "done") return <p className="quiet">GitHub is stopping the run.</p>;
+  return (
+    <div className="links">
+      {problem && <Problem text={problem} />}
+      {step === "start" ? (
+        <button type="button" onClick={() => setStep("ask")}>
+          Stop this run
+        </button>
+      ) : (
+        <>
+          <span>Its work is lost, but it still costs what it used.</span>
+          <button type="button" disabled={step === "busy"} onClick={stop}>
+            {step === "busy" ? "Stopping…" : "Stop it"}
+          </button>
+          <button type="button" disabled={step === "busy"} onClick={() => setStep("start")}>
+            Keep it
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 const NOTHING: Partial<Record<StoryState, string>> = {
   waiting:
-    "No run is known for this issue. If this stays, remove the label `forge:ready` and add it again.",
+    "No run is known for this issue. If this stays, remove the label `forge:ready` on GitHub and start it again from the backlog.",
   running: "The proof comes when the run ends.",
   stopped: "The run ended without a reason. Open the run to see its log.",
   closed: "This was closed without a proof.",
