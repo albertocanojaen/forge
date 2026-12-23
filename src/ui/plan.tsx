@@ -1,16 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { TerminalState } from "../agent/terminal.js";
 import type { PlanResult, PlanReview, ReviewedStory } from "../github/plan.js";
 import { call, messageOf, useLoad } from "./api.js";
 import { Icon, Out, Problem } from "./parts.js";
 import { AgentView } from "./terminal.js";
 
-/** The review, with the text that it belongs to, because a person can go on writing. */
-type Checked = PlanReview & { text: string };
+type DeskProps<Review> = {
+  /** Whose agent it is: a repo, or the draft of a new project. */
+  repo: string;
+  /** What gives the review of a text, and the prompt. */
+  check: string;
+  prompt: string;
+  /** Shows the review of exactly this text. */
+  children: (review: Review, text: string) => ReactNode;
+};
 
-export function PlanView({ repo }: { repo: string }) {
+export const PlanView = ({ repo }: { repo: string }) => (
+  <PlanDesk<PlanReview> repo={repo} check={`repos/${repo}/plan/check`} prompt="plan-prompt">
+    {(review, text) => <Review repo={repo} review={review} text={text} />}
+  </PlanDesk>
+);
+
+/** The agent on one side, and its plan with the review on the other. */
+export function PlanDesk<Review>({ repo, check: path, prompt, children }: DeskProps<Review>) {
   const [text, setText] = useState("");
-  const [checked, setChecked] = useState<Checked>();
+  const [checked, setChecked] = useState<{ review: Review; text: string }>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   // A later answer counts more than an earlier one that took longer.
@@ -22,8 +36,8 @@ export function PlanView({ repo }: { repo: string }) {
       setBusy(true);
       setProblem(undefined);
       try {
-        const review = await call<PlanReview>(`repos/${repo}/plan/check`, "POST", { text });
-        if (turn === last.current) setChecked({ ...review, text });
+        const review = await call<Review>(path, "POST", { text });
+        if (turn === last.current) setChecked({ review, text });
       } catch (error) {
         if (turn !== last.current) return;
         setChecked(undefined);
@@ -32,7 +46,7 @@ export function PlanView({ repo }: { repo: string }) {
         if (turn === last.current) setBusy(false);
       }
     },
-    [repo],
+    [path],
   );
 
   const agent = useLoad<TerminalState>(`repos/${repo}/agent`, () => 2);
@@ -57,7 +71,7 @@ export function PlanView({ repo }: { repo: string }) {
       <section>
         <h3>1. Make a plan with your agent</h3>
         <AgentView repo={repo} state={agent} />
-        <Prompt />
+        <Prompt path={prompt} />
       </section>
       <div>
         <section>
@@ -106,14 +120,16 @@ export function PlanView({ repo }: { repo: string }) {
             </button>
           </form>
         </section>
-        {checked && <Review key={checked.text} repo={repo} checked={checked} />}
+        {checked && (
+          <Fragment key={checked.text}>{children(checked.review, checked.text)}</Fragment>
+        )}
       </div>
     </div>
   );
 }
 
-function Prompt() {
-  const { data, error, reload } = useLoad<{ prompt: string }>("plan-prompt");
+function Prompt({ path }: { path: string }) {
+  const { data, error, reload } = useLoad<{ prompt: string }>(path);
   const [word, setWord] = useState("Copy the prompt");
   const copy = (prompt: string) =>
     navigator.clipboard.writeText(prompt).then(
@@ -144,12 +160,14 @@ function Prompt() {
   );
 }
 
-const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`);
+export const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`);
 
-function Review({ repo, checked }: { repo: string; checked: Checked }) {
-  const [stories, setStories] = useState(checked.stories);
+type ReviewProps = { repo: string; review: PlanReview; text: string };
+
+function Review({ repo, review, text }: ReviewProps) {
+  const [stories, setStories] = useState(review.stories);
   const [keys, setKeys] = useState(
-    checked.stories.filter(({ issue }) => !issue).map(({ key }) => key),
+    review.stories.filter(({ issue }) => !issue).map(({ key }) => key),
   );
   const [made, setMade] = useState(0);
   const [problem, setProblem] = useState<string>();
@@ -158,7 +176,7 @@ function Review({ repo, checked }: { repo: string; checked: Checked }) {
     setBusy(true);
     setProblem(undefined);
     try {
-      const body = { text: checked.text, keys };
+      const body = { text, keys };
       const result = await call<PlanResult>(`repos/${repo}/plan/create`, "POST", body);
       const issueOf = (key: string) => result.created.find((one) => one.key === key);
       setStories((old) => old.map((one) => ({ ...one, issue: issueOf(one.key) ?? one.issue })));
@@ -177,7 +195,7 @@ function Review({ repo, checked }: { repo: string; checked: Checked }) {
     <section>
       <h3>3. Create the issues</h3>
       <div className="form plan">
-        {checked.brief && <p className="brief">{checked.brief}</p>}
+        {review.brief && <p className="brief">{review.brief}</p>}
         <p className="quiet">
           Read each story. An agent will work from this text, but only after you start it.
         </p>
@@ -223,7 +241,7 @@ function Review({ repo, checked }: { repo: string; checked: Checked }) {
   );
 }
 
-const StoryRow = ({ story: { title, text, needs, issue } }: { story: ReviewedStory }) => (
+export const StoryRow = ({ story: { title, text, needs, issue } }: { story: ReviewedStory }) => (
   <details>
     <summary>
       <span className="title">{title}</span>

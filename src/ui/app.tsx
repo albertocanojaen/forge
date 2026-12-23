@@ -4,6 +4,7 @@ import logoLight from "../../assets/logo/logo-light.svg";
 import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
 import { BacklogView } from "./backlog.js";
+import { NewProject } from "./new-project.js";
 import { Icon, Out, Problem, Skeleton, Tabs } from "./parts.js";
 import { PlanView } from "./plan.js";
 import { AddRepo, RepoLink } from "./repos.js";
@@ -56,7 +57,9 @@ export function App() {
         owner === "w" ? one.name === decode(name) : hash === "" && one === workspaces[0],
       );
   const repo =
-    workspace || ["add", "daemon", "new"].includes(hash) ? undefined : (own ?? repos?.[0]);
+    workspace || ["add", "daemon", "new", "project"].includes(hash)
+      ? undefined
+      : (own ?? repos?.[0]);
 
   return (
     <div className="frame">
@@ -103,11 +106,21 @@ export function App() {
               href="#add"
               className="plus"
               aria-current={
-                repo || workspace || hash === "daemon" || hash === "new" ? undefined : "page"
+                repo || workspace || ["daemon", "new", "project"].includes(hash)
+                  ? undefined
+                  : "page"
               }
             >
               <Icon name="plus" />
               Add a repo
+            </a>
+            <a
+              href="#project"
+              className="more-links"
+              aria-current={hash === "project" ? "page" : undefined}
+            >
+              <Icon name="plus" />
+              New project
             </a>
             <a
               href="#new"
@@ -138,6 +151,8 @@ export function App() {
           )
         ) : hash === "daemon" ? (
           <BackgroundView />
+        ) : hash === "project" ? (
+          <NewProject onAdd={setChanged} />
         ) : hash === "new" || (workspace && view === "edit") ? (
           <WorkspaceForm
             key={hash}
