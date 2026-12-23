@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "@app/storage": "workspace:*",
+    "aws4fetch": "1.0.20"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6"
+  }
+}

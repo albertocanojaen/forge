@@ -5,13 +5,25 @@ import { DATABASE } from "./database.ts";
 import { HealthController } from "./health.controller.ts";
 import { NotesController } from "./notes/notes.controller.ts";
 import { NotesService } from "./notes/notes.service.ts";
+// forge:imports
+
+/** What the API gets from outside, so that tests can give their own. */
+export type Services = {
+  db: Database;
+  // forge:services
+};
 
 @Module({})
 class AppModule {}
 
-/** The database comes from outside, so tests can use their own. */
-export const appModule = ({ db }: { db: Database }): DynamicModule => ({
+export const appModule = (services: Services): DynamicModule => ({
   module: AppModule,
+  // Every module can ask for the database.
+  global: true,
+  exports: [DATABASE],
+  imports: [
+    // forge:modules
+  ],
   controllers: [HealthController, NotesController],
-  providers: [{ provide: DATABASE, useValue: db }, NotesService],
+  providers: [{ provide: DATABASE, useValue: services.db }, NotesService],
 });

@@ -39,6 +39,23 @@ get /api/health
 curl --fail --silent --json '{"text":"Keep me"}' "http://localhost:$port/api/notes" >/dev/null
 [[ ! -e deploy/web.Dockerfile ]] || get / | grep -q "Keep me" || fail "the page does not show the note"
 
+if [[ -e deploy/worker.Dockerfile ]]; then
+  for _ in $(seq 20); do
+    words="$(docker exec try-it-postgres-1 psql --username app --tuples-only --no-align --command 'SELECT words FROM note_lengths')"
+    [[ "$words" == 2 ]] && break
+    sleep 1
+  done
+  [[ "$words" == 2 ]] || fail "the worker did not run its job"
+fi
+if grep -q AUTH_SECRET deploy/compose.yaml; then
+  curl --fail --silent --header "Origin: http://localhost:$port" "http://localhost:$port/api/auth/sign-up/email" \
+    --cookie-jar "$server/cookies" --json '{"name":"Ann","email":"ann@example.com","password":"a long password"}' >/dev/null
+  curl --fail --silent --cookie "$server/cookies" "http://localhost:$port/api/me" | grep ann@example.com || fail "nobody is signed in"
+fi
+if grep -q FILES_FOLDER deploy/compose.yaml; then
+  curl --fail --silent --header 'content-type: image/png' --data-binary 'x' "http://localhost:$port/api/files?name=a.png" | grep a.png || fail "no file was kept"
+fi
+
 say "A broken release: the last one must run again"
 release 2
 sed -i "s|^API_IMAGE=.*|API_IMAGE=$(grep MIGRATE_IMAGE release.env | cut -d= -f2)|" "$server/releases/2/release.env"

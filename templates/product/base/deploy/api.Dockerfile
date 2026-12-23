@@ -10,5 +10,6 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /out/node_modules node_modules
 COPY --from=build /out/package.json /out/dist ./
+# forge:run
 USER node
 CMD ["node", "--enable-source-maps", "main.js"]

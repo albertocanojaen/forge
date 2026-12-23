@@ -12,5 +12,9 @@ export default {
   experimental: { agentUpgrade: false },
   output: "standalone",
   outputFileTracingRoot: root,
+  // As on the server, where Caddy does this: the browser finds the API at /api.
+  rewrites: async () => [
+    { source: "/api/:path*", destination: `${process.env.API_URL ?? "http://localhost:4000"}/:path*` },
+  ],
   transpilePackages: ["@app/contracts"],
 } satisfies NextConfig;

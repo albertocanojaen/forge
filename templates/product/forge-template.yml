@@ -16,7 +16,7 @@ parts:
       - file: AGENTS.md
         at: apps
         text: |-
-          - `apps/web/`: the page, with Next.js. Its server calls the API through `app/api.ts`; the browser never does.
+          - `apps/web/`: the page, with Next.js. Its server calls the API through `app/api.ts`; the browser finds it at `/api`.
           - `tests/`: one test for each feature that goes from the page through the API into the database.
       - file: deploy/Caddyfile
         at: sites
@@ -26,3 +26,77 @@ parts:
           			lb_try_duration 30s
           		}
           	}
+      - file: AGENTS.md
+        at: rules
+        text: "- A test of a component starts with `import \"./testing.ts\"`, before all other imports."
+  worker:
+    description: A worker that does slow work after the answer, from a queue in Postgres, and tries again after a failure
+    insert:
+      - { file: apps/api/src/notes/notes.service.ts, at: imports, text: 'import { addJob } from "@app/jobs";' }
+      - { file: apps/api/src/notes/notes.service.ts, at: added, text: '      await addJob(tx, "note.added", { noteId: note.id });' }
+      - file: AGENTS.md
+        at: apps
+        text: "- `apps/worker/`: runs the jobs. `handlers.ts` has what each one does."
+      - file: AGENTS.md
+        at: packages
+        text: "- `packages/jobs/`: the queue in Postgres, and every kind of job with its data."
+      - file: AGENTS.md
+        at: rules
+        text: "- Add a job in the transaction of the change that it belongs to. It can run twice, and must do no harm then. No job takes longer than 10 minutes."
+  storage:
+    description: Uploads of files, kept in S3 or a service like it, or in a folder
+    insert:
+      - { file: apps/api/src/app.module.ts, at: imports, text: "import type { Storage } from \"@app/storage\";\nimport { filesModule } from \"./files/files.module.ts\";" }
+      - { file: apps/api/src/app.module.ts, at: services, text: "  storage: Storage;" }
+      - { file: apps/api/src/app.module.ts, at: modules, text: "    filesModule(services.storage)," }
+      - { file: apps/api/src/main.ts, at: imports, text: 'import { openStorage } from "@app/storage";' }
+      - { file: apps/api/src/main.ts, at: services, text: "  storage: openStorage(process.env)," }
+      - { file: apps/api/src/testing.ts, at: imports, text: "import { mkdtempSync, rmSync } from \"node:fs\";\nimport { tmpdir } from \"node:os\";\nimport { join } from \"node:path\";\nimport { folderStorage } from \"@app/storage\";\n\nconst files = mkdtempSync(join(tmpdir(), \"api-files-\"));" }
+      - { file: apps/api/src/testing.ts, at: services, text: "    storage: folderStorage(files)," }
+      - { file: apps/api/src/testing.ts, at: close, text: "      rmSync(files, { recursive: true, force: true });" }
+      - { file: packages/contracts/src/index.ts, at: exports, text: 'export * from "./files.ts";' }
+      - { file: deploy/api.Dockerfile, at: run, text: "RUN mkdir /files && chown node /files" }
+      - file: AGENTS.md
+        at: packages
+        text: "- `packages/storage/`: keeps files in S3 or in a folder. Ask for it with `Storage`, never for S3."
+  login:
+    description: Accounts with email and password, sessions, and routes that need them (better-auth). Sends no email yet
+    insert:
+      - { file: apps/api/src/app.module.ts, at: imports, text: "import type { Auth } from \"./login/auth.ts\";\nimport { loginModule } from \"./login/login.module.ts\";" }
+      - { file: apps/api/src/app.module.ts, at: services, text: "  auth: Auth;" }
+      - { file: apps/api/src/app.module.ts, at: modules, text: "    loginModule(services.auth)," }
+      - { file: apps/api/src/main.ts, at: imports, text: "import { toNodeHandler } from \"better-auth/node\";\nimport { createAuth } from \"./login/auth.ts\";" }
+      - { file: apps/api/src/main.ts, at: services, text: "  auth: createAuth(db, process.env)," }
+      - { file: apps/api/src/main.ts, at: setup, text: "// Before the parser of NestJS, because it reads the body itself.\napp.use(\"/auth\", toNodeHandler(services.auth));" }
+      - file: apps/api/src/testing.ts
+        at: imports
+        text: |-
+          import { type User, userSchema } from "@app/contracts";
+          import { toNodeHandler } from "better-auth/node";
+          import { createAuth } from "./login/auth.ts";
+
+          const LOGIN = { APP_URL: "http://localhost:3000", AUTH_SECRET: "x".repeat(32) };
+          let people = 0;
+
+          /** Registers a new person. Put the headers in a request to be that person. */
+          export async function testPerson(api: TestApi): Promise<{ headers: { cookie: string }; user: User }> {
+            const response = await fetch(`${api.url}/auth/sign-up/email`, {
+              method: "POST",
+              headers: { "content-type": "application/json", origin: LOGIN.APP_URL },
+              body: JSON.stringify({
+                name: "Test",
+                email: `test-${++people}@example.com`,
+                password: "a long password",
+              }),
+            });
+            const cookies = response.headers.getSetCookie().map((one) => one.split(";")[0]);
+            const { user } = (await response.json()) as { user: unknown };
+            return { headers: { cookie: cookies.join("; ") }, user: userSchema.parse(user) };
+          }
+      - { file: apps/api/src/testing.ts, at: services, text: "    auth: createAuth(db, LOGIN)," }
+      - { file: apps/api/src/testing.ts, at: setup, text: "  app.use(\"/auth\", toNodeHandler(services.auth));" }
+      - { file: packages/contracts/src/index.ts, at: exports, text: 'export * from "./login.ts";' }
+      - file: AGENTS.md
+        at: rules
+        text: |-
+          - A route that is not for everybody has `@UseGuards(SessionGuard)`, and gets the person with `@CurrentUser()`. Check in each query that the data belongs to that person, and test it with a second one: `testPerson()` gives you one.
