@@ -3,10 +3,12 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
+import { PLAN_PROMPT, parsePlan } from "../core/plan.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
+import { createStories, reviewPlan } from "../github/plan.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
@@ -88,6 +90,9 @@ const startSchema = z.strictObject({
     .min(1)
     .max(20),
 });
+
+const planSchema = z.strictObject({ text: z.string() });
+const createSchema = z.strictObject({ text: z.string(), keys: z.array(z.string()).min(1) });
 
 const HEADERS = {
   "cache-control": "no-store",
@@ -246,6 +251,16 @@ export function createApp({ token, port, page, repos, api, own, service, log }: 
   app.post(`${repoPath}/settings`, async (c) =>
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );
+  app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
+  app.post(`${repoPath}/plan/check`, async (c) => {
+    const { text } = await bodyOf(c, planSchema);
+    return c.json(await reviewPlan(api, repoOf(c), parsePlan(text)));
+  });
+  app.post(`${repoPath}/plan/create`, async (c) => {
+    // The text is checked again, so only what a plan can have reaches GitHub.
+    const { text, keys } = await bodyOf(c, createSchema);
+    return c.json(await createStories(api, repoOf(c), parsePlan(text), keys));
+  });
 
   app.get("/:token/*", (c) => {
     const path = c.req.path.split("/").slice(2).join("/");

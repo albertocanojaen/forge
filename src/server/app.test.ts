@@ -170,3 +170,22 @@ it("AC4 gives no details of a mistake of Forge to the page", async () => {
   expect([status, body.error]).toEqual([500, expect.stringContaining("terminal")]);
   expect(logged).toEqual(['Error: "detail\\u001b[2J"']);
 });
+
+it("AC2, AC3 and AC4 of #113 check a plan and create its issues", async () => {
+  const text = `stories: [{ key: cart, title: Cart, story: "I want it.", criteria: ["Given a, then b."] }]`;
+  const posts: unknown[] = [];
+  const github: typeof fetch = async (_, init) => {
+    if (init?.method !== "POST") return Response.json([]);
+    posts.push(JSON.parse(String(init.body)));
+    return Response.json({ number: 5, html_url: "https://github.com/o/r/issues/5" });
+  };
+  const send = (path: string, body: object) =>
+    call(`repos/o/r/plan/${path}`, "POST", { github, body });
+  expect((await send("check", { text })).body).toMatchObject({ stories: [{ key: "cart" }] });
+  const wrong = await send("create", { text: "stories: []", keys: ["cart"] });
+  expect([wrong.status, wrong.body.error]).toEqual([502, expect.stringContaining("one story")]);
+  expect(posts).toEqual([]);
+  const { body } = await send("create", { text, keys: ["cart"] });
+  expect(body).toMatchObject({ created: [{ key: "cart", number: 5 }] });
+  expect(posts).toMatchObject([{ title: "Cart" }]);
+});
