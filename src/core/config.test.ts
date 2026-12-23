@@ -11,6 +11,9 @@ const builtIn = [
   ".claude/**",
   ".codex/**",
   ".mcp.json",
+  ".opencode/**",
+  "opencode.json",
+  "opencode.jsonc",
   "forge.yml",
 ];
 

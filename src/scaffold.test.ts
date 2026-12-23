@@ -27,12 +27,13 @@ const make = (
   parts: string[] = [],
   onStep = (_: string) => {},
   restrictions: Restriction[] = [],
+  mcp: string[] = [],
 ) =>
   scaffold({
     parent,
     plan: {
       brief: "A shop.",
-      project: { name: "shop", template: id, parts },
+      project: { name: "shop", template: id, parts, mcp },
       decisions: [{ topic: "data", choice: "Postgres", why: "Orders." }],
       restrictions,
       stories: [],
@@ -147,4 +148,42 @@ it("AC2 of #146 writes how the work goes, and points the agents to it", async ()
   const text = readFileSync(join(folder, "docs/PROCESS.md"), "utf8");
   expect(text).toContain("### 8. End of the sprint");
   expect(readFileSync(join(folder, "AGENTS.md"), "utf8")).toContain("`docs/PROCESS.md`");
+});
+
+it("AC1 AC2 of #148 gives the chosen MCP servers to each agent, with names in the place of secrets", async () => {
+  const { run } = fakes({ "reports/junit.xml": PASSED });
+  const folder = await make(run, "web", [], undefined, [], ["github", "playwright"]);
+  const read = (path: string) => readFileSync(join(folder, path), "utf8");
+  expect(JSON.parse(read(".mcp.json")).mcpServers).toEqual({
+    github: {
+      type: "http",
+      url: "https://api.githubcopilot.com/mcp/",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude Code puts the value there.
+      headers: { Authorization: "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" },
+    },
+    playwright: { command: "npx", args: ["--yes", "@playwright/mcp@0.0.88"] },
+  });
+  expect(JSON.parse(read("opencode.json")).mcp.servers).toEqual({
+    github: {
+      type: "remote",
+      url: "https://api.githubcopilot.com/mcp/",
+      headers: { Authorization: "Bearer {env:GITHUB_PERSONAL_ACCESS_TOKEN}" },
+    },
+    playwright: { type: "local", command: ["npx", "--yes", "@playwright/mcp@0.0.88"] },
+  });
+  expect(read(".codex/config.toml")).toBe(`[mcp_servers.github]
+url = "https://api.githubcopilot.com/mcp/"
+bearer_token_env_var = "GITHUB_PERSONAL_ACCESS_TOKEN"
+
+[mcp_servers.playwright]
+command = "npx"
+args = ["--yes","@playwright/mcp@0.0.88"]
+`);
+  expect(read("AGENTS.md")).toContain("Needs `GITHUB_PERSONAL_ACCESS_TOKEN`.");
+  await expect(make(run, "web", [], undefined, [], ["spy"])).rejects.toThrow("no MCP server");
+});
+
+it("writes no file for MCP servers when the plan chose none", async () => {
+  const folder = await make(fakes({ "reports/junit.xml": PASSED }).run);
+  expect(existsSync(join(folder, ".mcp.json"))).toBe(false);
 });

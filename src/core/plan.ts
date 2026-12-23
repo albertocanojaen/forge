@@ -43,6 +43,8 @@ const newRepoSchema = z.strictObject({
   name: key,
   template: templateId,
   parts: z.array(key).default([]),
+  /** The MCP servers of the template that the project gets. */
+  mcp: z.array(key).default([]),
 });
 export type NewRepo = z.infer<typeof newRepoSchema>;
 
@@ -194,7 +196,7 @@ const EXAMPLE_RESTRICTIONS: z.input<typeof planSchema>["restrictions"] = [
 /** The same for a project without a repo: first the architecture, and then the stories. */
 export function newProjectPrompt(templates: { id: string; manifest: Manifest }[]): string {
   const example = {
-    project: { name: "small-shop", template: "product", parts: ["web"] },
+    project: { name: "small-shop", template: "product", parts: ["web"], mcp: ["context7"] },
     decisions: EXAMPLE_DECISIONS,
     restrictions: EXAMPLE_RESTRICTIONS,
     ...EXAMPLE,
@@ -208,10 +210,17 @@ export function newProjectPrompt(templates: { id: string; manifest: Manifest }[]
       ...manifest.restrictions,
       ...Object.values(manifest.parts).flatMap(({ restrictions }) => restrictions),
     ].map(({ id, rule }) => `    - ${id}: ${rule}`);
+    const servers = [
+      ...manifest.mcp.map((one) => ({ ...one, part: "" })),
+      ...Object.entries(manifest.parts).flatMap(([part, { mcp }]) =>
+        mcp.map((one) => ({ ...one, part: ` (with the part ${part})` })),
+      ),
+    ].map(({ id, description, part }) => `    - ${id}: ${description}${part}`);
     return [
       `- ${id}: ${manifest.description}`,
       ...(parts.length > 0 ? ["  Parts to choose from:", ...parts] : []),
       ...(rules.length > 0 ? ["  Its restrictions, which always hold:", ...rules] : []),
+      ...(servers.length > 0 ? ["  MCP servers to choose from:", ...servers] : []),
     ].join("\n");
   });
   return `You are the agent that plans. Help me plan a new project that has no code yet. We decide its architecture first, and only then write small stories. ${INTRO}
@@ -239,7 +248,7 @@ When we agree, write the plan to the file ${PLAN_FILE} in this format:
 
 ${stringify(example, { lineWidth: 0 })}
 Rules:
-- "project" has the name of the new repo, in small letters, digits and "-", its template and its parts.
+- "project" has the name of the new repo, in small letters, digits and "-", its template and its parts. "mcp" has the MCP servers of the template that people want for their own agents. Name only those that somebody will use.
 - "decisions" has at least one entry for each topic: ${Object.keys(TOPICS).join(", ")}. Give the real reason in "why".
 - "restrictions" has only what this project adds to its template. You cannot remove or change one of the template. When a decision does not fit one, say so and choose another template. Each has "id", "rule", maybe "why", and "checks" with one or more of:
 ${CHECKS}

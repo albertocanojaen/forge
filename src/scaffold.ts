@@ -5,12 +5,13 @@ import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./core/failure.js";
 import { INIT_PATHS, planInit, restrictionsWorkflow } from "./core/init.js";
+import { mcpFiles, mcpRules } from "./core/mcp.js";
 import { flowRules, flowWorkflows } from "./core/merges.js";
 import { findPackages } from "./core/packages.js";
 import { addedTo, architectureText, type NewRepo, type Plan } from "./core/plan.js";
 import { processText } from "./core/process.js";
 import { brokenText, findBroken, type Restriction, restrictionsText } from "./core/restrictions.js";
-import { compose, restrictionsOf, type Template } from "./core/template.js";
+import { compose, mcpOf, restrictionsOf, type Template } from "./core/template.js";
 import { parseJUnit } from "./core/test-report.js";
 import type { Package } from "./github/setup.js";
 import { readUntrustedFile } from "./report/untrusted-file.js";
@@ -36,7 +37,7 @@ export type ScaffoldOptions = {
 /** Makes a project from a template, and proves that a run of Forge can use it. Gives its folder. */
 export async function scaffold(options: ScaffoldOptions): Promise<string> {
   const { parent, plan, template, own, run = runProgram, onStep = () => {} } = options;
-  const { name, parts } = plan.project;
+  const { name, parts, mcp } = plan.project;
   const folder = join(parent, name);
   const put = (path: string, content: string | Buffer) => {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
@@ -56,6 +57,14 @@ export async function scaffold(options: ScaffoldOptions): Promise<string> {
       `The files of the template break a restriction of the plan. Correct the restriction, or choose another template or other parts.\n\n${brokenText(broken)}`,
     );
   }
+  const servers = mcpOf(template.manifest, parts, mcp);
+  const tools = mcpFiles(servers);
+  const taken = tools.find(({ path }) => files.has(path));
+  if (taken) {
+    throw new ExplainedError(
+      `The template has the file ${taken.path}, and Forge writes it from "mcp" in the template. Remove the file from the template.`,
+    );
+  }
   // An earlier try can have stopped anywhere.
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
@@ -65,11 +74,12 @@ export async function scaffold(options: ScaffoldOptions): Promise<string> {
   }
   put(ARCHITECTURE, architectureText(plan));
   put(PROCESS_FILE, processText);
+  for (const { path, content } of tools) put(path, content);
   if (restrictions.length > 0) put(RESTRICTIONS, restrictionsText(restrictions));
   const rules = text("AGENTS.md")?.trimEnd() ?? "# Instructions for coding agents";
   put(
     "AGENTS.md",
-    `${rules}\n\n## Architecture\n\nRead \`${ARCHITECTURE}\` before you add an app, a package or a service. Follow its decisions, and do not change one that the issue does not ask to change. \`${PROCESS_FILE}\` says how work goes from an idea to production, and who decides what.\n${agentRules(restrictions)}\n${flowRules()}\n`,
+    `${rules}\n\n## Architecture\n\nRead \`${ARCHITECTURE}\` before you add an app, a package or a service. Follow its decisions, and do not change one that the issue does not ask to change. \`${PROCESS_FILE}\` says how work goes from an idea to production, and who decides what.\n${agentRules(restrictions)}${mcpRules(servers)}\n${flowRules()}\n`,
   );
   const init = await initFiles(folder, own, text);
   for (const { path, content } of init) {
