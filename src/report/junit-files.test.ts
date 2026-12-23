@@ -142,3 +142,23 @@ it("AC3 gives nothing when no file matches", () => {
   expect(read()).toBeUndefined();
   expect(read(["a.xml", "b/c.xml"])).toBeUndefined();
 });
+
+it("AC2 names a package that the tests made without a report", () => {
+  write("packages/a/junit.xml");
+  const junit = "packages/*/junit.xml";
+  const expected = removeJUnitFiles({ checkout, junit });
+  write("packages/a/junit.xml");
+  mkdirSync(join(checkout, "packages/new"));
+  const files = readJUnitFiles({ checkout, junit, since: 0, expected });
+  expect(files.missing).toEqual(["packages/new/junit.xml"]);
+});
+
+it("AC2 cannot tell if all files are there when the search before the tests failed", () => {
+  write("packages/a/junit.xml");
+  mkdirSync(join(checkout, "packages/b"));
+  const junit = "packages/*/junit.xml";
+  const expected = removeJUnitFiles({ checkout, junit, limits: { ...JUNIT_LIMITS, files: 1 } });
+  expect(expected).toEqual([]);
+  const files = readJUnitFiles({ checkout, junit, since: 0, expected });
+  expect(files.unclear).toContain("packages/a/junit.xml");
+});

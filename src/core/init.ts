@@ -232,14 +232,17 @@ function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
 function severalPackages(script: string, test: string, args: string): string {
   // Turbo starts no test that it has in its cache, stops the others when one fails, and before
   // version 2.3 keeps NODE_OPTIONS for itself.
-  const turbo = /^turbo (?!.*([|;&<>`$()#]| -- ))/.test(script)
-    ? `${test}${args} --force --continue --env-mode=loose`
-    : undefined;
+  const flags = ["--force", "--continue", "--env-mode=loose"]
+    // Turbo refuses a flag that is there twice.
+    .filter((flag) => !new RegExp(` ${flag.split("=")[0]}(?![\\w-])`).test(script))
+    .join(" ");
+  const turbo = /^turbo (?!.*([|;&<>`$()#]| -- ))/.test(script);
   const app = {
-    test: `${nodeOptions("junit.xml")}${turbo ?? test}`,
-    junit: ["apps/*/junit.xml", "packages/*/junit.xml"],
+    test: `${nodeOptions("junit.xml")}${test}${turbo && flags ? `${args} ${flags}` : ""}`,
+    junit: ["apps/web/junit.xml", "packages/core/junit.xml"],
   };
-  return `If the script "test" starts "node --test" or "tsx --test" in several packages${turbo ? "" : " (with Turbo, also add --force --continue --env-mode=loose to its command)"}, put this under "app" in forge.yml, with the folders of your packages:\n   ${stringify(app, { lineWidth: 0 }).trimEnd().replaceAll("\n", "\n   ")}`;
+  const advice = `Listing the path of each package that has tests is the safest, because Forge always notices when a listed file is missing. Add each new package to the list. A pattern such as "packages/*/junit.xml" also works, but then a missing file is not noticed when the command succeeds, and nothing is proven when it fails and a folder has no file. Both work with only one test command in each package: a second one writes over the file of the first and can hide a failure. Join them, or let the script of the second set NODE_OPTIONS with another file, and add that file to junit.`;
+  return `If the script "test" starts "node --test" or "tsx --test" in several packages${turbo || !flags ? "" : ` (with Turbo, also add ${flags} to its command)`}, put this under "app" in forge.yml, with the paths of your packages that have tests:\n   ${stringify(app, { lineWidth: 0 }).trimEnd().replaceAll("\n", "\n   ")}\n   ${advice}`;
 }
 
 /** The tool that gets the flags when they are added to the end of a script, if that is certain. */
@@ -255,7 +258,10 @@ function toolOf(script: string): Tool | undefined {
   // The results of an earlier tool would be missing.
   if (parts.some((part) => /\b(vitest|playwright|jest)\b| --test(?!\S)/.test(part)))
     return undefined;
-  if (script.includes("NODE_OPTIONS=") && /^(node|tsx) /.test(last)) return undefined;
+  // After "cd", the file would go to another folder.
+  const moved =
+    script.includes("NODE_OPTIONS=") || parts.some((part) => /^(cd|pushd)\s/.test(part));
+  if (moved && /^(node|tsx) /.test(last)) return undefined;
   return TOOL_NAMES.find((name) => TOOLS[name].script.test(last));
 }
 
