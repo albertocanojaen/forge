@@ -4,7 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import type { AgentChoice, TerminalState } from "../agent/terminal.js";
 import { call, type Loaded, messageOf, useLoad } from "./api.js";
-import { Command, Problem, Skeleton } from "./parts.js";
+import { Command, Icon, Problem, Skeleton } from "./parts.js";
 
 /** Until the page knows how much room there is. */
 const SIZE = { cols: 80, rows: 24 };
@@ -40,6 +40,7 @@ export function AgentView({ repo, state: { data, error, reload } }: Props) {
     return text ? <Problem text={text} retry={retry} /> : <Skeleton rows={2} />;
   }
   const { agents } = choices.data;
+  const missing = agents.filter(({ installed }) => !installed);
   const nameOf = (id: string) => agents.find((one) => one.id === id)?.name ?? id;
   return (
     <div className="form agent">
@@ -66,13 +67,17 @@ export function AgentView({ repo, state: { data, error, reload } }: Props) {
                 </button>
               ))}
           </p>
-          {agents
-            .filter(({ installed }) => !installed)
-            .map(({ id, name, install }) => (
-              <div key={id}>
-                <p className="quiet">{name} is not installed. Install it in a terminal:</p>
-                <Command>{install}</Command>
-              </div>
+          {missing.length > 0 &&
+            (missing.length === agents.length ? (
+              <Missing agents={missing} />
+            ) : (
+              <details className="fold">
+                <summary>
+                  <Icon name="open" />
+                  Install another agent
+                </summary>
+                <Missing agents={missing} />
+              </details>
             ))}
         </>
       )}
@@ -84,6 +89,14 @@ export function AgentView({ repo, state: { data, error, reload } }: Props) {
     </div>
   );
 }
+
+const Missing = ({ agents }: { agents: AgentChoice[] }) =>
+  agents.map(({ id, name, install }) => (
+    <div key={id} className="missing">
+      <p className="quiet">{name} is not installed. Install it in a terminal:</p>
+      <Command>{install}</Command>
+    </div>
+  ));
 
 type ScreenProps = {
   repo: string;

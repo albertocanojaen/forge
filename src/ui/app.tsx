@@ -1,6 +1,4 @@
 import { useEffect, useState } from "react";
-import logoDark from "../../assets/logo/logo-dark.svg";
-import logoLight from "../../assets/logo/logo-light.svg";
 import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
 import { BacklogView } from "./backlog.js";
@@ -11,6 +9,7 @@ import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
 import { SetupView } from "./setup.js";
 import { StoryList, useStories } from "./stories.js";
+import { Logo, ThemeChoice } from "./theme.js";
 import { freeRepos, type Spaces, spaceLink, WorkspaceForm, WorkspaceView } from "./workspaces.js";
 
 /** What the page shows is in the part of the address after "#", so "back" and reload work. */
@@ -66,10 +65,7 @@ export function App() {
       <div className="side">
         <header className="top">
           <h1>
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcSet={logoDark} />
-              <img src={logoLight} alt="Forge" width="94" height="28" />
-            </picture>
+            <Logo />
           </h1>
           {repos && (
             <button
@@ -130,9 +126,12 @@ export function App() {
               <Icon name="plus" />
               New workspace
             </a>
-            <a href="#daemon" aria-current={hash === "daemon" ? "page" : undefined}>
-              Background
-            </a>
+            <div className="foot">
+              <a href="#daemon" aria-current={hash === "daemon" ? "page" : undefined}>
+                Background
+              </a>
+              <ThemeChoice />
+            </div>
           </nav>
         )}
       </div>
@@ -194,28 +193,19 @@ type RepoProps = { repo: string; view: string; onRemove: (repos: string[]) => vo
 
 function Repo({ repo, view, onRemove }: RepoProps) {
   const stories = useStories(repo);
-  const [problem, setProblem] = useState<string>();
-  const remove = () =>
-    call<{ repos: string[] }>(`repos/${repo}`, "DELETE").then(
-      ({ repos }) => onRemove(repos),
-      (error) => setProblem(messageOf(error)),
-    );
   return (
     <>
-      <div className="heading">
-        <h2>
-          <Out href={`https://github.com/${repo}`}>{repo}</Out>
-        </h2>
-        <button type="button" className="plain" onClick={remove} title="Changes nothing on GitHub">
-          Remove from list
-        </button>
-      </div>
-      {problem && <Problem text={problem} />}
+      <h2>
+        <Out href={`https://github.com/${repo}`}>{repo}</Out>
+      </h2>
       <Tabs views={VIEWS} view={view} link={(path) => `#${repo}${path && `/${path}`}`} />
       {view === "setup" ? (
         <SetupView repo={repo} />
       ) : view === "settings" ? (
-        <SettingsView repo={repo} />
+        <>
+          <SettingsView repo={repo} />
+          <Remove repo={repo} onRemove={onRemove} />
+        </>
       ) : view === "plan" ? (
         <PlanView repo={repo} />
       ) : view === "backlog" ? (
@@ -224,5 +214,27 @@ function Repo({ repo, view, onRemove }: RepoProps) {
         <StoryList repo={repo} loaded={stories} />
       )}
     </>
+  );
+}
+
+function Remove({ repo, onRemove }: Pick<RepoProps, "repo" | "onRemove">) {
+  const [problem, setProblem] = useState<string>();
+  const remove = () =>
+    call<{ repos: string[] }>(`repos/${repo}`, "DELETE").then(
+      ({ repos }) => onRemove(repos),
+      (error) => setProblem(messageOf(error)),
+    );
+  return (
+    <section className="apart">
+      <h3>Remove from this page</h3>
+      <p className="quiet">
+        The repo leaves this list and its workspace. Nothing changes on GitHub, and you can add it
+        again.
+      </p>
+      {problem && <Problem text={problem} />}
+      <button type="button" onClick={remove}>
+        Remove from list
+      </button>
+    </section>
   );
 }

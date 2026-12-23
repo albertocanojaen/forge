@@ -82,6 +82,11 @@ export const Skeleton = ({ rows }: { rows: number }) => (
 );
 
 const ICONS = {
+  system: <path d="M2.5 3h11v7.5h-11zM6 13.5h4M8 10.5v3" />,
+  light: (
+    <path d="M8 5.25a2.75 2.75 0 1 0 0 5.5 2.75 2.75 0 0 0 0-5.5M8 1.5v1.25M8 13.25v1.25M1.5 8h1.25M13.25 8h1.25M3.4 3.4l.9.9M11.7 11.7l.9.9M3.4 12.6l.9-.9M11.7 4.3l.9-.9" />
+  ),
+  dark: <path d="M13 9.6A5.5 5.5 0 0 1 6.4 3 5.5 5.5 0 1 0 13 9.6" />,
   plus: <path d="M8 3v10M3 8h10" />,
   open: <path d="m6 3.5 4.5 4.5L6 12.5" />,
   waiting: <circle cx="8" cy="8" r="5.5" strokeDasharray="2.2 2.4" />,

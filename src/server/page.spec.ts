@@ -227,6 +227,7 @@ test("AC1 adds a repo from the list, which is still there after a reload", async
   await expect(page.getByRole("heading", { name: "o/shop" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "o/shop" })).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Remove from list" }).click();
   await expect(page.getByRole("heading", { name: "Add a repo" })).toBeVisible();
 });
@@ -514,7 +515,9 @@ test("AC3 of #70 says what is missing and how to add it, without a place for a v
   await expect(secret).toContainText("gh secret set ANTHROPIC_API_KEY --repo o/shop");
   const actions = page.getByRole("listitem").filter({ hasText: "Actions may run Forge" });
   await expect(actions).toContainText("Cannot see");
-  await expect(page.locator("input:not([type=checkbox], .branch input), textarea")).toHaveCount(0);
+  await expect(
+    page.locator("main :is(input:not([type=checkbox], .branch input), textarea)"),
+  ).toHaveCount(0);
 });
 
 test("AC4 of #71 shows the state and the log of the service, and starts and stops it", async ({
@@ -623,6 +626,8 @@ done
   );
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${url}#o/shop/plan`);
+  await expect(page.getByText("Claude Code is not installed.")).toBeHidden();
+  await page.getByText("Install another agent").click();
   await expect(page.getByText("Claude Code is not installed.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start Claude Code" })).toHaveCount(0);
   await page.getByRole("button", { name: "Start Codex" }).click();
@@ -737,4 +742,22 @@ test("AC1 and AC2 of #127 add an own template, and warn before its commands run"
   await page.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByText("My own start")).toHaveCount(0);
   expect(github.writes).toEqual([]);
+});
+
+test("AC1 of #136 keeps the chosen colors, and follows the computer again", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(url);
+  const logo = page.getByRole("heading", { name: "Forge", exact: true }).getByRole("img");
+  const background = () => page.evaluate("getComputedStyle(document.body).backgroundColor");
+  const light = await background();
+  await page.getByRole("radio", { name: "Dark" }).check({ force: true });
+  await expect(logo).toHaveAttribute("src", /logo-dark-/);
+  expect(await background()).not.toBe(light);
+  await page.reload();
+  await expect(logo).toHaveAttribute("src", /logo-dark-/);
+  expect(await background()).not.toBe(light);
+  await page.getByRole("radio", { name: "Same as this computer" }).check({ force: true });
+  await expect(logo).toHaveAttribute("src", /logo-light-/);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(logo).toHaveAttribute("src", /logo-dark-/);
 });

@@ -5,7 +5,16 @@ export default defineConfig({
   root: "src/ui",
   // The page is at an address with a token, so its files need relative paths.
   base: "./",
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      // The script sets the chosen colors, so nothing is painted before it. Vite drops the attribute.
+      name: "blocking-script",
+      enforce: "post",
+      transformIndexHtml: (html) =>
+        html.replace('<script type="module"', '<script type="module" blocking="render"'),
+    },
+  ],
   build: {
     outDir: "../../dist/ui",
     emptyOutDir: true,
