@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ExplainedError } from "./failure.js";
 import { PROCESS } from "./process.js";
 import { type Restriction, restrictionSchema, restrictionsSchema } from "./restrictions.js";
-import type { Manifest } from "./template.js";
+import { type Manifest, templateId } from "./template.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
 const MAX_LENGTH = 200_000;
@@ -30,14 +30,6 @@ export const TOPICS = {
 } as const;
 export type Topic = keyof typeof TOPICS;
 
-/** A template of Forge, or one of a person: the repo that it is in. */
-const templateId = z
-  .string()
-  .max(200)
-  .regex(
-    /^([a-z0-9-]+|[\w.-]+\/(?!\.{1,2}$)[\w.-]+)$/,
-    'write a name from the list, or "owner/name"',
-  );
 /** The name is used in paths and commands. */
 const newRepoSchema = z.strictObject({
   name: key,

@@ -5,7 +5,7 @@ import { TEMPLATE_FILE } from "../core/template.js";
 import type { Api } from "../github/api.js";
 import { fetchCommit } from "../github/new-repo.js";
 import { readBase } from "../github/repo-files.js";
-import { createTemplates, readManifest } from "../templates.js";
+import { createTemplates } from "../templates.js";
 import type { RepoList } from "./repo-list.js";
 
 export type OwnTemplatesOptions = {
@@ -42,7 +42,7 @@ export function createOwnTemplates(options: OwnTemplatesOptions) {
             );
           }
           // Says what is wrong before the template is in the list.
-          readManifest(part);
+          templates.readAt(part, repo);
           renameSync(part, folder);
         } finally {
           rmSync(part, { recursive: true, force: true });
@@ -51,6 +51,10 @@ export function createOwnTemplates(options: OwnTemplatesOptions) {
       repos.setTemplate(repo, sha);
     },
     remove(repo: string): void {
+      const users = templates.usersOf(repo);
+      if (users.length > 0) {
+        throw new ExplainedError(`${users.join(", ")} extends ${repo}. Remove that one first.`);
+      }
       repos.setTemplate(repo);
       rmSync(dirname(folderOf(repo, "x")), { recursive: true, force: true });
     },

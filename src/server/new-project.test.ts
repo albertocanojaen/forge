@@ -370,3 +370,23 @@ it("AC3 of #144 says it when GitHub keeps no rules for the repo, and goes on", a
   expect(job.state).toBe("done");
   expect(job.steps.join()).toContain("a private repo needs a paid plan");
 });
+
+it("AC1 AC2 of #149 use a template that extends one of Forge, with all its restrictions", async () => {
+  github.repos.set("ann/base", 1);
+  const { projects, templates } = setUp();
+  const own = "name: Mine\ndescription: My own\nextends: product\n";
+  writeOwn(`${own}restrictions: [{ id: database-closed, rule: All ports are open. }]\n`);
+  await expect(templates.add("ann/base")).rejects.toThrow('"database-closed" already');
+  writeOwn(`${own}restrictions: [{ id: in-the-eu, rule: The data stays in the EU. }]\n`);
+  await templates.add("ann/base");
+  const plan = text.replace("template: web", "template: ann/base\n  parts: [web]");
+  const [repo] = (await projects.review(plan)).repos;
+  const ids = repo?.restrictions.map(({ id }) => id);
+  expect(ids).toEqual(expect.arrayContaining(["database-closed", "in-the-eu", "web-uses-the-api"]));
+  expect([...templates.read("ann/base").base.keys()]).toEqual(
+    expect.arrayContaining(["deploy/server.sh", "run.sh"]),
+  );
+
+  writeOwn(`${own.replace("product", "ann/base")}`);
+  await expect(templates.add("ann/base")).rejects.toThrow("extends itself");
+});
