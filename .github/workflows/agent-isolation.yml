@@ -20,6 +20,7 @@ jobs:
       contents: read
     outputs:
       changed: ${{ steps.compare.outputs.changed }}
+      copilot: ${{ steps.compare.outputs.copilot }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,20 +30,24 @@ jobs:
       - id: compare
         run: |
           version() {
-            git show "$1:.github/workflows/forge.yml" | sed -n 's/.*@anthropic-ai\/claude-code@*//p'
+            git show "$1:.github/workflows/forge.yml" | sed -n "s#.*$2@*##p"
+          }
+          compare() {
+            old="$(version HEAD^1 "$2")"
+            new="$(version HEAD "$2")"
+            if [ -z "$old" ] || [ "$old" = "$new" ]; then
+              echo "The version of $2 did not change, so its paid test does not run."
+              return
+            fi
+            if ! [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::forge.yml must install one exact version of $2."
+              exit 1
+            fi
+            echo "$1=$new" >> "$GITHUB_OUTPUT"
           }
           git rev-parse --verify --quiet HEAD^1 > /dev/null
-          old="$(version HEAD^1)"
-          new="$(version HEAD)"
-          if [ -z "$old" ] || [ "$old" = "$new" ]; then
-            echo "The version of the agent did not change, so the paid test does not run."
-            exit 0
-          fi
-          if ! [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::forge.yml must install one exact version of @anthropic-ai/claude-code."
-            exit 1
-          fi
-          echo "changed=$new" >> "$GITHUB_OUTPUT"
+          compare changed @anthropic-ai/claude-code
+          compare copilot @github/copilot
 
   real-agent:
     needs: version
@@ -69,3 +74,30 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FORGE_PAID_TEST: "1"
+
+  real-copilot:
+    needs: version
+    if: needs.version.outputs.copilot != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: corepack enable pnpm # uses the version pinned in package.json
+      - run: pnpm install --frozen-lockfile
+      - run: npm install --global "@github/copilot@$VERSION"
+        env:
+          VERSION: ${{ needs.version.outputs.copilot }}
+      # Fails without a key, as in a PR from a fork: the test did not run, so it must not be green.
+      - run: pnpm test src/agent/isolation.test.ts
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          FORGE_PAID_TEST: "1"
+          FORGE_PAID_AGENT: copilot
