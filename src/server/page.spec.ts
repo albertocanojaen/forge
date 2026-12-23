@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
 import { expect, test } from "@playwright/test";
+import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
@@ -28,6 +29,7 @@ let shop: ReturnType<typeof fakeRepo>;
 let active: boolean;
 let folder: string;
 let server: ServerType | undefined;
+let terminals: Terminals;
 let url: string;
 
 const issue = (number: number, title: string, blocked = false) => ({
@@ -132,7 +134,11 @@ test.beforeEach(async () => {
     if (github.login) return "t";
     throw new ExplainedError("You are not logged in to GitHub. Run `gh auth login` in a terminal.");
   };
+  // Only an agent that a test puts there, never one of this computer.
+  const environment = { PATH: `${folder}:/usr/bin:/bin` };
+  terminals = createTerminals({ root: join(folder, "plans"), environment, graceMs: 300 });
   server = await startUi({
+    terminals,
     args: [],
     log: () => {},
     port: 0,
@@ -157,7 +163,8 @@ test.beforeEach(async () => {
   });
   expect(server).toBeDefined();
 });
-test.afterEach(() => {
+test.afterEach(async () => {
+  await terminals.stopAll();
   server?.close();
   rmSync(folder, { recursive: true, force: true });
 });
@@ -499,6 +506,7 @@ test("AC1 of #113 copies a prompt whose example is a good plan", async ({ page, 
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   withShop();
   await page.goto(`${url}#o/shop/plan`);
+  await page.getByText("Use an agent outside this page").click();
   await page.getByRole("button", { name: "Copy the prompt" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   const prompt = String(await page.evaluate("navigator.clipboard.readText()"));
@@ -543,5 +551,56 @@ test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", 
     "href",
     `${web}/issues/21`,
   );
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
+});
+
+test("AC1 to AC3 and AC5 of #114 talk to an agent, and review the plan that it writes", async ({
+  page,
+}) => {
+  withShop();
+  const problems: string[] = [];
+  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  // It asks the terminal where the cursor is, as real agents do, and then waits for a person.
+  writeFileSync(
+    join(folder, "codex"),
+    `#!/bin/bash
+IFS= read -rsd R -p $'\\e[6n' place
+echo "Cursor known: \${#place}"
+while read -r line; do
+  echo "You said $line"
+  printf '%s' "$PLAN_TEXT" | sed "s/Show the cart/$line/" > forge-plan.yaml
+done
+`.replace("$PLAN_TEXT", PLAN.replaceAll('"', '\\"')),
+    { mode: 0o755 },
+  );
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${url}#o/shop/plan`);
+  await expect(page.getByText("Claude Code is not installed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start Claude Code" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Start Codex" }).click();
+  const screen = page.locator(".xterm-rows");
+  await expect(screen).toContainText(/Cursor known: [1-9]/);
+  await page.keyboard.type("Basket");
+  await page.keyboard.press("Enter");
+  await expect(screen).toContainText("You said Basket");
+  await expect(page.getByLabel("Create Basket")).toBeChecked();
+  expect(github.planned).toEqual([]);
+
+  const text = page.getByLabel("Text of forge-plan.yaml");
+  await text.fill("mine");
+  await page.locator(".screen").click();
+  await page.keyboard.type("Trolley");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("The agent changed its plan.")).toBeVisible();
+  await expect(text).toHaveValue("mine");
+  await page.getByRole("button", { name: "Use the plan of the agent" }).click();
+  await expect(page.getByLabel("Create Trolley")).toBeChecked();
+
+  await page.reload();
+  await expect(screen).toContainText("You said Trolley");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("button", { name: "Start Codex" })).toBeVisible();
+  expect(terminals.state("o/shop").running).toBe(false);
+  // Also nothing that the content security policy stopped.
+  expect(problems).toEqual([]);
 });

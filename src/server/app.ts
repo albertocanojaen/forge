@@ -103,9 +103,10 @@ const agentSchema = sizeSchema.extend({ agent: z.enum(AGENT_IDS) });
 const keysSchema = z.strictObject({ data: z.string().max(1_000_000) });
 
 const HEADERS = {
+  // The terminal writes its own styles into the page. Scripts can only be files of Forge.
   "cache-control": "no-store",
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "cross-origin-resource-policy": "same-origin",
   // The token is in the address.
   "referrer-policy": "no-referrer",
