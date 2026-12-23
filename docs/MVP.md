@@ -199,6 +199,12 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 - Before an agent starts, Forge writes `forge-context.md` in the folder of the plan: the architecture, the restrictions, the instructions of the repo, and the newest stories with their state. Issues of people without write access are left out, because anybody can write in a public repo.
 - `sprint` in a plan has a name and a goal. Its issues go in a GitHub milestone with that name, and the list shows how many are done.
 
+### The server of a new project
+
+- `deploy/server.sh` of the product template prepares a new Ubuntu or Debian: Docker, the firewall, updates, logins with a key only, a user for the deployment, and the secrets of each environment. Forge does not log in to a server or buy one; a person runs the script.
+- Staging and production run on one server or on two. Each has its own database, secrets and domain. One proxy for the whole server has the ports 80 and 443, and nothing else opens a port.
+- CI turns a runner into such a server and deploys to both environments over SSH.
+
 ### Branches of a new project
 
 | Pull request | Method | Why |

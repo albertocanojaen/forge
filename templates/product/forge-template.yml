@@ -1,8 +1,8 @@
 name: Product
 description: >-
   One repo for a whole product: an API with NestJS, a Postgres database with Prisma, shared
-  packages, CI, and the deployment with Docker to a server for staging and one for production, with
-  backups and a way back. Tests need no Docker and no secret.
+  packages, CI, and staging and production with Docker on one server or on two, with backups, a way
+  back, and a script that prepares the server. Tests need no Docker and no secret.
 commands:
   - pnpm install
   - pnpm format
@@ -32,10 +32,10 @@ restrictions:
     rule: The old version of the apps still works after a migration.
     why: Both versions run during a deployment, and a way back needs it.
   - id: database-closed
-    rule: On a server, only Caddy opens ports. Nobody reaches Postgres from outside.
+    rule: On a server, only its proxy opens ports. No service here does, so nobody reaches Postgres from outside.
     why: Docker opens a port also when the firewall of the server closes it.
     checks:
-      - { kind: ports, in: [deploy/compose.yaml], only: [caddy] }
+      - { kind: ports, in: [deploy/compose.yaml], only: [] }
   - id: no-secrets-in-git
     rule: Secrets are only on the server and in the settings of GitHub, never in the repo.
     why: The history of a repo keeps everything, for everybody who can read it.

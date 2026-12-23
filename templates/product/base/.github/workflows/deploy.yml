@@ -1,4 +1,4 @@
-# Puts a release on one server. `release.yml` and `production.yml` use it.
+# Puts a release in one environment. `release.yml` and `production.yml` use it.
 name: Deploy
 on:
   workflow_call:
@@ -57,10 +57,11 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$TARGET" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.:-]+$ && "$RUN" =~ ^[0-9]+$ ]]
+          [[ "$TARGET" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.:-]+$ && "$RUN" =~ ^[0-9]+$ && "$ENVIRONMENT" =~ ^(staging|production)$ ]]
+          folder="__NAME__/$ENVIRONMENT/releases/$RUN"
           server() { ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "$TARGET" "$@"; }
-          tar -C release -c . | server "mkdir -p __NAME__/releases/$RUN && tar -x -C __NAME__/releases/$RUN"
-          server "bash __NAME__/releases/$RUN/deploy.sh $RUN" <<<"$TOKEN"
+          tar -C release -c . | server "mkdir -p $folder && tar -x -C $folder"
+          server "bash $folder/deploy.sh $RUN" <<<"$TOKEN"
       - if: steps.ready.outputs.yes
         run: echo "$RUN" >deployed
       - if: steps.ready.outputs.yes

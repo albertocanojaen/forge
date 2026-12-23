@@ -9,10 +9,11 @@ port="${TRY_PORT:-18080}"
 registry="localhost:${TRY_REGISTRY_PORT:-15000}"
 say() { printf '\n== %ss %s\n' "$SECONDS" "$*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
-docker_run() { docker compose --project-name try-it "$@"; }
+docker_run() { docker compose --project-name try-it-staging "$@"; }
 cleanup() {
-  docker rm --force --volumes try-it-registry >/dev/null 2>&1 || true
+  docker rm --force --volumes try-it-registry try-it-proxy >/dev/null 2>&1 || true
   docker_run down --volumes --remove-orphans --timeout 1 >/dev/null 2>&1 || true
+  [[ -z "${made:-}" ]] || docker network rm front-proxy >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 cleanup
@@ -23,25 +24,29 @@ say "Building the images"
 node scripts/images.mjs "$registry/try"
 cat release.env
 say "Nothing is built again without a change"
-node scripts/images.mjs "$registry/try" | tee /dev/stderr | grep -q building && fail "an image was built again"
+node scripts/images.mjs "$registry/try" | tee /dev/stderr | grep building >/dev/null && fail "an image was built again"
 
 release() {
   mkdir -p "$server/releases/$1"
   cp deploy/* release.env "$server/releases/$1/"
 }
 get() { curl --fail --silent --max-time 20 "http://localhost:$port$1"; }
-printf 'DOMAIN=http://localhost\nHTTP_PORT=%s\nHTTPS_PORT=%s\nPOSTGRES_PASSWORD=abc123\nAPP_URL=http://localhost:%s\nAUTH_SECRET=%064d\n' "$port" "$((port + 1))" "$port" 7 >"$server/.env"
+printf 'ENVIRONMENT=staging\nDOMAIN=localhost\nPOSTGRES_PASSWORD=abc123\nAPP_URL=http://localhost:%s\nAUTH_SECRET=%064d\n' "$port" 7 >"$server/.env"
+# In the place of the proxy that server.sh starts.
+docker network create front-proxy >/dev/null 2>&1 && made=yes || true
+docker run --detach --name try-it-proxy --network front-proxy --publish "127.0.0.1:$port:80" caddy:2-alpine \
+  caddy reverse-proxy --from :80 --to try-it-staging:80 >/dev/null
 
 say "First release"
 release 1
 bash "$server/releases/1/deploy.sh" 1 </dev/null
 get /api/health
 curl --fail --silent --json '{"text":"Keep me"}' "http://localhost:$port/api/notes" >/dev/null
-[[ ! -e deploy/web.Dockerfile ]] || get / | grep -q "Keep me" || fail "the page does not show the note"
+[[ ! -e deploy/web.Dockerfile ]] || get / | grep "Keep me" >/dev/null || fail "the page does not show the note"
 
 if [[ -e deploy/worker.Dockerfile ]]; then
   for _ in $(seq 20); do
-    words="$(docker exec try-it-postgres-1 psql --username app --tuples-only --no-align --command 'SELECT words FROM note_lengths')"
+    words="$(docker exec try-it-staging-postgres-1 psql --username app --tuples-only --no-align --command 'SELECT words FROM note_lengths')"
     [[ "$words" == 2 ]] && break
     sleep 1
   done
@@ -66,9 +71,9 @@ grep "Starting 1 again" "$server/2.log"
 get /api/notes | grep "Keep me" || fail "the last release does not answer"
 
 say "A backup can be put back"
-backup="$(docker exec try-it-backup-1 sh -c 'ls /backups/*.dump | tail -1')"
-docker exec try-it-postgres-1 psql --quiet --username app --command 'DELETE FROM notes'
-docker exec try-it-backup-1 cat "$backup" | docker exec -i try-it-postgres-1 \
+backup="$(docker exec try-it-staging-backup-1 sh -c 'ls /backups/*.dump | tail -1')"
+docker exec try-it-staging-postgres-1 psql --quiet --username app --command 'DELETE FROM notes'
+docker exec try-it-staging-backup-1 cat "$backup" | docker exec -i try-it-staging-postgres-1 \
   pg_restore --username app --dbname app --clean --if-exists --single-transaction
 get /api/notes | grep "Keep me" || fail "the backup does not have the note"
 say "Done"
