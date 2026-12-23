@@ -17,8 +17,7 @@
   margin: 0;
   padding: 2px;
   border: 0;
-  border-radius: 8px;
-  background: light-dark(#dfe3e1, #1e2221);
+  background: var(--over);
 }
 
 .themes label {
@@ -27,7 +26,6 @@
   place-items: center;
   width: 1.875rem;
   height: 1.625rem;
-  border-radius: 6px;
   color: var(--quiet);
   cursor: pointer;
 }
@@ -37,11 +35,11 @@
 }
 
 .themes label:has(:checked) {
-  background: light-dark(#ffffff, #343b39);
+  background: var(--here);
   color: var(--text);
 }
 
 .themes label:has(:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--text);
   outline-offset: 1px;
 }
