@@ -4,7 +4,7 @@ import { z } from "zod";
 import { AGENT_IDS, type Terminals } from "../agent/terminal.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
-import { NEW_PROJECT_PROMPT, PLAN_PROMPT, parsePlan } from "../core/plan.js";
+import { PLAN_PROMPT, parsePlan } from "../core/plan.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
@@ -279,7 +279,7 @@ export function createApp({
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );
   app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
-  app.get("/:token/api/new-prompt", (c) => c.json({ prompt: NEW_PROJECT_PROMPT }));
+  app.get("/:token/api/new-prompt", (c) => c.json({ prompt: projects.prompt() }));
   app.get("/:token/api/new", (c) => c.json({ job: projects.job() }));
   app.post("/:token/api/new/check", async (c) =>
     c.json(await projects.review((await bodyOf(c, planSchema)).text)),

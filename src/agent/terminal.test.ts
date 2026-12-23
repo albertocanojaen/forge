@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { NEW_PROJECT_PROMPT, PLAN_PROMPT } from "../core/plan.js";
+import { newProjectPrompt, PLAN_PROMPT } from "../core/plan.js";
+import { createTemplates } from "../templates.js";
 import { createTerminals, DRAFT, type Terminals } from "./terminal.js";
 
 let folder: string;
@@ -106,7 +107,7 @@ it("AC1 of #115 plans a project without a repo, and moves the plan to the repo l
   install("claude", 'printf "%s" "$1" > "$OUT/args"; echo "stories: []" > forge-plan.yaml; read x');
   await terminals.start(DRAFT, "claude", size);
   await vi.waitFor(() => expect(terminals.state(DRAFT).plan).toBeTruthy());
-  expect(read("args").startsWith(NEW_PROJECT_PROMPT)).toBe(true);
+  expect(read("args").startsWith(newProjectPrompt(createTemplates().list()))).toBe(true);
   expect(read("args")).not.toContain("-/new");
   await terminals.moveDraft("O/Shop");
   expect(terminals.state("o/shop").plan).toBe("stories: []\n");

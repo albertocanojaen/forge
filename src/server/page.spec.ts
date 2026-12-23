@@ -170,7 +170,8 @@ test.beforeEach(async () => {
       root: join(folder, "projects"),
       token,
       urlOf: () => `file://${join(folder, "remote.git")}`,
-      make: async ({ parent, name, onStep }) => {
+      make: async ({ parent, plan, onStep }) => {
+        const { name } = plan.project;
         onStep?.("Making the app");
         mkdirSync(join(parent, name), { recursive: true });
         writeFileSync(join(parent, name, "package.json"), "{}");
@@ -642,6 +643,8 @@ done
   expect(problems).toEqual([]);
 });
 
+const NEW_PLAN = `project: { name: tea-shop, template: web }\ndecisions:\n${["shape", "apps", "data", "services", "delivery"].map((topic) => `  - { topic: ${topic}, choice: Our ${topic}, why: It is enough }`).join("\n")}\n${PLAN}`;
+
 test("AC1 to AC4 of #115 plan a project and create it only after a yes", async ({ page }) => {
   const remote = join(folder, "remote.git");
   execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
@@ -652,10 +655,11 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   const check = page.getByRole("button", { name: "Check the plan" });
   await text.fill(PLAN);
   await check.click();
-  await expect(page.getByRole("alert")).toContainText("with a name and a layout");
-  await text.fill(`project: { name: tea-shop, layout: spa }\n${PLAN}`);
+  await expect(page.getByRole("alert")).toContainText("with a name and a template");
+  await text.fill(NEW_PLAN);
   await check.click();
-  await expect(page.getByText("create-vite@")).toBeVisible();
+  await expect(page.getByText("npm install --ignore-scripts")).toBeVisible();
+  await expect(page.getByText("Our delivery It is enough")).toBeVisible();
   await expect(page.getByLabel("Private")).toBeChecked();
   await expect(page.getByLabel("Owner")).toHaveValue("ann");
   await page.getByLabel("Owner").selectOption("team");
@@ -677,9 +681,7 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
 
 test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {
   await page.goto(`${url}#project`);
-  await page
-    .getByLabel("Text of forge-plan.yaml")
-    .fill(`project: { name: tea-shop, layout: spa }\n${PLAN}`);
+  await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
   await page.getByRole("button", { name: "Check the plan" }).click();
   await page.getByRole("button", { name: "Create ann/tea-shop" }).click();
   await expect(page.getByRole("alert")).toContainText("git ls-remote failed");

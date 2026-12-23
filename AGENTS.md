@@ -25,6 +25,7 @@ One package. Do not add a workspace or a second package.
 - `src/ui/`: the React page. It is built into `dist/` and imports only types from the other folders.
 - `src/daemon/`: installs and runs the service in WSL2.
 - `src/cli.ts`: one command per CI job, and the commands for people; thin, it only connects the parts above.
+- `templates/`: what `forge ui` makes new projects from. `node scripts/try-template.mjs FOLDER TEMPLATE [PART...]` makes a real one and runs its checks.
 - `examples/demo-app/`: the small app that Forge is tried on.
 
 `src/core/` never imports from the other folders.

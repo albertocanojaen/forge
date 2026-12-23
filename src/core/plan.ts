@@ -1,6 +1,7 @@
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./failure.js";
+import type { Manifest } from "./template.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
 const MAX_LENGTH = 200_000;
@@ -17,16 +18,31 @@ const key = z
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'use small letters, digits and "-", such as "empty-cart"')
   .max(60);
 
-/** How the repo of a new project is made. */
-export const LAYOUTS = { spa: "A web page with React and TypeScript, made by Vite" } as const;
-export type Layout = keyof typeof LAYOUTS;
+/** What must be decided before the stories of a new project. */
+export const TOPICS = {
+  shape: "One repo for all, or several",
+  apps: "The pages, the API, workers and mobile apps",
+  data: "The database, files and backups",
+  services: "Login, email, payments, AI and others, or none",
+  delivery: "Where it runs, its environments, and how a change gets there",
+} as const;
+export type Topic = keyof typeof TOPICS;
 
 const planSchema = z.strictObject({
   brief: z.string().trim().default(""),
   /** Only for a project that has no repo yet. The name is used in paths and commands. */
-  project: z
-    .strictObject({ name: key, layout: z.enum(Object.keys(LAYOUTS) as [Layout, ...Layout[]]) })
-    .optional(),
+  project: z.strictObject({ name: key, template: key, parts: z.array(key).default([]) }).optional(),
+  /** The architecture. A topic can have several decisions. */
+  decisions: z
+    .array(
+      z.strictObject({
+        topic: z.enum(Object.keys(TOPICS) as [Topic, ...Topic[]]),
+        choice: line,
+        why: line,
+      }),
+    )
+    .max(40)
+    .default([]),
   stories: z
     .array(
       z.strictObject({
@@ -74,32 +90,101 @@ const EXAMPLE: z.input<typeof planSchema> = {
 
 export const PLAN_FILE = "forge-plan.yaml";
 
-/** What a person gives to any agent, so that it writes a plan that `parsePlan` accepts. */
-function promptFor(isNew: boolean): string {
-  const example = isNew ? { project: { name: "small-shop", layout: "spa" }, ...EXAMPLE } : EXAMPLE;
-  const project = `
-- "project" has the name of the new repo, in small letters, digits and "-", and its layout:
-${Object.entries(LAYOUTS)
-  .map(([name, text]) => `  - ${name}: ${text}. It has one example page and a test.`)
-  .join("\n")}
-- Forge creates the repo with this layout. Do not write stories to set up the project or its tests.`;
-  return `Help me plan ${isNew ? "a new project that has no code yet" : "the work on this project"} as small stories. Another agent will build each story alone, with only the text of that story, and a test must prove each criterion.
-
-First ask me what you need to know, and read the context that I point you to. Do not write code. When we agree, write the plan to the file ${PLAN_FILE} in this format:
-
-${stringify(example, { lineWidth: 0 })}
-Rules:${isNew ? project : ""}
-- "key" is a short name that no other story has. Keep it when you change the story.
+const INTRO =
+  "Another agent will build each story alone, with only the text of that story, and a test must prove each criterion.";
+const RULES = `- "key" is a short name that no other story has. Keep it when you change the story.
 - One story is one small pull request. Use at most ${MAX_STORIES} stories.
 - Each criterion is one line that says "Given ..., when ..., then ...", and a test can check it. Do not number them.
 - "needs" has the keys of stories that must be done first. Those come earlier in the file.
 - "brief", "read_first", "out_of_scope" and "needs" can be left out. Use no other fields.
-- Put texts with ": " or "#" between quotes, because the file is YAML.
-- Do not create issues${isNew ? " or repos" : ""}. I do that with Forge after I have read the plan.
+- Put texts with ": " or "#" between quotes, because the file is YAML.`;
+
+/** What a person gives to any agent, so that it writes a plan that `parsePlan` accepts. */
+export const PLAN_PROMPT = `Help me plan the work on this project as small stories. ${INTRO}
+
+First ask me what you need to know, and read the context that I point you to. Do not write code. When we agree, write the plan to the file ${PLAN_FILE} in this format:
+
+${stringify(EXAMPLE, { lineWidth: 0 })}
+Rules:
+${RULES}
+- Do not create issues. I do that with Forge after I have read the plan.
+`;
+
+const EXAMPLE_DECISIONS: z.input<typeof planSchema>["decisions"] = [
+  {
+    topic: "shape",
+    choice: "One repo",
+    why: "One person builds it, and most stories change the page and the API.",
+  },
+  {
+    topic: "apps",
+    choice: "A page and an API",
+    why: "Nothing takes long enough to need a worker.",
+  },
+  {
+    topic: "data",
+    choice: "Postgres, with a backup every night",
+    why: "Orders belong to products and people.",
+  },
+  { topic: "services", choice: "None yet", why: "People buy without an account." },
+  {
+    topic: "delivery",
+    choice: "Staging after every merge, production after my approval",
+    why: "I want to try each change first.",
+  },
+];
+
+/** The same for a project without a repo: first the architecture, and then the stories. */
+export function newProjectPrompt(templates: { id: string; manifest: Manifest }[]): string {
+  const example = {
+    project: { name: "small-shop", template: "product", parts: ["web"] },
+    decisions: EXAMPLE_DECISIONS,
+    ...EXAMPLE,
+  };
+  const list = templates.map(({ id, manifest }) => {
+    const parts = Object.entries(manifest.parts).map(
+      ([part, { description, needs }]) =>
+        `    - ${part}: ${description}${needs.length > 0 ? ` (adds ${needs.join(", ")})` : ""}`,
+    );
+    const title = `- ${id}: ${manifest.description}`;
+    return [title, ...(parts.length > 0 ? ["  Parts to choose from:", ...parts] : [])].join("\n");
+  });
+  return `Help me plan a new project that has no code yet. We decide its architecture first, and only then write small stories. ${INTRO}
+
+1. Ask me what the project is for, who uses it, and read the context that I point you to. Do not write code.
+2. Go through these topics with me, a few questions at a time. For each one, recommend something and say what it costs me later:
+${Object.entries(TOPICS)
+  .map(([topic, text]) => `   - ${topic}: ${text}`)
+  .join("\n")}
+3. Choose a template and its parts. Forge creates the repo from them, with working code, tests, CI and the files for the deployment:
+${list.join("\n").replace(/^/gm, "   ")}
+   Say it when the project needs something that no template has, and write a story for it, early in the plan.
+4. Write the stories of the first version only. More can come later.
+
+When we agree, write the plan to the file ${PLAN_FILE} in this format:
+
+${stringify(example, { lineWidth: 0 })}
+Rules:
+- "project" has the name of the new repo, in small letters, digits and "-", its template and its parts.
+- "decisions" has at least one entry for each topic: ${Object.keys(TOPICS).join(", ")}. Give the real reason in "why".
+- Prefer one repo. Take several only when parts have other teams, other access or another language.
+- Do not write stories for what the template and its parts have already.
+- The agent that builds the stories cannot install packages and has no secret, so tests use no service from outside.
+${RULES}
+- Do not create issues or repos. I do that with Forge after I have read the plan.
 `;
 }
-export const PLAN_PROMPT = promptFor(false);
-export const NEW_PROJECT_PROMPT = promptFor(true);
+
+/** What the repo keeps of the plan, for people and for agents. */
+export function architectureText({ project, brief, decisions }: Plan): string {
+  const topics = Object.entries(TOPICS).map(([topic, text]) => {
+    const own = decisions.filter((one) => one.topic === topic);
+    const list = own.map(({ choice, why }) => `- **${choice}**\n  Why: ${why}`).join("\n");
+    return `## ${topic[0]?.toUpperCase()}${topic.slice(1)}\n\n${text}.\n\n${list}`;
+  });
+  const parts = project?.parts.length ? ` with ${project.parts.join(", ")}` : "";
+  return `# Architecture\n\n${brief ? `${brief}\n\n` : ""}Made from the template \`${project?.template}\`${parts}. Change this file in the same pull request that changes a decision.\n\n${topics.join("\n\n")}\n`;
+}
 
 /** Reads the untrusted text of a plan. Every error says where the mistake is. */
 export function parsePlan(source: string): Plan {
@@ -127,6 +212,13 @@ export function parsePlan(source: string): Plan {
     before.add(story.key);
     return [...found, ...unreadable(story)];
   });
+  if (plan.project) {
+    for (const [topic, text] of Object.entries(TOPICS)) {
+      if (!plan.decisions.some((one) => one.topic === topic)) {
+        problems.push(`decisions: nothing is decided about "${topic}" (${text})`);
+      }
+    }
+  }
   if (problems.length > 0) throw invalid(problems);
   return plan;
 }

@@ -46,3 +46,26 @@ jobs:
       - run: pnpm test:ui
       - run: pnpm test:demo
       - run: ls examples/demo-app/reports/junit.xml examples/demo-app/evidence/AC[0-9]*.png
+
+  # Real projects with real packages, as `forge ui` makes them.
+  templates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        choice: [web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: node scripts/try-template.mjs "$RUNNER_TEMP/try" $CHOICE
+        env:
+          CHOICE: ${{ matrix.choice }}

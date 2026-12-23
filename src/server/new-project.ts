@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Terminals } from "../agent/terminal.js";
 import { ExplainedError } from "../core/failure.js";
-import { issueBody, type Plan, parsePlan } from "../core/plan.js";
+import { issueBody, newProjectPrompt, type Plan, parsePlan } from "../core/plan.js";
+import { withNeeds } from "../core/template.js";
 import type { Api } from "../github/api.js";
 import {
   createLabels,
@@ -16,7 +17,8 @@ import {
 } from "../github/new-repo.js";
 import { createStories, type ReviewedStory } from "../github/plan.js";
 import type { Package } from "../github/setup.js";
-import { commandsOf, scaffold } from "../scaffold.js";
+import { scaffold } from "../scaffold.js";
+import type { Templates } from "../templates.js";
 import type { RepoList } from "./repo-list.js";
 
 /** What stays on disk, so that another try goes on where the last one stopped. */
@@ -32,6 +34,10 @@ export type ProjectReview = {
   name: string;
   brief: string;
   owners: string[];
+  template: string;
+  /** Also those that others need. */
+  parts: { id: string; description: string }[];
+  decisions: Plan["decisions"];
   commands: string[];
   stories: ReviewedStory[];
 };
@@ -55,6 +61,7 @@ export type ProjectOptions = {
   own: Package;
   repos: RepoList;
   terminals: Terminals;
+  templates: Templates;
   log: (line: string) => void;
   make?: typeof scaffold;
   urlOf?: (repo: string) => string;
@@ -64,7 +71,7 @@ export type Projects = ReturnType<typeof createProjects>;
 
 /** Creates projects from a plan, one at a time. */
 export function createProjects(options: ProjectOptions) {
-  const { root, api, token, own, repos, terminals, log, make = scaffold } = options;
+  const { root, api, token, own, repos, terminals, templates, log, make = scaffold } = options;
   const { urlOf = (repo) => `https://github.com/${repo}.git` } = options;
   let job: ProjectJob | undefined;
 
@@ -72,13 +79,13 @@ export function createProjects(options: ProjectOptions) {
     const plan = parsePlan(text);
     if (plan.project) return { plan, project: plan.project };
     throw new ExplainedError(
-      'The plan has no "project" with a name and a layout. Ask your agent to add it, and check the plan again.',
+      'The plan has no "project" with a name and a template. Ask your agent to add it, and check the plan again.',
     );
   }
 
   async function create(job: ProjectJob, { plan, project }: Checked, hidden: boolean) {
     const { repo } = job;
-    const { name, layout } = project;
+    const { name } = project;
     const folder = join(root, ...repo.toLowerCase().split("/"));
     const app = join(folder, name);
     const file = join(folder, "state.json");
@@ -106,7 +113,8 @@ export function createProjects(options: ProjectOptions) {
     if (!saved.pushed) {
       // All that can fail on this computer comes before the first change on GitHub.
       if (!saved.commit || !existsSync(join(app, ".git"))) {
-        await make({ parent: folder, name, layout, own, onStep });
+        const template = templates.read(project.template);
+        await make({ parent: folder, plan: { ...plan, project }, template, own, onStep });
         save({ commit: await firstCommit(app, person) });
       }
       if (saved.id === undefined) {
@@ -130,14 +138,24 @@ export function createProjects(options: ProjectOptions) {
   }
 
   return {
+    /** For any agent. */
+    prompt: () => newProjectPrompt(templates.list()),
+
     /** What would be created. Only reads. */
     async review(text: string): Promise<ProjectReview> {
       const { plan, project } = read(text);
+      const { manifest } = templates.read(project.template);
       return {
         name: project.name,
         brief: plan.brief,
         owners: await readOwners(api),
-        commands: commandsOf(project.layout, project.name),
+        template: manifest.name,
+        parts: withNeeds(manifest, project.parts).map((id) => ({
+          id,
+          description: manifest.parts[id]?.description ?? "",
+        })),
+        decisions: plan.decisions,
+        commands: manifest.commands,
         stories: plan.stories.map((story) => ({
           key: story.key,
           title: story.title,
@@ -150,6 +168,8 @@ export function createProjects(options: ProjectOptions) {
     /** Starts the work and does not wait for it. */
     async start({ text, owner, private: hidden }: ProjectRequest): Promise<ProjectJob> {
       const checked = read(text);
+      const { manifest } = templates.read(checked.project.template);
+      withNeeds(manifest, checked.project.parts);
       if (!(await readOwners(api)).includes(owner)) {
         throw new ExplainedError(`Your login has no account or organization ${owner}.`);
       }

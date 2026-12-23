@@ -1,127 +1,113 @@
 import { spawn } from "node:child_process";
-import {
-  appendFileSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./core/failure.js";
 import { INIT_PATHS, planInit } from "./core/init.js";
-import type { Layout } from "./core/plan.js";
+import { findPackages } from "./core/packages.js";
+import { architectureText, type Plan } from "./core/plan.js";
+import { compose, type Template } from "./core/template.js";
 import { parseJUnit } from "./core/test-report.js";
 import type { Package } from "./github/setup.js";
 import { readUntrustedFile } from "./report/untrusted-file.js";
 
-/** Fixed, so the same Forge always makes the same app. Its lock file has the rest. */
-const GENERATOR = "create-vite@9.4.2";
-const TEST_TOOLS = [
-  "vitest@5.1.2",
-  "jsdom@31.3.0",
-  "@testing-library/react@16.3.3",
-  "@testing-library/dom@10.4.2",
-];
-
-const COMMANDS = {
-  spa: (name: string) => ({
-    make: ["exec", "--yes", "--", GENERATOR, name, "--template", "react-ts", "--no-interactive"],
-    install: ["install", "--save-dev", "--save-exact", "--ignore-scripts", ...TEST_TOOLS],
-    test: ["test"],
-    build: ["run", "build"],
-  }),
-} satisfies Record<Layout, (name: string) => Record<string, string[]>>;
-
-/** What will run, for a person to read before saying yes. */
-export const commandsOf = (layout: Layout, name: string): string[] =>
-  Object.values(COMMANDS[layout](name)).map((args) => `npm ${args.join(" ")}`);
-
-const VITEST_CONFIG = `import { defineConfig, mergeConfig } from 'vitest/config'
-import viteConfig from './vite.config.ts'
-
-export default mergeConfig(
-  viteConfig,
-  defineConfig({ test: { environment: 'jsdom', globals: true } }),
-)
-`;
-// Without the id of a criterion, or this test would count as proof for a story.
-const FIRST_TEST = `import { fireEvent, render, screen } from '@testing-library/react'
-import { expect, it } from 'vitest'
-import App from './App'
-
-it('counts the clicks on the button', () => {
-  render(<App />)
-  fireEvent.click(screen.getByRole('button', { name: 'Count is 0' }))
-  expect(screen.getByRole('button', { name: 'Count is 1' })).toBeDefined()
-})
-`;
+const ARCHITECTURE = "docs/ARCHITECTURE.md";
 
 /** Runs a program without a shell, and rejects with the end of its output when it fails. */
 export type Run = (program: string, args: string[], folder: string) => Promise<void>;
 
 export type ScaffoldOptions = {
-  /** A folder that has nothing in it that matters. The app gets a folder with its name there. */
+  /** A folder that has nothing in it that matters. The project gets a folder with its name there. */
   parent: string;
-  /** Checked by `parsePlan`, so it is safe in a path and as an argument. */
-  name: string;
-  layout: Layout;
+  /** From `parsePlan`, so the name is safe in a path. */
+  plan: Plan & { project: NonNullable<Plan["project"]> };
+  template: Template;
   own: Package;
   run?: Run;
   onStep?: (step: string) => void;
 };
 
-/** Makes an app that has one test, and proves that a run of Forge can use it. Gives its folder. */
+/** Makes a project from a template, and proves that a run of Forge can use it. Gives its folder. */
 export async function scaffold(options: ScaffoldOptions): Promise<string> {
-  const { parent, name, layout, own, run = runProgram, onStep = () => {} } = options;
-  const commands = COMMANDS[layout](name);
+  const { parent, plan, template, own, run = runProgram, onStep = () => {} } = options;
+  const { name, parts } = plan.project;
   const folder = join(parent, name);
-  const put = (path: string, text: string) => {
+  const put = (path: string, content: string | Buffer) => {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
-    writeFileSync(join(folder, path), text);
+    writeFileSync(join(folder, path), content);
   };
+  const text = (path: string) => readUntrustedFile(folder, path, 1_000_000);
+
+  onStep("Making the files");
+  const files = compose(template, parts, name);
   // An earlier try can have stopped anywhere.
   rmSync(folder, { recursive: true, force: true });
-  mkdirSync(parent, { recursive: true });
+  mkdirSync(folder, { recursive: true });
+  for (const [path, content] of files) put(path, content);
+  put(ARCHITECTURE, architectureText(plan));
+  const rules = text("AGENTS.md")?.trimEnd() ?? "# Instructions for coding agents";
+  put(
+    "AGENTS.md",
+    `${rules}\n\n## Architecture\n\nRead \`${ARCHITECTURE}\` before you add an app, a package or a service. Follow its decisions, and do not change one that the issue does not ask to change.\n`,
+  );
+  const init = await initFiles(folder, own, text);
+  for (const { path, content } of init) put(path, content);
 
-  onStep("Making the app");
-  await run("npm", commands.make, parent);
+  for (const command of template.manifest.commands) {
+    onStep(`Running ${command}`);
+    const [program = "", ...args] = command.split(" ");
+    await run(program, args, folder);
+  }
 
-  onStep("Installing its packages");
-  await run("npm", commands.install, folder);
-  await run("npm", ["pkg", "set", "scripts.test=vitest run"], folder);
-  put("vitest.config.ts", VITEST_CONFIG);
-  put("src/App.test.tsx", FIRST_TEST);
-  appendFileSync(join(folder, ".gitignore"), "\n# Test results\nreports\nevidence\n");
+  onStep("Running its tests, as Forge will do it");
+  const config = init.find(({ path }) => path === INIT_PATHS.config)?.content ?? "";
+  const { app } = z
+    .object({
+      app: z.object({ test: z.string(), junit: z.union([z.string(), z.array(z.string())]) }),
+    })
+    .parse(parse(config));
+  // The command of `forge.yml`, as a run starts it. It has no text of the plan.
+  await run("sh", ["-c", app.test], folder);
+  for (const path of [app.junit].flat()) {
+    const xml = text(path);
+    const report = xml === undefined ? undefined : parseJUnit(xml);
+    if (!report || report.passed < 1 || report.failed > 0) {
+      throw new ExplainedError(
+        `The new project has no passing test in ${path}, so Forge could prove nothing there. Nothing was created on GitHub. Correct the template, or update Forge, and try again.`,
+      );
+    }
+  }
+  return folder;
+}
 
-  const packageJson = readFileSync(join(folder, "package.json"), "utf8");
-  let plan: ReturnType<typeof planInit>;
+/** What `forge init` would write in the new project. */
+async function initFiles(folder: string, own: Package, text: (path: string) => string | undefined) {
+  const packageJson = text("package.json");
+  if (packageJson === undefined) {
+    throw new ExplainedError("The template has no package.json. Add one and try again.");
+  }
+  const packages = await findPackages(
+    { packageJson, pnpmWorkspace: text("pnpm-workspace.yaml") },
+    {
+      folders: async (path) => {
+        try {
+          const all = readdirSync(join(folder, path), { withFileTypes: true });
+          return all.flatMap((one) => (one.isDirectory() ? [one.name] : []));
+        } catch {
+          return [];
+        }
+      },
+      text: async (path) => text(path),
+    },
+  );
   try {
-    plan = planInit({ facts: { packageJson, rootFiles: readdirSync(folder) }, ...own });
+    return planInit({ facts: { packageJson, rootFiles: readdirSync(folder), packages }, ...own })
+      .files;
   } catch (error) {
     // Its messages are for people.
     throw new ExplainedError(error instanceof Error ? error.message : String(error));
   }
-  for (const { path, content } of plan.files) put(path, content);
-
-  onStep("Running its test and its build");
-  const config = plan.files.find(({ path }) => path === INIT_PATHS.config)?.content ?? "";
-  const { app } = z
-    .object({ app: z.object({ test: z.string(), junit: z.string() }) })
-    .parse(parse(config));
-  // The command of `forge.yml`, as a run starts it. It has no text of the plan.
-  await run("sh", ["-c", app.test], folder);
-  const xml = readUntrustedFile(folder, app.junit, 1_000_000);
-  const report = xml === undefined ? undefined : parseJUnit(xml);
-  if (!report || report.passed < 1 || report.failed > 0) {
-    throw new ExplainedError(
-      "The new app has no passing test, so Forge could prove nothing in it. Nothing was created on GitHub. Update Forge and try again.",
-    );
-  }
-  await run("npm", commands.build, folder);
-  return folder;
 }
 
 const TIME_LIMIT = 300_000;
@@ -142,7 +128,7 @@ export const runProgram: Run = (program, args, cwd) =>
     const fail = (reason: string) =>
       reject(
         new ExplainedError(
-          `\`${program} ${args.slice(0, 2).join(" ")}\` ${reason} Check your network and that npm works in a terminal, and try again.`,
+          `\`${program} ${args.slice(0, 2).join(" ")}\` ${reason} Check your network and that ${program} works in a terminal, and try again.`,
         ),
       );
     child.on("error", ({ message }) => fail(`could not start: ${message}.`));

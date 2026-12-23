@@ -25,7 +25,7 @@ export const NewProject = ({ onAdd }: Props) => (
 );
 
 function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: string }) {
-  const { name, owners, commands, stories, brief } = review;
+  const { name, owners, commands, stories, brief, template, parts, decisions } = review;
   const [owner, setOwner] = useState(owners[0] ?? "");
   const [hidden, setHidden] = useState(true);
   const [problem, setProblem] = useState<string>();
@@ -62,6 +62,22 @@ function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: 
       <h3>3. Create the project</h3>
       <div className="form plan">
         {brief && <p className="brief">{brief}</p>}
+        <div>
+          <h4>
+            Template: {template}
+            {parts.length > 0 && ` with ${parts.map(({ id }) => id).join(", ")}`}
+          </h4>
+          <dl className="decisions">
+            {decisions.map(({ topic, choice, why }) => (
+              <div key={`${topic} ${choice}`}>
+                <dt>{topic}</dt>
+                <dd>
+                  {choice} <span className="quiet">{why}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
         <label>
           Owner
           <select value={owner} disabled={busy} onChange={(event) => setOwner(event.target.value)}>
@@ -80,12 +96,13 @@ function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: 
           Private
         </label>
         <div>
-          <p className="quiet">These commands make the app on this computer:</p>
+          <p className="quiet">These commands make the project on this computer:</p>
           <pre className="commands">{commands.join("\n")}</pre>
         </div>
         <p className="quiet">
-          The repo gets the app, the files of Forge and {issues(stories.length)}. Read each one: an
-          agent will work from this text, but only after you start it.
+          The repo gets the project, these decisions, the files of Forge and{" "}
+          {issues(stories.length)}. Read each one: an agent will work from this text, but only after
+          you start it.
         </p>
         <ul className="stories">
           {stories.map((story) => (
