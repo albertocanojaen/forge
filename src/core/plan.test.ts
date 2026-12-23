@@ -155,3 +155,14 @@ it("AC3 of #127 needs a template for each repo, and a repo for each story", () =
   const odd = { name: "shop", repos: [product.repos[0], { name: "x", template: "../../etc" }] };
   expect(() => read({ product: odd }, "shop-api")).toThrow("write a name from the list");
 });
+
+it("AC1 of #146 teaches both agents the process, with what a person decides", () => {
+  for (const prompt of [PLAN_PROMPT, newProjectPrompt([])]) {
+    const steps = [...prompt.matchAll(/^### (\d)\. (.+)$/gm)].map(([, , name]) => name);
+    expect(steps).toEqual([
+      ...["Product", "Architecture", "Data and hosting", "Restrictions", "Sprint", "Build"],
+      ...["Review and merge", "End of the sprint"],
+    ]);
+    expect(prompt).toContain("- A **person** decides: ");
+  }
+});

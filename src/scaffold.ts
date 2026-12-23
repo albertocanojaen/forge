@@ -8,6 +8,7 @@ import { INIT_PATHS, planInit, restrictionsWorkflow } from "./core/init.js";
 import { flowRules, flowWorkflows } from "./core/merges.js";
 import { findPackages } from "./core/packages.js";
 import { addedTo, architectureText, type NewRepo, type Plan } from "./core/plan.js";
+import { processText } from "./core/process.js";
 import { brokenText, findBroken, type Restriction, restrictionsText } from "./core/restrictions.js";
 import { compose, restrictionsOf, type Template } from "./core/template.js";
 import { parseJUnit } from "./core/test-report.js";
@@ -16,6 +17,7 @@ import { readUntrustedFile } from "./report/untrusted-file.js";
 
 const ARCHITECTURE = "docs/ARCHITECTURE.md";
 const RESTRICTIONS = "docs/RESTRICTIONS.md";
+const PROCESS_FILE = "docs/PROCESS.md";
 
 /** Runs a program without a shell, and rejects with the end of its output when it fails. */
 export type Run = (program: string, args: string[], folder: string) => Promise<void>;
@@ -62,11 +64,12 @@ export async function scaffold(options: ScaffoldOptions): Promise<string> {
     if (template.programs?.has(path)) chmodSync(join(folder, path), 0o755);
   }
   put(ARCHITECTURE, architectureText(plan));
+  put(PROCESS_FILE, processText);
   if (restrictions.length > 0) put(RESTRICTIONS, restrictionsText(restrictions));
   const rules = text("AGENTS.md")?.trimEnd() ?? "# Instructions for coding agents";
   put(
     "AGENTS.md",
-    `${rules}\n\n## Architecture\n\nRead \`${ARCHITECTURE}\` before you add an app, a package or a service. Follow its decisions, and do not change one that the issue does not ask to change.\n${agentRules(restrictions)}\n${flowRules()}\n`,
+    `${rules}\n\n## Architecture\n\nRead \`${ARCHITECTURE}\` before you add an app, a package or a service. Follow its decisions, and do not change one that the issue does not ask to change. \`${PROCESS_FILE}\` says how work goes from an idea to production, and who decides what.\n${agentRules(restrictions)}\n${flowRules()}\n`,
   );
   const init = await initFiles(folder, own, text);
   for (const { path, content } of init) {
