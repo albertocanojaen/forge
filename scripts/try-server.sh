@@ -18,6 +18,8 @@ say "Without a key for the login, SSH stays as it is"
 sudo apt-get install -qy openssh-server >/dev/null
 sudo install -d /run/sshd
 sudo systemctl start ssh
+# A runner has web servers that a new server does not have.
+sudo systemctl stop nginx apache2 2>/dev/null || true
 [[ ! -s ~/.ssh/authorized_keys ]] || fail "this runner has a key already"
 before="$(logins)"
 prepare key="$work/deploy_key.pub" | tee "$work/first"

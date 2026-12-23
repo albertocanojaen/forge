@@ -52,8 +52,10 @@ check() {
   elif [[ ! -s "$DEPLOY_HOME/.ssh/authorized_keys" ]]; then
     stop "Give the public key of the deployment, such as key=deploy_key.pub."
   fi
-  if [[ ! -e "$PROXY/compose.yaml" && -n "$(ss -Hltn 'sport = :80 or sport = :443')" ]]; then
-    stop "Another program uses port 80 or 443 already. Take a new server, or stop that program."
+  local others
+  others="$(ss -Hltnp 'sport = :80 or sport = :443')"
+  if [[ ! -e "$PROXY/compose.yaml" && -n "$others" ]]; then
+    stop "Another program uses port 80 or 443 already. Take a new server, or stop that program:"$'\n'"$others"
   fi
 }
 
