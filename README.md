@@ -7,6 +7,14 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 **Use it only where you trust everyone who can edit issues, and read an issue before you label it.** Its text goes to the agent, and a manipulated agent could leak the model key.
 
+Run `forge init` in the root of your repo (see [how to get the package](#make-a-trial-version)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
+
+Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). There you see your repos and their runs, set up Forge in a repo and change its settings; every change is a pull request. Only this computer can reach it, and only with the address that the command prints.
+
+In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes; it starts no runs. For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
+
+Or do it by hand:
+
 1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a full commit id from the `main` branch of this repo, so that the version cannot change by itself.
 2. In the settings of your repo, under Actions > General, turn on "Allow GitHub Actions to create and approve pull requests".
 3. There, under Secrets and variables > Actions, add `ANTHROPIC_API_KEY`. Use a separate key with a low spending limit.
@@ -35,7 +43,7 @@ Before the first run, check that:
 - The Actions settings of your repo or organization allow this repo and `actions/*`, if they limit what can run.
 - Your tests run on Node 24.
 
-The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. If a permission is missing, the run does not start, and its page under Actions names the permission.
+The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. To work from a branch such as `staging`, set [`base_branch`](docs/MVP.md#another-base-branch) there. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
 ## Make a trial version
 

@@ -1,0 +1,141 @@
+import { z } from "zod";
+import { BLOCKED_LABEL } from "../core/failure.js";
+import { READY_LABEL } from "../core/gate.js";
+import { type Api, NoAccessError } from "./api.js";
+import { listFolder, readText } from "./repo-files.js";
+
+const FORGE_REPO = "albertocanojaen/forge";
+const KEY = "ANTHROPIC_API_KEY";
+
+export type Check = {
+  name: string;
+  /** "unknown" when the login may not look at it. */
+  state: "ok" | "missing" | "unknown";
+  /** What to do when it is not there. */
+  help: string;
+  /** Something to run in a terminal, or to open. */
+  command?: string;
+  url?: string;
+};
+
+// Only the names. GitHub never gives the value of a secret, and Forge never asks for it.
+const namesSchema = z.object({ secrets: z.array(z.object({ name: z.string() })) });
+
+/** What a repo needs besides its files. Looks only, and changes nothing. */
+export async function readChecks(api: Api, repo: string): Promise<Check[]> {
+  const at = `repos/${repo}`;
+  const settings = `https://github.com/${repo}/settings`;
+  const { owner, default_branch: branch } = await api.get(
+    at,
+    z.object({ owner: z.object({ type: z.string() }), default_branch: z.string() }),
+  );
+  const state = async (look: () => Promise<boolean>): Promise<Check["state"]> => {
+    try {
+      return (await look()) ? "ok" : "missing";
+    } catch (error) {
+      if (error instanceof NoAccessError) return "unknown";
+      throw error;
+    }
+  };
+  const hasKey = async (place: string) =>
+    (await api.get(`${at}/actions/${place}?per_page=100`, namesSchema)).secrets.some(
+      ({ name }) => name === KEY,
+    );
+  const label = (name: string) => () =>
+    api.get(`${at}/labels/${encodeURIComponent(name)}`, z.object({ name: z.string() })).then(
+      () => true,
+      (error) => {
+        if (error instanceof NoAccessError && error.status === 404) return false;
+        throw error;
+      },
+    );
+
+  const looks: [Omit<Check, "state">, () => Promise<boolean>][] = [
+    [
+      {
+        name: "The workflow of Forge is on the default branch",
+        help: "Set up Forge here and merge the pull request.",
+      },
+      () => hasWorkflow(api, repo, branch),
+    ],
+    [
+      {
+        name: `The secret ${KEY}`,
+        help: "Use a separate key with a low spending limit. The command asks for it, and only GitHub gets it.",
+        command: `gh secret set ${KEY} --repo ${repo}`,
+        url: `${settings}/secrets/actions`,
+      },
+      async () =>
+        (await hasKey("secrets")) ||
+        (owner.type === "Organization" && (await hasKey("organization-secrets"))),
+    ],
+    [
+      {
+        name: "GitHub Actions may open pull requests",
+        help: 'Turn on "Allow GitHub Actions to create and approve pull requests".',
+        url: `${settings}/actions`,
+      },
+      async () =>
+        (
+          await api.get(
+            `${at}/actions/permissions/workflow`,
+            z.object({ can_approve_pull_request_reviews: z.boolean() }),
+          )
+        ).can_approve_pull_request_reviews,
+    ],
+    [
+      {
+        name: "GitHub Actions may run Forge",
+        help: `Turn on Actions. If only some actions can run, allow those of GitHub and ${FORGE_REPO}/*.`,
+        url: `${settings}/actions`,
+      },
+      () => mayRun(api, at),
+    ],
+    ...[READY_LABEL, BLOCKED_LABEL].map((name): [Omit<Check, "state">, () => Promise<boolean>] => [
+      {
+        name: `The label ${name}`,
+        help: name === READY_LABEL ? "It starts a run." : "Forge sets it when a run stops.",
+        command: `gh label create ${name} --repo ${repo}`,
+        url: `https://github.com/${repo}/labels`,
+      },
+      label(name),
+    ]),
+  ];
+  return Promise.all(looks.map(async ([check, look]) => ({ ...check, state: await state(look) })));
+}
+
+async function hasWorkflow(api: Api, repo: string, branch: string): Promise<boolean> {
+  const folder = ".github/workflows";
+  const { object } = await api.get(
+    `repos/${repo}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`,
+    z.object({ object: z.object({ sha: z.string() }) }),
+  );
+  const files = (await listFolder(api, repo, object.sha, folder)).filter(
+    ({ path, mode }) => /\.ya?ml$/.test(path) && mode.startsWith("100"),
+  );
+  const texts = await Promise.all(
+    files.map(({ path }) => readText(api, repo, object.sha, `${folder}/${path}`)),
+  );
+  // The repo of Forge calls the file in its own folder.
+  return texts.some((text = "") =>
+    /^\s*uses:\s*["']?(\.|[\w.-]+\/[\w.-]+)\/\.github\/workflows\/forge\.yml/m.test(text),
+  );
+}
+
+async function mayRun(api: Api, at: string): Promise<boolean> {
+  const { enabled, allowed_actions: allowed } = await api.get(
+    `${at}/actions/permissions`,
+    z.object({ enabled: z.boolean(), allowed_actions: z.string().optional() }),
+  );
+  if (!enabled || allowed === "local_only") return false;
+  if (allowed !== "selected") return true;
+  const { github_owned_allowed: github, patterns_allowed: patterns } = await api.get(
+    `${at}/actions/permissions/selected-actions`,
+    z.object({ github_owned_allowed: z.boolean(), patterns_allowed: z.array(z.string()) }),
+  );
+  const names = [`${FORGE_REPO}/*`, `${FORGE_REPO.split("/")[0]}/*`];
+  return (
+    github &&
+    patterns.some((pattern) => names.includes(pattern) || pattern.startsWith(`${FORGE_REPO}/`))
+  );
+}

@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "..");
 const tsc = join(root, "node_modules/typescript/bin/tsc");
-const commands = ["gate", "implement", "publish", "verify", "report"];
+const commands = ["init", "ui", "daemon", "gate", "implement", "publish", "verify", "report"];
 
 describe("the built CLI", () => {
   let outDir: string;
@@ -32,6 +32,17 @@ describe("the built CLI", () => {
     expect(result.status).toBe(0);
     const listed = [...result.stdout.matchAll(/^ {2}([a-z]+) /gm)].map((match) => match[1]);
     expect(listed).toEqual(commands);
+  });
+
+  it("ends without an error when the reader stops early", async () => {
+    const child = spawn(process.execPath, [join(outDir, "cli.js"), "--help"], { env: {} });
+    child.stdout.destroy();
+    let errors = "";
+    child.stderr.on("data", (chunk) => {
+      errors += chunk;
+    });
+    const code = await new Promise((resolve) => child.once("close", resolve));
+    expect([code, errors]).toEqual([0, ""]);
   });
 
   it("AC1 verify stops outside GitHub Actions", () => {
@@ -74,6 +85,8 @@ describe("the built CLI", () => {
         requests.push(`${request.method} ${request.url}`);
         if (request.url?.endsWith("/permission")) {
           response.end(JSON.stringify({ permission, user: { id: 7 } }));
+        } else if (request.url?.includes("/pulls?")) {
+          response.end("[]");
         } else {
           response.writeHead(request.method === "POST" ? 201 : 404).end("{}");
         }
@@ -88,9 +101,12 @@ describe("the built CLI", () => {
       };
       writeFileSync(eventFile, JSON.stringify(event));
       writeFileSync(workItem(), "left from an earlier run");
+      writeFileSync(join(outDir, "output"), "");
       const env = {
         GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
         GITHUB_EVENT_PATH: eventFile,
+        GITHUB_OUTPUT: join(outDir, "output"),
+        GITHUB_REF_NAME: "main",
         GITHUB_REPOSITORY: "o/r",
         GITHUB_SHA: sha,
         GITHUB_TOKEN: "secret-token",
@@ -114,9 +130,13 @@ describe("the built CLI", () => {
         criteria: [{ id: "AC1", text: "one" }],
         baseSha: sha,
       });
+      expect(readFileSync(join(outDir, "output"), "utf8")).toBe(
+        `base_sha=${sha}\nbase_branch=main\n`,
+      );
       expect(requests).toEqual([
         "GET /repos/o/r/collaborators/ana/permission",
         `GET /repos/o/r/contents/forge.yml?ref=${sha}`,
+        "GET /repos/o/r/pulls?state=open&head=o%3Aforge%2Fissue-6",
       ]);
     });
 

@@ -127,6 +127,12 @@ describe("invalid files", () => {
     expect(message.split("Valid example:")[1]).toContain(example);
   });
 
+  it.each(["nope: 1", "hello"])("AC5 the example for '%s' does not set base_branch", (source) => {
+    const message = errorFor(source);
+    expect(message).toContain("Valid example:");
+    expect(message).not.toContain("base_branch");
+  });
+
   it("AC2 reports every problem at once", () => {
     const message = errorFor("nope: 1\nagent: { max_turns: x }\n");
     expect(message).toContain("- nope: unknown key");
@@ -135,6 +141,28 @@ describe("invalid files", () => {
 
   it("explains YAML that cannot be read", () => {
     expect(errorFor("agent: [")).toMatch(/not valid YAML[\s\S]*line 1/);
+  });
+});
+
+describe("app.junit", () => {
+  it.each(["reports/junit.xml", "{apps,packages}/*/junit.xml", ["a.xml", "b/*.xml"]])(
+    "AC1 AC4 keeps %j as it is",
+    (junit) => {
+      expect(parseConfig(JSON.stringify({ app: { junit } })).app.junit).toEqual(junit);
+    },
+  );
+
+  it.each([
+    ["**/junit.xml", "app.junit: use one"],
+    [["a.xml", "{a,{b,c}}/j.xml"], "app.junit.1: write"],
+    ["{a}/j.xml", "app.junit: write"],
+    ["{..,a}/*/j.xml", 'app.junit: a path with "*" cannot have ".."'],
+    ["{.,a}./*/j.xml", 'app.junit: a path with "*" cannot have ".."'],
+    ["a/*{*,b}/j.xml", "app.junit: use one"],
+    ["*a*a*a*a*b/j.xml", "app.junit: use at most two"],
+    [[], "app.junit: Too small"],
+  ])("AC1 refuses %j and says why", (junit, problem) => {
+    expect(errorFor(JSON.stringify({ app: { junit } }))).toContain(problem);
   });
 });
 
@@ -158,5 +186,24 @@ describe("protected paths", () => {
 
   it.each(["{infra,db}/**", "infra/../db"])("AC2 rejects %s, which would match nothing", (path) => {
     expect(errorFor(`guardrails: { protected_paths: ["${path}"] }`)).toContain("use only names");
+  });
+});
+
+describe("base_branch", () => {
+  it.each(["staging", "release/1.x", "2.0-next", "team/a_b", "forge/other"])(
+    "AC1 takes the branch %s",
+    (name) => {
+      expect(parseConfig(`base_branch: "${name}"`).base_branch).toBe(name);
+    },
+  );
+
+  it.each([
+    ...["", "--x", "-x", ".x", "/x", "x/", "x.", "a..b", "a//b", "a/.b", "x.lock", "x.lock/y"],
+    ...["refs/heads/main", "HEAD", "a b", "a\\nb", "a:b", "a~1", "a^", "a*", "@", "a@{1}", "a`b"],
+    ...["$(x)", "a;b", "a=b", "é", "x".repeat(201), "forge/issue-8", "Forge/Issue-8/x"],
+  ])('AC3 refuses the name "%s" and shows a good one', (name) => {
+    const message = errorFor(`base_branch: "${name}"`);
+    expect(message).toContain("- base_branch: ");
+    expect(message).toContain("base_branch: staging");
   });
 });
