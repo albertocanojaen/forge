@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { extname, join, sep } from "node:path";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
-import { createApi } from "../github/api.js";
+import { type Api, createApi } from "../github/api.js";
 import { createApp, type PageFiles } from "./app.js";
 import { ghToken } from "./login.js";
 import { openInBrowser } from "./open.js";
@@ -27,6 +27,9 @@ export type UiOptions = {
   port?: number;
   /** The built page. */
   folder?: string;
+  api?: Api;
+  /** Where the list of repos is. */
+  config?: string;
 };
 
 /** `forge ui`: starts the server and opens the page. Gives `undefined` when it could not start. */
@@ -40,8 +43,8 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       token,
       page,
       port: () => portOf(server),
-      repos: createRepoList(configFile(process.env)),
-      api: createApi({ token: ghToken }),
+      repos: createRepoList(options.config ?? configFile(process.env)),
+      api: options.api ?? createApi({ token: ghToken }),
       log,
     });
     const server = createAdaptorServer({ fetch: app.fetch });
