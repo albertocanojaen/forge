@@ -69,7 +69,7 @@ export function quote(text: string): string {
  * Patterns work like in .gitignore: `*`, `**` and `?`, a folder protects all that is in it, and
  * a name without a folder counts at any depth. Case is ignored, because some systems ignore it.
  */
-function protectedMatcher(patterns: string[]): (path: string) => boolean {
+export function protectedMatcher(patterns: string[]): (path: string) => boolean {
   const same = (text: string) => text.normalize("NFC").toLowerCase();
   const wildcards = new Map([
     ["**/", "(?:.*/)?"],

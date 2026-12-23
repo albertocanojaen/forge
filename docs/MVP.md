@@ -30,6 +30,13 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
 | Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
 | New project | From the plan, the local page creates a repo from a template and its parts, with passing tests, the decisions about the architecture, and the issues. It can have several repos, and a person can add own templates | No |
+| Restrictions | Agreed when the project is created, kept in `forge.yml`, and checked in every change | No |
+| Develop and main | Squash into `develop`, a merge commit into `main` and back. A check names the right button, and the local page uses it | No |
+| Plans one after the other | Each repo has several plans. A plan can be a sprint, which is a milestone on GitHub | No |
+| The process | `docs/PROCESS.md` in each new project, and the same text for the agent that makes the plan | No |
+| A server | One script prepares a VPS for staging and production, with Docker, Postgres and backups | No |
+| MCP servers | A template offers them, a plan chooses, and people get them in Claude Code, Codex and OpenCode. A run in CI uses none | No |
+| Own templates | A template can extend another one, and add files, parts, restrictions and MCP servers | No |
 | Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
 | Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | Yes |
 | Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |
@@ -138,6 +145,7 @@ app:
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
   protected_paths: []             # added to the built-in list
+restrictions: []                  # what always holds; see "Restrictions"
 ```
 
 To use GitHub Copilot, set the runtime. It has its own limits, and the ones of Claude Code are an error:
@@ -184,6 +192,33 @@ When each package of a repo writes its own JUnit file, `junit` can be a list or 
 
 The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `forge.yml`.
 
+### Restrictions
+
+A restriction is a rule that always holds in a project. It is agreed when the project is created: first those of the template and its parts, then those that the plan adds. A plan cannot remove or change one of its template. They are in `forge.yml`, which no run can change, and people read them in `docs/RESTRICTIONS.md` and `AGENTS.md`.
+
+```yaml
+restrictions:
+  - id: web-uses-the-api
+    rule: The page gets its data from the API, never from the database.
+    why: The API checks who may see what, and only there.
+    checks:                       # without this, a person checks it in the review
+      - { kind: imports, in: [apps/web/**], never: ["@app/db", packages/db] }
+```
+
+| Check | Holds when |
+| --- | --- |
+| `imports`: `in`, `never` | These files import none of those packages or paths of the repo (JavaScript, TypeScript, Python, Java, Kotlin, Scala, C#, PHP, Go) |
+| `packages`: `never` | No `package.json` asks for them |
+| `text`: `in`, `never` | These files do not have those texts |
+| `files`: `never`, `except` | There are no such files |
+| `frozen`: `files` | Such a file is never changed or deleted after it was added |
+| `ports`: `in`, `only` | In these Docker Compose files, only those services open a port that is not for the server itself |
+
+- The checks read text and run nothing of the repo. An import in a comment counts too.
+- Only what a change makes wrong counts, so an old repo can start with a restriction that it breaks today.
+- They are checked in three places: `publish` pushes no change of an agent that breaks one, the workflow `restrictions.yml` fails for pull requests of people, and `forge check --base BRANCH` does the same in a terminal.
+- Each uses the `forge.yml` of the base branch. To change a restriction, a person changes it in a pull request of its own, before the code that needs it.
+
 ## Rules that do not bend
 
 1. A run starts only when the person who added the label has write access to the repo.
@@ -191,7 +226,8 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 3. A patch that touches a protected path is not published.
 4. Forge never merges and never approves a PR.
 5. Every run has a limit on time and on money or credits, and on turns when the agent can count them.
-6. Config and instructions come from one base commit, fixed by the gate, not from the agent's changes.
+6. A change that breaks a restriction with a check is not published. The agent gets all restrictions with its task.
+7. Config and instructions come from one base commit, fixed by the gate, not from the agent's changes.
 
 **Known gap in the MVP:** the `implement` job has open network access, so a manipulated agent could leak the key of the agent. Use a separate key with a low spending limit, or a Copilot token that can do nothing else, and run Forge only on repos where you trust everyone who can edit issues.
 

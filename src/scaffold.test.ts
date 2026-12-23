@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { parse } from "yaml";
+import { parseConfig } from "./core/config.js";
 import { criteriaIn } from "./core/criteria.js";
+import type { Restriction } from "./core/restrictions.js";
 import { type Run, runProgram, scaffold } from "./scaffold.js";
 import { createTemplates } from "./templates.js";
 
@@ -19,13 +21,20 @@ function report(inside: string) {
   return `<testsuites><testsuite name="a"><testcase name="counts">${inside}</testcase></testsuite></testsuites>`;
 }
 
-const make = (run: Run, id = "web", parts: string[] = [], onStep = (_: string) => {}) =>
+const make = (
+  run: Run,
+  id = "web",
+  parts: string[] = [],
+  onStep = (_: string) => {},
+  restrictions: Restriction[] = [],
+) =>
   scaffold({
     parent,
     plan: {
       brief: "A shop.",
       project: { name: "shop", template: id, parts },
       decisions: [{ topic: "data", choice: "Postgres", why: "Orders." }],
+      restrictions,
       stories: [],
     },
     template: createTemplates().read(id),
@@ -93,4 +102,42 @@ it.each([
 it("AC5 of #115 says which program failed, and why", async () => {
   const run: Run = (_, __, folder) => runProgram("sh", ["-c", "echo broken >&2; exit 3"], folder);
   await expect(make(run)).rejects.toThrow(/failed: broken/);
+});
+
+const productFiles = (parts: string[]) =>
+  Object.fromEntries(
+    ["apps/api", "packages/db", ...(parts.includes("web") ? ["apps/web", "tests"] : [])].map(
+      (one) => [`${one}/junit.xml`, PASSED],
+    ),
+  );
+
+it("AC3 of #143 writes the restrictions of the template, its parts and the plan", async () => {
+  const folder = await make(fakes(productFiles(["web"])).run, "product", ["web"], undefined, [
+    { id: "no-moment", rule: "No moment.", checks: [{ kind: "packages", never: ["moment"] }] },
+  ]);
+  const read = (path: string) => readFileSync(join(folder, path), "utf8");
+  const { restrictions } = parseConfig(read("forge.yml"));
+  const ids = restrictions.map(({ id }) => id);
+  expect(ids).toEqual(expect.arrayContaining(["apps-apart", "web-uses-the-api", "no-moment"]));
+  expect(ids).not.toContain("own-data-only");
+  for (const id of ids) {
+    expect(read("AGENTS.md")).toContain(`- \`${id}\`: `);
+    expect(read("docs/RESTRICTIONS.md")).toContain(`## ${id}\n`);
+  }
+  expect(read(".github/workflows/restrictions.yml")).toContain(`check.yml@${own.commit}`);
+});
+
+it("AC1 of #143 refuses a plan that breaks its template, or changes a restriction of it", async () => {
+  const rule = {
+    id: "no-nest",
+    rule: "x",
+    checks: [{ kind: "packages", never: ["@nestjs/core"] }],
+  };
+  const run = fakes(productFiles([])).run;
+  await expect(make(run, "product", [], undefined, [rule as Restriction])).rejects.toThrow(
+    '`"apps/api/package.json"` breaks `no-nest`',
+  );
+  await expect(
+    make(run, "product", [], undefined, [{ id: "apps-apart", rule: "Do as you like." }]),
+  ).rejects.toThrow("a plan cannot change it");
 });

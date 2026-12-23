@@ -103,7 +103,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
         checkout,
         home,
         instructionsFile,
-        prompt: buildPrompt(workItem, config.app),
+        prompt: buildPrompt(workItem, config),
         limits: config.agent,
         modelKey,
         path,

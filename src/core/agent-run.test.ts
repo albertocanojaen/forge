@@ -1,0 +1,17 @@
+import { expect, it } from "vitest";
+import { buildPrompt } from "./agent-run.js";
+import { parseConfig } from "./config.js";
+
+const task = {
+  ...{ issue: 1, title: "x", story: "", readFirst: "", outOfScope: "", baseSha: "0".repeat(40) },
+  criteria: [{ id: "AC1", text: "x" }],
+};
+
+it("AC3 of #146 gives the agent the restrictions with its task", () => {
+  const rule = "The page never uses @app/db.";
+  const config = parseConfig(JSON.stringify({ restrictions: [{ id: "page-apart", rule }] }));
+  const prompt = buildPrompt(task, config);
+  // Without the "@", which would make Claude Code attach a file.
+  expect(prompt).toContain("  - page-apart: The page never uses \\u0040app/db.\n- End with");
+  expect(buildPrompt(task, parseConfig(""))).not.toContain("restrictions");
+});

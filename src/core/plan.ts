@@ -1,6 +1,7 @@
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./failure.js";
+import { type Restriction, restrictionSchema, restrictionsSchema } from "./restrictions.js";
 import type { Manifest } from "./template.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
@@ -61,6 +62,11 @@ const planSchema = z.strictObject({
     )
     .max(40)
     .default([]),
+  /** What always holds in the new project, with those of its template. */
+  restrictions: z
+    .array(restrictionSchema.extend({ repo: key.optional() }))
+    .max(40)
+    .default([]),
   stories: z
     .array(
       z.strictObject({
@@ -119,6 +125,13 @@ const RULES = `- "key" is a short name that no other story has. Keep it when you
 - "brief", "read_first", "out_of_scope" and "needs" can be left out. Use no other fields.
 - Put texts with ": " or "#" between quotes, because the file is YAML.`;
 
+const CHECKS = `  - { kind: imports, in: [paths], never: [packages or paths] }: these files do not import those
+  - { kind: packages, never: [names] }: no package.json asks for these
+  - { kind: text, in: [paths], never: [texts] }: these files do not have those texts
+  - { kind: files, never: [paths], except: [paths] }: there are no such files
+  - { kind: frozen, files: [paths] }: such a file never changes after it was added
+  - { kind: ports, in: [Docker Compose files], only: [services] }: only these services open a port`;
+
 /** What a person gives to any agent, so that it writes a plan that `parsePlan` accepts. */
 export const PLAN_PROMPT = `Help me plan the work on this project as small stories. ${INTRO}
 
@@ -154,11 +167,25 @@ const EXAMPLE_DECISIONS: z.input<typeof planSchema>["decisions"] = [
   },
 ];
 
+const EXAMPLE_RESTRICTIONS: z.input<typeof planSchema>["restrictions"] = [
+  {
+    id: "no-card-numbers",
+    rule: "We never keep the number of a payment card.",
+    why: "Then the rules for card data do not count for us.",
+  },
+  {
+    id: "one-date-library",
+    rule: "Dates are made with the standard library.",
+    checks: [{ kind: "packages", never: ["moment", "dayjs"] }],
+  },
+];
+
 /** The same for a project without a repo: first the architecture, and then the stories. */
 export function newProjectPrompt(templates: { id: string; manifest: Manifest }[]): string {
   const example = {
     project: { name: "small-shop", template: "product", parts: ["web"] },
     decisions: EXAMPLE_DECISIONS,
+    restrictions: EXAMPLE_RESTRICTIONS,
     ...EXAMPLE,
   };
   const list = templates.map(({ id, manifest }) => {
@@ -166,8 +193,15 @@ export function newProjectPrompt(templates: { id: string; manifest: Manifest }[]
       ([part, { description, needs }]) =>
         `    - ${part}: ${description}${needs.length > 0 ? ` (adds ${needs.join(", ")})` : ""}`,
     );
-    const title = `- ${id}: ${manifest.description}`;
-    return [title, ...(parts.length > 0 ? ["  Parts to choose from:", ...parts] : [])].join("\n");
+    const rules = [
+      ...manifest.restrictions,
+      ...Object.values(manifest.parts).flatMap(({ restrictions }) => restrictions),
+    ].map(({ id, rule }) => `    - ${id}: ${rule}`);
+    return [
+      `- ${id}: ${manifest.description}`,
+      ...(parts.length > 0 ? ["  Parts to choose from:", ...parts] : []),
+      ...(rules.length > 0 ? ["  Its restrictions, which always hold:", ...rules] : []),
+    ].join("\n");
   });
   return `Help me plan a new project that has no code yet. We decide its architecture first, and only then write small stories. ${INTRO}
 
@@ -179,7 +213,8 @@ ${Object.entries(TOPICS)
 3. Choose a template and its parts. Forge creates the repo from them, with working code, tests, CI and the files for the deployment:
 ${list.join("\n").replace(/^/gm, "   ")}
    Say it when the project needs something that no template has, and write a story for it, early in the plan.
-4. Write the stories of the first version only. More can come later.
+4. Agree with me on the restrictions. This is the most important step, because they hold for every later change, and nobody can break one without me. Tell me those of the template, ask what must never happen in this project, and turn each answer into one restriction. Give it a check when a machine can see it in the files.
+5. Write the stories of the first version only. More can come later.
 
 When we agree, write the plan to the file ${PLAN_FILE} in this format:
 
@@ -187,6 +222,9 @@ ${stringify(example, { lineWidth: 0 })}
 Rules:
 - "project" has the name of the new repo, in small letters, digits and "-", its template and its parts.
 - "decisions" has at least one entry for each topic: ${Object.keys(TOPICS).join(", ")}. Give the real reason in "why".
+- "restrictions" has only what this project adds to its template. You cannot remove or change one of the template. When a decision does not fit one, say so and choose another template. Each has "id", "rule", maybe "why", and "checks" with one or more of:
+${CHECKS}
+- Without "checks", a person checks the restriction in the review. Prefer few that matter to many. With several repos, "repo" says which one it is for; without it, it is for all.
 - Prefer one repo. Take several only when parts have other teams, other access or another language.
 - For several repos, write "product" in the place of "project", with a name and a list "repos", where each one has "name", "template" and "parts". Then each story has "repo" with the name of its repo. Agree with me on what the repos give each other, such as an API, and write it in the stories of both.
 - Do not write stories for what the template and its parts have already.
@@ -199,6 +237,26 @@ ${RULES}
 /** The repos that a plan starts, if it starts any. */
 export const newReposOf = ({ project, product }: Plan): NewRepo[] =>
   product?.repos ?? (project ? [project] : []);
+
+/** The restrictions that a plan adds to one of its repos. */
+export const addedTo = ({ restrictions }: Plan, name: string): Restriction[] =>
+  restrictions.flatMap(({ repo, ...one }) => (!repo || repo === name ? [one] : []));
+
+function wrongRestrictions({ project, product, restrictions }: Plan): string[] {
+  if (restrictions.length > 0 && !project && !product) {
+    return [
+      "restrictions: they belong to a new project. In this repo, a person changes them in forge.yml",
+    ];
+  }
+  const names = product?.repos.map(({ name }) => name) ?? [];
+  const twice = restrictionsSchema.safeParse(restrictions.map(({ repo: _, ...one }) => one));
+  return [
+    ...restrictions.flatMap(({ id, repo }) =>
+      repo && !names.includes(repo) ? [`restrictions, ${id}: "product" has no repo "${repo}"`] : [],
+    ),
+    ...(twice.error?.issues.map(({ message }) => `restrictions: ${message}`) ?? []),
+  ];
+}
 
 function wrongRepos({ project, product, stories }: Plan): string[] {
   if (project && product) return ['product: leave out "project" when you have several repos'];
@@ -257,7 +315,7 @@ export function parsePlan(source: string): Plan {
     before.add(story.key);
     return [...found, ...unreadable(story)];
   });
-  problems.push(...wrongRepos(plan));
+  problems.push(...wrongRepos(plan), ...wrongRestrictions(plan));
   if (plan.project || plan.product) {
     for (const [topic, text] of Object.entries(TOPICS)) {
       if (!plan.decisions.some((one) => one.topic === topic)) {

@@ -209,6 +209,23 @@ it.each<[string, () => Buffer | string, string]>([
   expect(reasons).toEqual([expect.stringContaining(`\`"${path}" is`)]);
 });
 
+it("AC4 AC6 of #143 pushes nothing when the changes break a restriction", async () => {
+  git("checkout", "--quiet", "--force", "main");
+  const rule = `restrictions:
+  - id: page-apart
+    rule: The page never uses the database.
+    checks: [{ kind: imports, in: [web/**], never: [db] }]
+`;
+  mainMoves("web/old.ts", 'import "db";\n');
+  mainMoves("forge.yml", rule);
+  const good = patchOf(() => write("web/old.ts", 'import "db";\nconst a = 1;\n'));
+  expect((await publish(good)).code).toBe(0);
+  const bad = patchOf(() => write("web/new.ts", 'import "db";\n'));
+  expect((await publish(bad)).code).toBe(1);
+  expect(reasons[0]).toContain('- `"web/new.ts"` breaks `page-apart`: it imports `"db"`');
+  expect(show("web/old.ts")).toContain("const a");
+});
+
 it("AC2 keeps a strange path inside the code span of the comment", async () => {
   await publish(patchOf(() => write("infra/`@ana\n## x", "x")));
   expect(reasons[0]).toContain('- `"infra/\\u0060@ana\\n## x" is protected`');
