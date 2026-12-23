@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
 import { BacklogView } from "./backlog.js";
+import { FilePanel, FileView } from "./files.js";
 import { NewProject } from "./new-project.js";
 import { Icon, Out, Problem, Skeleton, Tabs } from "./parts.js";
 import { PlanView } from "./plan.js";
+import { remember, remembered } from "./remember.js";
 import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
 import { SetupView } from "./setup.js";
@@ -48,7 +50,7 @@ export function App() {
     );
   };
   // "#owner/name", "#owner/name/settings", "#w/workspace" or "#w/workspace/edit"
-  const [owner, name = "", view = ""] = hash.split("/");
+  const [owner, name = "", view = "", ...rest] = hash.split("/");
   const own = repos?.find((other) => other === `${owner}/${name}`);
   const workspace = own
     ? undefined
@@ -135,39 +137,47 @@ export function App() {
           </nav>
         )}
       </div>
-      <main>
-        {!repos || !workspaces ? (
-          problem ? (
-            <Problem
-              text={problem}
-              retry={() => {
-                reload();
-                spaces.reload();
-              }}
+      {repo && repos && workspaces ? (
+        <Repo
+          key={repo}
+          repo={repo}
+          view={view}
+          path={rest.map(decode).join("/")}
+          onRemove={setRepos}
+        />
+      ) : (
+        <main>
+          {!repos || !workspaces ? (
+            problem ? (
+              <Problem
+                text={problem}
+                retry={() => {
+                  reload();
+                  spaces.reload();
+                }}
+              />
+            ) : (
+              <Skeleton rows={4} />
+            )
+          ) : hash === "daemon" ? (
+            <BackgroundView />
+          ) : hash === "project" ? (
+            <NewProject onAdd={setChanged} />
+          ) : hash === "new" || (workspace && view === "edit") ? (
+            <WorkspaceForm
+              key={hash}
+              workspace={workspace}
+              repos={repos}
+              workspaces={workspaces}
+              onSave={setSaved}
             />
+          ) : workspace ? (
+            <WorkspaceView key={workspace.name} workspace={workspace} view={view} />
           ) : (
-            <Skeleton rows={4} />
-          )
-        ) : hash === "daemon" ? (
-          <BackgroundView />
-        ) : hash === "project" ? (
-          <NewProject onAdd={setChanged} />
-        ) : hash === "new" || (workspace && view === "edit") ? (
-          <WorkspaceForm
-            key={hash}
-            workspace={workspace}
-            repos={repos}
-            workspaces={workspaces}
-            onSave={setSaved}
-          />
-        ) : workspace ? (
-          <WorkspaceView key={workspace.name} workspace={workspace} view={view} />
-        ) : repo ? (
-          <Repo key={repo} repo={repo} view={view} onRemove={setRepos} />
-        ) : (
-          <AddRepo added={repos} onAdd={setChanged} />
-        )}
-      </main>
+            <AddRepo added={repos} onAdd={setChanged} />
+          )}
+        </main>
+      )}
     </div>
   );
 }
@@ -189,29 +199,87 @@ const VIEWS = [
   ["settings", "Settings"],
 ] as const;
 
-type RepoProps = { repo: string; view: string; onRemove: (repos: string[]) => void };
+type RepoProps = {
+  repo: string;
+  view: string;
+  /** Of the file, when `view` is "files". */
+  path: string;
+  onRemove: (repos: string[]) => void;
+};
 
-function Repo({ repo, view, onRemove }: RepoProps) {
+/** With less room the files are over the page. The same width is in `files.css`. */
+const WIDE = "(min-width: 75rem)";
+
+function Repo({ repo, view, path, onRemove }: RepoProps) {
   const stories = useStories(repo);
+  const [files, setFiles] = useState(
+    () => matchMedia(WIDE).matches && remembered("files") !== "closed",
+  );
+  const opener = useRef<HTMLButtonElement>(null);
+  const show = (open: boolean) => {
+    setFiles(open);
+    if (!open) opener.current?.focus();
+    if (matchMedia(WIDE).matches) remember("files", open ? "open" : "closed");
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another page closes the files.
+  useEffect(() => {
+    if (!matchMedia(WIDE).matches) setFiles(false);
+  }, [view, path]);
+  useEffect(() => {
+    if (!files) return;
+    const close = ({ key }: KeyboardEvent) => {
+      if (key !== "Escape" || matchMedia(WIDE).matches) return;
+      setFiles(false);
+      opener.current?.focus();
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [files]);
+  const file = view === "files" && path ? path : undefined;
   return (
     <>
-      <h2>
-        <Out href={`https://github.com/${repo}`}>{repo}</Out>
-      </h2>
-      <Tabs views={VIEWS} view={view} link={(path) => `#${repo}${path && `/${path}`}`} />
-      {view === "setup" ? (
-        <SetupView repo={repo} />
-      ) : view === "settings" ? (
-        <>
-          <SettingsView repo={repo} />
-          <Remove repo={repo} onRemove={onRemove} />
-        </>
-      ) : view === "plan" ? (
-        <PlanView repo={repo} />
-      ) : view === "backlog" ? (
-        <BacklogView path={`repos/${repo}/backlog`} stories={`#${repo}`} />
-      ) : (
-        <StoryList repo={repo} loaded={stories} />
+      <main>
+        <div className="heading">
+          <h2>
+            <Out href={`https://github.com/${repo}`}>{repo}</Out>
+          </h2>
+          <button
+            type="button"
+            ref={opener}
+            className="with-icon"
+            aria-expanded={files}
+            aria-controls="files"
+            onClick={() => show(!files)}
+          >
+            <Icon name="panel" />
+            Files
+          </button>
+        </div>
+        <Tabs views={VIEWS} view={view} link={(path) => `#${repo}${path && `/${path}`}`} />
+        {file ? (
+          <FileView key={file} repo={repo} path={file} />
+        ) : view === "setup" ? (
+          <SetupView repo={repo} />
+        ) : view === "settings" ? (
+          <>
+            <SettingsView repo={repo} />
+            <Remove repo={repo} onRemove={onRemove} />
+          </>
+        ) : view === "plan" ? (
+          <PlanView repo={repo} />
+        ) : view === "backlog" ? (
+          <BacklogView path={`repos/${repo}/backlog`} stories={`#${repo}`} />
+        ) : (
+          <StoryList repo={repo} loaded={stories} />
+        )}
+      </main>
+      {files && (
+        <FilePanel
+          repo={repo}
+          current={file}
+          focus={!matchMedia(WIDE).matches}
+          onClose={() => show(false)}
+        />
       )}
     </>
   );
