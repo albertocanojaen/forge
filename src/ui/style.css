@@ -1079,3 +1079,7 @@ main .apart > h3 {
 .new-repo .restrictions p {
   margin: 0;
 }
+
+.stories + .form {
+  margin-top: 1.5rem;
+}

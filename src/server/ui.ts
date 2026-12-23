@@ -5,17 +5,20 @@ import { extname, join, sep } from "node:path";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { newProjectPrompt } from "../core/plan.js";
+import { templatePrompt } from "../core/template-prompt.js";
 import { systemService } from "../daemon/daemon.js";
 import type { Service } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
 import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
+import { EXAMPLE } from "../templates.js";
 import { createApp, type PageFiles } from "./app.js";
 import { ghToken } from "./login.js";
 import { createProjects, type ProjectOptions } from "./new-project.js";
 import { openInBrowser } from "./open.js";
 import { createOwnTemplates, type OwnTemplatesOptions } from "./own-templates.js";
 import { configFile, createRepoList, dataFolder } from "./repo-list.js";
+import { createTemplateMaker } from "./template-maker.js";
 
 /** Always the same when it is free, so the address looks familiar. */
 const PORT = 4680;
@@ -42,6 +45,8 @@ export type UiOptions = {
   /** Other ways to create projects, for tests. */
   projects?: Partial<ProjectOptions>;
   templates?: Partial<OwnTemplatesOptions>;
+  /** The address of the repo of a new template, for tests. */
+  templateUrl?: (repo: string) => string;
   /** Where the list of repos is. */
   config?: string;
 };
@@ -69,12 +74,19 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
         root: join(data, "plans"),
         environment: process.env,
         newPrompt: () => newProjectPrompt(templates.list()),
+        templatePrompt: () => templatePrompt(templates.list(), EXAMPLE),
       });
     const projects = createProjects({
       root: join(data, "projects"),
       token: ghToken,
       ...{ api, own, repos, terminals, templates, log },
       ...options.projects,
+    });
+    const maker = createTemplateMaker({
+      root: join(data, "new-templates"),
+      token: ghToken,
+      ...{ api, terminals, templates },
+      ...(options.templateUrl && { urlOf: options.templateUrl }),
     });
     const app = createApp({
       token,
@@ -84,6 +96,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       api,
       own,
       projects,
+      maker,
       service: options.service ?? systemService(process.env),
       terminals,
       log,

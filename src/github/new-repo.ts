@@ -205,7 +205,12 @@ export async function fetchCommit(
 /** Pushes the commit to an empty repo. Does nothing when it is there, and never forces. */
 export async function firstPush(
   folder: string,
-  { commit, url, token }: { commit: string; url: string; token: string },
+  {
+    commit,
+    url,
+    token,
+    branches = Object.values(NEW_BRANCHES),
+  }: { commit: string; url: string; token: string; branches?: string[] },
 ): Promise<void> {
   const login = loginFor(url, token);
   const refs = await git(folder, ["ls-remote", url], login);
@@ -216,7 +221,7 @@ export async function firstPush(
     );
   }
   try {
-    const both = Object.values(NEW_BRANCHES).map((branch) => `${commit}:${refOf(branch)}`);
+    const both = branches.map((branch) => `${commit}:${refOf(branch)}`);
     await git(folder, ["push", "--quiet", "--no-verify", "--atomic", url, ...both], login);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

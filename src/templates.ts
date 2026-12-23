@@ -13,6 +13,8 @@ import {
 
 /** The templates that come with Forge. */
 const BUILT_IN = join(import.meta.dirname, "../templates");
+/** One with parts, to learn from. */
+export const EXAMPLE = join(BUILT_IN, "product");
 
 /** A template of a person: a repo at the commit that the person saw. */
 export type OwnTemplate = { repo: string; sha: string };
@@ -111,12 +113,15 @@ function readTemplate(folder: string): Template {
   const programs = new Set<string>();
   const read = (place: string) => readFiles(place, programs);
   const parts = names.includes("parts") ? readdirSync(join(folder, "parts")).sort() : [];
-  // A normal repo becomes a template with one more file. Then all of it is the base.
-  const whole = !names.includes("base");
-  const base = read(whole ? folder : join(folder, "base"));
+  // A normal repo becomes a template with one more file. Then all of it is the base. One that extends
+  // another needs no files at all.
+  const manifest = readManifest(folder);
+  const hasBase = names.includes("base");
+  const whole = !hasBase && !manifest.extends;
+  const base: Files = whole ? read(folder) : hasBase ? read(join(folder, "base")) : new Map();
   if (whole) base.delete(TEMPLATE_FILE);
   return {
-    manifest: readManifest(folder),
+    manifest,
     base,
     parts: new Map(whole ? [] : parts.map((part) => [part, read(join(folder, "parts", part))])),
     programs,

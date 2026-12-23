@@ -999,3 +999,29 @@ test("AC1 AC2 AC4 of #145 starts the next sprint, and keeps the first one", asyn
   await page.goto(`${url}#o/shop/plan/9`);
   await expect(page.getByRole("alert")).toContainText("There is no such plan");
 });
+
+test("AC3 of #149 lets an agent write a template, and shows what is in it", async ({ page }) => {
+  const manifest = [
+    "name: Team shop",
+    "description: How our shops start",
+    "extends: product",
+    "restrictions: [{ id: in-the-eu, rule: The data stays in the EU., why: The contracts say so. }]",
+  ].join("\n");
+  writeFileSync(
+    join(folder, "claude"),
+    `#!/bin/bash\nmkdir base; echo "# Shop" > base/SHOP.md; cat > forge-template.yml <<'END'\n${manifest}\nEND\nread -r line\n`,
+    { mode: 0o755 },
+  );
+  await page.goto(`${url}#project`);
+  await page.getByRole("link", { name: "Write one with your agent" }).click();
+  await expect(page.getByRole("heading", { name: "New template" })).toBeVisible();
+  await page.getByRole("button", { name: "Check the template" }).click();
+  await expect(page.getByRole("alert")).toContainText("There is no forge-template.yml yet");
+  await page.getByRole("button", { name: "Start Claude Code" }).click();
+  await expect(page.getByRole("button", { name: "base/SHOP.md" })).toBeVisible();
+  await page.getByRole("button", { name: "Check the template" }).click();
+  await expect(page.getByText("The data stays in the EU.")).toBeVisible();
+  await expect(page.getByText("only its proxy opens ports")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Create .+\/team-shop-template$/ })).toBeEnabled();
+  expect(github.writes).toEqual([]);
+});

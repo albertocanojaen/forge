@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
-import { createTerminals } from "../agent/terminal.js";
+import { createTerminals, TEMPLATE } from "../agent/terminal.js";
 import { createApi } from "../github/api.js";
 import { createProjects } from "./new-project.js";
 import { createOwnTemplates } from "./own-templates.js";
 import { createRepoList } from "./repo-list.js";
+import { createTemplateMaker } from "./template-maker.js";
 
 const story = (key: string, needs: string[] = []) => ({
   key,
@@ -119,12 +120,18 @@ function setUp() {
     ...{ api, token, repos },
     urlOf: () => `file://${join(folder, "own")}`,
   });
+  const terminals = createTerminals({ root: join(folder, "plans"), environment: {} });
+  const maker = createTemplateMaker({
+    root: join(folder, "new-templates"),
+    ...{ api, token, terminals, templates },
+    urlOf: () => `file://${join(folder, "own")}`,
+  });
   const projects = createProjects({
     root: join(folder, "projects"),
     ...{ api, token, templates },
     own: { commit: "", story: "" },
     repos,
-    terminals: createTerminals({ root: join(folder, "plans"), environment: {} }),
+    terminals,
     log: (line) => expect.fail(line),
     urlOf: (repo) => `file://${repo.endsWith("/shop-web") ? join(folder, "web.git") : remote()}`,
     make: async ({ parent, plan }) => {
@@ -141,7 +148,7 @@ function setUp() {
     await vi.waitFor(() => expect(job.state).not.toBe("working"), 5_000);
     return job;
   };
-  return { projects, repos, run, templates };
+  return { projects, repos, run, templates, terminals, maker };
 }
 
 it("AC2 of #115 shows what would be created, and creates nothing", async () => {
@@ -383,10 +390,58 @@ it("AC1 AC2 of #149 use a template that extends one of Forge, with all its restr
   const [repo] = (await projects.review(plan)).repos;
   const ids = repo?.restrictions.map(({ id }) => id);
   expect(ids).toEqual(expect.arrayContaining(["database-closed", "in-the-eu", "web-uses-the-api"]));
-  expect([...templates.read("ann/base").base.keys()]).toEqual(
-    expect.arrayContaining(["deploy/server.sh", "run.sh"]),
-  );
+  const files = [...templates.read("ann/base").base.keys()];
+  expect(files).toContain("deploy/server.sh");
+  // Without the folder "base", its own files are not for the projects.
+  expect(files).not.toContain("run.sh");
 
   writeOwn(`${own.replace("product", "ann/base")}`);
   await expect(templates.add("ann/base")).rejects.toThrow("extends itself");
+});
+
+it("AC3 of #149 checks what an agent wrote, and puts exactly that in a repo", async () => {
+  const { terminals, templates, maker } = setUp();
+  const place = terminals.plans.folder(TEMPLATE, 1);
+  const put = (path: string, content: string) => {
+    mkdirSync(join(place, path, ".."), { recursive: true });
+    writeFileSync(join(place, path), content);
+  };
+  await expect(maker.review(1)).rejects.toThrow("There is no forge-template.yml yet");
+  const manifest = "name: Mine\ndescription: My own\nextends: product\n";
+  put("forge-template.yml", manifest);
+  put("base/docs/team.md", "# Team\n");
+  put("notes.txt", "private");
+  symlinkSync("/etc/hostname", join(place, "base/link"));
+  put("base/apps/api/evil.ts", 'import "@app/web";\n');
+  await expect(maker.review(1)).rejects.toThrow("apps-apart");
+  rmSync(join(place, "base/apps"), { recursive: true });
+  put("base/.env", "KEY=1");
+  await expect(maker.review(1)).rejects.toThrow("base/.env looks like a secret");
+  rmSync(join(place, "base/.env"));
+
+  const review = await maker.review(1);
+  expect(review).toMatchObject({
+    parent: "product",
+    files: ["base/docs/team.md", "forge-template.yml"],
+  });
+  expect(review.restrictions.map(({ id }) => id)).toContain("database-closed");
+  expect(github.writes).toEqual([]);
+  // The person did not see this.
+  put("base/docs/team.md", "# Other\n");
+
+  mkdirSync(join(folder, "own"));
+  execFileSync("git", ["-C", join(folder, "own"), "init", "--quiet", "--bare", "-b", "main"]);
+  execFileSync("git", [
+    "-C",
+    join(folder, "own"),
+    "config",
+    "uploadpack.allowAnySHA1InWant",
+    "true",
+  ]);
+  const input = { id: review.id, plan: 1, owner: "ann", name: "base", private: true };
+  expect(await maker.create(input)).toBe("ann/base");
+  expect(github.created).toEqual([{ name: "base", private: true }]);
+  expect(String(templates.read("ann/base").base.get("docs/team.md"))).toContain("# Team");
+  expect(terminals.plans.list(TEMPLATE)).toMatchObject([{ id: 1, done: true }]);
+  await expect(maker.create(input)).rejects.toThrow("exists already");
 });

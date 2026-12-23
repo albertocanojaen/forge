@@ -15,7 +15,13 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 Run `forge init` in the root of your repo (see [how to get the package](#make-a-trial-version)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
 
-Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). It is light or dark, as you choose. There you group your repos in workspaces, read the files of a repo, set up Forge in a repo and change its settings, which opens a pull request. You also choose issues from the backlog, read them, and start several runs at once, up to the limit of the workspace. In the tab "Plan" you talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, read its plan, and create its stories as issues. What is connected to your agent, such as Notion, works there too. Without a repo, choose "New project": you first decide the architecture with your agent, and then the stories. Forge then creates the repo from a [template](templates) with tests that pass, your decisions in `docs/ARCHITECTURE.md`, the files of Forge and your stories as issues. A project can also get several repos, which then share a workspace. Only this computer can reach it, and only with the address that the command prints.
+Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). Only this computer can reach it, and only with the address that the command prints. There you can:
+
+- **Plan.** Talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, and create its stories as issues. The agent knows the process, the architecture, the restrictions and the stories so far. Each repo has several plans, one for each sprint, and you can go on with an older one at any time.
+- **Start a project.** Without a repo, you decide the architecture and the restrictions with your agent first, and then the stories. Forge creates the repo from a [template](#templates-for-new-projects), with tests that pass and your stories as issues. A project can also get several repos.
+- **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of the workspace.
+- **Merge.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button works after the checks passed.
+- **Set up.** Group your repos in workspaces, read the files of a repo, set up Forge in it, and change its settings with a pull request.
 
 In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes; it starts no runs. For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
 
@@ -57,19 +63,51 @@ The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge
 
 ### Templates for new projects
 
-- `product`: one repo with an API (NestJS), Postgres (Prisma), CI, and the deployment to staging and production with Docker. Parts to add: `web` (Next.js), `mobile` (Expo), `worker`, `storage` and `login`.
+- `product`: one repo with an API (NestJS), Postgres (Prisma) and CI. Staging and production run with Docker on one server or two, which a script prepares. Parts to add: `web` (Next.js), `mobile` (Expo), `worker`, `storage` and `login`.
 - `web`: only a page with React.
-- Your own: add a file `forge-template.yml` to any GitHub repo that has a `package.json`, and add the repo on the page "New project". Forge uses the commit that you saw until you take a newer one. Its commands run on your computer, so add only repos that you trust.
+- Your own: write one with your agent on the page "New project", or by hand as below. Its commands run on your computer, so add only repos that you trust. Forge uses the commit that you saw until you take a newer one.
+
+A template also brings its **restrictions**: what always holds in its projects. Forge writes them in `forge.yml`, tells every agent, and checks them in each pull request. A plan can add some, and remove none.
+
+#### Write your own
+
+Put a `forge-template.yml` in a GitHub repo, and add the repo on the page "New project". The shortest way is to extend another template:
+
+```yaml
+name: Team shop
+description: What it is good for. Your agent reads this to choose a template.
+extends: product # or the "owner/name" of an own template that you added
+restrictions:
+  - id: data-in-the-eu
+    rule: Data of customers stays on servers in the EU.
+    why: Our contracts say so. # without "checks", a person looks at it in the review
+  - id: no-jquery
+    rule: The page uses no jQuery.
+    checks: # the kinds are in docs/MVP.md
+      - { kind: packages, never: [jquery] }
+mcp: # tools for the agents of people, never for a run in CI
+  - { id: wiki, description: The wiki of the team, url: "https://wiki.example.com/mcp", token: WIKI_TOKEN }
+parts:
+  search:
+    description: Search with its own index
+```
+
+- `base/` has the files that every project gets, and `parts/NAME/` those of a part. JSON and YAML are merged with the file of the other template, and Markdown is added to it. Any other file replaces the other one.
+- What the other template restricts stays. A template that says the same restriction in another way is refused.
+- `token` and `env` have names of variables. A template never has a secret.
+- `__NAME__` in a file becomes the name of the project, and `_gitignore` becomes `.gitignore`.
+
+For another stack, leave out `extends`, and write `commands`, which run in the new project one after another and without a shell:
 
 ```yaml
 name: My start
-description: What it is good for. Your agent reads this to choose a template.
-commands: # run in the new project, one after another and without a shell
+description: What it is good for.
+commands:
   - pnpm install
   - pnpm build
 ```
 
-`__NAME__` in a file becomes the name of the project. To offer parts, put the files of all projects in `base/` and those of each part in `parts/NAME/`, like [the template `product`](templates/product).
+Without `extends` and `base/`, all files of the repo are the template. It needs a `package.json` with tests that pass without a network, Docker or a secret. [The template `product`](templates/product) is a full example.
 
 ## Make a trial version
 

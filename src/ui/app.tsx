@@ -12,6 +12,7 @@ import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
 import { SetupView } from "./setup.js";
 import { StoryList, useStories } from "./stories.js";
+import { NewTemplate } from "./template-desk.js";
 import { Logo, ThemeChoice } from "./theme.js";
 import { freeRepos, type Spaces, spaceLink, WorkspaceForm, WorkspaceView } from "./workspaces.js";
 
@@ -54,14 +55,14 @@ export function App() {
   const [owner, name = "", view = "", ...rest] = hash.split("/");
   const own = repos?.find((other) => other === `${owner}/${name}`);
   // "#project/2" is the second draft.
-  const page = own || (name && owner !== "project") ? "" : owner;
+  const page = own || (name && owner !== "project" && owner !== "template") ? "" : owner;
   const workspace = own
     ? undefined
     : workspaces?.find((one) =>
         owner === "w" ? one.name === decode(name) : hash === "" && one === workspaces[0],
       );
   const repo =
-    workspace || ["add", "daemon", "new", "project"].includes(page ?? "")
+    workspace || ["add", "daemon", "new", "project", "template"].includes(page ?? "")
       ? undefined
       : (own ?? repos?.[0]);
 
@@ -107,7 +108,7 @@ export function App() {
               href="#add"
               className="plus"
               aria-current={
-                repo || workspace || ["daemon", "new", "project"].includes(page ?? "")
+                repo || workspace || ["daemon", "new", "project", "template"].includes(page ?? "")
                   ? undefined
                   : "page"
               }
@@ -166,6 +167,8 @@ export function App() {
             <BackgroundView />
           ) : page === "project" ? (
             <NewProject onAdd={setChanged} plan={name || undefined} />
+          ) : page === "template" ? (
+            <NewTemplate plan={name || undefined} />
           ) : hash === "new" || (workspace && view === "edit") ? (
             <WorkspaceForm
               key={hash}

@@ -10,8 +10,10 @@ import { createApp } from "./app.js";
 import { ghToken } from "./login.js";
 import type { Projects } from "./new-project.js";
 import { configFile, createRepoList } from "./repo-list.js";
+import type { TemplateMaker } from "./template-maker.js";
 
 /** Every use of it fails, which is right for tests that create no project. */
+const noMaker = {} as TemplateMaker;
 const noProjects = {} as Projects;
 let folder: string;
 let file: string;
@@ -34,6 +36,7 @@ async function call(path: string, method = "GET", { token, github, body: sent }:
     service: createService(async () => ({ code: 1, stdout: "", stderr: "" }), join(folder, "unit")),
     terminals: createTerminals({ root: folder, environment: {} }),
     projects: noProjects,
+    maker: noMaker,
     log: (line) => logged.push(line),
     api: createApi({
       token: token ?? (async () => "secret"),
@@ -214,6 +217,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     api: createApi({ token: async () => "t" }),
     terminals,
     projects: noProjects,
+    maker: noMaker,
     log: () => {},
   });
   const start = async (token: string, headers: Record<string, string>, agent = "claude") => {
