@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
@@ -24,7 +25,13 @@ const WAITING = {
 };
 
 /** What the fake GitHub knows. A test can change it while the page is open. */
-let github: { login: boolean; running: boolean; writes: string[]; planned: object[] };
+let github: {
+  login: boolean;
+  running: boolean;
+  writes: string[];
+  planned: object[];
+  project: boolean;
+};
 let shop: ReturnType<typeof fakeRepo>;
 let active: boolean;
 let folder: string;
@@ -82,6 +89,26 @@ const answer: typeof fetch = async (address, init) => {
     github.planned.push(issue);
     return Response.json(issue, { status: 201 });
   }
+  if (path.endsWith("/user")) return Response.json({ login: "ann", id: 7 });
+  if (path.includes("/user/orgs")) return Response.json([{ login: "team" }]);
+  if (path.endsWith("/user/repos") && method === "POST") {
+    github.writes.push(String(init?.body));
+    github.project = true;
+    return Response.json({ id: 5 }, { status: 201 });
+  }
+  if (path.includes("/repos/ann/tea-shop")) {
+    if (!github.project) return new Response("{}", { status: 404 });
+    if (/\/(issues|labels)\?/.test(path)) return Response.json([]);
+    if (path.endsWith("/issues")) {
+      github.planned.push(JSON.parse(String(init?.body)));
+      const number = github.planned.length;
+      return Response.json({
+        number,
+        html_url: `https://github.com/ann/tea-shop/issues/${number}`,
+      });
+    }
+    if (method === "POST" || path.endsWith("/tea-shop")) return Response.json({ id: 5 });
+  }
   if (path.includes("/user/repos")) {
     return Response.json([
       { full_name: "o/shop", private: true, archived: false },
@@ -120,7 +147,7 @@ const answer: typeof fetch = async (address, init) => {
 };
 
 test.beforeEach(async () => {
-  github = { login: true, running: true, writes: [], planned: [] };
+  github = { login: true, running: true, writes: [], planned: [], project: false };
   active = true;
   shop = fakeRepo(
     {
@@ -139,6 +166,17 @@ test.beforeEach(async () => {
   terminals = createTerminals({ root: join(folder, "plans"), environment, graceMs: 300 });
   server = await startUi({
     terminals,
+    projects: {
+      root: join(folder, "projects"),
+      token,
+      urlOf: () => `file://${join(folder, "remote.git")}`,
+      make: async ({ parent, name, onStep }) => {
+        onStep?.("Making the app");
+        mkdirSync(join(parent, name), { recursive: true });
+        writeFileSync(join(parent, name, "package.json"), "{}");
+        return join(parent, name);
+      },
+    },
     args: [],
     log: () => {},
     port: 0,
@@ -597,10 +635,56 @@ done
 
   await page.reload();
   await expect(screen).toContainText("You said Trolley");
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("button", { name: "Start Codex" })).toBeVisible();
   expect(terminals.state("o/shop").running).toBe(false);
   // Also nothing that the content security policy stopped.
   expect(problems).toEqual([]);
+});
+
+test("AC1 to AC4 of #115 plan a project and create it only after a yes", async ({ page }) => {
+  const remote = join(folder, "remote.git");
+  execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
+  await page.goto(url);
+  await page.getByRole("link", { name: "Start a new project" }).click();
+  await expect(page.getByRole("heading", { name: "New project" })).toBeVisible();
+  const text = page.getByLabel("Text of forge-plan.yaml");
+  const check = page.getByRole("button", { name: "Check the plan" });
+  await text.fill(PLAN);
+  await check.click();
+  await expect(page.getByRole("alert")).toContainText("with a name and a layout");
+  await text.fill(`project: { name: tea-shop, layout: spa }\n${PLAN}`);
+  await check.click();
+  await expect(page.getByText("create-vite@")).toBeVisible();
+  await expect(page.getByLabel("Private")).toBeChecked();
+  await expect(page.getByLabel("Owner")).toHaveValue("ann");
+  await page.getByLabel("Owner").selectOption("team");
+  await expect(page.getByRole("button", { name: "Create team/tea-shop" })).toBeVisible();
+  await page.getByLabel("Owner").selectOption("ann");
+  expect([github.writes, github.planned]).toEqual([[], []]);
+  await page.setViewportSize({ width: 1500, height: 1100 });
+  const outside = "document.documentElement.scrollWidth - document.documentElement.clientWidth";
+  expect(await page.evaluate(outside)).toBe(0);
+
+  await page.getByRole("button", { name: "Create ann/tea-shop" }).click();
+  await expect(page.getByRole("status").last()).toContainText("ann/tea-shop is ready");
+  expect(github.writes).toEqual(['{"name":"tea-shop","private":true}']);
+  expect(github.planned).toHaveLength(3);
+  await expect(page.getByRole("navigation").getByRole("link", { name: "tea-shop" })).toBeVisible();
+  await page.getByRole("link", { name: "See what only you can do" }).click();
+  await expect(page.getByRole("heading", { name: "What this repo needs" })).toBeVisible();
+});
+
+test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {
+  await page.goto(`${url}#project`);
+  await page
+    .getByLabel("Text of forge-plan.yaml")
+    .fill(`project: { name: tea-shop, layout: spa }\n${PLAN}`);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await page.getByRole("button", { name: "Create ann/tea-shop" }).click();
+  await expect(page.getByRole("alert")).toContainText("git ls-remote failed");
+  execFileSync("git", ["init", "--quiet", "--bare", join(folder, "remote.git")]);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("status").last()).toContainText("ann/tea-shop is ready");
+  expect(github.writes).toHaveLength(1);
 });

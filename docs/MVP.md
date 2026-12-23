@@ -29,6 +29,7 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | More agents | GitHub Copilot, then OpenCode, chosen in `forge.yml` | No |
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
 | Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
+| New project | From the plan, the local page creates a repo with a generated app that has a passing test, and the issues. The first layout is a web page with Vite | No |
 | Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
 | Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | Yes |
 | Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |

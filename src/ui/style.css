@@ -661,6 +661,17 @@ main:has(.desk) {
   overflow: hidden;
 }
 
+/* A long command must not make its column wider than the page. */
+.form.plan {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.commands {
+  margin-top: 0.25rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .elsewhere {
   margin-top: 1rem;
 }
@@ -709,6 +720,12 @@ legend {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   padding-left: 1rem;
+}
+
+/* A row without a choice. */
+.file:not(:has(> input)) {
+  display: block;
+  padding-left: 0;
 }
 
 .file > input {

@@ -67,7 +67,8 @@ export function AddRepo({ added, onAdd }: { added: string[]; onAdd: (repos: stri
       {added.length === 0 && (
         <p className="quiet">
           Forge lets an agent work on an issue and opens a pull request with proof for each
-          criterion. Add the first repo to begin. This changes nothing on GitHub.
+          criterion. Add the first repo to begin. This changes nothing on GitHub. No repo yet?{" "}
+          <a href="#project">Start a new project</a>.
         </p>
       )}
       <label>
