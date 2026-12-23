@@ -125,7 +125,7 @@ const RULES = `- "key" is a short name that no other story has. Keep it when you
 - "brief", "read_first", "out_of_scope" and "needs" can be left out. Use no other fields.
 - Put texts with ": " or "#" between quotes, because the file is YAML.`;
 
-const CHECKS = `  - { kind: imports, in: [paths], never: [packages or paths] }: these files do not import those
+const CHECKS = `  - { kind: imports, in: [paths], never: [packages or paths], except: [the same] }: these files do not import those
   - { kind: packages, never: [names] }: no package.json asks for these
   - { kind: text, in: [paths], never: [texts] }: these files do not have those texts
   - { kind: files, never: [paths], except: [paths] }: there are no such files

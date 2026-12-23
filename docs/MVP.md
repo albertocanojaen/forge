@@ -207,7 +207,7 @@ restrictions:
 
 | Check | Holds when |
 | --- | --- |
-| `imports`: `in`, `never` | These files import none of those packages or paths of the repo (JavaScript, TypeScript, Python, Java, Kotlin, Scala, C#, PHP, Go) |
+| `imports`: `in`, `never`, `except` | These files import none of those packages or paths of the repo (JavaScript, TypeScript, Python, Java, Kotlin, Scala, C#, PHP, Go) |
 | `packages`: `never` | No `package.json` asks for them |
 | `text`: `in`, `never` | These files do not have those texts |
 | `files`: `never`, `except` | There are no such files |

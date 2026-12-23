@@ -22,8 +22,13 @@ const paths = z
 
 /** What a machine can check, from the text of the files alone. Nothing of the repo runs. */
 const checkSchema = z.discriminatedUnion("kind", [
-  /** Files in `in` import none of `never`: packages, or paths of the repo. */
-  z.strictObject({ kind: z.literal("imports"), in: paths, never: lines }),
+  /** Files in `in` import none of `never`, unless it is in `except`: packages, or paths of the repo. */
+  z.strictObject({
+    kind: z.literal("imports"),
+    in: paths,
+    never: lines,
+    except: lines.optional(),
+  }),
   /** No package.json asks for these packages. */
   z.strictObject({ kind: z.literal("packages"), never: lines }),
   /** Files in `in` do not have these texts. */
@@ -139,16 +144,20 @@ function checkerOf(check: Check): Checker {
           : [],
     };
   }
-  const isPath = protectedMatcher(check.never.map((path) => `/${path}`));
+  const matcher = (list: string[]) => {
+    const isPath = protectedMatcher(list.map((path) => `/${path}`));
+    return (name: string, from: string) =>
+      /^\.{1,2}(\/|$)/.test(name)
+        ? isPath(posix.join(posix.dirname(from), name))
+        : isPath(name) || list.some((one) => isPackage(name, one));
+  };
+  const isWrong = matcher(check.never);
+  const isFine = matcher(check.except ?? []);
   return {
     problems: (path, text) =>
       isIn(path)
         ? importsIn(path, text)
-            .filter((name) =>
-              /^\.{1,2}(\/|$)/.test(name)
-                ? isPath(posix.join(posix.dirname(path), name))
-                : isPath(name) || check.never.some((never) => isPackage(name, never)),
-            )
+            .filter((name) => isWrong(name, path) && !isFine(name, path))
             .map((name) => `it imports ${quote(name)}`)
         : [],
   };

@@ -40,6 +40,12 @@ it("AC4 of #143 leaves other imports and other files alone", () => {
   expect(find(apart, added("apps/web/a.md", 'from "@app/db"'))).toEqual([]);
 });
 
+it("lets an exception pass, and only that one", () => {
+  const check: Check = { ...apart, never: ["@app/api"], except: ["@app/api/testing"] };
+  expect(find(check, added("apps/web/a.ts", 'import "@app/api/testing";'))).toEqual([]);
+  expect(find(check, added("apps/web/a.ts", 'import "@app/api/main";'))).toHaveLength(1);
+});
+
 it("AC4 of #143 reads the imports of other languages", () => {
   const check: Check = { kind: "imports", in: ["src/**"], never: ["django.db", "java.sql"] };
   expect(find(check, added("src/a.py", "from django.db import models\nimport os"))).toHaveLength(1);

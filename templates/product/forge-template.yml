@@ -11,10 +11,10 @@ commands:
   - pnpm build
 restrictions:
   - id: apps-apart
-    rule: An app never imports from another app. What two apps share is a package.
+    rule: An app never imports from another app, except the test API in its tests. What two apps share is a package.
     why: Each app is built, deployed and changed alone.
     checks:
-      - { kind: imports, in: [apps/**, packages/**], never: ["@app/api", "@app/web", "@app/worker", "@app/mobile"] }
+      - { kind: imports, in: [apps/**, packages/**], never: ["@app/api", "@app/web", "@app/worker", "@app/mobile"], except: ["@app/api/testing"] }
       - { kind: imports, in: [apps/api/**], never: [apps/web, apps/worker, apps/mobile] }
       - { kind: imports, in: [packages/**], never: [apps] }
   - id: data-in-postgres
