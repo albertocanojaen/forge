@@ -653,11 +653,13 @@ input[type="radio"] {
   display: flex;
   gap: 1.5rem;
   margin-top: 0.5rem;
+  overflow-x: auto;
   border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
 }
 
 .tab {
-  margin-bottom: -1px;
+  flex: none;
   padding: 0.5rem 0;
   border-bottom: 2px solid transparent;
   color: var(--quiet);
