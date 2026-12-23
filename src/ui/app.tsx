@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { call, messageOf, useLoad } from "./api.js";
+import { BackgroundView } from "./background.js";
 import { Out, Problem, Skeleton } from "./parts.js";
 import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
@@ -25,7 +26,7 @@ export function App() {
   // "#owner/name" or "#owner/name/settings"
   const [owner, name, view = ""] = hash.split("/");
   const repo =
-    hash === "add"
+    hash === "add" || hash === "daemon"
       ? undefined
       : (repos?.find((other) => other === `${owner}/${name}`) ?? repos?.[0]);
 
@@ -43,12 +44,21 @@ export function App() {
             {repos.map((name) => (
               <RepoLink key={name} repo={name} selected={name === repo} />
             ))}
-            <a href="#add" className="plus" aria-current={repo ? undefined : "page"}>
+            <a
+              href="#add"
+              className="plus"
+              aria-current={repo || hash === "daemon" ? undefined : "page"}
+            >
               Add a repo
+            </a>
+            <a href="#daemon" aria-current={hash === "daemon" ? "page" : undefined}>
+              Background
             </a>
           </nav>
           <main>
-            {repo ? (
+            {hash === "daemon" ? (
+              <BackgroundView />
+            ) : repo ? (
               <Repo key={repo} repo={repo} view={view} onRemove={setChanged} />
             ) : (
               <AddRepo added={repos} onAdd={setChanged} />

@@ -413,6 +413,18 @@ summary .number {
   overflow-wrap: anywhere;
 }
 
+.log {
+  max-height: 28rem;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .tabs {
   display: flex;
   gap: 1.25rem;

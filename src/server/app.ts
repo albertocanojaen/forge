@@ -3,6 +3,7 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
+import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
@@ -22,6 +23,8 @@ export type AppOptions = {
   api: Api;
   /** What this Forge writes in a repo. */
   own: Package;
+  /** What `forge daemon` installed. */
+  service: Service;
   log: (line: string) => void;
 };
 
@@ -70,7 +73,7 @@ const same = (a: string, b: string) => {
 };
 
 /** The app of `forge ui`. Nothing is answered before the three checks at the top. */
-export function createApp({ token, port, page, repos, api, own, log }: AppOptions) {
+export function createApp({ token, port, page, repos, api, own, service, log }: AppOptions) {
   const app = new Hono();
 
   const refuse = (c: Context, why: string) =>
@@ -119,6 +122,17 @@ export function createApp({ token, port, page, repos, api, own, log }: AppOption
   app.get("/:token/api/repos/:owner/:name/stories", async (c) =>
     c.json({ stories: await readStories(api, repoOf(c)) }),
   );
+
+  app.get("/:token/api/daemon", async (c) => {
+    const state = await service.state();
+    return c.json({ ...state, log: state.installed ? await service.log(200) : "" });
+  });
+  for (const action of ["start", "stop"] as const) {
+    app.post(`/:token/api/daemon/${action}`, async (c) => {
+      await service.change(action);
+      return c.json({});
+    });
+  }
 
   /** Checks the body of a request of the page. */
   const bodyOf = async <T>(c: Context, schema: z.ZodType<T>): Promise<T> => {

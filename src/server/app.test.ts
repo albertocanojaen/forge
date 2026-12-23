@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
+import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { createApp } from "./app.js";
 import { ghToken } from "./login.js";
@@ -26,6 +27,7 @@ async function call(path: string, method = "GET", { token, github }: Fakes = {})
     page: new Map(),
     repos: createRepoList(file),
     own: { commit: "c".repeat(64), story: "story\n" },
+    service: createService(async () => ({ code: 1, stdout: "", stderr: "" }), join(folder, "unit")),
     log: (line) => logged.push(line),
     api: createApi({
       token: token ?? (async () => "secret"),
