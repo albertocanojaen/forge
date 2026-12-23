@@ -9,10 +9,10 @@ import { Command, Icon, Problem, Skeleton } from "./parts.js";
 /** Until the page knows how much room there is. */
 const SIZE = { cols: 80, rows: 24 };
 
-type Props = { repo: string; state: Loaded<TerminalState> };
+type Props = { place: string; state: Loaded<TerminalState> };
 
 /** Starts an agent of this computer and shows its terminal. */
-export function AgentView({ repo, state: { data, error, reload } }: Props) {
+export function AgentView({ place, state: { data, error, reload } }: Props) {
   const choices = useLoad<{ agents: AgentChoice[] }>("agents");
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -22,7 +22,7 @@ export function AgentView({ repo, state: { data, error, reload } }: Props) {
     setBusy(true);
     setProblem(undefined);
     try {
-      await call(`repos/${repo}/agent/${action}`, "POST", body);
+      await call(`plans/${place}/agent/${action}`, "POST", body);
       if (action === "start") setTurn((old) => old + 1);
     } catch (reason) {
       setProblem(messageOf(reason));
@@ -82,7 +82,7 @@ export function AgentView({ repo, state: { data, error, reload } }: Props) {
         </>
       )}
       {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
-      {data.agent && <Screen key={turn} repo={repo} fresh={turn > 0} onEnd={reload} />}
+      {data.agent && <Screen key={turn} place={place} fresh={turn > 0} onEnd={reload} />}
       <p className="quiet">
         It works in <code>{data.folder}</code> with your login, and can do what you allow it to do.
       </p>
@@ -99,17 +99,17 @@ const Missing = ({ agents }: { agents: AgentChoice[] }) =>
   ));
 
 type ScreenProps = {
-  repo: string;
+  place: string;
   /** This page started the agent, so nobody has answered what it asks the terminal. */
   fresh: boolean;
   onEnd: () => void;
 };
 
-function Screen({ repo, fresh, onEnd }: ScreenProps) {
-  const place = useRef<HTMLDivElement>(null);
+function Screen({ place, fresh, onEnd }: ScreenProps) {
+  const box = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
-    if (!place.current) return;
+    if (!box.current) return;
     const stop = new AbortController();
     const terminal = new Terminal({
       ...SIZE,
@@ -119,7 +119,7 @@ function Screen({ repo, fresh, onEnd }: ScreenProps) {
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
-    terminal.open(place.current);
+    terminal.open(box.current);
 
     // One request at a time, so the keys arrive in the order of the person.
     let keys = "";
@@ -131,7 +131,7 @@ function Screen({ repo, fresh, onEnd }: ScreenProps) {
         const data = keys;
         keys = "";
         try {
-          await call(`repos/${repo}/agent/keys`, "POST", { data });
+          await call(`plans/${place}/agent/keys`, "POST", { data });
         } catch (error) {
           if (!stop.signal.aborted) setProblem(messageOf(error));
         }
@@ -140,10 +140,10 @@ function Screen({ repo, fresh, onEnd }: ScreenProps) {
     };
     const resize = ({ cols, rows }: { cols: number; rows: number }) =>
       // It fails only after the agent ended, and then the size does not matter.
-      call(`repos/${repo}/agent/size`, "POST", { cols, rows }).catch(() => {});
+      call(`plans/${place}/agent/size`, "POST", { cols, rows }).catch(() => {});
 
     const read = async () => {
-      const response = await fetch(`api/repos/${repo}/agent/output`, { signal: stop.signal });
+      const response = await fetch(`api/plans/${place}/agent/output`, { signal: stop.signal });
       const reader = response.body?.getReader();
       if (!response.ok || !reader) throw new Error("Forge cannot show the terminal. Reload.");
       const listen = () =>
@@ -173,16 +173,16 @@ function Screen({ repo, fresh, onEnd }: ScreenProps) {
       if (!stop.signal.aborted) setProblem(messageOf(error));
     });
     const observer = new ResizeObserver(() => fit.fit());
-    observer.observe(place.current);
+    observer.observe(box.current);
     return () => {
       stop.abort();
       observer.disconnect();
       terminal.dispose();
     };
-  }, [repo, fresh, onEnd]);
+  }, [place, fresh, onEnd]);
   return (
     <>
-      <div ref={place} className="screen" />
+      <div ref={box} className="screen" />
       {problem && <Problem text={problem} />}
     </>
   );

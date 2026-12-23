@@ -62,6 +62,13 @@ export async function createStories(
     }
   }
   const created: PlanResult["created"] = [];
+  const milestones = new Map<string, number>();
+  const milestoneOf = async (repo: string) => {
+    if (!plan.sprint) return {};
+    const number = milestones.get(repo) ?? (await openMilestone(api, repo, plan.sprint));
+    milestones.set(repo, number);
+    return { milestone: number };
+  };
   for (const story of chosen) {
     try {
       const repo = repoOf(story);
@@ -69,6 +76,7 @@ export async function createStories(
       const answer = await api.post(`repos/${repo}/issues`, issueSchema, {
         title: story.title,
         body,
+        ...(await milestoneOf(repo)),
       });
       const issue = { number: answer.number, url: answer.html_url };
       made.set(story.key, { ...issue, repo });
@@ -79,6 +87,40 @@ export async function createStories(
     }
   }
   return { created };
+}
+
+const milestoneSchema = z.object({
+  number: z.int().positive(),
+  title: z.string(),
+  open_issues: z.int().default(0),
+  closed_issues: z.int().default(0),
+});
+const readMilestones = (api: Api, repo: string) =>
+  api.get(`repos/${repo}/milestones?state=all&per_page=100`, z.array(milestoneSchema));
+const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** The milestone of a sprint, which is made when it is not there. */
+async function openMilestone(
+  api: Api,
+  repo: string,
+  { name, goal }: NonNullable<Plan["sprint"]>,
+): Promise<number> {
+  const found = (await readMilestones(api, repo)).find(({ title }) => isSame(title, name));
+  if (found) return found.number;
+  const input = { title: name, description: goal };
+  return (await api.post(`repos/${repo}/milestones`, milestoneSchema, input)).number;
+}
+
+export type Progress = { done: number; all: number };
+/** How far each sprint is, by its name in small letters. */
+export async function readProgress(api: Api, repo: string): Promise<Map<string, Progress>> {
+  const found = await readMilestones(api, repo);
+  return new Map(
+    found.map(({ title, open_issues: open, closed_issues: done }) => [
+      title.toLowerCase(),
+      { done, all: open + done },
+    ]),
+  );
 }
 
 const issueOf = (made: (MadeIssue & { repo: string }) | undefined) =>

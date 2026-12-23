@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { stringify } from "yaml";
 import { parsePlan } from "../core/plan.js";
 import { createApi } from "./api.js";
-import { createStories, reviewPlan } from "./plan.js";
+import { createStories, readProgress, reviewPlan } from "./plan.js";
 
 const story = (key: string, needs: string[] = []) => ({
   key,
@@ -22,7 +22,14 @@ function setUp({ old = 0, works = 99 } = {}) {
     ...issue,
     html_url: `https://github.com/o/r/issues/${issue.number}`,
   });
+  const milestones: { number: number; title: string }[] = [];
   const send: typeof fetch = async (address, init) => {
+    if (String(address).includes("/milestones")) {
+      if (init?.method !== "POST") return Response.json(milestones);
+      const one = { number: 5, ...JSON.parse(String(init.body)), open_issues: 2, closed_issues: 1 };
+      milestones.push(one);
+      return Response.json(one);
+    }
     if (init?.method === "POST") {
       if (sent.length >= state.works) return new Response("{}", { status: 500 });
       const body = JSON.parse(String(init.body));
@@ -35,7 +42,7 @@ function setUp({ old = 0, works = 99 } = {}) {
     const newest = issues.toReversed().slice((page - 1) * 100, page * 100);
     return Response.json(newest.map(answer));
   };
-  return { api: createApi({ token: async () => "t", fetch: send }), sent, state };
+  return { api: createApi({ token: async () => "t", fetch: send }), sent, state, milestones };
 }
 
 it("AC2 shows the issues without creating one", async () => {
@@ -90,4 +97,14 @@ it("AC5 finds stories on every page of the issues", async () => {
   await createStories(api, "o/r", plan, ["a"]);
   const { created } = await createStories(api, "o/r", plan, ["a", "b"]);
   expect(created.map(({ key }) => key)).toEqual(["b"]);
+});
+
+it("AC4 of #145 puts the stories of a sprint in one milestone, and says how far it is", async () => {
+  const { api, sent, milestones } = setUp();
+  const sprint = { name: "Sprint 2", goal: "People can pay." };
+  await createStories(api, "o/r", { ...plan, sprint }, ["a"]);
+  await createStories(api, "o/r", { ...plan, sprint: { ...sprint, name: "sprint 2" } }, ["b"]);
+  expect(sent.map(({ milestone }) => milestone)).toEqual([5, 5]);
+  expect(milestones).toMatchObject([{ title: "Sprint 2", description: "People can pay." }]);
+  expect(await readProgress(api, "o/r")).toEqual(new Map([["sprint 2", { done: 1, all: 3 }]]));
 });

@@ -4,11 +4,12 @@ import type { PlanResult, PlanReview, ReviewedStory } from "../github/plan.js";
 import { call, messageOf, useLoad } from "./api.js";
 import { WrittenFiles } from "./files.js";
 import { Icon, Out, Problem } from "./parts.js";
+import { PlanStack } from "./stack.js";
 import { AgentView } from "./terminal.js";
 
 type DeskProps<Review> = {
-  /** Whose agent it is: a repo, or the draft of a new project. */
-  repo: string;
+  /** Whose agent it is: a repo or the draft of new projects, and the number of the plan. */
+  place: string;
   /** What gives the review of a text, and the prompt. */
   check: string;
   prompt: string;
@@ -16,14 +17,27 @@ type DeskProps<Review> = {
   children: (review: Review, text: string) => ReactNode;
 };
 
-export const PlanView = ({ repo }: { repo: string }) => (
-  <PlanDesk<PlanReview> repo={repo} check={`repos/${repo}/plan/check`} prompt="plan-prompt">
-    {(review, text) => <Review repo={repo} review={review} text={text} />}
-  </PlanDesk>
+export const PlanView = ({ repo, plan }: { repo: string; plan: string | undefined }) => (
+  <PlanStack
+    repo={repo}
+    chosen={plan}
+    link={(id) => `${repo}/plan/${id}`}
+    suggest={(count) => `Sprint ${count}`}
+  >
+    {({ id }) => (
+      <PlanDesk<PlanReview>
+        place={`${repo}/${id}`}
+        check={`repos/${repo}/plan/check`}
+        prompt="plan-prompt"
+      >
+        {(review, text) => <Review repo={repo} review={review} text={text} />}
+      </PlanDesk>
+    )}
+  </PlanStack>
 );
 
 /** The agent on one side, and its plan with the review on the other. */
-export function PlanDesk<Review>({ repo, check: path, prompt, children }: DeskProps<Review>) {
+export function PlanDesk<Review>({ place, check: path, prompt, children }: DeskProps<Review>) {
   const [text, setText] = useState("");
   const [checked, setChecked] = useState<{ review: Review; text: string }>();
   const [problem, setProblem] = useState<string>();
@@ -50,7 +64,7 @@ export function PlanDesk<Review>({ repo, check: path, prompt, children }: DeskPr
     [path],
   );
 
-  const agent = useLoad<TerminalState>(`repos/${repo}/agent`, () => 2);
+  const agent = useLoad<TerminalState>(`plans/${place}/agent`, () => 2);
   const { plan, problem: unread } = agent.data ?? {};
   /** The plan of the agent that is in the field. Text of a person is not replaced without a click. */
   const [used, setUsed] = useState("");
@@ -71,8 +85,8 @@ export function PlanDesk<Review>({ repo, check: path, prompt, children }: DeskPr
     <div className="desk">
       <section>
         <h3>1. Make a plan with your agent</h3>
-        <AgentView repo={repo} state={agent} />
-        {agent.data && <WrittenFiles repo={repo} written={agent.data.written} />}
+        <AgentView place={place} state={agent} />
+        {agent.data && <WrittenFiles place={place} written={agent.data.written} />}
         <Prompt path={prompt} />
       </section>
       <div>

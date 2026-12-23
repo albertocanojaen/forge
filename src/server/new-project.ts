@@ -75,7 +75,13 @@ export type ProjectJob = {
   steps: string[];
   error?: string;
 };
-export type ProjectRequest = { text: string; owner: string; private: boolean };
+export type ProjectRequest = {
+  text: string;
+  owner: string;
+  private: boolean;
+  /** The draft that it is from. */
+  plan?: number;
+};
 
 const NO_RULES =
   "GitHub keeps no rules for the branches of this repo, because a private repo needs a paid plan for that. The checks of each pull request still say what is wrong and which button to use";
@@ -198,7 +204,11 @@ export function createProjects(options: ProjectOptions) {
     repos.save({ ...old, repos: [...rest, ...made] }, old.name);
   }
 
-  async function create(job: ProjectJob, { plan, name, all }: Checked, hidden: boolean) {
+  async function create(
+    job: ProjectJob,
+    { plan, name, all }: Checked,
+    { private: hidden, plan: draft }: ProjectRequest,
+  ) {
     const onStep = (step: string) => void job.steps.push(step);
     const works = all.map((project) => workOn(job.owner, plan, project));
 
@@ -221,7 +231,7 @@ export function createProjects(options: ProjectOptions) {
       repo ? `${job.owner}/${repo}` : first;
     const { error } = await createStories(api, repoOf, plan, keys);
     if (error) throw new ExplainedError(error);
-    await terminals.moveDraft(first);
+    await terminals.moveDraft(first, draft);
     for (const work of works) work.clean();
   }
 
@@ -264,7 +274,8 @@ export function createProjects(options: ProjectOptions) {
     },
 
     /** Starts the work and does not wait for it. */
-    async start({ text, owner, private: hidden }: ProjectRequest): Promise<ProjectJob> {
+    async start(request: ProjectRequest): Promise<ProjectJob> {
+      const { text, owner } = request;
       const checked = read(text);
       if (!(await readOwners(api)).includes(owner)) {
         throw new ExplainedError(`Your login has no account or organization ${owner}.`);
@@ -282,7 +293,7 @@ export function createProjects(options: ProjectOptions) {
         steps: [],
       };
       job = now;
-      create(now, checked, hidden).then(
+      create(now, checked, request).then(
         () => {
           now.state = "done";
         },

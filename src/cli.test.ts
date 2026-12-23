@@ -84,7 +84,7 @@ describe("the built CLI", () => {
           });
         });
         const body = JSON.stringify({ agent: "codex", cols: 80, rows: 24 });
-        const start = await fetch(`${url}api/repos/o/r/agent/start`, { method: "POST", body });
+        const start = await fetch(`${url}api/plans/o/r/1/agent/start`, { method: "POST", body });
         expect(start.status).toBe(200);
         const file = join(folder, "pid");
         await expect.poll(() => existsSync(file) && readFileSync(file, "utf8")).toMatch(/\d+\n/);

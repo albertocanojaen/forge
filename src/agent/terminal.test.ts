@@ -117,3 +117,19 @@ it("AC1 of #115 plans a project without a repo, and moves the plan to the repo l
   expect(terminals.state("o/shop").plan).toBe("stories: []\n");
   expect(terminals.state(DRAFT)).toMatchObject({ running: false, written: { files: [] } });
 });
+
+it("AC2 AC5 of #145 goes on with an old plan, and gives the agent what Forge knows", async () => {
+  install("claude", 'printf "%s" "$1" > "$OUT/prompt"');
+  const id = terminals.plans.add("o/r", "Sprint 2");
+  await terminals.start(`o/r/${id}`, "claude", size, "# Context");
+  await vi.waitFor(() => expect(read("prompt")).toContain("forge-context.md has what"));
+  expect(read("prompt")).not.toContain("There is a plan already");
+  const place = terminals.state(`o/r/${id}`).folder;
+  expect(readFileSync(join(place, "forge-context.md"), "utf8")).toBe("# Context");
+  expect(terminals.state("o/r").agent).toBeUndefined();
+
+  writeFileSync(join(place, "forge-plan.yaml"), "stories: []");
+  await vi.waitFor(() => expect(terminals.state(`o/r/${id}`).running).toBe(false));
+  await terminals.start(`o/r/${id}`, "claude", size);
+  await vi.waitFor(() => expect(read("prompt")).toContain("There is a plan already"));
+});

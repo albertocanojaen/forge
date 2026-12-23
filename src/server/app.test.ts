@@ -217,7 +217,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     log: () => {},
   });
   const start = async (token: string, headers: Record<string, string>, agent = "claude") => {
-    const url = `http://127.0.0.1:1/${token}/api/repos/o/r/agent/start`;
+    const url = `http://127.0.0.1:1/${token}/api/plans/o/r/1/agent/start`;
     const body = JSON.stringify({ agent, cols: 80, rows: 24 });
     return (await app.request(url, { method: "POST", headers, body })).status;
   };

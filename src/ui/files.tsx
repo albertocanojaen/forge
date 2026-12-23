@@ -202,14 +202,14 @@ function Content({ file, path }: { file: RepoFile; path: string }) {
 }
 
 /** What the agent wrote until now, next to its terminal. */
-export function WrittenFiles({ repo, written }: { repo: string; written: AgentFiles }) {
+export function WrittenFiles({ place, written }: { place: string; written: AgentFiles }) {
   if (written.files.length === 0) return null;
   return (
     <section className="written">
       <h4>Files of the agent</h4>
       <ul>
         {written.files.map((file) => (
-          <WrittenFile key={file.path} repo={repo} file={file} />
+          <WrittenFile key={file.path} place={place} file={file} />
         ))}
       </ul>
       {written.cut && <p className="quiet hint">Not all files of the folder are shown.</p>}
@@ -217,7 +217,7 @@ export function WrittenFiles({ repo, written }: { repo: string; written: AgentFi
   );
 }
 
-function WrittenFile({ repo, file: { path, changed } }: { repo: string; file: AgentFile }) {
+function WrittenFile({ place, file: { path, changed } }: { place: string; file: AgentFile }) {
   const [open, setOpen] = useState(false);
   return (
     <li>
@@ -225,14 +225,14 @@ function WrittenFile({ repo, file: { path, changed } }: { repo: string; file: Ag
         <Icon name="open" />
         <span>{path}</span>
       </button>
-      {open && <Written repo={repo} path={path} changed={changed} />}
+      {open && <Written place={place} path={path} changed={changed} />}
     </li>
   );
 }
 
-function Written({ repo, path, changed }: { repo: string; path: string; changed: number }) {
+function Written({ place, path, changed }: { place: string; path: string; changed: number }) {
   const { data, error, reload } = useLoad<RepoFile>(
-    `repos/${repo}/agent/file?path=${encodeURIComponent(path)}`,
+    `plans/${place}/agent/file?path=${encodeURIComponent(path)}`,
   );
   // The old text stays until the new one is there.
   const shown = useRef(changed);
