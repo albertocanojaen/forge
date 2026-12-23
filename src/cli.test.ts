@@ -1,9 +1,17 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "..");
@@ -14,7 +22,8 @@ describe("the built CLI", () => {
   let outDir: string;
 
   beforeAll(() => {
-    outDir = mkdtempSync(join(tmpdir(), "forge-build-"));
+    outDir = join(mkdtempSync(join(tmpdir(), "forge-build-")), "dist");
+    mkdirSync(outDir);
     writeFileSync(join(outDir, "package.json"), '{ "type": "module" }');
     symlinkSync(join(root, "node_modules"), join(outDir, "node_modules"));
     execFileSync(process.execPath, [tsc, "-p", "tsconfig.build.json", "--outDir", outDir], {
@@ -22,7 +31,7 @@ describe("the built CLI", () => {
     });
   }, 60_000);
 
-  afterAll(() => rmSync(outDir, { recursive: true, force: true }));
+  afterAll(() => rmSync(dirname(outDir), { recursive: true, force: true }));
 
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [join(outDir, "cli.js"), ...args], { encoding: "utf8", env: {} });
@@ -33,6 +42,51 @@ describe("the built CLI", () => {
     const listed = [...result.stdout.matchAll(/^ {2}([a-z]+) /gm)].map((match) => match[1]);
     expect(listed).toEqual(commands);
   });
+
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const)(
+    "AC5 of #114 ends the agent when `forge ui` gets %s",
+    async (name, status) => {
+      const folder = mkdtempSync(join(outDir, "ui-"));
+      const put = (path: string, text: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, text, { mode: 0o755 });
+      };
+      put(join(outDir, "ui/index.html"), "");
+      put(join(outDir, "commit"), "c".repeat(64));
+      put(join(dirname(outDir), ".github/ISSUE_TEMPLATE/story.md"), "story");
+      put(join(folder, "codex"), '#!/bin/sh\necho $$ > "$HOME/pid"\nwhile :; do sleep 0.1; done\n');
+      // So that no browser opens.
+      put(join(folder, "xdg-open"), "#!/bin/sh\n");
+      const env = { HOME: folder, PATH: `${folder}:/usr/bin:/bin` };
+      const child = spawn(process.execPath, [join(outDir, "cli.js"), "ui"], { env });
+      const closed = new Promise((resolve) => child.once("exit", resolve));
+      try {
+        const url = await new Promise<string>((resolve) => {
+          let text = "";
+          child.stdout.on("data", (chunk) => {
+            text += chunk;
+            const found = /http:\S+/.exec(text)?.[0];
+            if (found) resolve(found);
+          });
+        });
+        const body = JSON.stringify({ agent: "codex", cols: 80, rows: 24 });
+        const start = await fetch(`${url}api/repos/o/r/agent/start`, { method: "POST", body });
+        expect(start.status).toBe(200);
+        const file = join(folder, "pid");
+        await expect.poll(() => existsSync(file) && readFileSync(file, "utf8")).toMatch(/\d+\n/);
+        child.kill(name);
+        expect(await closed).toBe(status);
+        expect(() => process.kill(Number(readFileSync(file, "utf8")), 0)).toThrow("ESRCH");
+      } finally {
+        child.kill("SIGKILL");
+      }
+    },
+    15_000,
+  );
 
   it("ends without an error when the reader stops early", async () => {
     const child = spawn(process.execPath, [join(outDir, "cli.js"), "--help"], { env: {} });

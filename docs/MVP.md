@@ -28,12 +28,14 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | Use in other repos | A small workflow that calls Forge at a fixed version, `forge init`, a trial package | No, Gate A runs with it |
 | More agents | GitHub Copilot, then OpenCode, chosen in `forge.yml` | No |
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
-| Plan to issues | A person makes `forge-plan.yaml` with any agent; the local page checks it and creates the issues that the person chose | No |
+| Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
 | Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
 | Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | Yes |
 | Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |
 
-The last two make many runs without a person, so they wait until Gate A shows that people merge the PRs. The agent always runs in CI, never in the daemon.
+The last two make many runs without a person, so they wait until Gate A shows that people merge the PRs. The agent that works on a story always runs in CI, never in the daemon.
+
+There is one exception to "in CI": on the local page, a person can talk to their own agent to make a plan. It starts only when that person asks for it, with their own login and its own questions for permission, in a folder with only the plan. Forge gives it no token, and creates issues from its plan only after the person has read them. It ends with `forge ui`.
 
 ## Flow
 
@@ -184,7 +186,7 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 ## Rules that do not bend
 
 1. A run starts only when the person who added the label has write access to the repo.
-2. The agent never sees a token that can write.
+2. The agent of a run never sees a token that can write. The agent on the local page has what its person has.
 3. A patch that touches a protected path is not published.
 4. Forge never merges and never approves a PR.
 5. Every run has a limit on time and on money or credits, and on turns when the agent can count them.

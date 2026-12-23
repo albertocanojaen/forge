@@ -71,7 +71,13 @@ it("AC1 packs only the built code, its commit, the story template, the license, 
     [...code, ...rest, ...[...page, ...logos].map((name) => `package/dist/ui/${name}`)].sort(),
   );
   const { dependencies } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
-  expect(Object.keys(dependencies)).toEqual(["@hono/node-server", "hono", "yaml", "zod"]);
+  expect(Object.keys(dependencies)).toEqual([
+    "@hono/node-server",
+    "@lydell/node-pty",
+    "hono",
+    "yaml",
+    "zod",
+  ]);
   // `forge init` accepts only a clean id, so a package built with uncommitted changes asks for one.
   const commit = execFileSync("tar", ["-xzOf", file, "package/dist/commit"], { encoding: "utf8" });
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();

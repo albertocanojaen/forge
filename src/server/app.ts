@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { AGENT_IDS, type Terminals } from "../agent/terminal.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { PLAN_PROMPT, parsePlan } from "../core/plan.js";
@@ -29,6 +30,8 @@ export type AppOptions = {
   own: Package;
   /** What `forge daemon` installed. */
   service: Service;
+  /** The agents that a person talks to on the page. */
+  terminals: Terminals;
   log: (line: string) => void;
 };
 
@@ -94,6 +97,11 @@ const startSchema = z.strictObject({
 const planSchema = z.strictObject({ text: z.string() });
 const createSchema = z.strictObject({ text: z.string(), keys: z.array(z.string()).min(1) });
 
+const side = z.int().min(2).max(1000);
+const sizeSchema = z.strictObject({ cols: side, rows: side });
+const agentSchema = sizeSchema.extend({ agent: z.enum(AGENT_IDS) });
+const keysSchema = z.strictObject({ data: z.string().max(1_000_000) });
+
 const HEADERS = {
   "cache-control": "no-store",
   "content-security-policy":
@@ -111,7 +119,17 @@ const same = (a: string, b: string) => {
 };
 
 /** The app of `forge ui`. Nothing is answered before the three checks at the top. */
-export function createApp({ token, port, page, repos, api, own, service, log }: AppOptions) {
+export function createApp({
+  token,
+  port,
+  page,
+  repos,
+  api,
+  own,
+  service,
+  terminals,
+  log,
+}: AppOptions) {
   const app = new Hono();
   const starter = createStarter({ api });
 
@@ -260,6 +278,30 @@ export function createApp({ token, port, page, repos, api, own, service, log }: 
     // The text is checked again, so only what a plan can have reaches GitHub.
     const { text, keys } = await bodyOf(c, createSchema);
     return c.json(await createStories(api, repoOf(c), parsePlan(text), keys));
+  });
+
+  // A program starts here, but only after the three checks at the top, like everything else.
+  app.get("/:token/api/agents", (c) => c.json({ agents: terminals.agents() }));
+  app.get(`${repoPath}/agent`, (c) => c.json(terminals.state(repoOf(c))));
+  app.get(`${repoPath}/agent/output`, (c) =>
+    c.body(terminals.output(repoOf(c)), 200, { "content-type": "application/octet-stream" }),
+  );
+  app.post(`${repoPath}/agent/start`, async (c) => {
+    const { agent, ...size } = await bodyOf(c, agentSchema);
+    await terminals.start(repoOf(c), agent, size);
+    return c.json({});
+  });
+  app.post(`${repoPath}/agent/keys`, async (c) => {
+    terminals.write(repoOf(c), (await bodyOf(c, keysSchema)).data);
+    return c.json({});
+  });
+  app.post(`${repoPath}/agent/size`, async (c) => {
+    terminals.resize(repoOf(c), await bodyOf(c, sizeSchema));
+    return c.json({});
+  });
+  app.post(`${repoPath}/agent/stop`, async (c) => {
+    await terminals.stop(repoOf(c));
+    return c.json({});
   });
 
   app.get("/:token/*", (c) => {

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
+import { createTerminals } from "../agent/terminal.js";
 import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { createApp } from "./app.js";
@@ -28,6 +29,7 @@ async function call(path: string, method = "GET", { token, github, body: sent }:
     repos: createRepoList(file),
     own: { commit: "c".repeat(64), story: "story\n" },
     service: createService(async () => ({ code: 1, stdout: "", stderr: "" }), join(folder, "unit")),
+    terminals: createTerminals({ root: folder, environment: {} }),
     log: (line) => logged.push(line),
     api: createApi({
       token: token ?? (async () => "secret"),
@@ -188,4 +190,39 @@ it("AC2, AC3 and AC4 of #113 check a plan and create its issues", async () => {
   const { body } = await send("create", { text, keys: ["cart"] });
   expect(body).toMatchObject({ created: [{ key: "cart", number: 5 }] });
   expect(posts).toMatchObject([{ title: "Cart" }]);
+});
+
+it("AC4 of #114 starts no program for a request from elsewhere", async () => {
+  const calls: string[] = [];
+  const spy = (name: string) => () => void calls.push(name);
+  const terminals = {
+    ...createTerminals({ root: folder, environment: {} }),
+    start: async () => void calls.push("start"),
+    write: spy("write"),
+  };
+  const app = createApp({
+    token: "T",
+    port: () => 1,
+    page: new Map(),
+    repos: createRepoList(file),
+    own: { commit: "", story: "" },
+    service: createService(async () => ({ code: 1, stdout: "", stderr: "" }), folder),
+    api: createApi({ token: async () => "t" }),
+    terminals,
+    log: () => {},
+  });
+  const start = async (token: string, headers: Record<string, string>, agent = "claude") => {
+    const url = `http://127.0.0.1:1/${token}/api/repos/o/r/agent/start`;
+    const body = JSON.stringify({ agent, cols: 80, rows: 24 });
+    return (await app.request(url, { method: "POST", headers, body })).status;
+  };
+  const host = "127.0.0.1:1";
+  expect(await start("X", { host })).toBe(403);
+  expect(await start("T", { host, origin: "https://evil.example" })).toBe(403);
+  expect(await start("T", { host, origin: "null" })).toBe(403);
+  expect(await start("T", { host: "evil.example" })).toBe(403);
+  expect(await start("T", { host }, "/bin/sh")).toBe(502);
+  expect(calls).toEqual([]);
+  expect(await start("T", { host, origin: `http://${host}` })).toBe(200);
+  expect(calls).toEqual(["start"]);
 });

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { extname, join, sep } from "node:path";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
+import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { systemService } from "../daemon/daemon.js";
 import type { Service } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
@@ -11,7 +12,7 @@ import { packedCommit, storyTemplate } from "../init.js";
 import { createApp, type PageFiles } from "./app.js";
 import { ghToken } from "./login.js";
 import { openInBrowser } from "./open.js";
-import { configFile, createRepoList } from "./repo-list.js";
+import { configFile, createRepoList, plansFolder } from "./repo-list.js";
 
 /** Always the same when it is free, so the address looks familiar. */
 const PORT = 4680;
@@ -34,6 +35,7 @@ export type UiOptions = {
   api?: Api;
   own?: Package;
   service?: Service;
+  terminals?: Terminals;
   /** Where the list of repos is. */
   config?: string;
 };
@@ -43,6 +45,9 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
   const { args, log, open = openInBrowser, port = PORT } = options;
   try {
     if (args.length > 0) throw new Error(`"forge ui" takes no options, but got "${args[0]}".`);
+    const terminals =
+      options.terminals ??
+      createTerminals({ root: plansFolder(process.env), environment: process.env });
     const token = randomBytes(32).toString("base64url");
     const page = readPage(options.folder ?? join(import.meta.dirname, "../ui"));
     const app = createApp({
@@ -53,10 +58,12 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       api: options.api ?? createApi({ token: ghToken }),
       own: options.own ?? { commit: packedCommit(), story: storyTemplate() },
       service: options.service ?? systemService(process.env),
+      terminals,
       log,
     });
     const server = createAdaptorServer({ fetch: app.fetch });
     await listen(server, port);
+    endWith(server, terminals);
 
     const url = `http://${HOST}:${portOf(server)}/${token}/`;
     log(`Forge is open at ${url}\nKeep this address to yourself. Press Ctrl+C to stop.`);
@@ -66,6 +73,20 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
     log(`Error: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
   }
+}
+
+/** Ctrl+C, a closed terminal or `kill` must not leave an agent behind that nobody sees. */
+function endWith(server: ServerType, terminals: Terminals) {
+  const signals = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+  const ends = Object.entries(signals).map(([name, code]) => {
+    const end = () => void terminals.stopAll().finally(() => process.exit(code));
+    process.once(name, end);
+    return () => process.off(name, end);
+  });
+  server.once("close", () => {
+    for (const forget of ends) forget();
+    void terminals.stopAll();
+  });
 }
 
 const portOf = (server: ServerType) => (server.address() as AddressInfo).port;
