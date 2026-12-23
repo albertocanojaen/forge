@@ -359,7 +359,9 @@ it("AC2 pins every action by commit and saves no token in a checkout", () => {
       expect(uses).toEqual(["uses: ./.github/workflows/forge.yml"]); // the same commit
       continue;
     }
-    for (const use of uses) expect(use).toMatch(/^uses: actions\/[\w-]+@[0-9a-f]{40} # v[\d.]+$/);
+    // Its own files are pinned with it.
+    const others = uses.filter((use) => !use.startsWith("uses: ./.github/workflows/"));
+    for (const use of others) expect(use).toMatch(/^uses: actions\/[\w-]+@[0-9a-f]{40} # v[\d.]+$/);
   }
   const checkouts = jobs.flatMap(([, job]) =>
     job.steps.filter(({ uses }) => uses?.startsWith("actions/checkout@")),

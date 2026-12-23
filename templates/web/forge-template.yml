@@ -4,3 +4,12 @@ commands:
   - npm install --ignore-scripts --no-audit --no-fund
   - npm run lint
   - npm run build
+restrictions:
+  - id: no-secrets-in-the-page
+    rule: The page has no secret, because everybody who opens it can read all of it.
+    checks:
+      - { kind: files, never: [.env, .env.*, "*.pem", "*.key"], except: [.env.example] }
+  - id: one-package-manager
+    rule: Packages come from npm only.
+    checks:
+      - { kind: files, never: [pnpm-lock.yaml, yarn.lock, bun.lock, bun.lockb] }

@@ -1,6 +1,7 @@
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./failure.js";
+import { type Restriction, restrictionsSchema } from "./restrictions.js";
 
 export const TEMPLATE_FILE = "forge-template.yml";
 
@@ -17,12 +18,15 @@ const manifestSchema = z.strictObject({
   description: line,
   /** Run in the new project, in this order. The last ones should check that all of it works. */
   commands: z.array(command).min(1).max(10),
+  /** What always holds in a project of this template. A plan can add some, and remove none. */
+  restrictions: restrictionsSchema.default([]),
   parts: z
     .record(
       id,
       z.strictObject({
         description: line,
         needs: z.array(id).default([]),
+        restrictions: restrictionsSchema.default([]),
         /** Text for a line "forge:<at>" in a file of the base, such as an import. */
         insert: z
           .array(z.strictObject({ file: line, at: id, text: z.string().min(1) }))
@@ -88,6 +92,25 @@ export function withNeeds({ name, parts }: Manifest, chosen: string[]): string[]
   };
   chosen.forEach(add);
   return Object.keys(parts).filter((part) => all.has(part));
+}
+
+/** Those of the template and of its chosen parts, and then those that the plan adds. */
+export function restrictionsOf(
+  manifest: Manifest,
+  chosen: string[],
+  added: Restriction[] = [],
+): Restriction[] {
+  const parts = withNeeds(manifest, chosen).flatMap(
+    (part) => manifest.parts[part]?.restrictions ?? [],
+  );
+  const own = [...manifest.restrictions, ...parts];
+  for (const { id } of added) {
+    if (!own.some((one) => one.id === id)) continue;
+    throw new ExplainedError(
+      `restrictions: "${id}" is a restriction of the template "${manifest.name}", and a plan cannot change it. Give yours another id.`,
+    );
+  }
+  return [...own, ...added];
 }
 
 /** All files of a project. `name` goes in the place of `__NAME__`. */

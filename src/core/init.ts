@@ -356,6 +356,22 @@ jobs:
 `;
 }
 
+/** For a project with restrictions, so that they hold for the pull requests of people too. */
+export const restrictionsWorkflow = (commit: string) => ({
+  path: ".github/workflows/restrictions.yml",
+  content: `# Fails when a pull request breaks a restriction of forge.yml.
+name: Restrictions
+on:
+  pull_request:
+permissions: {}
+jobs:
+  restrictions:
+    permissions:
+      contents: read
+    uses: ${FORGE_REPO}/.github/workflows/check.yml@${commit}
+`,
+});
+
 const STEPS = [
   "Commit these files and merge them to the default branch. GitHub starts Forge only from there.",
   'On GitHub, in Settings > Actions > General, turn on "Allow GitHub Actions to create and approve pull requests". If that page limits which actions can run, allow ' +

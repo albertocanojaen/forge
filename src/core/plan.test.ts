@@ -91,8 +91,9 @@ it("AC1 of #123 asks for the architecture before the stories, with an example th
   const manifest = {
     name: "Product",
     description: "A whole product",
+    restrictions: [],
     commands: ["x"],
-    parts: { web: { description: "A page", needs: ["api"], insert: [] } },
+    parts: { web: { description: "A page", needs: ["api"], restrictions: [], insert: [] } },
   };
   const prompt = newProjectPrompt([{ id: "product", manifest }]);
   const example = prompt.split("in this format:\n\n")[1]?.split("\nRules:")[0] ?? "";

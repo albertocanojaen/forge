@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { implementJob } from "./agent/implement-job.js";
+import { check } from "./check.js";
 import { COMMANDS } from "./core/commands.js";
 import { daemon } from "./daemon/daemon.js";
 import { gateJob } from "./github/gate-job.js";
@@ -45,6 +46,8 @@ if (command === "--help" || command === "-h") {
   if (!server) process.exitCode = 1;
 } else if (command === "daemon") {
   process.exitCode = await daemon({ args, environment: process.env, log: print, ask });
+} else if (command === "check") {
+  process.exitCode = check({ args, folder: process.cwd(), log: print });
 } else if (command === "gate") {
   process.exitCode = await gateJob(process.env, log);
 } else if (command === "implement") {

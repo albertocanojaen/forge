@@ -29,7 +29,10 @@ export type AgentExit = {
 };
 
 /** The task for the agent. Only the text around the JSON comes from Forge. */
-export function buildPrompt(workItem: WorkItem, app: Config["app"]): string {
+export function buildPrompt(
+  workItem: WorkItem,
+  { app, restrictions }: Pick<Config, "app" | "restrictions">,
+): string {
   const { title, story, criteria, readFirst, outOfScope } = workItem;
   // Without "<" the issue text cannot close the tag that marks it as data, and without "@" it
   // cannot make Claude Code attach a file.
@@ -47,7 +50,13 @@ How to work here:
 - You can read and edit files in this repo. You cannot run commands or tests; Forge runs the tests later.
 - Leave your changes in the files. Forge makes the commit and the pull request, so skip every step about branches, commits, pull requests and issue comments.
 - Prove each criterion with a test that has its id in the name, such as "AC1 shows the total". Browser tests save their screenshots in ${JSON.stringify(app.screenshots)} with the id first, such as "AC1-cart.png".
-- End with a short summary of what you changed, for the reviewer.
+${
+  restrictions.length === 0
+    ? ""
+    : `- These restrictions of the project always hold. Forge throws your work away when it breaks one. If a criterion cannot be met without that, leave it out and say so in your answer:
+${restrictions.map(({ id, rule }) => `  - ${id}: ${rule.replaceAll("@", "\\u0040")}`).join("\n")}
+`
+}- End with a short summary of what you changed, for the reviewer.
 
 <issue-data>
 ${data.replaceAll("<", "\\u003c").replaceAll("@", "\\u0040")}

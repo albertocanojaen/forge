@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ProjectJob, ProjectReview } from "../server/new-project.js";
 import { call, messageOf, useLoad } from "./api.js";
-import { Icon, Problem } from "./parts.js";
+import { Icon, Problem, Text } from "./parts.js";
 import { issues, PlanDesk, StoryRow } from "./plan.js";
 
 /** The name that the server has for a project without a repo. */
@@ -102,6 +102,26 @@ function Templates() {
   );
 }
 
+/** First what holds for ever. The person agrees to these by creating the project. */
+const Restrictions = ({ all }: { all: ProjectReview["repos"][number]["restrictions"] }) => (
+  <>
+    <p>These restrictions hold for every later change:</p>
+    <ul className="restrictions">
+      {all.map(({ id, rule, why, checks }) => (
+        <li key={id}>
+          <p>
+            <Text>{rule}</Text>
+          </p>
+          <p className="quiet">
+            {why && `${why} `}
+            {checks ? "Forge checks it in every pull request." : "You check it in the review."}
+          </p>
+        </li>
+      ))}
+    </ul>
+  </>
+);
+
 function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: string }) {
   const { name, owners, repos, stories, brief, decisions } = review;
   const several = repos.length > 1;
@@ -183,6 +203,7 @@ function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: 
                 that you can do. Go on only when you trust it.
               </p>
             )}
+            <Restrictions all={one.restrictions} />
             <p className="quiet">These commands make it on this computer:</p>
             <pre className="commands">{one.commands.join("\n")}</pre>
           </div>

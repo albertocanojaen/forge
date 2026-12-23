@@ -12,7 +12,7 @@ const onStep = (step) => console.log(`${((Date.now() - start) / 1000).toFixed(1)
 const decisions = Object.keys(TOPICS).map((topic) => ({ topic, choice: "A test", why: "A test" }));
 const folder = await scaffold({
   parent,
-  plan: { brief: "", project: { name: "try-it", template: id, parts }, decisions, stories: [] },
+  plan: { brief: "", project: { name: "try-it", template: id, parts }, decisions, restrictions: [], stories: [] },
   template: createTemplates().read(id),
   own: { commit: "0".repeat(64), story: "" },
   onStep,

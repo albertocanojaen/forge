@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Terminals } from "../agent/terminal.js";
 import { ExplainedError } from "../core/failure.js";
 import {
+  addedTo,
   issueBody,
   type NewRepo,
   newProjectPrompt,
@@ -12,7 +13,8 @@ import {
   type Plan,
   parsePlan,
 } from "../core/plan.js";
-import { withNeeds } from "../core/template.js";
+import type { Restriction } from "../core/restrictions.js";
+import { restrictionsOf, withNeeds } from "../core/template.js";
 import type { Api } from "../github/api.js";
 import {
   createLabels,
@@ -51,6 +53,8 @@ export type ReviewedRepo = {
   parts: { id: string; description: string }[];
   /** They run on this computer. */
   commands: string[];
+  /** Those of the template first. They hold as long as the project is there. */
+  restrictions: Restriction[];
 };
 export type ProjectReview = {
   /** Of the repo, or of the workspace when there are several. */
@@ -107,7 +111,9 @@ export function createProjects(options: ProjectOptions) {
       );
     }
     // Says what is wrong with a template before anything starts.
-    for (const { template, parts } of all) withNeeds(templates.choice(template).manifest, parts);
+    for (const { name, template, parts } of all) {
+      restrictionsOf(templates.choice(template).manifest, parts, addedTo(plan, name));
+    }
     return { plan, name, all };
   }
 
@@ -119,7 +125,17 @@ export function createProjects(options: ProjectOptions) {
     const file = join(folder, "state.json");
     const { from } = templates.choice(project.template);
     const source = createHash("sha256")
-      .update(JSON.stringify([project, from, plan.brief, plan.decisions, plan.product, own]))
+      .update(
+        JSON.stringify([
+          project,
+          from,
+          plan.brief,
+          plan.decisions,
+          plan.restrictions,
+          plan.product,
+          own,
+        ]),
+      )
       .digest("hex");
     let saved: Saved = savedSchema.parse(
       existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {},
@@ -223,6 +239,7 @@ export function createProjects(options: ProjectOptions) {
               description: manifest.parts[id]?.description ?? "",
             })),
             commands: manifest.commands,
+            restrictions: restrictionsOf(manifest, project.parts, addedTo(plan, project.name)),
           };
         }),
         decisions: plan.decisions,

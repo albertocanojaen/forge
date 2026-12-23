@@ -10,3 +10,13 @@ app:
   test: pnpm test:demo
   junit: examples/demo-app/reports/junit.xml
   screenshots: examples/demo-app/evidence/
+restrictions:
+  - id: core-apart
+    rule: "`src/core` imports nothing from the other folders and calls no network."
+    why: Its logic can be tested without GitHub, an agent or a clock.
+    checks:
+      - { kind: imports, in: [src/core/**], never: [src/github, src/agent, src/report, src/server, src/ui, src/daemon, "node:http", "node:https", "node:net", undici] }
+  - id: one-package
+    rule: Forge is one package.
+    checks:
+      - { kind: files, never: [src/**/package.json] }

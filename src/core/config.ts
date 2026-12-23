@@ -1,6 +1,7 @@
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
 import { junitPathProblem } from "./junit-paths.js";
+import { restrictionsSchema } from "./restrictions.js";
 
 /** Paths the agent may never change. A config file can add to this list, never remove from it. */
 export const BUILT_IN_PROTECTED_PATHS = [
@@ -88,6 +89,8 @@ const configSchema = z.strictObject({
         .transform((added) => [...new Set([...BUILT_IN_PROTECTED_PATHS, ...added])]),
     })
     .prefault({}),
+  /** What always holds in this project. A change that breaks one is not published. */
+  restrictions: restrictionsSchema.default([]),
 });
 
 export type Config = z.infer<typeof configSchema>;
@@ -117,6 +120,13 @@ export function parseConfig(source: string | undefined): Config {
   const example = {
     ...configSchema.parse({ agent: { runtime } }),
     guardrails: { protected_paths: ["infra/**"] },
+    restrictions: [
+      {
+        id: "web-without-database",
+        rule: "The page gets its data from the API, never from the database.",
+        checks: [{ kind: "imports", in: ["apps/web/**"], never: ["@app/db"] }],
+      },
+    ],
   };
   const problems = result.error.issues.flatMap((issue) =>
     issue.code === "unrecognized_keys"
