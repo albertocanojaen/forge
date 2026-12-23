@@ -1,8 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import type { Api } from "../github/api.js";
+import { readChecks } from "../github/checks.js";
+import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { readStories } from "../github/stories.js";
 import { type RepoList, repoName } from "./repo-list.js";
 
@@ -17,12 +20,38 @@ export type AppOptions = {
   page: PageFiles;
   repos: RepoList;
   api: Api;
+  /** What this Forge writes in a repo. */
+  own: Package;
   log: (line: string) => void;
 };
 
 const availableSchema = z.array(
   z.object({ full_name: repoName, private: z.boolean(), archived: z.boolean() }),
 );
+
+const baseSchema = z.strictObject({
+  branch: z.string().min(1),
+  sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+});
+const setupSchema = z.strictObject({ base: baseSchema, paths: z.array(z.string()) });
+// Only the types. The rules are those of `forge.yml`, whose messages say what is wrong.
+const settingsSchema = z.strictObject({
+  base: baseSchema,
+  values: z.strictObject({
+    agent: z.strictObject({
+      model: z.string(),
+      max_turns: z.number(),
+      max_usd: z.number(),
+      timeout_minutes: z.number(),
+    }),
+    app: z.strictObject({
+      install: z.string(),
+      test: z.string(),
+      junit: z.union([z.string(), z.array(z.string())]),
+      screenshots: z.string(),
+    }),
+  }),
+});
 
 const HEADERS = {
   "cache-control": "no-store",
@@ -41,7 +70,7 @@ const same = (a: string, b: string) => {
 };
 
 /** The app of `forge ui`. Nothing is answered before the three checks at the top. */
-export function createApp({ token, port, page, repos, api, log }: AppOptions) {
+export function createApp({ token, port, page, repos, api, own, log }: AppOptions) {
   const app = new Hono();
 
   const refuse = (c: Context, why: string) =>
@@ -61,7 +90,8 @@ export function createApp({ token, port, page, repos, api, log }: AppOptions) {
   });
 
   app.onError((error, c) => {
-    if (error instanceof ExplainedError) return c.json({ error: error.message }, 502, HEADERS);
+    if (error instanceof ExplainedError || error instanceof ConfigError)
+      return c.json({ error: error.message }, 502, HEADERS);
     // As JSON, so its text cannot send commands to the terminal.
     log(`Error: ${JSON.stringify(error instanceof Error ? error.message : String(error))}`);
     const text = "Forge made a mistake. The terminal of `forge ui` says more.";
@@ -88,6 +118,24 @@ export function createApp({ token, port, page, repos, api, log }: AppOptions) {
   });
   app.get("/:token/api/repos/:owner/:name/stories", async (c) =>
     c.json({ stories: await readStories(api, repoOf(c)) }),
+  );
+
+  /** Checks the body of a request of the page. */
+  const bodyOf = async <T>(c: Context, schema: z.ZodType<T>): Promise<T> => {
+    const body = schema.safeParse(await c.req.json().catch(() => undefined));
+    if (body.success) return body.data;
+    const keys = body.error.issues.map(({ path }) => path.join(".")).join(", ");
+    throw new ExplainedError(`A value is missing or wrong: ${keys}. Correct it and try again.`);
+  };
+  const repoPath = "/:token/api/repos/:owner/:name";
+  app.get(`${repoPath}/checks`, async (c) => c.json({ checks: await readChecks(api, repoOf(c)) }));
+  app.get(`${repoPath}/setup`, async (c) => c.json(await readSetup(api, repoOf(c), own)));
+  app.post(`${repoPath}/setup`, async (c) =>
+    c.json(await openSetup(api, repoOf(c), own, await bodyOf(c, setupSchema))),
+  );
+  app.get(`${repoPath}/settings`, async (c) => c.json(await readSettings(api, repoOf(c))));
+  app.post(`${repoPath}/settings`, async (c) =>
+    c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );
 
   app.get("/:token/*", (c) => {
