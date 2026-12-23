@@ -5,6 +5,7 @@ import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
 import { BacklogView } from "./backlog.js";
 import { Icon, Out, Problem, Skeleton, Tabs } from "./parts.js";
+import { PlanView } from "./plan.js";
 import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
 import { SetupView } from "./setup.js";
@@ -169,6 +170,7 @@ function decode(text: string) {
 const VIEWS = [
   ["", "Stories"],
   ["backlog", "Backlog"],
+  ["plan", "Plan"],
   ["setup", "Setup"],
   ["settings", "Settings"],
 ] as const;
@@ -199,6 +201,8 @@ function Repo({ repo, view, onRemove }: RepoProps) {
         <SetupView repo={repo} />
       ) : view === "settings" ? (
         <SettingsView repo={repo} />
+      ) : view === "plan" ? (
+        <PlanView repo={repo} />
       ) : view === "backlog" ? (
         <BacklogView path={`repos/${repo}/backlog`} stories={`#${repo}`} />
       ) : (

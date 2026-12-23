@@ -15,7 +15,7 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 Run `forge init` in the root of your repo (see [how to get the package](#make-a-trial-version)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
 
-Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). There you group your repos in workspaces, set up Forge in a repo and change its settings, which opens a pull request. You also choose issues from the backlog, read them, and start several runs at once, up to the limit of the workspace. Only this computer can reach it, and only with the address that the command prints.
+Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). There you group your repos in workspaces, set up Forge in a repo and change its settings, which opens a pull request. You also choose issues from the backlog, read them, and start several runs at once, up to the limit of the workspace. In the tab "Plan" you copy a prompt for your own agent, check the plan that it writes, and create its stories as issues. Only this computer can reach it, and only with the address that the command prints.
 
 In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes; it starts no runs. For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
 
