@@ -6,8 +6,11 @@ on:
   workflow_call:
     secrets:
       ANTHROPIC_API_KEY:
-        description: The key for the model. Only the job that runs the agent gets it.
-        required: true
+        description: The key for Claude Code. Only the job that runs the agent gets it.
+        required: false
+      COPILOT_GITHUB_TOKEN:
+        description: The token for GitHub Copilot. Only the job that runs the agent gets it.
+        required: false
 
 # Each job asks for what it needs; docs/MVP.md has the table. When the caller gives less, GitHub does
 # not start the run and names the missing permission.
@@ -73,6 +76,8 @@ jobs:
       issues: write
       pull-requests: read
     outputs:
+      # From forge.yml of the base commit, never from the issue.
+      agent: ${{ steps.gate.outputs.agent }}
       artifact: ${{ steps.save.outputs.artifact-id }}
       # The branch that the run works from, and one commit of it for all jobs, also when it moves.
       base_branch: ${{ steps.gate.outputs.base_branch }}
@@ -133,10 +138,21 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           path: ${{ runner.temp }}/forge
       - run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
-      - run: npm install --global @anthropic-ai/claude-code@2.1.356
-      - run: node "$RUNNER_TEMP/forge/dist/cli.js" implement
+      # One of the two conditions is always true, so this job cannot end well without an agent. Forge
+      # reads forge.yml again and stops when it got the key of the other agent.
+      - if: needs.gate.outputs.agent != 'copilot'
+        run: npm install --global @anthropic-ai/claude-code@2.1.356
+      - if: needs.gate.outputs.agent != 'copilot'
+        run: node "$RUNNER_TEMP/forge/dist/cli.js" implement
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORGE_CHECKOUT: checkout
+      - if: needs.gate.outputs.agent == 'copilot'
+        run: npm install --global @github/copilot@1.0.129
+      - if: needs.gate.outputs.agent == 'copilot'
+        run: node "$RUNNER_TEMP/forge/dist/cli.js" implement
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
           FORGE_CHECKOUT: checkout
       - id: save
         # run.json says why a run failed. A failed job still stops the next ones.

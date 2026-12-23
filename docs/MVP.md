@@ -41,12 +41,12 @@ One workflow with five jobs. Each job is one CLI command, and passes a JSON file
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
 | `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue, writes `work-item.json` | Read contents and pull requests, write issues | None |
-| `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Model key |
+| `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
 | `report` | Combines the files into one PR comment | Write pull requests and issues | None |
 
-The jobs are in `.github/workflows/forge.yml`, which every repo calls from a small workflow, this one from `forge-ready.yml`. The caller gives the sum of these permissions and the model key, and each job takes only its part. A job `build` with read access and no secret comes first: it packs Forge from the commit of the Forge repo that the caller names.
+The jobs are in `.github/workflows/forge.yml`, which every repo calls from a small workflow, this one from `forge-ready.yml`. The caller gives the sum of these permissions and the key of its agent, and each job takes only its part. A job `build` with read access and no secret comes first: it packs Forge from the commit of the Forge repo that the caller names.
 
 The split is the main safety measure. The job that runs the agent cannot write to the repo, and the jobs that can write never run code that the agent produced.
 
@@ -136,6 +136,19 @@ guardrails:
   protected_paths: []             # added to the built-in list
 ```
 
+To use GitHub Copilot, set the runtime. It has its own limits, and the ones of Claude Code are an error:
+
+```yaml
+agent:
+  runtime: copilot                # needs the secret COPILOT_GITHUB_TOKEN
+  model: auto
+  max_credits: 500                # AI credits of GitHub, at least 30
+  timeout_minutes: 30
+```
+
+- Copilot has no limit on turns or in dollars. `max_credits` is a soft limit: one answer can go over it, and from 90% on Copilot stops working, so Forge does not use the changes.
+- Copilot reports credits and no money, so the proof says that the cost is unknown.
+
 ### Another base branch
 
 Without this, a run works from the default branch. To work from another one, and to send the PR there, name it in the `forge.yml` of the default branch:
@@ -173,10 +186,10 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 2. The agent never sees a token that can write.
 3. A patch that touches a protected path is not published.
 4. Forge never merges and never approves a PR.
-5. Every run has a limit on turns, money and time.
+5. Every run has a limit on time and on money or credits, and on turns when the agent can count them.
 6. Config and instructions come from one base commit, fixed by the gate, not from the agent's changes.
 
-**Known gap in the MVP:** the `implement` job has open network access, so a manipulated agent could leak the model key. Use a separate key with a low spending limit, and run Forge only on repos where you trust everyone who can edit issues.
+**Known gap in the MVP:** the `implement` job has open network access, so a manipulated agent could leak the key of the agent. Use a separate key with a low spending limit, or a Copilot token that can do nothing else, and run Forge only on repos where you trust everyone who can edit issues.
 
 ## Gates
 

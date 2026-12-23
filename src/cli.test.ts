@@ -131,7 +131,7 @@ describe("the built CLI", () => {
         baseSha: sha,
       });
       expect(readFileSync(join(outDir, "output"), "utf8")).toBe(
-        `base_sha=${sha}\nbase_branch=main\n`,
+        `base_sha=${sha}\nbase_branch=main\nagent=claude-code\n`,
       );
       expect(requests).toEqual([
         "GET /repos/o/r/collaborators/ana/permission",

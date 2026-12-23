@@ -154,6 +154,7 @@ it("AC3 lists the settings, the secret, the labels and the warnings", () => {
   for (const part of [
     "Allow GitHub Actions to create and approve pull requests",
     "ANTHROPIC_API_KEY",
+    "COPILOT_GITHUB_TOKEN",
     "forge:ready",
     "forge:blocked",
     "trust everyone who can edit issues",

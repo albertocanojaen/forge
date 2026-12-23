@@ -1,11 +1,13 @@
 import { z } from "zod";
+import { AGENT_SECRETS } from "../core/agent-run.js";
+import { ConfigError, parseConfig, type Runtime } from "../core/config.js";
 import { BLOCKED_LABEL } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
+import { INIT_PATHS } from "../core/init.js";
 import { type Api, NoAccessError } from "./api.js";
 import { listFolder, readText } from "./repo-files.js";
 
 const FORGE_REPO = "albertocanojaen/forge";
-const KEY = "ANTHROPIC_API_KEY";
 
 export type Check = {
   name: string;
@@ -37,9 +39,10 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
       throw error;
     }
   };
+  const key = AGENT_SECRETS[await agentOf(api, repo, branch)];
   const hasKey = async (place: string) =>
     (await api.get(`${at}/actions/${place}?per_page=100`, namesSchema)).secrets.some(
-      ({ name }) => name === KEY,
+      ({ name }) => name === key,
     );
   const label = (name: string) => () =>
     api.get(`${at}/labels/${encodeURIComponent(name)}`, z.object({ name: z.string() })).then(
@@ -60,9 +63,9 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
     ],
     [
       {
-        name: `The secret ${KEY}`,
-        help: "Use a separate key with a low spending limit. The command asks for it, and only GitHub gets it.",
-        command: `gh secret set ${KEY} --repo ${repo}`,
+        name: `The secret ${key}`,
+        help: "Use a separate key with a low spending limit, or a token that can only use Copilot. The command asks for it, and only GitHub gets it.",
+        command: `gh secret set ${key} --repo ${repo}`,
         url: `${settings}/secrets/actions`,
       },
       async () =>
@@ -104,17 +107,34 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
   return Promise.all(looks.map(async ([check, look]) => ({ ...check, state: await state(look) })));
 }
 
-async function hasWorkflow(api: Api, repo: string, branch: string): Promise<boolean> {
-  const folder = ".github/workflows";
+async function tipOf(api: Api, repo: string, branch: string): Promise<string> {
   const { object } = await api.get(
     `repos/${repo}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`,
     z.object({ object: z.object({ sha: z.string() }) }),
   );
-  const files = (await listFolder(api, repo, object.sha, folder)).filter(
+  return object.sha;
+}
+
+/** The agent in `forge.yml`, or the default one when that file cannot be used. */
+async function agentOf(api: Api, repo: string, branch: string): Promise<Runtime> {
+  try {
+    const sha = await tipOf(api, repo, branch);
+    return parseConfig(await readText(api, repo, sha, INIT_PATHS.config)).agent.runtime;
+  } catch (error) {
+    // The Settings page says what is wrong with the file.
+    if (error instanceof NoAccessError || error instanceof ConfigError) return "claude-code";
+    throw error;
+  }
+}
+
+async function hasWorkflow(api: Api, repo: string, branch: string): Promise<boolean> {
+  const folder = ".github/workflows";
+  const sha = await tipOf(api, repo, branch);
+  const files = (await listFolder(api, repo, sha, folder)).filter(
     ({ path, mode }) => /\.ya?ml$/.test(path) && mode.startsWith("100"),
   );
   const texts = await Promise.all(
-    files.map(({ path }) => readText(api, repo, object.sha, `${folder}/${path}`)),
+    files.map(({ path }) => readText(api, repo, sha, `${folder}/${path}`)),
   );
   // The repo of Forge calls the file in its own folder.
   return texts.some((text = "") =>

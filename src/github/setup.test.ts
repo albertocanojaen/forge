@@ -124,6 +124,9 @@ it("AC3 says what is there, what is missing and what it may not see", async () =
     "actions/permissions": { enabled: false },
   };
   expect(await states({ "a.txt": "x" }, nothing)).toEqual(Array(6).fill("missing"));
+  // The key of the other agent does not count.
+  const copilot = { ...workflow, "forge.yml": "agent: { runtime: copilot }\n" };
+  expect(await states(copilot, ready)).toEqual(["ok", "missing", ...Array(4).fill("ok")]);
   const hidden = {
     ...ready,
     "actions/secrets": 403,

@@ -50,6 +50,23 @@ it.each(["admin", "write"])("AC1 gives the work item to a person with %s access"
   });
 });
 
+it.each([
+  [undefined, "claude-code"],
+  ["agent: { runtime: copilot }", "copilot"],
+])("AC5 takes the agent from forge.yml and not from the issue: %j", async (file, runtime) => {
+  const event = eventWith({ body: "agent: x\nruntime: x\n## Acceptance criteria\n- AC1: x" });
+  const { result } = await gate(event, { readFile: async () => file });
+  expect(result).toMatchObject({ allowed: true, runtime });
+});
+
+it("AC5 takes the agent from the commit that the run works from, not from the default branch", async () => {
+  const on = (main: string, staging: string) =>
+    gate(eventWith(), files(`base_branch: staging\nagent: { runtime: ${main} }`, staging));
+  const { result } = await on("claude-code", "agent: { runtime: copilot }");
+  expect(result).toMatchObject({ baseBranch: "staging", runtime: "copilot" });
+  expect((await on("copilot", "version: 1")).result).toMatchObject({ runtime: "claude-code" });
+});
+
 it("AC1 checks the person who added the label and reads forge.yml from the base commit", async () => {
   const { calls } = await gate(eventWith({ user: { id: 1, login: "author" } }));
   expect(calls).toEqual(["permission ana 7", `read forge.yml ${baseSha}`, "pulls forge/issue-6"]);

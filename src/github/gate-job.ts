@@ -16,8 +16,8 @@ const envSchema = z.object({
 });
 
 /**
- * The `gate` job: writes `work-item.json` and the base of the run, and gives exit code 0 only when
- * the run may start.
+ * The `gate` job: writes `work-item.json`, the base of the run and the agent for the workflow, and
+ * gives exit code 0 only when the run may start.
  * Any other exit code stops the jobs that need this one.
  */
 export async function gateJob(
@@ -58,9 +58,13 @@ export async function gateJob(
     return 1;
   }
   writeFileSync(outFile, `${JSON.stringify(result.workItem, null, 2)}\n`);
-  // The other jobs use this commit and not the one of the event or the newest one of the branch.
-  const { baseSha } = result.workItem;
-  appendFileSync(data.GITHUB_OUTPUT, `base_sha=${baseSha}\nbase_branch=${result.baseBranch}\n`);
+  // The other jobs use this commit and not the one of the event or the newest one of the branch. The
+  // workflow installs this agent and gives it its key. It is one of the names that Forge knows.
+  const { baseBranch, runtime, workItem } = result;
+  appendFileSync(
+    data.GITHUB_OUTPUT,
+    `base_sha=${workItem.baseSha}\nbase_branch=${baseBranch}\nagent=${runtime}\n`,
+  );
   log(`Issue #${result.workItem.issue} may start. Wrote ${outFile}.`);
   return 0;
 }

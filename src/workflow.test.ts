@@ -65,7 +65,11 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
   expect(caller).toMatchObject({ on: { issues: { types: ["labeled"] } } });
   expect(workflow.on).toEqual({
     workflow_call: {
-      secrets: { ANTHROPIC_API_KEY: { description: expect.any(String), required: true } },
+      // Neither is required, because a repo has only the one of its agent. Forge stops without it.
+      secrets: {
+        ANTHROPIC_API_KEY: { description: expect.any(String), required: false },
+        COPILOT_GITHUB_TOKEN: { description: expect.any(String), required: false },
+      },
     },
   });
   expect(jobs.map(([name, job]) => [name, job.if, job.needs])).toEqual([
@@ -90,6 +94,10 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
   const forge = expression("needs.build.outputs.artifact");
   expect(conditions).toEqual([
     ["gate", "explain", "gate-failure", expression("failure()")],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent != 'copilot'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent != 'copilot'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["implement", "save", "agent-run", expression("!cancelled()")],
     ["publish", "explain", "publish-failure", expression("failure()")],
     ["report", download, undefined, expression("needs.gate.outputs.failure")],
@@ -104,7 +112,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
   ]);
 });
 
-it("AC1 AC3 AC4 this repo and the README call the jobs with one key and just enough permissions", () => {
+it("AC1 AC3 AC4 this repo and the README call the jobs with only the keys of the agents and just enough permissions", () => {
   const rank = ["none", "read", "write"];
   const most: Record<string, string> = {};
   for (const [name, access] of jobs.flatMap(([, job]) => Object.entries(job.permissions)))
@@ -117,7 +125,10 @@ it("AC1 AC3 AC4 this repo and the README call the jobs with one key and just eno
       forge: {
         permissions: most,
         uses,
-        secrets: { ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY") },
+        secrets: {
+          ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY"),
+          COPILOT_GITHUB_TOKEN: expression("secrets.COPILOT_GITHUB_TOKEN"),
+        },
       },
     },
   });
@@ -217,6 +228,7 @@ it("AC1 verify tests the commit that publish pushed, with the config of the base
 
 it("AC2 every job works from the commit that the gate fixed, and none from the commit of the event", () => {
   expect(workflow.jobs.gate?.outputs).toEqual({
+    agent: expression("steps.gate.outputs.agent"),
     artifact: expression("steps.save.outputs.artifact-id"),
     base_branch: expression("steps.gate.outputs.base_branch"),
     base_sha: expression("steps.gate.outputs.base_sha"),
@@ -278,6 +290,10 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ANTHROPIC_API_KEY: expect.stringMatching(/^\$\{\{ secrets\.ANTHROPIC_API_KEY \}\}$/),
     FORGE_CHECKOUT: "checkout",
   };
+  const copilot = {
+    COPILOT_GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ secrets\.COPILOT_GITHUB_TOKEN \}\}$/),
+    FORGE_CHECKOUT: "checkout",
+  };
   const token = { GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ github\.token \}\}$/) };
   const cli = (name: string) => `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`;
   const results = ["build", "gate", "implement", "publish", "verify"]
@@ -314,15 +330,24 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["build", expect.stringMatching(/^if \[ -z /), own],
     ["gate", cli("gate"), token],
     ["implement", cli("implement"), key],
+    ["implement", cli("implement"), copilot],
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
     ["report", expect.stringMatching(/^job=report\n/), fallback],
   ]);
   // So there is no other place that gets one, such as an input of an action. The first one is the
-  // secret that the caller has to give.
+  // list of secrets that the caller can give.
   expect(source.match(/secrets\b|github\.token|github-token/g)).toEqual([
-    ...["secrets", "github.token", "secrets", "github.token", "github.token", "github.token"],
+    ...[
+      "secrets",
+      "github.token",
+      "secrets",
+      "secrets",
+      "github.token",
+      "github.token",
+      "github.token",
+    ],
   ]);
 });
 
@@ -392,6 +417,22 @@ it("AC4 lets a second run on the same issue wait, and other labels do not replac
     ),
     "cancel-in-progress": false,
   });
+});
+
+it("AC5 installs only the chosen agent, at one exact version", () => {
+  const steps = workflow.jobs.implement?.steps ?? [];
+  const installs = steps.filter(({ run }) => run?.startsWith("npm "));
+  expect(installs.map((step) => [step.if, step.run])).toEqual([
+    [
+      "needs.gate.outputs.agent != 'copilot'",
+      expect.stringMatching(/^npm install --global @anthropic-ai\/claude-code@\d+\.\d+\.\d+$/),
+    ],
+    [
+      "needs.gate.outputs.agent == 'copilot'",
+      expect.stringMatching(/^npm install --global @github\/copilot@\d+\.\d+\.\d+$/),
+    ],
+  ]);
+  expect(workflow.jobs.gate?.outputs?.agent).toBe(expression("steps.gate.outputs.agent"));
 });
 
 type Scenario = {
@@ -553,7 +594,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
     const errors: string[] = [];
     /** The names of the artifacts. GitHub gives each one a number as id. */
     const artifacts: string[] = [];
-    const secrets = { token: "secret-token", key: "secret-key" };
+    const secrets = { token: "secret-token", key: "secret-key", copilot: "secret-copilot" };
     for (const [name, job] of jobs) {
       const steps: Record<string, { outcome: string; outputs: Record<string, string> }> = {};
       let failed = [job.needs ?? []].flat().some((need) => needs[need]?.result !== "success");
@@ -564,7 +605,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
           runner: { temp: at(name, "temp") },
           github: { event, sha, token: secrets.token },
           job: { workflow_repository: "f/forge", workflow_sha: forgeSha },
-          secrets: { ANTHROPIC_API_KEY: secrets.key },
+          secrets: { ANTHROPIC_API_KEY: secrets.key, COPILOT_GITHUB_TOKEN: secrets.copilot },
           always: () => true,
           cancelled: () => false,
           failure: () => failed,
@@ -717,6 +758,29 @@ it("AC1 AC3 a good run turns an issue with shell code into a draft PR and clears
     "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
   ]);
   expect(bodies[0]).toMatchObject({ draft: true, head: "forge/issue-9" });
+}, 60_000);
+
+it("AC2 AC5 AC6 a good run with Copilot gives it only its token and says that the cost is unknown", async () => {
+  const copilot = `const fs = require("node:fs");
+const { env, argv } = process;
+if (argv[2] === "skill") {
+  console.log("[]");
+  process.exit(env.COPILOT_GITHUB_TOKEN ? 1 : 0);
+}
+if (env.COPILOT_GITHUB_TOKEN !== "secret-copilot" || env.ANTHROPIC_API_KEY) process.exit(1);
+fs.writeFileSync("a.txt", "new\\n");
+const usage = argv.find((arg) => arg.startsWith("--usage-output-file=")).split("=")[1];
+fs.writeFileSync(usage, '{"totalNanoAiu":5000000000}');
+console.log("Done.");`;
+  const npm = `if (!process.argv.at(-1).startsWith("@github/copilot@")) process.exit(1);`;
+  const { errors, writes, bodies, text } = await runWorkflow({
+    config: "agent: { runtime: copilot }\n",
+    programs: { copilot, npm, claude: "process.exit(1);" },
+  });
+  expect(errors).toEqual([]);
+  expect(text).toBe("new");
+  expect(writes).toContain("POST /repos/o/r/pulls");
+  expect(JSON.stringify(bodies)).toContain("**Estimated cost:** unknown.");
 }, 60_000);
 
 it("AC1 AC2 a run from another branch uses one commit of it in every job, also when it moves", async () => {
