@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { FAILURE_FILE } from "../core/failure.js";
 import { runGate } from "../core/gate.js";
@@ -7,13 +7,17 @@ import { createGitHubClient } from "./client.js";
 const envSchema = z.object({
   GITHUB_API_URL: z.url(),
   GITHUB_EVENT_PATH: z.string().min(1),
+  GITHUB_OUTPUT: z.string().min(1),
+  /** For an `issues` event this is the default branch, and GITHUB_SHA its last commit. */
+  GITHUB_REF_NAME: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SHA: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
   GITHUB_TOKEN: z.string().min(1),
 });
 
 /**
- * The `gate` job: writes `work-item.json` and gives exit code 0 only when the run may start.
+ * The `gate` job: writes `work-item.json` and the base of the run, and gives exit code 0 only when
+ * the run may start.
  * Any other exit code stops the jobs that need this one.
  */
 export async function gateJob(
@@ -40,7 +44,6 @@ export async function gateJob(
 
   const result = await runGate({
     event,
-    // For an `issues` event this is the last commit of the default branch.
     baseSha: data.GITHUB_SHA,
     github: createGitHubClient({
       apiUrl: data.GITHUB_API_URL,
@@ -54,6 +57,9 @@ export async function gateJob(
     return 1;
   }
   writeFileSync(outFile, `${JSON.stringify(result.workItem, null, 2)}\n`);
+  // The other jobs use this commit and not the one of the event or the newest one of the branch.
+  const { baseSha } = result.workItem;
+  appendFileSync(data.GITHUB_OUTPUT, `base_sha=${baseSha}\nbase_branch=${data.GITHUB_REF_NAME}\n`);
   log(`Issue #${result.workItem.issue} may start. Wrote ${outFile}.`);
   return 0;
 }

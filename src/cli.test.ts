@@ -88,9 +88,12 @@ describe("the built CLI", () => {
       };
       writeFileSync(eventFile, JSON.stringify(event));
       writeFileSync(workItem(), "left from an earlier run");
+      writeFileSync(join(outDir, "output"), "");
       const env = {
         GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
         GITHUB_EVENT_PATH: eventFile,
+        GITHUB_OUTPUT: join(outDir, "output"),
+        GITHUB_REF_NAME: "main",
         GITHUB_REPOSITORY: "o/r",
         GITHUB_SHA: sha,
         GITHUB_TOKEN: "secret-token",
@@ -114,6 +117,9 @@ describe("the built CLI", () => {
         criteria: [{ id: "AC1", text: "one" }],
         baseSha: sha,
       });
+      expect(readFileSync(join(outDir, "output"), "utf8")).toBe(
+        `base_sha=${sha}\nbase_branch=main\n`,
+      );
       expect(requests).toEqual([
         "GET /repos/o/r/collaborators/ana/permission",
         `GET /repos/o/r/contents/forge.yml?ref=${sha}`,

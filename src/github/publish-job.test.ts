@@ -95,13 +95,13 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
   const lines: string[] = [];
   const code = await publishJob({
     environment: {
+      FORGE_BASE_BRANCH: "main",
+      FORGE_BASE_SHA: baseSha,
       GITHUB_API_URL: "https://api.test",
       GITHUB_EVENT_PATH: join(folder, "event.json"),
       GITHUB_OUTPUT: join(folder, "output"),
-      GITHUB_REF_NAME: "main",
       GITHUB_REPOSITORY: "o/r",
       GITHUB_SERVER_URL: `file://${root}`,
-      GITHUB_SHA: baseSha,
       GITHUB_TOKEN: TOKEN,
     },
     folder,
