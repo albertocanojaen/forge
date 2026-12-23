@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { stringify } from "yaml";
-import { issueBody, keyIn, PLAN_PROMPT, parsePlan } from "./plan.js";
+import { issueBody, keyIn, NEW_PROJECT_PROMPT, PLAN_PROMPT, parsePlan } from "./plan.js";
 import { parseWorkItem } from "./work-item.js";
 
 const story = (change: object = {}) => ({
@@ -74,3 +74,17 @@ it.each([
 ])("AC6 refuses a story with %s", (_, change) => {
   expect(() => read(story(change))).toThrow(/cart: a run (would not|cannot) read/);
 });
+
+it("AC1 of #115 gives a prompt for a new project, with an example that is a valid plan", () => {
+  const example = NEW_PROJECT_PROMPT.split("in this format:\n\n")[1]?.split("\nRules:")[0] ?? "";
+  expect(parsePlan(example).project).toEqual({ name: "small-shop", layout: "spa" });
+  expect(PLAN_PROMPT).not.toContain("project:");
+});
+
+it.each(["../x", "-rf", "a b", "$(id)", "a;b", "A", ""])(
+  "AC6 of #115 refuses the project name %j",
+  (name) => {
+    const source = stringify({ project: { name, layout: "spa" }, stories: [story()] });
+    expect(() => parsePlan(source)).toThrow("project name: ");
+  },
+);
