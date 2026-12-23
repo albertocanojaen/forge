@@ -1,6 +1,7 @@
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./failure.js";
+import { PROCESS } from "./process.js";
 import { type Restriction, restrictionSchema, restrictionsSchema } from "./restrictions.js";
 import type { Manifest } from "./template.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
@@ -137,9 +138,15 @@ const CHECKS = `  - { kind: imports, in: [paths], never: [packages or paths], ex
   - { kind: ports, in: [Docker Compose files], only: [services] }: only these services open a port`;
 
 /** What a person gives to any agent, so that it writes a plan that `parsePlan` accepts. */
-export const PLAN_PROMPT = `Help me plan the work on this project as small stories. ${INTRO}
+export const PLAN_PROMPT = `You are the agent that plans. Help me plan the next work on this project as small stories. ${INTRO}
 
-First ask me what you need to know, and read the context that I point you to. Do not write code. When we agree, write the plan to the file ${PLAN_FILE} in this format:
+The project exists, so we start at step 5 of the process below, and go back to an earlier step only when the goal needs it. First tell me in a few lines where the project is: what is done, what is open and what blocks it. Then recommend one goal for the next sprint, and ask me what you need to know, a few questions at a time. Read the context that I point you to. Do not write code.
+
+<process>
+${PROCESS}
+</process>
+
+A plan must keep the decisions and the restrictions of the project. When a wish of mine breaks one, say so before you write a story. When we agree, write the plan to the file ${PLAN_FILE} in this format:
 
 ${stringify(EXAMPLE, { lineWidth: 0 })}
 Rules:
@@ -207,7 +214,15 @@ export function newProjectPrompt(templates: { id: string; manifest: Manifest }[]
       ...(rules.length > 0 ? ["  Its restrictions, which always hold:", ...rules] : []),
     ].join("\n");
   });
-  return `Help me plan a new project that has no code yet. We decide its architecture first, and only then write small stories. ${INTRO}
+  return `You are the agent that plans. Help me plan a new project that has no code yet. We decide its architecture first, and only then write small stories. ${INTRO}
+
+We go through steps 1 to 5 of this process, in this order. Stop at the end of each one until I agree:
+
+<process>
+${PROCESS}
+</process>
+
+For this project that means:
 
 1. Ask me what the project is for, who uses it, and read the context that I point you to. Do not write code.
 2. Go through these topics with me, a few questions at a time. For each one, recommend something and say what it costs me later:

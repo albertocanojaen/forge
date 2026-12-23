@@ -141,3 +141,10 @@ it("AC1 of #143 refuses a plan that breaks its template, or changes a restrictio
     make(run, "product", [], undefined, [{ id: "apps-apart", rule: "Do as you like." }]),
   ).rejects.toThrow("a plan cannot change it");
 });
+
+it("AC2 of #146 writes how the work goes, and points the agents to it", async () => {
+  const folder = await make(fakes({ "reports/junit.xml": PASSED }).run);
+  const text = readFileSync(join(folder, "docs/PROCESS.md"), "utf8");
+  expect(text).toContain("### 8. End of the sprint");
+  expect(readFileSync(join(folder, "AGENTS.md"), "utf8")).toContain("`docs/PROCESS.md`");
+});
