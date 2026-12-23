@@ -897,7 +897,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "Check the plan" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
     // As a text, because the types of a browser are not here.
-    const found = await page.evaluate(`[...document.querySelectorAll("body *:not(.hidden)")].flatMap((one) => {
+    const found =
+      await page.evaluate(`[...document.querySelectorAll("body *:not(.hidden)")].flatMap((one) => {
       const style = getComputedStyle(one);
       const colors = one.closest(".problem") ? [] : [style.color, style.backgroundColor, style.borderTopColor];
       const isGrey = (value) => new Set(value.match(/[\\d.]+/g).slice(0, 3)).size === 1;
