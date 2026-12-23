@@ -308,12 +308,17 @@ export function createApp({
   app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
   app.get("/:token/api/new-prompt", (c) => c.json({ prompt: projects.prompt() }));
   const templatesNow = () => ({
-    templates: projects.templates
-      .list()
-      .map(({ id, manifest: { name, description, commands }, from }) => ({
-        ...{ id, name, description, commands },
-        sha: from?.sha,
+    templates: [
+      ...projects.templates
+        .list()
+        .map(({ id, manifest: { name, description, commands, extends: parent }, from }) => ({
+          ...{ id, name, description, commands, parent },
+          sha: from?.sha,
+        })),
+      ...projects.templates.broken().map(({ id, from, problem }) => ({
+        ...{ id, name: id, description: "", commands: [], problem, sha: from?.sha },
       })),
+    ],
   });
   app.get("/:token/api/new/templates", (c) => c.json(templatesNow()));
   app.put("/:token/api/new/templates/:owner/:name", async (c) => {

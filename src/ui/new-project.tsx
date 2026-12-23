@@ -35,7 +35,16 @@ export const NewProject = ({ onAdd, plan }: Props & { plan: string | undefined }
   </>
 );
 
-type Choice = { id: string; name: string; description: string; commands: string[]; sha?: string };
+type Choice = {
+  id: string;
+  name: string;
+  description: string;
+  commands: string[];
+  /** The template that this one extends. */
+  parent?: string;
+  sha?: string;
+  problem?: string;
+};
 
 function Templates() {
   const { data, error, reload } = useLoad<{ templates: Choice[] }>("new/templates", () => 60);
@@ -59,12 +68,13 @@ function Templates() {
     <section>
       <h3>Templates</h3>
       <ul className="stories">
-        {data?.templates.map(({ id, name, description, commands, sha }) => (
+        {data?.templates.map(({ id, name, description, commands, parent, sha, problem }) => (
           <li key={id} className="story file template">
             <h4>
               {name} <span className="quiet">{id}</span>
             </h4>
-            <p>{description}</p>
+            {problem ? <Problem text={problem} /> : <p>{description}</p>}
+            {parent && <p className="quiet">Extends {parent}.</p>}
             {sha && (
               <>
                 <p className="quiet">Commit {sha.slice(0, 10)}. A new project runs:</p>

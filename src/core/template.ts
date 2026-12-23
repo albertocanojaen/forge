@@ -14,11 +14,22 @@ const command = line.regex(
   "use only plain words, without quotes",
 );
 
+/** One that comes with Forge, or the repo of an own one. */
+export const templateId = z
+  .string()
+  .max(200)
+  .regex(
+    /^([a-z0-9-]+|[\w.-]+\/(?!\.{1,2}$)[\w.-]+)$/,
+    'write a name from the list, or "owner/name"',
+  );
+
 const manifestSchema = z.strictObject({
   name: line,
   description: line,
+  /** Another template. This one has all of it, and adds to it. */
+  extends: templateId.optional(),
   /** Run in the new project, in this order. The last ones should check that all of it works. */
-  commands: z.array(command).min(1).max(10),
+  commands: z.array(command).max(10).default([]),
   /** What always holds in a project of this template. A plan can add some, and remove none. */
   restrictions: restrictionsSchema.default([]),
   /** What a plan can choose for the agents of people. */
@@ -40,6 +51,7 @@ const manifestSchema = z.strictObject({
     .default({}),
 });
 export type Manifest = z.infer<typeof manifestSchema>;
+type Part = Manifest["parts"][string];
 
 /** The files of a folder, by their path. */
 export type Files = Map<string, Buffer>;
@@ -67,19 +79,89 @@ export function parseManifest(source: string): Manifest {
       ),
     );
   }
-  const names = Object.keys(result.data.parts);
-  const problems = Object.entries(result.data.parts).flatMap(([part, { needs }]) =>
+  const { extends: parent, commands, parts } = result.data;
+  if (parent) return result.data;
+  if (commands.length === 0) throw wrong(["commands: write at least one"]);
+  checkNeeds(parts);
+  return result.data;
+}
+/** A part can need one of the template that this one extends, so that comes first. */
+function checkNeeds(parts: Manifest["parts"]) {
+  const names = Object.keys(parts);
+  const problems = Object.entries(parts).flatMap(([part, { needs }]) =>
     needs
       .filter((need) => !names.includes(need))
       .map((need) => `parts.${part}.needs: there is no part "${need}"`),
   );
   if (problems.length > 0) throw wrong(problems);
-  return result.data;
 }
 const wrong = (problems: string[]) =>
   new ExplainedError(
     `${TEMPLATE_FILE} is not valid. Fix this and try again:\n${problems.join("\n")}`,
   );
+
+/**
+ * What a template has together with the one that it extends. It can add restrictions, and nothing in
+ * it can take one away or say it in another way.
+ */
+export function extendManifest(parent: Manifest, own: Manifest): Manifest {
+  const problems: string[] = [];
+  const both = <T extends { id: string }>(kind: string, a: T[], b: T[], taken: Set<string>) => {
+    for (const { id } of b) {
+      if (taken.has(id))
+        problems.push(`${kind}: "${parent.name}" has "${id}" already. It stays as it is`);
+    }
+    return [...a, ...b];
+  };
+  const idsOf = (field: "restrictions" | "mcp") =>
+    new Set(
+      [parent, ...Object.values(parent.parts)].flatMap((one) => one[field].map(({ id }) => id)),
+    );
+  const [rules, servers] = [idsOf("restrictions"), idsOf("mcp")];
+  const parts: Manifest["parts"] = { ...parent.parts };
+  for (const [name, part] of Object.entries(own.parts)) {
+    const old: Part | undefined = Object.hasOwn(parent.parts, name)
+      ? parent.parts[name]
+      : undefined;
+    parts[name] = {
+      description: part.description,
+      needs: [...new Set([...(old?.needs ?? []), ...part.needs])],
+      restrictions: both("restrictions", old?.restrictions ?? [], part.restrictions, rules),
+      mcp: both("mcp", old?.mcp ?? [], part.mcp, servers),
+      insert: [...(old?.insert ?? []), ...part.insert],
+    };
+  }
+  const all = {
+    name: own.name,
+    description: own.description,
+    extends: own.extends,
+    commands: own.commands.length > 0 ? own.commands : parent.commands,
+    restrictions: both("restrictions", parent.restrictions, own.restrictions, rules),
+    mcp: both("mcp", parent.mcp, own.mcp, servers),
+    parts,
+  };
+  if (problems.length > 0) throw wrong(problems);
+  checkNeeds(parts);
+  return all;
+}
+
+export function extendTemplate(parent: Template, own: Template): Template {
+  const layers = (a: Files = new Map(), b: Files = new Map()): Files => {
+    const files = new Map(a);
+    for (const [path, content] of b) {
+      const old = files.get(path);
+      files.set(path, old && canJoin(path) ? join(path, old, content) : content);
+    }
+    return files;
+  };
+  const names = [...new Set([...parent.parts.keys(), ...own.parts.keys()])];
+  return {
+    manifest: extendManifest(parent.manifest, own.manifest),
+    base: layers(parent.base, own.base),
+    parts: new Map(names.map((one) => [one, layers(parent.parts.get(one), own.parts.get(one))])),
+    programs: new Set([...(parent.programs ?? []), ...(own.programs ?? [])]),
+  };
+}
 
 /** The chosen parts and all that they need, in the order of the template. */
 export function withNeeds({ name, parts }: Manifest, chosen: string[]): string[] {
@@ -166,6 +248,10 @@ export function compose(
   );
 }
 
+/** Files where two layers can each have a part. */
+const canJoin = (path: string) =>
+  /\.(json|ya?ml|example|md)$|(^|\/)[._]gitignore$|Caddyfile$/.test(path);
+
 /** Two layers have the same file. */
 function join(path: string, old: Buffer, added: Buffer): Buffer {
   const [a, b] = [old.toString("utf8"), added.toString("utf8")];
@@ -177,7 +263,7 @@ function join(path: string, old: Buffer, added: Buffer): Buffer {
     const top = /^(#.*\n)*/.exec(a)?.[0] ?? "";
     return Buffer.from(top + stringify(merge(parse(a), parse(b)), { lineWidth: 0 }));
   }
-  if (/(^|\/)\.gitignore$|\.example$|\.md$|Caddyfile$/.test(path)) {
+  if (canJoin(path)) {
     return Buffer.from(`${a.trimEnd()}\n${path.endsWith(".md") ? "\n" : ""}${b}`);
   }
   throw new ExplainedError(
