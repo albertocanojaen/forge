@@ -6,6 +6,7 @@ import { ExplainedError } from "../core/failure.js";
 import { newProjectPrompt, PLAN_FILE, PLAN_PROMPT } from "../core/plan.js";
 import { readUntrustedFile } from "../report/untrusted-file.js";
 import { createTemplates } from "../templates.js";
+import { type AgentFiles, listFiles, readAgentFile } from "./folder.js";
 
 /** The agents that a person can talk to. None gets an option that turns off its questions. */
 const AGENTS = {
@@ -35,6 +36,7 @@ export type TerminalState = {
   agent?: AgentId;
   running: boolean;
   folder: string;
+  written: AgentFiles;
   /** The text of the plan that the agent wrote. Untrusted. */
   plan?: string | undefined;
   /** Why the plan cannot be read. */
@@ -116,6 +118,7 @@ export function createTerminals({
         ...(session && { agent: session.agent }),
         running: session?.running ?? false,
         folder,
+        written: listFiles(folder),
       };
       try {
         return { ...state, plan: readUntrustedFile(folder, PLAN_FILE, MAX_PLAN) };
@@ -125,6 +128,9 @@ export function createTerminals({
         return { ...state, problem: `Forge cannot read ${PLAN_FILE} in ${folder}. ${reason}` };
       }
     },
+
+    /** One of the files that the agent wrote. Untrusted. */
+    file: (repo: string, path: string) => readAgentFile(folderOf(repo), path),
 
     async start(repo: string, agent: AgentId, size: Size): Promise<void> {
       // Only here, so the jobs in CI never load it.

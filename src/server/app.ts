@@ -9,7 +9,7 @@ import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
-import { readFile, readTree } from "../github/files.js";
+import { contentOf, readFile, readTree } from "../github/files.js";
 import { createStories, reviewPlan } from "../github/plan.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { createStarter, type Group } from "../github/starter.js";
@@ -322,6 +322,10 @@ export function createApp({
   // A program starts here, but only after the three checks at the top, like everything else.
   app.get("/:token/api/agents", (c) => c.json({ agents: terminals.agents() }));
   app.get(`${repoPath}/agent`, (c) => c.json(terminals.state(repoOf(c))));
+  app.get(`${repoPath}/agent/file`, (c) => {
+    const path = c.req.query("path") ?? "";
+    return c.json(contentOf(path, terminals.file(repoOf(c), path)));
+  });
   app.get(`${repoPath}/agent/output`, (c) =>
     c.body(terminals.output(repoOf(c)), 200, { "content-type": "application/octet-stream" }),
   );

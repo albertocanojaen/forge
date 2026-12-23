@@ -69,7 +69,11 @@ it("AC2 and AC6 of #114 start it in a terminal with only the prompt, in its own 
 });
 
 it("AC3 of #114 gives the plan that the agent wrote, but not what a link points at", async () => {
-  expect(terminals.state("o/r")).toEqual({ running: false, folder: join(folder, "plans/o/r") });
+  expect(terminals.state("o/r")).toEqual({
+    running: false,
+    folder: join(folder, "plans/o/r"),
+    written: { files: [], cut: false },
+  });
   mkdirSync(join(folder, "plans/o/r"), { recursive: true });
   expect(terminals.state("o/r").plan).toBeUndefined();
   writeFileSync(join(folder, "plans/o/r/forge-plan.yaml"), "stories: []");
@@ -111,5 +115,5 @@ it("AC1 of #115 plans a project without a repo, and moves the plan to the repo l
   expect(read("args")).not.toContain("-/new");
   await terminals.moveDraft("O/Shop");
   expect(terminals.state("o/shop").plan).toBe("stories: []\n");
-  expect(terminals.state(DRAFT)).toEqual({ running: false, folder: join(folder, "plans/-/new") });
+  expect(terminals.state(DRAFT)).toMatchObject({ running: false, written: { files: [] } });
 });

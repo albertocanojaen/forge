@@ -836,6 +836,10 @@ test("AC6 of #135 shows the files over the page on a small screen", async ({ pag
   await expect(files).toHaveCount(0);
   await expect(page.getByRole("region", { name: "package.json" })).toBeVisible();
   expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect(files).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(files).toHaveCount(0);
 });
 
 test("AC1 of #136 keeps the chosen colors, and follows the computer again", async ({ page }) => {
@@ -854,4 +858,31 @@ test("AC1 of #136 keeps the chosen colors, and follows the computer again", asyn
   await expect(logo).toHaveAttribute("src", /logo-light-/);
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(logo).toHaveAttribute("src", /logo-dark-/);
+});
+
+test("AC1 AC2 of #140 shows the files of the agent while it writes them", async ({ page }) => {
+  withShop();
+  writeFileSync(
+    join(folder, "claude"),
+    `#!/bin/bash
+mkdir docs; echo '# <b>First</b>' > docs/idea.md; ln -s /etc/passwd passwd
+while read -r line; do echo "# $line" > docs/idea.md; echo "$line" > "$line.txt"; done
+`,
+    { mode: 0o755 },
+  );
+  for (const [i, place] of ["o/shop/plan", "project"].entries()) {
+    await page.goto(`${url}#${place}`);
+    await page.getByRole("button", { name: "Start Claude Code" }).click();
+    const file = page.getByRole("button", { name: "docs/idea.md" });
+    await file.click();
+    const text = page.getByRole("region", { name: "docs/idea.md" });
+    await expect(text.locator("code")).toHaveText("# <b>First</b>");
+    await expect(page.locator(".written li")).toHaveCount(1);
+    await page.locator(".screen").click();
+    await page.keyboard.type(`Second${i}`);
+    await page.keyboard.press("Enter");
+    await expect(text.locator("code")).toHaveText(`# Second${i}`);
+    await expect(page.getByRole("button", { name: `Second${i}.txt` })).toBeVisible();
+    await expect(page.locator(".xterm-rows")).toContainText(`Second${i}`);
+  }
 });

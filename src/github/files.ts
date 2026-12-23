@@ -75,7 +75,11 @@ export async function readFile(api: Api, repo: string, path: string): Promise<Re
   }
   // GitHub leaves out the content of a file above 1 MB.
   if (file.encoding !== "base64") return { kind: "large" };
-  const content = Buffer.from(file.content, "base64");
+  return contentOf(path, Buffer.from(file.content, "base64"));
+}
+
+/** What the page shows of a file. */
+export function contentOf(path: string, content: Buffer): RepoFile {
   const image = IMAGES[/\.(\w+)$/.exec(path)?.[1]?.toLowerCase() ?? ""];
   if (image) return { kind: "image", url: `data:${image};base64,${content.toString("base64")}` };
   if (content.includes(0)) return { kind: "binary" };
