@@ -216,6 +216,32 @@ test("AC4 says what to do without a login, and goes on after it", async ({ page 
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("AC1 AC2 AC3 AC5 of #103 groups repos in a workspace with all their stories", async ({
+  page,
+}) => {
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop, o/site]\n");
+  await page.goto(`${url}#new`);
+  await page.getByLabel("Name").fill("Client A & B");
+  await page.getByLabel("Runs at once").fill("3");
+  await page.getByLabel("o/shop").check();
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  await expect(page.getByRole("heading", { name: "Client A & B" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("1 repo, up to 3 runs at once")).toBeVisible();
+  const story = page.getByRole("listitem").filter({ hasText: "Say when the cart is empty" });
+  await expect(story).toContainText("o/shop");
+  await expect(page.getByRole("heading", { name: "Working" })).toBeVisible();
+  const group = page.locator(".space");
+  await expect(group.getByRole("link", { name: "o/shop" })).toBeVisible();
+  await expect(group.getByRole("link", { name: "o/site" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "o/site" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Edit workspace" }).click();
+  await page.getByRole("button", { name: "Remove workspace" }).click();
+  await expect(page.locator(".space")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "o/shop" }).first()).toBeVisible();
+});
+
 test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {
   withShop();
   await page.clock.install();
