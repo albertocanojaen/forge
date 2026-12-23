@@ -54,6 +54,10 @@ const ADD = {
   bun: "bun add --dev",
 } as const;
 
+/** For the test runner of Node. It goes through the environment, so it also gets to a script. */
+const nodeOptions = (file: string) =>
+  `NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${file}" `;
+
 /** How each test tool writes a JUnit file without a change to its own config. */
 const TOOLS = {
   Vitest: {
@@ -77,6 +81,17 @@ const TOOLS = {
     script: /^jest(?!\S)/,
     env: `JEST_JUNIT_OUTPUT_FILE=${JUNIT} `,
     flags: "--reporters=default --reporters=jest-junit",
+  },
+  "Node test runner": {
+    // Part of Node, so a script is the only sign of it.
+    package: "",
+    command: "node --test",
+    // A script with its own reporters or NODE_OPTIONS would not work together with ours.
+    script:
+      /^(node|tsx)( (--import|--require|-r|--loader|--tsconfig|--conditions|-C) \S+| -\S+)*? --test(?!\S)(?!.* --test-reporter)/,
+    // Node does not make the folder.
+    env: `mkdir -p reports && ${nodeOptions(JUNIT)}`,
+    flags: "",
   },
 } as const;
 type Tool = keyof typeof TOOLS;
@@ -182,12 +197,12 @@ function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
   let found: string;
   if (tool) {
     const { env, flags, command: direct } = TOOLS[tool];
-    command = `${env}${script ? test + args : `${EXEC[manager]} ${direct}`} ${flags}`;
+    command = `${env}${script ? test + args : `${EXEC[manager]} ${direct}`} ${flags}`.trimEnd();
     found = `Tests: ${tool} (${script ? "script" : "no script"} "test")`;
     const others = installed.filter((name) => name !== tool);
     if (others.length > 0) {
       todo.push(
-        `Only the results of ${tool} count as proof. ${others.join(" and ")} is installed too, but the script "test" does not run it, and Forge reads one JUnit file.`,
+        `Only the results of ${tool} count as proof. ${others.join(" and ")} is installed too, but the script "test" does not run it. To count both, make each write its own JUnit file and list them in app.junit.`,
       );
     }
   } else if (script) {
@@ -196,6 +211,9 @@ function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
     todo.push(
       `Make "${test}" write a JUnit file to ${JUNIT}, or change app.test in forge.yml. Without that file Forge can prove nothing.${hints.join("")}`,
     );
+    if (!/\b(vitest|playwright|jest)\b/.test(script)) {
+      todo.push(severalPackages(script, test, args));
+    }
   } else {
     found = 'Tests: none found (no script "test")';
     todo.push(
@@ -210,6 +228,23 @@ function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
   return { command, install, found, todo };
 }
 
+/** What to put in forge.yml when the packages of the repo run their own tests. */
+function severalPackages(script: string, test: string, args: string): string {
+  // Turbo starts no test that it has in its cache, stops the others when one fails, and before
+  // version 2.3 keeps NODE_OPTIONS for itself.
+  const flags = ["--force", "--continue", "--env-mode=loose"]
+    // Turbo refuses a flag that is there twice.
+    .filter((flag) => !new RegExp(` ${flag.split("=")[0]}(?![\\w-])`).test(script))
+    .join(" ");
+  const turbo = /^turbo (?!.*([|;&<>`$()#]| -- ))/.test(script);
+  const app = {
+    test: `${nodeOptions("junit.xml")}${test}${turbo && flags ? `${args} ${flags}` : ""}`,
+    junit: ["apps/web/junit.xml", "packages/core/junit.xml"],
+  };
+  const advice = `Listing the path of each package that has tests is the safest, because Forge always notices when a listed file is missing. Add each new package to the list. A pattern such as "packages/*/junit.xml" also works, but then a missing file is not noticed when the command succeeds, and nothing is proven when it fails and a folder has no file. Both work with only one test command in each package: a second one writes over the file of the first and can hide a failure. Join them, or let the script of the second set NODE_OPTIONS with another file, and add that file to junit.`;
+  return `If the script "test" starts "node --test" or "tsx --test" in several packages${turbo || !flags ? "" : ` (with Turbo, also add ${flags} to its command)`}, put this under "app" in forge.yml, with the paths of your packages that have tests:\n   ${stringify(app, { lineWidth: 0 }).trimEnd().replaceAll("\n", "\n   ")}\n   ${advice}`;
+}
+
 /** The tool that gets the flags when they are added to the end of a script, if that is certain. */
 function toolOf(script: string): Tool | undefined {
   const parts = script.split("&&").map((part) =>
@@ -221,7 +256,12 @@ function toolOf(script: string): Tool | undefined {
   const last = parts.pop() ?? "";
   if (/[|;&<>`$()#]| -- |--(watch|watchAll|ui)(?!\S)/.test(last)) return undefined;
   // The results of an earlier tool would be missing.
-  if (parts.some((part) => /\b(vitest|playwright|jest)\b/.test(part))) return undefined;
+  if (parts.some((part) => /\b(vitest|playwright|jest)\b| --test(?!\S)/.test(part)))
+    return undefined;
+  // After "cd", the file would go to another folder.
+  const moved =
+    script.includes("NODE_OPTIONS=") || parts.some((part) => /^(cd|pushd)\s/.test(part));
+  if (moved && /^(node|tsx) /.test(last)) return undefined;
   return TOOL_NAMES.find((name) => TOOLS[name].script.test(last));
 }
 
