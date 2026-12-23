@@ -22,6 +22,7 @@ import {
   firstCommit,
   firstPush,
   type Person,
+  protectBranches,
   readOwners,
   readPerson,
   repoId,
@@ -75,6 +76,9 @@ export type ProjectJob = {
   error?: string;
 };
 export type ProjectRequest = { text: string; owner: string; private: boolean };
+
+const NO_RULES =
+  "GitHub keeps no rules for the branches of this repo, because a private repo needs a paid plan for that. The checks of each pull request still say what is wrong and which button to use";
 
 /** A plan that says which repos it starts. */
 type Checked = { plan: Plan; name: string; all: NewRepo[] };
@@ -174,6 +178,12 @@ export function createProjects(options: ProjectOptions) {
         onStep(`Pushing ${repo}`);
         const commit = saved.commit ?? "";
         await firstPush(app, { commit, url: urlOf(repo), token: await token() });
+        onStep(`Setting up the branches of ${repo}`);
+        const { manifest } = templates.choice(project.template);
+        const all = restrictionsOf(manifest, project.parts, addedTo(plan, project.name));
+        if (!(await protectBranches(api, repo, all.length > 0))) {
+          onStep(NO_RULES);
+        }
         save({ pushed: true });
       },
       clean: () => rmSync(app, { recursive: true, force: true }),

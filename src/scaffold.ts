@@ -5,6 +5,7 @@ import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./core/failure.js";
 import { INIT_PATHS, planInit, restrictionsWorkflow } from "./core/init.js";
+import { flowRules, flowWorkflows } from "./core/merges.js";
 import { findPackages } from "./core/packages.js";
 import { addedTo, architectureText, type NewRepo, type Plan } from "./core/plan.js";
 import { brokenText, findBroken, type Restriction, restrictionsText } from "./core/restrictions.js";
@@ -65,7 +66,7 @@ export async function scaffold(options: ScaffoldOptions): Promise<string> {
   const rules = text("AGENTS.md")?.trimEnd() ?? "# Instructions for coding agents";
   put(
     "AGENTS.md",
-    `${rules}\n\n## Architecture\n\nRead \`${ARCHITECTURE}\` before you add an app, a package or a service. Follow its decisions, and do not change one that the issue does not ask to change.\n${agentRules(restrictions)}`,
+    `${rules}\n\n## Architecture\n\nRead \`${ARCHITECTURE}\` before you add an app, a package or a service. Follow its decisions, and do not change one that the issue does not ask to change.\n${agentRules(restrictions)}\n${flowRules()}\n`,
   );
   const init = await initFiles(folder, own, text);
   for (const { path, content } of init) {
@@ -73,10 +74,11 @@ export async function scaffold(options: ScaffoldOptions): Promise<string> {
     put(path, isConfig ? `${content}${stringify({ restrictions }, { lineWidth: 0 })}` : content);
   }
 
-  if (restrictions.length > 0) {
-    const { path, content } = restrictionsWorkflow(own.commit);
-    put(path, content);
-  }
+  const workflows = [
+    ...flowWorkflows(),
+    ...(restrictions.length > 0 ? [restrictionsWorkflow(own.commit)] : []),
+  ];
+  for (const { path, content } of workflows) put(path, content);
 
   for (const command of template.manifest.commands) {
     onStep(`Running ${command}`);
