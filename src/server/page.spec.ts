@@ -23,7 +23,7 @@ const WAITING = {
 };
 
 /** What the fake GitHub knows. A test can change it while the page is open. */
-let github: { login: boolean; running: boolean; writes: string[] };
+let github: { login: boolean; running: boolean; writes: string[]; planned: object[] };
 let shop: ReturnType<typeof fakeRepo>;
 let active: boolean;
 let folder: string;
@@ -72,6 +72,14 @@ const answer: typeof fetch = async (address, init) => {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
     return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
   }
+  if (/\/repos\/o\/shop\/issues(\?|$)/.test(path)) {
+    if (method === "GET") return Response.json(github.planned);
+    const { title, body } = JSON.parse(String(init?.body));
+    const number = 20 + github.planned.length;
+    const issue = { number, title, body, html_url: `${web}/issues/${number}` };
+    github.planned.push(issue);
+    return Response.json(issue, { status: 201 });
+  }
   if (path.includes("/user/repos")) {
     return Response.json([
       { full_name: "o/shop", private: true, archived: false },
@@ -110,7 +118,7 @@ const answer: typeof fetch = async (address, init) => {
 };
 
 test.beforeEach(async () => {
-  github = { login: true, running: true, writes: [] };
+  github = { login: true, running: true, writes: [], planned: [] };
   active = true;
   shop = fakeRepo(
     {
@@ -468,4 +476,72 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   await expect(page.getByRole("status")).toContainText("Stopped");
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toContainText("Running");
+});
+
+const PLAN = `brief: A shop
+stories:
+  - key: cart
+    title: Show the cart
+    story: As a customer, I want <b>a cart</b>.
+    criteria: ["Given a cart, then it shows."]
+  - key: total
+    title: Show the total
+    story: As a customer, I want the total.
+    criteria: ["Given a cart, then it has a total."]
+    needs: [cart]
+  - key: later
+    title: Save the cart
+    story: As a customer, I want it tomorrow too.
+    criteria: ["Given a cart, then it stays."]
+`;
+
+test("AC1 of #113 copies a prompt whose example is a good plan", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  withShop();
+  await page.goto(`${url}#o/shop/plan`);
+  await page.getByRole("button", { name: "Copy the prompt" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  const prompt = String(await page.evaluate("navigator.clipboard.readText()"));
+  const example = prompt.split("in this format:")[1]?.split("Rules:")[0] ?? "";
+  await page.getByLabel("Text of forge-plan.yaml").fill(example);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await expect(page.getByRole("button", { name: "Create 2 issues in o/shop" })).toBeVisible();
+});
+
+test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(`${url}#o/shop/plan`);
+  const text = page.getByLabel("Text of forge-plan.yaml");
+  const check = page.getByRole("button", { name: "Check the plan" });
+  await text.fill(PLAN.replace("needs: [cart]", "needs: [basket]\n    size: 3"));
+  await check.click();
+  await expect(page.getByRole("alert")).toContainText("total, size: remove this unknown field");
+
+  const file = { name: "forge-plan.yaml", mimeType: "text/yaml", buffer: Buffer.from(PLAN) };
+  await page.getByLabel("Or choose the file").setInputFiles(file);
+  await expect(text).toHaveValue(PLAN);
+  await check.click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByText("Show the cart", { exact: true }).click();
+  await expect(page.locator(".story pre").first()).toContainText("I want <b>a cart</b>.");
+  expect(github.planned).toEqual([]);
+
+  await page.getByLabel("Create Save the cart").uncheck();
+  await page.getByRole("button", { name: "Create 2 issues in o/shop" }).click();
+  await expect(page.getByRole("status")).toContainText("2 issues created.");
+  expect(github.planned).toMatchObject([{ title: "Show the cart" }, { title: "Show the total" }]);
+  await expect(page.getByLabel("Create Show the cart")).toBeDisabled();
+
+  await page.reload();
+  await text.fill(PLAN);
+  await check.click();
+  await expect(page.getByRole("button", { name: "Create 1 issue in o/shop" })).toBeVisible();
+  await page.getByText("Show the total", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "Open issue #21" })).toHaveAttribute(
+    "href",
+    `${web}/issues/21`,
+  );
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
 });

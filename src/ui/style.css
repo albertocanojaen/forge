@@ -638,6 +638,17 @@ input[type="radio"] {
   max-width: 28rem;
 }
 
+.plan > label {
+  max-width: 48rem;
+}
+
+/* The mistakes of a plan are one on each line. */
+.plan .problem p,
+.brief {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .short {
   width: 6rem;
 }
@@ -756,6 +767,10 @@ legend {
 
 .links {
   align-items: center;
+}
+
+.file .links {
+  padding: 0 1rem 0.75rem;
 }
 
 .bar {
