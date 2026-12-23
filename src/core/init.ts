@@ -2,6 +2,7 @@ import { stringify } from "yaml";
 import { z } from "zod";
 import { BLOCKED_LABEL } from "./failure.js";
 import { READY_LABEL } from "./gate.js";
+import { type PackageFacts, testsOf, withoutValues } from "./packages.js";
 
 const FORGE_REPO = "albertocanojaen/forge";
 const JUNIT = "reports/junit.xml";
@@ -20,6 +21,8 @@ export type RepoFacts = {
   rootFiles: string[];
   /** The text of `yarn.lock`, because Yarn 1 needs another command than later versions. */
   yarnLock?: string | undefined;
+  /** The packages in the repo, when it has several. */
+  packages?: PackageFacts[];
 };
 
 export type InitPlan = {
@@ -98,8 +101,14 @@ type Tool = keyof typeof TOOLS;
 const TOOL_NAMES = Object.keys(TOOLS) as Tool[];
 
 /** Decides what `forge init` writes. It reads and writes nothing itself. */
-export function planInit(options: { facts: RepoFacts; commit: string; story: string }): InitPlan {
-  const { facts, commit, story } = options;
+export function planInit(options: {
+  facts: RepoFacts;
+  commit: string;
+  story: string;
+  /** Where the work happens, when that is not the default branch. */
+  baseBranch?: string | undefined;
+}): InitPlan {
+  const { facts, commit, story, baseBranch } = options;
   // The Forge repo uses SHA-256, so 40 characters would be a shortened id, which can be ambiguous.
   if (!/^[0-9a-f]{64}$/.test(commit)) {
     throw new Error(
@@ -108,10 +117,17 @@ export function planInit(options: { facts: RepoFacts; commit: string; story: str
   }
   const project = readPackage(facts.packageJson);
   const manager = findManager(project.packageManager, facts);
-  const tests = findTests(project, manager.name);
+  const tests =
+    findPackageTests(project.scripts.test, manager.name, facts.packages ?? []) ??
+    findTests(project, manager.name);
   const config = {
     version: 1,
-    app: { install: manager.install + tests.install, test: tests.command, junit: JUNIT },
+    ...(baseBranch && { base_branch: baseBranch }),
+    app: {
+      install: manager.install + tests.install,
+      test: tests.command,
+      junit: tests.junit ?? JUNIT,
+    },
   };
   return {
     found: [manager.found, tests.found],
@@ -181,7 +197,68 @@ function findManager(field: string | undefined, { rootFiles, yarnLock }: RepoFac
   return { name, install, todo, found: `Package manager: ${name} (${why})` };
 }
 
-function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
+type Tests = {
+  command: string;
+  /** Added to the install command. */
+  install: string;
+  junit?: string[];
+  found: string;
+  todo: string[];
+};
+
+/** For a script that runs the tests of every package. `undefined` when Forge cannot be sure. */
+function findPackageTests(
+  script: string | undefined,
+  manager: Manager,
+  packages: PackageFacts[],
+): Tests | undefined {
+  const command = withoutValues(script?.trim() ?? "");
+  const all =
+    /^(turbo (run )?test|pnpm (-r|--recursive|recursive)( run)? test)(?!\S)/.test(command) &&
+    // With these it runs only some packages, or something else too.
+    !/ (--filter|-F|--affected|--)(?![\w-])|[|;&<>`$()#]/.test(command);
+  if (!all || script?.includes("NODE_OPTIONS=")) return undefined;
+  const tests = testsOf(packages);
+  const own = tests.filter((one) => one.kind === "node");
+  if (own.length === 0) return undefined;
+
+  const { test, args } = MANAGERS[manager];
+  const flags = command.startsWith("turbo") ? turboFlags(command) : "";
+  const todo = tests.flatMap((one) => {
+    if (one.kind === "node") return [];
+    const { folder, tool } = one;
+    const hint = {
+      vitest:
+        ' For Vitest, add "--reporter=default --reporter=junit --outputFile.junit=junit.xml".',
+      jest: ' For Jest, install jest-junit and add "--reporters=default --reporters=jest-junit".',
+      playwright: "",
+    };
+    return `Forge cannot read the tests of ${folder}, so they prove nothing, but a failure still counts. To use them, make its script "test" write ${folder}/junit.xml, and add that path to app.junit in forge.yml.${tool ? hint[tool] : ""}`;
+  });
+  const several = own.filter((one) => one.several).map(({ folder }) => folder);
+  if (several.length > 0) {
+    todo.push(
+      `The script "test" of ${several.join(" and ")} starts the test runner more than once. Only the results of the last one can be proof. Join the commands to use all.`,
+    );
+  }
+  todo.push("When a new package gets tests, add its file to app.junit in forge.yml.");
+  return {
+    command: `${nodeOptions("junit.xml")}${test}${flags && `${args} ${flags}`}`,
+    install: "",
+    junit: own.map(({ folder }) => `${folder}/junit.xml`),
+    found: `Tests: Node test runner in ${own.length === 1 ? "1 package" : `${own.length} packages`} (${own.map(({ folder }) => folder).join(", ")})`,
+    todo,
+  };
+}
+
+/** Turbo starts no test that it has in its cache, stops the others when one fails, and before
+ * version 2.3 keeps NODE_OPTIONS for itself. It refuses a flag that is there twice. */
+const turboFlags = (script: string) =>
+  ["--force", "--continue", "--env-mode=loose"]
+    .filter((flag) => !new RegExp(` ${flag.split("=")[0]}(?![\\w-])`).test(script))
+    .join(" ");
+
+function findTests(project: z.infer<typeof packageSchema>, manager: Manager): Tests {
   const packages = { ...project.dependencies, ...project.devDependencies };
   const installed = TOOL_NAMES.filter((name) => Object.hasOwn(packages, TOOLS[name].package));
   const { test, args } = MANAGERS[manager];
@@ -230,12 +307,7 @@ function findTests(project: z.infer<typeof packageSchema>, manager: Manager) {
 
 /** What to put in forge.yml when the packages of the repo run their own tests. */
 function severalPackages(script: string, test: string, args: string): string {
-  // Turbo starts no test that it has in its cache, stops the others when one fails, and before
-  // version 2.3 keeps NODE_OPTIONS for itself.
-  const flags = ["--force", "--continue", "--env-mode=loose"]
-    // Turbo refuses a flag that is there twice.
-    .filter((flag) => !new RegExp(` ${flag.split("=")[0]}(?![\\w-])`).test(script))
-    .join(" ");
+  const flags = turboFlags(script);
   const turbo = /^turbo (?!.*([|;&<>`$()#]| -- ))/.test(script);
   const app = {
     test: `${nodeOptions("junit.xml")}${test}${turbo && flags ? `${args} ${flags}` : ""}`,

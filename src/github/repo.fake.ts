@@ -33,7 +33,8 @@ export function fakeRepo(files: Record<string, string>, answers: Record<string, 
     if (typeof own === "number") return new Response("{}", { status: own });
     if (own !== undefined) return Response.json(own);
     if (path === "") return Response.json({ default_branch: "main", owner: { type: "User" } });
-    if (path === "git/ref/heads/main") return Response.json({ object: { sha } });
+    if (path === "git/ref/heads/main" || path === "git/ref/heads/staging")
+      return Response.json({ object: { sha } });
     if (path === `git/commits/${sha}`) return Response.json({ tree: { sha: "b".repeat(40) } });
     if (path === `git/trees/${sha}`) return Response.json({ tree: list(""), truncated: false });
     const folder = path.startsWith(`git/trees/${sha}:`) ? path.split(":")[1] : undefined;

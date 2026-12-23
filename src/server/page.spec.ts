@@ -321,6 +321,27 @@ test("AC1 of #70 shows the files, and adds them only after a yes", async ({ page
   expect(shop.writes[0]?.body.tree).toHaveLength(2);
 });
 
+test("AC3 of #105 works from another branch, and says that the files must be on both", async ({
+  page,
+}) => {
+  shop = fakeRepo(
+    { "package.json": '{ "scripts": { "test": "vitest run" } }' },
+    { pulls: [{ base: { ref: "staging" } }] },
+  );
+  withShop();
+  await page.goto(`${url}#o/shop/setup`);
+  await page.getByRole("button", { name: "Work from staging" }).click();
+  await expect(page.getByText("The files must be on both branches")).toBeVisible();
+  await expect(page.getByLabel("staging", { exact: true })).toBeChecked();
+  await page.getByRole("button", { name: "Open a pull request with 3 files" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  expect(shop.writes.at(-1)?.body.base).toBe("staging");
+  await page.getByLabel("main", { exact: true }).check();
+  await page.getByRole("button", { name: "Open a pull request with 3 files" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  expect(shop.writes.at(-1)?.body.base).toBe("main");
+});
+
 test("AC2 of #70 checks the settings and opens a pull request", async ({ page }) => {
   withShop();
   await page.goto(`${url}#o/shop/settings`);
@@ -362,7 +383,7 @@ test("AC3 of #70 says what is missing and how to add it, without a place for a v
   await expect(secret).toContainText("gh secret set ANTHROPIC_API_KEY --repo o/shop");
   const actions = page.getByRole("listitem").filter({ hasText: "Actions may run Forge" });
   await expect(actions).toContainText("Cannot see");
-  await expect(page.locator("input:not([type=checkbox]), textarea")).toHaveCount(0);
+  await expect(page.locator("input:not([type=checkbox], .branch input), textarea")).toHaveCount(0);
 });
 
 test("AC4 of #71 shows the state and the log of the service, and starts and stops it", async ({

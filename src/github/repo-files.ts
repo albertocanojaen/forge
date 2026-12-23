@@ -6,12 +6,14 @@ const shaSchema = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
 
 export type Base = { branch: string; sha: string };
 
-/** The default branch and its newest commit. */
-export async function readBase(api: Api, repo: string): Promise<Base> {
-  const { default_branch: branch } = await api.get(
-    `repos/${repo}`,
-    z.object({ default_branch: z.string().min(1) }),
-  );
+export async function defaultBranch(api: Api, repo: string): Promise<string> {
+  const schema = z.object({ default_branch: z.string().min(1) });
+  return (await api.get(`repos/${repo}`, schema)).default_branch;
+}
+
+/** A branch and its newest commit. Without a name it is the default branch. */
+export async function readBase(api: Api, repo: string, name?: string): Promise<Base> {
+  const branch = name ?? (await defaultBranch(api, repo));
   const path = branch.split("/").map(encodeURIComponent).join("/");
   const { object } = await api.get(
     `repos/${repo}/git/ref/heads/${path}`,
@@ -63,7 +65,7 @@ export async function readText(api: Api, repo: string, sha: string, path: string
 
 const madeSchema = z.object({ sha: shaSchema });
 
-/** Puts files on a new branch and opens a PR to the default one. It changes no other branch. */
+/** Puts files on a new branch and opens a PR to the one of `base`. It changes no other branch. */
 export async function openPull(
   api: Api,
   repo: string,

@@ -59,6 +59,43 @@ it("AC1 shows what would change in a file that exists, and leaves out what nobod
   await expect(openSetup(api, "o/r", own, { base, paths: [] })).rejects.toThrow("at least one");
 });
 
+const MONO = {
+  "package.json": '{ "packageManager": "pnpm@9.0.0", "scripts": { "test": "turbo run test" } }',
+  "pnpm-lock.yaml": "",
+  "pnpm-workspace.yaml": "packages: [apps/*]",
+  "apps/api/package.json": '{ "scripts": { "test": "tsx --test src/*.test.ts" } }',
+  "apps/web/package.json": '{ "scripts": { "test": "echo no" } }',
+};
+const pulls = (...names: string[]) => ({ pulls: names.map((ref) => ({ base: { ref } })) });
+
+it("AC1 of #105 finds the tests of each package without a checkout", async () => {
+  const { files, found } = await readSetup(repo(MONO).api, "o/r", own);
+  expect(found.join()).toContain("in 1 package (apps/api)");
+  expect(parseConfig(files[1]?.content).app.junit).toEqual(["apps/api/junit.xml"]);
+});
+
+it("AC3 of #105 suggests the busiest branch, and opens the PR to the chosen one", async () => {
+  const { api, writes } = repo(MONO, pulls("staging", "main", "staging"));
+  const first = await readSetup(api, "o/r", own);
+  expect(first).toMatchObject({ work: "main", suggested: "staging", base: { branch: "main" } });
+  expect(first.files[1]?.content).not.toContain("base_branch");
+
+  const setup = await readSetup(api, "o/r", own, { work: "staging" });
+  expect(setup).toMatchObject({ defaultBranch: "main", base: { branch: "staging" } });
+  expect(parseConfig(setup.files[1]?.content).base_branch).toBe("staging");
+  expect(setup.todo[0]).toContain("must be on `staging` and on `main`");
+  await openSetup(api, "o/r", own, { base: setup.base, paths: all, work: "staging" });
+  expect(writes.at(-1)?.body.base).toBe("staging");
+
+  const target = { work: "staging", target: "main" };
+  expect((await readSetup(api, "o/r", own, target)).base.branch).toBe("main");
+  const wrong = { work: "staging", target: "x" };
+  await expect(readSetup(api, "o/r", own, wrong)).rejects.toThrow("Choose one of them");
+  await expect(readSetup(api, "o/r", own, { work: "gone" })).rejects.toThrow("no access");
+  const even = repo(MONO, pulls("staging", "main"));
+  expect((await readSetup(even.api, "o/r", own)).suggested).toBeUndefined();
+});
+
 it.each([
   ["no package.json", {}, own, "has no package.json"],
   ["a .github that is a file", { ...PACKAGE, ".github": "x" }, own, "not a folder"],
