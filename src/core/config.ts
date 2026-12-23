@@ -1,5 +1,6 @@
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
+import { junitPathProblem } from "./junit-paths.js";
 
 /** Paths the agent may never change. A config file can add to this list, never remove from it. */
 export const BUILT_IN_PROTECTED_PATHS = [
@@ -22,6 +23,24 @@ const protectedPath = text
   .refine((path) => !/[{}\\]|(^|\/)\.\.(\/|$)/.test(path), {
     error: 'use only names, "*", "**" and "?"; write one path per line instead of "{a,b}"',
   });
+
+// Less than git allows, so that a name is never an option, another kind of ref or Markdown.
+const branchName = text.max(200).refine(
+  (name) =>
+    /^\w[\w./-]*$/.test(name) &&
+    !/\.\.|\/[./]|[./]$|\.lock(\/|$)|^refs\/|^HEAD$/i.test(name) &&
+    // A branch with work of the agent must not give the config and instructions of the next run.
+    !/^forge\/issue-/i.test(name),
+  {
+    error:
+      'use the plain name of a branch, with only letters, numbers and "." "_" "-" "/", and not a branch of Forge ("forge/issue-…")',
+  },
+);
+
+const junitPath = text.superRefine((path, context) => {
+  const message = junitPathProblem(path);
+  if (message) context.addIssue({ code: "custom", message });
+});
 
 const timeout = z.int().positive().default(30);
 /** Each agent has only the limits that it can enforce, so none is ignored without a word. */
@@ -50,12 +69,14 @@ const agentSchema = z.discriminatedUnion(
 
 const configSchema = z.strictObject({
   version: z.literal(1).default(1),
+  /** Counts only in the `forge.yml` of the default branch. The gate is the only one that reads it. */
+  base_branch: branchName.optional(),
   agent: agentSchema.prefault({}),
   app: z
     .strictObject({
       install: text.default("pnpm install --frozen-lockfile"),
       test: text.default("pnpm test"),
-      junit: text.default("reports/junit.xml"),
+      junit: z.union([junitPath, z.array(junitPath).min(1)]).default("reports/junit.xml"),
       screenshots: text.default("evidence/"),
     })
     .prefault({}),
@@ -71,6 +92,7 @@ const configSchema = z.strictObject({
 
 export type Config = z.infer<typeof configSchema>;
 export type Runtime = Config["agent"]["runtime"];
+export const RUNTIMES: Runtime[] = ["claude-code", "copilot"];
 
 /** Limits that only the other agent has, and what to do about it. */
 const OTHER_LIMITS = new Map([
@@ -91,6 +113,7 @@ export function parseConfig(source: string | undefined): Config {
 
   const agent = isRecord(file) && isRecord(file.agent) ? file.agent : {};
   const runtime = agent.runtime === "copilot" ? "copilot" : "claude-code";
+  // Without `base_branch`, because a person who copies the example would send the PRs elsewhere.
   const example = {
     ...configSchema.parse({ agent: { runtime } }),
     guardrails: { protected_paths: ["infra/**"] },
@@ -121,7 +144,8 @@ function parseYaml(source: string): unknown {
 
 function describe(path: PropertyKey[], problem: string, whole: unknown): string {
   const key = path.map(String).join(".") || "(whole file)";
-  const example = stringify(exampleFor(path, whole)).trimEnd().replaceAll("\n", "\n    ");
+  const good = path[0] === "base_branch" ? { base_branch: "staging" } : whole;
+  const example = stringify(exampleFor(path, good)).trimEnd().replaceAll("\n", "\n    ");
   return `- ${key}: ${problem}\n  Valid example:\n    ${example}\n`;
 }
 

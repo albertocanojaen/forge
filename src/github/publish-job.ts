@@ -5,12 +5,16 @@ import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
 import { parseConfig } from "../core/config.js";
 import { ExplainedError, FAILURE_FILE } from "../core/failure.js";
+import { openPullsProblem, workBranch } from "../core/open-pulls.js";
 import { findBadNames, findProblems, type Problem, quote } from "../core/protected-paths.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { createGitHubClient, type PublishGitHub } from "./client.js";
 import { createGit } from "./git.js";
 
 const envSchema = z.object({
+  /** Where the run works from, as `gate` found it. The PR goes to this branch. */
+  FORGE_BASE_BRANCH: z.string().min(1),
+  FORGE_BASE_SHA: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
   GITHUB_API_URL: z.url(),
   GITHUB_EVENT_PATH: z.string().min(1),
   /** For an `issues` event this is the default branch. */
@@ -19,7 +23,6 @@ const envSchema = z.object({
   GITHUB_OUTPUT: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SERVER_URL: z.url(),
-  GITHUB_SHA: z.string(),
   GITHUB_TOKEN: z.string().min(1),
 });
 const eventSchema = z.object({ issue: z.object({ number: z.int().positive() }) });
@@ -52,8 +55,8 @@ export async function publishJob(options: PublishOptions): Promise<number> {
     const event = eventSchema.parse(read(env.GITHUB_EVENT_PATH));
     workItem = workItemSchema.parse(read(join(folder, "work-item.json")));
     const { status } = agentRunSchema.parse(read(join(folder, "run.json")));
-    // GitHub sets the event and the commit, so the files cannot choose another issue or config.
-    if (workItem.issue !== event.issue.number || workItem.baseSha !== env.GITHUB_SHA) {
+    // The event and the commit do not come from files, so those cannot choose another issue or config.
+    if (workItem.issue !== event.issue.number || workItem.baseSha !== env.FORGE_BASE_SHA) {
       throw new Error("work-item.json is from another run");
     }
     if (status !== "ok") throw new Error("the agent run did not end well");
@@ -65,7 +68,7 @@ export async function publishJob(options: PublishOptions): Promise<number> {
   }
 
   const { issue, title } = workItem;
-  const branch = `forge/issue-${issue}`;
+  const branch = workBranch(issue);
   const github =
     options.github ??
     createGitHubClient({
@@ -78,16 +81,27 @@ export async function publishJob(options: PublishOptions): Promise<number> {
     const url = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`;
     const git = createGit(gitDir, url, env.GITHUB_TOKEN);
     const patchFile = join(folder, "changes.patch");
-    const commit = pushPatch(git, workItem, branch, env.GITHUB_REF_NAME, patchFile);
-
-    const open = await github.findOpenPullRequest(branch);
+    const base = env.FORGE_BASE_BRANCH;
+    git.init(workItem.baseSha);
+    // First, because GitHub closes or moves the PRs to a branch that is deleted.
+    const baseTip = git.remoteTip(base);
+    if (!baseTip) {
+      throw new ExplainedError(
+        `The branch \`${base}\` was deleted during the run, so there is nowhere to send the pull request. Nothing was pushed. Restore the branch, or correct \`base_branch\` in \`forge.yml\`, and run again.`,
+      );
+    }
+    const pulls = await github.openPullRequests(branch);
+    const problem = openPullsProblem(pulls, branch, base);
+    if (problem) throw new ExplainedError(problem);
+    const [open] = pulls;
+    const commit = pushPatch(git, workItem, branch, { name: base, tip: baseTip }, patchFile);
     const number =
-      open ??
+      open?.number ??
       (await github.createDraftPullRequest({
         title: plainTitle(title),
         head: branch,
-        base: env.GITHUB_REF_NAME,
-        body: `Closes #${issue}\n\nMade by Forge. Review it like any other pull request.`,
+        base,
+        body: pullBody(issue, base, env.GITHUB_REF_NAME),
       }));
     // `verify` tests this commit, also when somebody pushes to the branch in the meantime, and
     // `report` comments on this pull request.
@@ -111,15 +125,11 @@ function pushPatch(
   git: ReturnType<typeof createGit>,
   { issue, baseSha }: WorkItem,
   branch: string,
-  mainBranch: string,
+  base: { name: string; tip: string },
   patchFile: string,
 ): string {
-  git.init(baseSha);
   const tip = git.remoteTip(branch);
-  const main = tip && git.remoteTip(mainBranch);
-  if (tip && !main)
-    throw new ExplainedError("The default branch is gone. Check the repo and run again.");
-  git.fetch(tip && main ? [baseSha, tip, main] : [baseSha], { history: tip !== undefined });
+  git.fetch(tip ? [baseSha, tip, base.tip] : [baseSha], { history: tip !== undefined });
   const patterns = parseConfig(git.readFile(baseSha, "forge.yml")).guardrails.protected_paths;
 
   // Git gives no clear reason when it refuses a path, so look at the names first.
@@ -135,7 +145,7 @@ function pushPatch(
 
   const message = (text: string) => `${text} #${issue}\n\nForge-Issue: ${issue}`;
   const work = git.commit(tree, [baseSha], message("Implement issue"));
-  if (!tip || !main) {
+  if (!tip) {
     git.push(work, branch);
     return work;
   }
@@ -148,7 +158,7 @@ function pushPatch(
     );
   }
   // Where the branch is now on main. An older base would undo what the branch got from main.
-  const [mainPart = "", ...others] = git.mergeBases(tip, main);
+  const [mainPart = "", ...others] = git.mergeBases(tip, base.tip);
   const lastWork = last.parents[1] ?? last.id;
   const [lastBase = ""] = last.parents[1] ? git.parentsOf(lastWork) : last.parents;
   if (
@@ -158,7 +168,7 @@ function pushPatch(
     !git.isAncestor(mainPart, baseSha)
   ) {
     throw new ExplainedError(
-      `This run started from an older or different commit of \`${mainBranch}\` than the one in \`${branch}\`, so it could undo newer work. Nothing was pushed. Running the same job again does not help; start a new run.`,
+      `This run started from an older or different commit of \`${base.name}\` than the one in \`${branch}\`, so it could undo newer work. Nothing was pushed. Running the same job again does not help; start a new run. If \`${branch}\` was made for another base branch, rename or delete it first.`,
     );
   }
   // The branch as it would be without people: the old work of Forge on that commit of main. Its
@@ -187,6 +197,13 @@ function refuseProblems(problems: Problem[]) {
   throw new ExplainedError(
     `These paths cannot be changed by a run, so nothing was pushed. Change them by hand, or change the issue so that it does not need them, and run again.\n\n${list(problems.map(({ path, reason }) => `${quote(path)} ${reason}`))}`,
   );
+}
+
+/** GitHub closes an issue only from a pull request to the default branch, so do not promise it. */
+function pullBody(issue: number, base: string, defaultBranch: string): string {
+  const about = "Made by Forge. Review it like any other pull request.";
+  if (base === defaultBranch) return `Closes #${issue}\n\n${about}`;
+  return `For #${issue}\n\n${about}\n\n**Close the issue by hand:** this pull request goes to \`${base}\`, and GitHub closes issues only from pull requests to the default branch.`;
 }
 
 /** Splits mentions and issue links with an invisible character, so GitHub does not act on them. */
