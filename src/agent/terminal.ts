@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, mkdirSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { accessSync, constants, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import type { IPty } from "@lydell/node-pty";
 import { ExplainedError } from "../core/failure.js";
-import { PLAN_FILE, PLAN_PROMPT } from "../core/plan.js";
+import { NEW_PROJECT_PROMPT, PLAN_FILE, PLAN_PROMPT } from "../core/plan.js";
 import { readUntrustedFile } from "../report/untrusted-file.js";
 
 /** The agents that a person can talk to. None gets an option that turns off its questions. */
@@ -49,6 +49,9 @@ type Session = {
   output: string;
   readers: Set<ReadableStreamDefaultController<Uint8Array>>;
 };
+
+/** Stands for a project that has no repo yet. No owner on GitHub can have the name "-". */
+export const DRAFT = "-/new";
 
 const MAX_OUTPUT = 500_000;
 const MAX_PLAN = 1_000_000;
@@ -130,7 +133,11 @@ export function createTerminals({ root, environment, graceMs = 3_000 }: Options)
       }
       const folder = folderOf(repo);
       mkdirSync(folder, { recursive: true, mode: 0o700 });
-      const prompt = `${PLAN_PROMPT}\nThe project is the GitHub repo ${repo}. This folder is only for the plan, and has no code of the project.\n`;
+      const place =
+        repo === DRAFT
+          ? "This folder is only for the plan."
+          : `The project is the GitHub repo ${repo}. This folder is only for the plan, and has no code of the project.`;
+      const prompt = `${repo === DRAFT ? NEW_PROJECT_PROMPT : PLAN_PROMPT}\n${place}\n`;
       const pty = spawn(program, args(prompt), {
         ...size,
         name: "xterm-256color",
@@ -173,6 +180,16 @@ export function createTerminals({ root, environment, graceMs = 3_000 }: Options)
     async stop(repo: string) {
       const session = sessions.get(keyOf(repo));
       if (session) await end(session);
+    },
+    /** The project has a repo now, so its plan belongs there, and the next draft starts empty. */
+    async moveDraft(repo: string) {
+      const session = sessions.get(DRAFT);
+      if (session) await end(session);
+      sessions.delete(DRAFT);
+      const [from, to] = [folderOf(DRAFT), folderOf(repo)];
+      if (!existsSync(from) || existsSync(to)) return;
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+      renameSync(from, to);
     },
     stopAll: async () => void (await Promise.all([...sessions.values()].map(end))),
   };

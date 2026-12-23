@@ -1,0 +1,130 @@
+import { execFile } from "node:child_process";
+import { z } from "zod";
+import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
+import { READY_LABEL } from "../core/gate.js";
+import { type Api, NoAccessError } from "./api.js";
+
+const userSchema = z.object({ login: z.string(), id: z.int().positive() });
+const orgsSchema = z.array(z.object({ login: z.string() }));
+const repoSchema = z.object({ id: z.int().positive() });
+
+export type Person = z.infer<typeof userSchema>;
+export const readPerson = (api: Api): Promise<Person> => api.get("user", userSchema);
+
+/** Where the login can have repos: its own account first. GitHub decides if it may create one. */
+export async function readOwners(api: Api): Promise<string[]> {
+  const [person, orgs] = await Promise.all([
+    readPerson(api),
+    api.get("user/orgs?per_page=100", orgsSchema),
+  ]);
+  return [person.login, ...orgs.map(({ login }) => login)];
+}
+
+/** GitHub never gives this number to another repo, also when the name is used again. */
+export async function repoId(api: Api, repo: string): Promise<number | undefined> {
+  try {
+    return (await api.get(`repos/${repo}`, repoSchema)).id;
+  } catch (error) {
+    if (error instanceof NoAccessError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
+/** Creates an empty repo and gives its id. */
+export async function createRepo(
+  api: Api,
+  { repo, hidden, person }: { repo: string; hidden: boolean; person: Person },
+): Promise<number> {
+  const [owner = "", name] = repo.split("/");
+  const path = owner === person.login ? "user/repos" : `orgs/${owner}/repos`;
+  try {
+    return (await api.post(path, repoSchema, { name, private: hidden })).id;
+  } catch (error) {
+    if (!(error instanceof NoAccessError)) throw error;
+    throw new ExplainedError(
+      `Your login may not create a repo for ${owner}. Choose another owner, or run \`gh auth refresh -s repo,workflow\` in a terminal and try again.`,
+    );
+  }
+}
+
+const LABELS = [
+  { name: READY_LABEL, color: "0E8A16", description: "Starts a Forge run on this issue" },
+  { name: BLOCKED_LABEL, color: "E11D21", description: "Forge stopped; the comment says why" },
+];
+
+export async function createLabels(api: Api, repo: string): Promise<void> {
+  const there = await api.get(
+    `repos/${repo}/labels?per_page=100`,
+    z.array(z.object({ name: z.string() })),
+  );
+  for (const label of LABELS) {
+    if (there.some(({ name }) => name === label.name)) continue;
+    await api.post(`repos/${repo}/labels`, z.unknown(), label);
+  }
+}
+
+const BRANCH = "refs/heads/main";
+
+/** Git without the config and hooks of this computer, so only what is written here happens. */
+function git(folder: string, args: string[], extra: Record<string, string> = {}): Promise<string> {
+  const env = {
+    GIT_ALLOW_PROTOCOL: "https:file",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    HOME: folder,
+    LC_ALL: "C",
+    PATH: process.env.PATH,
+    ...extra,
+  };
+  return new Promise((resolve, reject) => {
+    const all = ["-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false", ...args];
+    execFile("git", all, { cwd: folder, env, timeout: 120_000 }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout.trim());
+      reject(new ExplainedError(`git ${args[0]} failed: ${stderr.trim().slice(-500)}`));
+    });
+  });
+}
+
+/** Puts all files in one commit on a new `main`, and gives its id. */
+export async function firstCommit(folder: string, { login, id }: Person): Promise<string> {
+  await git(folder, ["init", "--quiet", "--template=", "--initial-branch=main"]);
+  await git(folder, ["add", "--all"]);
+  // The address that GitHub gives to everybody, so the private one of the person stays private.
+  const email = `${id}+${login}@users.noreply.github.com`;
+  await git(folder, ["commit", "--quiet", "-m", "Start the project"], {
+    GIT_AUTHOR_NAME: login,
+    GIT_AUTHOR_EMAIL: email,
+    GIT_COMMITTER_NAME: login,
+    GIT_COMMITTER_EMAIL: email,
+  });
+  return git(folder, ["rev-parse", "HEAD"]);
+}
+
+/** Pushes the commit to an empty repo. Does nothing when it is there, and never forces. */
+export async function firstPush(
+  folder: string,
+  { commit, url, token }: { commit: string; url: string; token: string },
+): Promise<void> {
+  // Only for this address, and never as an argument, which other programs could read.
+  const login = {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `http.${url}.extraHeader`,
+    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+  };
+  const refs = await git(folder, ["ls-remote", url], login);
+  if (refs.split("\n").some((line) => line === `${commit}\t${BRANCH}`)) return;
+  if (refs) {
+    throw new ExplainedError(
+      `${url} has other commits already, so Forge changed nothing in it. Choose another name for the project.`,
+    );
+  }
+  try {
+    await git(folder, ["push", "--quiet", "--no-verify", url, `${commit}:${BRANCH}`], login);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new ExplainedError(
+      `The files could not be pushed. ${reason} If your login may not change workflows, run \`gh auth refresh -s repo,workflow\` in a terminal. Then try again.`,
+    );
+  }
+}
