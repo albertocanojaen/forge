@@ -8,6 +8,8 @@ import { readUntrustedFile } from "../report/untrusted-file.js";
 
 /** Stands for a project that has no repo yet. No owner on GitHub can have the name "-". */
 export const DRAFT = "-/new";
+/** The same for a template that is not in a repo yet. */
+export const TEMPLATE = "-/template";
 
 const titleSchema = z
   .string()
@@ -58,7 +60,10 @@ export function createPlans(root: string) {
     }
     return saved.some(({ id }) => id === 1)
       ? saved
-      : [{ id: 1, title: "First plan", done: false }, ...saved];
+      : [
+          { id: 1, title: repo === TEMPLATE ? "First template" : "First plan", done: false },
+          ...saved,
+        ];
   }
   function write(repo: string, plans: Saved[]) {
     const file = join(more(repo), "plans.json");

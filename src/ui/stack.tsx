@@ -13,11 +13,13 @@ type Props = {
   link: (plan: number) => string;
   /** Such as "Sprint 2", for the title of the next one. */
   suggest: (count: number) => string;
+  /** What one of them is. */
+  noun?: "plan" | "template";
   children: (plan: ListedPlan) => ReactNode;
 };
 
 /** All plans of a repo. One is open, and the others stay as they are. */
-export function PlanStack({ repo, chosen, link, suggest, children }: Props) {
+export function PlanStack({ repo, chosen, link, suggest, noun = "plan", children }: Props) {
   const path = `plans/${repo}`;
   const { data, error, reload } = useLoad<{ plans: ListedPlan[] }>(path, () => 20);
   const [title, setTitle] = useState<string>();
@@ -51,7 +53,7 @@ export function PlanStack({ repo, chosen, link, suggest, children }: Props) {
     <li key={plan.id}>
       <a href={`#${link(plan.id)}`} aria-current={plan === current ? "true" : undefined}>
         <span>{plan.title}</span>
-        <span className="quiet">{stateOf(plan)}</span>
+        {noun === "plan" && <span className="quiet">{stateOf(plan)}</span>}
       </a>
     </li>
   );
@@ -59,10 +61,10 @@ export function PlanStack({ repo, chosen, link, suggest, children }: Props) {
     <>
       <section className="stack">
         <div className="heading">
-          <h3>Plans</h3>
+          <h3>{noun === "plan" ? "Plans" : "Your new templates"}</h3>
           {title === undefined && (
             <button type="button" onClick={() => setTitle(suggest(plans.length + 1))}>
-              New plan
+              New {noun}
             </button>
           )}
         </div>
@@ -75,7 +77,7 @@ export function PlanStack({ repo, chosen, link, suggest, children }: Props) {
             }}
           >
             <label>
-              Title of the new plan
+              Title of the new {noun}
               <input
                 value={title}
                 required
@@ -126,7 +128,7 @@ export function PlanStack({ repo, chosen, link, suggest, children }: Props) {
           {children(current)}
         </div>
       ) : (
-        <Problem text="There is no such plan. Choose one from the list." />
+        <Problem text={`There is no such ${noun}. Choose one from the list.`} />
       )}
     </>
   );

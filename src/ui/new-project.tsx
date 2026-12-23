@@ -66,7 +66,10 @@ function Templates() {
   };
   return (
     <section>
-      <h3>Templates</h3>
+      <div className="heading">
+        <h3>Templates</h3>
+        <a href="#template">Write one with your agent</a>
+      </div>
       <ul className="stories">
         {data?.templates.map(({ id, name, description, commands, parent, sha, problem }) => (
           <li key={id} className="story file template">
@@ -110,8 +113,8 @@ function Templates() {
           />
         </label>
         <p className="quiet">
-          It needs a file forge-template.yml with "name", "description" and "commands". Add it
-          before you start the agent, so that the agent knows it.
+          It needs a file forge-template.yml with "name", "description", and "extends" or
+          "commands". Add it before you start the agent, so that the agent knows it.
         </p>
         {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
         <button type="submit" disabled={busy}>
@@ -123,16 +126,22 @@ function Templates() {
 }
 
 /** First what holds for ever. The person agrees to these by creating the project. */
-const Restrictions = ({ all }: { all: ProjectReview["repos"][number]["restrictions"] }) => (
+export const Restrictions = ({
+  all,
+}: {
+  /** `part` is for one that only some projects have. */
+  all: (ProjectReview["repos"][number]["restrictions"][number] & { part?: string })[];
+}) => (
   <>
     <p>These restrictions hold for every later change:</p>
     <ul className="restrictions">
-      {all.map(({ id, rule, why, checks }) => (
+      {all.map(({ id, rule, why, checks, part }) => (
         <li key={id}>
           <p>
             <Text>{rule}</Text>
           </p>
           <p className="quiet">
+            {part && `With the part ${part}. `}
             {why && `${why} `}
             {checks ? "Forge checks it in every pull request." : "You check it in the review."}
           </p>
@@ -142,10 +151,16 @@ const Restrictions = ({ all }: { all: ProjectReview["repos"][number]["restrictio
   </>
 );
 
-const Servers = ({ all }: { all: ProjectReview["repos"][number]["mcp"] }) =>
+export const Servers = ({
+  all,
+  intro = "Agents that a person starts in this repo get these MCP servers. Runs in CI get none:",
+}: {
+  all: ProjectReview["repos"][number]["mcp"];
+  intro?: string;
+}) =>
   all.length > 0 && (
     <>
-      <p>Agents that a person starts in this repo get these MCP servers. Runs in CI get none:</p>
+      <p>{intro}</p>
       <ul className="restrictions">
         {all.map((one) => {
           const names = "url" in one ? [one.token].filter(Boolean) : one.env;

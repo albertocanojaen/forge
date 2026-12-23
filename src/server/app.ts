@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { PlanEntry } from "../agent/plans.js";
-import { AGENT_IDS, DRAFT, type Terminals } from "../agent/terminal.js";
+import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { PLAN_PROMPT, parsePlan } from "../core/plan.js";
@@ -19,6 +19,7 @@ import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
+import type { TemplateMaker } from "./template-maker.js";
 
 /** The files of the built page, by their path, such as "assets/index.js". */
 export type PageFiles = ReadonlyMap<string, { type: string; body: Uint8Array<ArrayBuffer> }>;
@@ -38,6 +39,7 @@ export type AppOptions = {
   /** The agents that a person talks to on the page. */
   terminals: Terminals;
   projects: Projects;
+  maker: TemplateMaker;
   log: (line: string) => void;
 };
 
@@ -111,6 +113,16 @@ const projectSchema = z.strictObject({
   /** Which of the drafts it is from. */
   plan: z.int().positive().default(1),
 });
+const templateSchema = z.strictObject({
+  id: z.string().regex(/^[0-9a-f]{64}$/),
+  plan: z.int().positive(),
+  owner: z.string(),
+  name: z
+    .string()
+    .max(100)
+    .regex(/^(?!\.{1,2}$)[\w.-]+$/, 'Use letters, digits, ".", "_" and "-" in the name.'),
+  private: z.boolean(),
+});
 const titleSchema = z.strictObject({ title: z.string() });
 const planChange = z.strictObject({ title: z.string().optional(), done: z.boolean().optional() });
 const side = z.int().min(2).max(1000);
@@ -146,6 +158,7 @@ export function createApp({
   service,
   terminals,
   projects,
+  maker,
   log,
 }: AppOptions) {
   const app = new Hono();
@@ -329,6 +342,13 @@ export function createApp({
     projects.templates.remove(repoOf(c));
     return c.json(templatesNow());
   });
+  app.post("/:token/api/new/template/check", async (c) => {
+    const { plan } = await bodyOf(c, z.strictObject({ plan: z.int().positive() }));
+    return c.json(await maker.review(plan));
+  });
+  app.post("/:token/api/new/template/create", async (c) =>
+    c.json({ repo: await maker.create(await bodyOf(c, templateSchema)) }),
+  );
   app.get("/:token/api/new", (c) => c.json({ job: projects.job() }));
   app.post("/:token/api/new/check", async (c) =>
     c.json(await projects.review((await bodyOf(c, planSchema)).text)),
@@ -349,7 +369,8 @@ export function createApp({
   // The plans of a repo, or of the projects that have none yet, one after the other.
   const listOf = async (repo: string): Promise<{ plans: ListedPlan[] }> => {
     const plans = terminals.plans.list(repo);
-    if (repo === DRAFT || !plans.some(({ sprint }) => sprint)) return { plans };
+    if (repo === DRAFT || repo === TEMPLATE || !plans.some(({ sprint }) => sprint))
+      return { plans };
     try {
       const progress = await readProgress(api, repo);
       const of = (sprint?: string) => (sprint ? progress.get(sprint.toLowerCase()) : undefined);
@@ -394,7 +415,7 @@ export function createApp({
     const repo = repoOf(c);
     // Without it, the agent can still ask the person.
     const context =
-      repo === DRAFT
+      repo === DRAFT || repo === TEMPLATE
         ? undefined
         : await readContext(api, repo).catch((error) => {
             if (error instanceof ExplainedError) return undefined;

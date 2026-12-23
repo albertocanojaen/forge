@@ -36,7 +36,7 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | The process | `docs/PROCESS.md` in each new project, and the same text for the agent that makes the plan | No |
 | A server | One script prepares a VPS for staging and production, with Docker, Postgres and backups | No |
 | MCP servers | A template offers them, a plan chooses, and people get them in Claude Code, Codex and OpenCode. A run in CI uses none | No |
-| Own templates | A template can extend another one, and add files, parts, restrictions and MCP servers | No |
+| Own templates | A template can extend another one, and add files, parts, restrictions and MCP servers. A person writes it with their own agent on the local page | No |
 | Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
 | Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | Yes |
 | Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |
@@ -198,6 +198,13 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 - The plans are in `~/.local/share/forge/plans/OWNER/NAME` (the first one) and `~/.local/share/forge/plans-more/OWNER/NAME/NUMBER`, only on this computer.
 - Before an agent starts, Forge writes `forge-context.md` in the folder of the plan: the architecture, the restrictions, the instructions of the repo, and the newest stories with their state. Issues of people without write access are left out, because anybody can write in a public repo.
 - `sprint` in a plan has a name and a goal. Its issues go in a GitHub milestone with that name, and the list shows how many are done.
+
+### Own templates
+
+- `extends` names a template of Forge or an own one. The new one has all of it. It can add restrictions, and cannot remove or change one, also not in a part.
+- On the local page, an agent writes the files in its own folder. Forge copies them, puts them together with each part and with all, checks the restrictions, and shows what is in them. It runs nothing. Only the files that the person saw go into the new repo.
+- Files that look like a secret stop it. Links are left out.
+- The first project from a template runs its commands and tests on the computer of the person, before anything is created on GitHub.
 
 ### MCP servers of a new project
 
