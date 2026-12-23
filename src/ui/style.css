@@ -49,7 +49,7 @@ body {
 
 .top h1 {
   margin: 0;
-  font-size: 1.0625rem;
+  line-height: 0;
 }
 
 h2,

@@ -150,6 +150,22 @@ test("AC1 adds a repo from the list, which is still there after a reload", async
   await expect(page.getByRole("heading", { name: "Add a repo" })).toBeVisible();
 });
 
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`shows the logo and the tab icon in ${colorScheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(url);
+    const logo = page.getByRole("heading", { name: "Forge", exact: true }).getByRole("img");
+    const shown = () =>
+      logo.evaluate(
+        (img: { naturalWidth: number; currentSrc: string }) => img.naturalWidth && img.currentSrc,
+      );
+    await expect.poll(shown).toContain(`/logo-${colorScheme}-`);
+    const icon = await page.locator("link[rel=icon]").getAttribute("href");
+    const answer = await page.request.get(new URL(icon ?? "", page.url()).href);
+    expect(answer.headers()["content-type"]).toBe("image/svg+xml");
+  });
+}
+
 test("AC2 AC3 shows a run that ends, with its proof and links, without a reload", async ({
   page,
 }) => {
@@ -184,7 +200,7 @@ test("AC2 says why a run stopped, and shows a title as text", async ({ page }) =
   await expect(story).toContainText("Stopped");
   await story.locator("summary").click();
   await expect(story).toContainText("implement: The agent reached its limit of 60 turns.");
-  await expect(page.locator("img")).toHaveCount(0);
+  await expect(page.locator("img:not(header.top img)")).toHaveCount(0);
   // Also nothing that the content security policy stopped.
   expect(problems).toEqual([]);
 });

@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import logoDark from "../../assets/logo/logo-dark.svg";
+import logoLight from "../../assets/logo/logo-light.svg";
 import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
 import { Out, Problem, Skeleton } from "./parts.js";
@@ -33,7 +35,12 @@ export function App() {
   return (
     <>
       <header className="top">
-        <h1>Forge</h1>
+        <h1>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcSet={logoDark} />
+            <img src={logoLight} alt="Forge" width="94" height="28" />
+          </picture>
+        </h1>
       </header>
       {!repos && (
         <main>{error ? <Problem text={error} retry={reload} /> : <Skeleton rows={4} />}</main>
