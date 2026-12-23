@@ -1014,7 +1014,7 @@ test("AC3 of #149 lets an agent write a template, and shows what is in it", asyn
   );
   await page.goto(`${url}#project`);
   await page.getByRole("link", { name: "Write one with your agent" }).click();
-  await expect(page.getByRole("heading", { name: "New template" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New template", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Check the template" }).click();
   await expect(page.getByRole("alert")).toContainText("There is no forge-template.yml yet");
   await page.getByRole("button", { name: "Start Claude Code" }).click();
