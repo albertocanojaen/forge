@@ -36,6 +36,10 @@ export function fakeRepo(files: Record<string, string>, answers: Record<string, 
     if (path === "git/ref/heads/main" || path === "git/ref/heads/staging")
       return Response.json({ object: { sha } });
     if (path === `git/commits/${sha}`) return Response.json({ tree: { sha: "b".repeat(40) } });
+    if (path === `git/trees/${sha}` && url.searchParams.has("recursive")) {
+      const tree = Object.keys(files).map((path) => ({ path, type: "blob", mode: "100644" }));
+      return Response.json({ tree, truncated: false });
+    }
     if (path === `git/trees/${sha}`) return Response.json({ tree: list(""), truncated: false });
     const folder = path.startsWith(`git/trees/${sha}:`) ? path.split(":")[1] : undefined;
     const tree = folder ? list(`${folder}/`) : [];

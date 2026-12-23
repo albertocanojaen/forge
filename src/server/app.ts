@@ -9,6 +9,7 @@ import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
+import { readFile, readTree } from "../github/files.js";
 import { createStories, reviewPlan } from "../github/plan.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { createStarter, type Group } from "../github/starter.js";
@@ -273,6 +274,10 @@ export function createApp({
   );
   app.post(`${repoPath}/setup`, async (c) =>
     c.json(await openSetup(api, repoOf(c), own, await bodyOf(c, setupSchema))),
+  );
+  app.get(`${repoPath}/files`, async (c) => c.json(await readTree(api, repoOf(c))));
+  app.get(`${repoPath}/file`, async (c) =>
+    c.json(await readFile(api, repoOf(c), c.req.query("path") ?? "")),
   );
   app.get(`${repoPath}/settings`, async (c) => c.json(await readSettings(api, repoOf(c))));
   app.post(`${repoPath}/settings`, async (c) =>
