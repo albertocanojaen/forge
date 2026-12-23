@@ -57,7 +57,7 @@ The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge
 
 ### Templates for new projects
 
-- `product`: one repo with an API (NestJS), Postgres (Prisma), CI, and the deployment to staging and production with Docker. Parts to add: `web` (Next.js), `worker`, `storage` and `login`.
+- `product`: one repo with an API (NestJS), Postgres (Prisma), CI, and the deployment to staging and production with Docker. Parts to add: `web` (Next.js), `mobile` (Expo), `worker`, `storage` and `login`.
 - `web`: only a page with React.
 - Your own: add a file `forge-template.yml` to any GitHub repo that has a `package.json`, and add the repo on the page "New project". Forge uses the commit that you saw until you take a newer one. Its commands run on your computer, so add only repos that you trust.
 

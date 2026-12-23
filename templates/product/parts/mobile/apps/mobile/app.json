@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "__NAME__",
+    "slug": "__NAME__",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.example.app",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.example.app"
+    }
+  }
+}
