@@ -35,8 +35,8 @@ cp "$work/own_key.pub" ~/.ssh/authorized_keys
 prepare
 [[ "$(logins)" == "passwordauthentication no" ]] || fail "people can still use a password"
 [[ "$(secrets)" == "$kept" ]] || fail "a secret has changed"
-[[ "$(sudo cut -d= -f2 /home/deploy/try-it/*/.env | grep -cE '^[0-9a-f]{64}$')" == 4 ]] || fail "a secret is missing"
-[[ -z "$(sudo cut -d= -f2 /home/deploy/try-it/*/.env | grep -E '^[0-9a-f]{64}$' | sort | uniq -d)" ]] || fail "both use the same secret"
+[[ "$(sudo cut -d= -f2 /home/deploy/try-it/{staging,production}/.env | grep -cE '^[0-9a-f]{64}$')" == 4 ]] || fail "a secret is missing"
+[[ -z "$(sudo cut -d= -f2 /home/deploy/try-it/{staging,production}/.env | grep -E '^[0-9a-f]{64}$' | sort | uniq -d)" ]] || fail "both use the same secret"
 [[ "$(sudo stat --format %a /home/deploy/try-it/staging/.env)" == 600 ]] || fail "others can read the secrets"
 sudo ufw status | tee /dev/stderr | grep "Status: active" >/dev/null || fail "the firewall is off"
 
