@@ -61,7 +61,8 @@ jobs:
           - product storage
           - product login
           - product web login
-          - product web worker storage login
+          - product mobile
+          - product web worker storage login mobile
     services:
       postgres:
         image: postgres:18-alpine
@@ -92,5 +93,5 @@ jobs:
         env:
           DATABASE_URL: postgresql://app:app@localhost:5432/app
       # The real images, a release, a broken release and a backup. This computer is the server.
-      - if: matrix.choice == 'product web worker storage login'
+      - if: matrix.choice == 'product web worker storage login mobile'
         run: scripts/try-deploy.sh "$RUNNER_TEMP/try/try-it" "$RUNNER_TEMP/server"

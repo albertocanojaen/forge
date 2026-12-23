@@ -100,3 +100,12 @@ parts:
         at: rules
         text: |-
           - A route that is not for everybody has `@UseGuards(SessionGuard)`, and gets the person with `@CurrentUser()`. Check in each query that the data belongs to that person, and test it with a second one: `testPerson()` gives you one.
+  mobile:
+    description: An app for iPhone and Android with Expo, that uses the API. Without the publishing in the stores
+    insert:
+      - file: AGENTS.md
+        at: apps
+        text: "- `apps/mobile/`: the app for iPhone and Android, with Expo. Start it with `pnpm --filter @app/mobile start`."
+      - file: AGENTS.md
+        at: rules
+        text: "- Take new packages of `apps/mobile` in the versions that `pnpm --filter @app/mobile exec expo install` chooses. An installed app is old for a long time, so the API must go on to work with it."
