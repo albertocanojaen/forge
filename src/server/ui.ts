@@ -1,0 +1,86 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { extname, join, sep } from "node:path";
+import { createAdaptorServer, type ServerType } from "@hono/node-server";
+import { createApp, type PageFiles } from "./app.js";
+import { openInBrowser } from "./open.js";
+
+/** Always the same when it is free, so the address looks familiar. */
+const PORT = 4680;
+const HOST = "127.0.0.1";
+
+const TYPES: Record<string, string> = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+export type UiOptions = {
+  args: string[];
+  log: (line: string) => void;
+  open?: (url: string) => Promise<boolean>;
+  port?: number;
+  /** The built page. */
+  folder?: string;
+};
+
+/** `forge ui`: starts the server and opens the page. Gives `undefined` when it could not start. */
+export async function startUi(options: UiOptions): Promise<ServerType | undefined> {
+  const { args, log, open = openInBrowser, port = PORT } = options;
+  try {
+    if (args.length > 0) throw new Error(`"forge ui" takes no options, but got "${args[0]}".`);
+    const token = randomBytes(32).toString("base64url");
+    const page = readPage(options.folder ?? join(import.meta.dirname, "../ui"));
+    const app = createApp({ token, page, port: () => portOf(server) });
+    const server = createAdaptorServer({ fetch: app.fetch });
+    await listen(server, port);
+
+    const url = `http://${HOST}:${portOf(server)}/${token}/`;
+    log(`Forge is open at ${url}\nKeep this address to yourself. Press Ctrl+C to stop.`);
+    if (!(await open(url))) log("No browser could be started. Open the address yourself.");
+    return server;
+  } catch (error) {
+    log(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
+const portOf = (server: ServerType) => (server.address() as AddressInfo).port;
+
+/** On the port, or on any free one when another program has it. */
+async function listen(server: ServerType, port: number): Promise<void> {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, HOST, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : "";
+    // Windows can reserve a port, which gives EACCES.
+    if (port === 0 || (code !== "EADDRINUSE" && code !== "EACCES")) throw error;
+    await listen(server, 0);
+  }
+}
+
+/** All files at once, so no path of a request ever reaches the disk. */
+function readPage(folder: string): PageFiles {
+  if (!existsSync(join(folder, "index.html"))) {
+    throw new Error('The page is not built. Install a release of Forge, or run "pnpm build".');
+  }
+  const files = readdirSync(folder, { recursive: true, withFileTypes: true });
+  return new Map(
+    files
+      .filter((file) => file.isFile())
+      .map((file) => {
+        const full = join(file.parentPath, file.name);
+        const type = TYPES[extname(file.name)] ?? "application/octet-stream";
+        const path = full.slice(folder.length + 1).replaceAll(sep, "/");
+        return [path, { type, body: new Uint8Array(readFileSync(full)) }];
+      }),
+  );
+}

@@ -6,6 +6,7 @@ import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
 import { askInTerminal, init } from "./init.js";
 import { verifyJob } from "./report/verify-job.js";
+import { startUi } from "./server/ui.js";
 
 const HELP = `Usage: forge <command>
 
@@ -30,6 +31,10 @@ if (command === "--help" || command === "-h") {
     log: (line) => process.stdout.write(`${line}\n`),
     ask: process.stdin.isTTY && process.stdout.isTTY ? askInTerminal : undefined,
   });
+} else if (command === "ui") {
+  // The server keeps the process alive.
+  const server = await startUi({ args, log: (line) => process.stdout.write(`${line}\n`) });
+  if (!server) process.exitCode = 1;
 } else if (command === "gate") {
   process.exitCode = await gateJob(process.env, log);
 } else if (command === "implement") {
