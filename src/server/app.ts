@@ -8,6 +8,7 @@ import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
+import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
 
@@ -71,6 +72,19 @@ const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().
 
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
+const startSchema = z.strictObject({
+  stories: z
+    .array(
+      z.strictObject({
+        repo: repoName,
+        number: z.int().positive(),
+        digest: z.string().regex(/^[0-9a-f]{64}$/),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+
 const HEADERS = {
   "cache-control": "no-store",
   "content-security-policy":
@@ -90,6 +104,7 @@ const same = (a: string, b: string) => {
 /** The app of `forge ui`. Nothing is answered before the three checks at the top. */
 export function createApp({ token, port, page, repos, api, own, service, log }: AppOptions) {
   const app = new Hono();
+  const starter = createStarter({ api });
 
   const refuse = (c: Context, why: string) =>
     c.json({ error: `${why} Open the address that "forge ui" printed.` }, 403, HEADERS);
@@ -146,10 +161,14 @@ export function createApp({ token, port, page, repos, api, own, service, log }: 
   app.delete("/:token/api/workspaces", async (c) =>
     c.json({ workspaces: repos.drop((await bodyOf(c, nameSchema)).name) }),
   );
-  app.get("/:token/api/stories", async (c) => {
+  const spaceOf = (c: Context) => {
     const name = c.req.query("workspace");
     const workspace = repos.workspaces().find((one) => one.name === name);
-    if (!workspace) throw new ExplainedError("There is no such workspace. Reload the page.");
+    if (workspace) return workspace;
+    throw new ExplainedError("There is no such workspace. Reload the page.");
+  };
+  app.get("/:token/api/stories", async (c) => {
+    const workspace = spaceOf(c);
     // One repo with a problem must not hide the others.
     const read = async (repo: string): Promise<RepoStories> => {
       try {
@@ -160,6 +179,32 @@ export function createApp({ token, port, page, repos, api, own, service, log }: 
       }
     };
     return c.json({ repos: await Promise.all(workspace.repos.map(read)) });
+  });
+
+  /** The repos that share a limit with this one. A repo without a workspace has its own. */
+  const groupOf = (repo: string): Group => {
+    const same = (other: string) => other.toLowerCase() === repo.toLowerCase();
+    if (!repos.read().some(same)) {
+      throw new ExplainedError(`${repo} is not in your list. Add it first.`);
+    }
+    return repos.workspaces().find((one) => one.repos.some(same)) ?? { repos: [repo], parallel: 2 };
+  };
+  app.get("/:token/api/backlog", async (c) => c.json(await starter.backlog(spaceOf(c))));
+  app.get("/:token/api/repos/:owner/:name/backlog", async (c) => {
+    const repo = repoOf(c);
+    const { repos: found, ...counts } = await starter.backlog(groupOf(repo));
+    const same = (one: { repo: string }) => one.repo.toLowerCase() === repo.toLowerCase();
+    return c.json({ repos: found.filter(same), ...counts });
+  });
+  app.post("/:token/api/start", async (c) => {
+    const { stories } = await bodyOf(c, startSchema);
+    return c.json({ results: await starter.start(stories, groupOf) });
+  });
+  app.post("/:token/api/repos/:owner/:name/stories/:number/stop", async (c) => {
+    const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
+    if (!number.success) return c.notFound();
+    await starter.stop(repoOf(c), number.data);
+    return c.json({});
   });
 
   app.get("/:token/api/daemon", async (c) => {

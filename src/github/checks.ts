@@ -127,7 +127,7 @@ async function agentOf(api: Api, repo: string, branch: string): Promise<Runtime>
   }
 }
 
-async function hasWorkflow(api: Api, repo: string, branch: string): Promise<boolean> {
+export async function hasWorkflow(api: Api, repo: string, branch: string): Promise<boolean> {
   const folder = ".github/workflows";
   const sha = await tipOf(api, repo, branch);
   const files = (await listFolder(api, repo, sha, folder)).filter(

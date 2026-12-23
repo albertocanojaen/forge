@@ -2,7 +2,8 @@ import { useState } from "react";
 import type { RepoStories } from "../server/app.js";
 import type { Workspace } from "../server/repo-list.js";
 import { call, messageOf, useLoad } from "./api.js";
-import { Problem, Skeleton } from "./parts.js";
+import { BacklogView } from "./backlog.js";
+import { Problem, Skeleton, Tabs } from "./parts.js";
 import { isWorking, StoryGroups } from "./stories.js";
 
 export type Spaces = { workspaces: Workspace[] };
@@ -18,15 +19,13 @@ const has = (repos: string[], repo: string) =>
 export const freeRepos = (repos: string[], workspaces: Workspace[]) =>
   repos.filter((repo) => !workspaces.some((one) => has(one.repos, repo)));
 
-export function WorkspaceView({ workspace }: { workspace: Workspace }) {
+const VIEWS = [
+  ["", "Stories"],
+  ["backlog", "Backlog"],
+] as const;
+
+export function WorkspaceView({ workspace, view }: { workspace: Workspace; view: string }) {
   const { name, repos, parallel } = workspace;
-  const { data, error, reload } = useLoad<{ repos: RepoStories[] }>(
-    `stories?workspace=${encodeURIComponent(name)}`,
-    (found) => (found?.repos.some(({ stories }) => isWorking(stories)) ? 20 : 120),
-  );
-  const stories = data?.repos.flatMap(({ repo, stories }) =>
-    stories.map((story) => ({ ...story, repo })),
-  );
   return (
     <>
       <div className="heading">
@@ -37,25 +36,50 @@ export function WorkspaceView({ workspace }: { workspace: Workspace }) {
         {repos.length === 1 ? "1 repo" : `${repos.length} repos`}, up to {parallel}{" "}
         {parallel === 1 ? "run" : "runs"} at once
       </p>
-      {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Skeleton rows={4} />}
-      {data?.repos.map(
-        ({ repo, error }) => error && <Problem key={repo} text={`${repo}: ${error}`} />,
-      )}
-      {repos.length === 0 && (
+      <Tabs views={VIEWS} view={view} link={(path) => spaceLink(name, path)} />
+      {repos.length === 0 ? (
         <div className="empty">
           <h3>No repos in this workspace</h3>
           <p>Choose the repos that belong to it, and their stories show up here together.</p>
           <a href={spaceLink(name, "edit")}>Choose repos</a>
         </div>
+      ) : view === "backlog" ? (
+        <BacklogView
+          path={`backlog?workspace=${encodeURIComponent(name)}`}
+          stories={spaceLink(name)}
+        />
+      ) : (
+        <AllStories name={name} />
       )}
-      {repos.length > 0 && stories?.length === 0 && (
+    </>
+  );
+}
+
+function AllStories({ name }: { name: string }) {
+  const { data, error, reload } = useLoad<{ repos: RepoStories[] }>(
+    `stories?workspace=${encodeURIComponent(name)}`,
+    (found) => (found?.repos.some(({ stories }) => isWorking(stories)) ? 20 : 120),
+  );
+  const stories = data?.repos.flatMap(({ repo, stories }) =>
+    stories.map((story) => ({ ...story, repo })),
+  );
+  return (
+    <>
+      {error && <Problem text={error} retry={reload} />}
+      {!data && !error && <Skeleton rows={4} />}
+      {data?.repos.map(
+        ({ repo, error }) => error && <Problem key={repo} text={`${repo}: ${error}`} />,
+      )}
+      {stories?.length === 0 && (
         <div className="empty">
           <h3>No stories yet</h3>
-          <p>Open a repo on the left to see what it needs before its first run.</p>
+          <p>
+            Choose issues in the <a href={spaceLink(name, "backlog")}>backlog</a> to start the first
+            runs.
+          </p>
         </div>
       )}
-      <StoryGroups stories={stories ?? []} />
+      <StoryGroups stories={stories ?? []} showRepo onStop={reload} />
     </>
   );
 }

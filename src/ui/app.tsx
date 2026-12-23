@@ -3,7 +3,8 @@ import logoDark from "../../assets/logo/logo-dark.svg";
 import logoLight from "../../assets/logo/logo-light.svg";
 import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
-import { Out, Problem, Skeleton } from "./parts.js";
+import { BacklogView } from "./backlog.js";
+import { Out, Problem, Skeleton, Tabs } from "./parts.js";
 import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
 import { SetupView } from "./setup.js";
@@ -129,7 +130,7 @@ export function App() {
                 onSave={setSaved}
               />
             ) : workspace ? (
-              <WorkspaceView key={workspace.name} workspace={workspace} />
+              <WorkspaceView key={workspace.name} workspace={workspace} view={view} />
             ) : repo ? (
               <Repo key={repo} repo={repo} view={view} onRemove={setRepos} />
             ) : (
@@ -153,6 +154,7 @@ function decode(text: string) {
 
 const VIEWS = [
   ["", "Stories"],
+  ["backlog", "Backlog"],
   ["setup", "Setup"],
   ["settings", "Settings"],
 ] as const;
@@ -178,22 +180,13 @@ function Repo({ repo, view, onRemove }: RepoProps) {
         </button>
       </div>
       {problem && <Problem text={problem} />}
-      <div className="tabs">
-        {VIEWS.map(([path, name]) => (
-          <a
-            key={path}
-            className="tab"
-            href={`#${repo}${path && `/${path}`}`}
-            aria-current={view === path ? "page" : undefined}
-          >
-            {name}
-          </a>
-        ))}
-      </div>
+      <Tabs views={VIEWS} view={view} link={(path) => `#${repo}${path && `/${path}`}`} />
       {view === "setup" ? (
         <SetupView repo={repo} />
       ) : view === "settings" ? (
         <SettingsView repo={repo} />
+      ) : view === "backlog" ? (
+        <BacklogView path={`repos/${repo}/backlog`} stories={`#${repo}`} />
       ) : (
         <StoryList repo={repo} loaded={stories} />
       )}
