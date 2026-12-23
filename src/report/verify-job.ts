@@ -83,23 +83,30 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     log(`\n::${pause}::\nThe command ${ended.ok ? "went well" : ended.reason}.`);
     return ended.ok;
   };
-  const collect = (testsOk: boolean, since: number): TestResults => {
+  const collect = (testsOk: boolean, since: number, expected: string[]): TestResults => {
     let files: JUnitFiles;
     try {
-      files = readJUnitFiles({ checkout, junit: app.junit, since });
+      files = readJUnitFiles({ checkout, junit: app.junit, since, expected });
     } catch (error) {
       log(`The JUnit file cannot be used: ${inLog(messageOf(error))}`);
       return problem("bad_junit");
     }
-    const { report, missing, empty } = files;
+    const { report, missing, listed, unclear } = files;
     if (!report) return problem("no_junit");
     // The tests that did not run could be the ones that fail, so the others prove nothing.
-    if (missing.length > 0) {
-      log(`These files of app.junit are missing: ${listInLog(missing)}`);
+    if (listed.length > 0) {
+      log(`These files of app.junit are missing: ${listInLog(listed)}`);
       return problem("no_junit");
     }
-    if (!testsOk && empty.length > 0) {
-      log(`The tests failed, and these folders have no JUnit file: ${listInLog(empty)}`);
+    if (!testsOk && missing.length + unclear.length > 0) {
+      if (missing.length > 0) {
+        log(`The tests failed, and these JUnit files are missing: ${listInLog(missing)}`);
+      }
+      if (unclear.length > 0) {
+        log(
+          `The tests failed, and Forge cannot tell if all files are there for: ${listInLog(unclear)}. List the path of each file in app.junit, without "*".`,
+        );
+      }
       return problem("tests_incomplete");
     }
     return !testsOk && report.failed === 0 ? problem("tests_incomplete") : { report };
@@ -110,11 +117,11 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   let since: number | undefined;
   if (await run(app.install, limits.installMs)) {
     // The branch can hold old or made-up files, which would count when the tests write none.
-    removeJUnitFiles({ checkout, junit: app.junit });
+    const expected = removeJUnitFiles({ checkout, junit: app.junit });
     // The clock of the file system is a few milliseconds behind, so leave a gap around this moment.
     since = Date.now() + 10;
     await wait(30);
-    results = collect(await run(app.test, limits.testMs), since);
+    results = collect(await run(app.test, limits.testMs), since, expected);
   } else {
     results = problem("install_failed");
   }

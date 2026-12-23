@@ -35,7 +35,8 @@ const link = (target: string, path: string) => {
 };
 const PATTERN = "{apps,packages}/*/reports/junit.xml";
 const read = (junit: string | string[] = PATTERN, limits = {}, since = 0) =>
-  readJUnitFiles({ checkout, junit, since, limits: { ...JUNIT_LIMITS, ...limits } }).report;
+  readJUnitFiles({ checkout, junit, since, expected: [], limits: { ...JUNIT_LIMITS, ...limits } })
+    .report;
 const names = (junit?: string | string[]) => read(junit)?.tests.map(({ name }) => name);
 
 it.each([

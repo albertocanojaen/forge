@@ -135,7 +135,7 @@ guardrails:
   protected_paths: []             # added to the built-in list
 ```
 
-When each package of a repo writes its own JUnit file, `junit` can be a list or a pattern, such as `"{apps,packages}/*/junit.xml"`. All files count as one report, and if one of them cannot be used, nothing is proven. The same holds when a file without a `*` in its path is missing, or when the tests fail and a folder that a `*` stands for has no file. So list the paths of the packages that have tests if you can. A `*` stands for one name, but not for a hidden one or `node_modules`. Give the tests a full run without a cache, because old files are removed first.
+When each package of a repo writes its own JUnit file, `junit` can be a list or a pattern, such as `"{apps,packages}/*/junit.xml"`. All files count as one report, and if one of them cannot be used, nothing is proven. Listing the path of each file is the safest: a missing one is always noticed. With a `*`, Forge cannot notice a missing file while the test command succeeds, and when the command fails, nothing is proven unless every folder that the `*` stands for has its file. A `*` in the file name proves nothing after a failure. A `*` stands for one name, but not for a hidden one or `node_modules`. Give the tests a full run without a cache, because old files are removed first.
 
 The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `forge.yml`.
 
