@@ -1,0 +1,27 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalEnv": ["DATABASE_URL", "API_URL", "PORT"],
+  "tasks": {
+    "generate": {
+      "outputs": ["src/generated/**"],
+      "inputs": ["prisma/schema/**", "prisma.config.ts", "package.json"]
+    },
+    "dev": {
+      "dependsOn": ["@app/db#generate"],
+      "cache": false,
+      "persistent": true
+    },
+    "typecheck": {
+      "dependsOn": ["@app/db#generate"],
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["@app/db#generate"],
+      "cache": false
+    },
+    "build": {
+      "dependsOn": ["@app/db#generate"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+    }
+  }
+}

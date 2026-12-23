@@ -1,0 +1,12 @@
+node_modules
+dist
+.next
+.turbo
+next-env.d.ts
+packages/db/src/generated
+junit.xml
+evidence
+*.tsbuildinfo
+.env
+.env.*
+!.env.example

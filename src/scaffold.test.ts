@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { parse } from "yaml";
 import { criteriaIn } from "./core/criteria.js";
 import { type Run, runProgram, scaffold } from "./scaffold.js";
 import { createTemplates } from "./templates.js";
@@ -68,6 +69,18 @@ it("AC5 of #123 makes the project with its decisions, its tests and the files of
   expect(read(".github/ISSUE_TEMPLATE/story.md")).toBe("story\n");
   // It must not be proof for the first criterion of a story.
   expect(criteriaIn(read("src/App.test.tsx"))).toEqual([]);
+});
+
+it("AC3 of #124 finds the results of every package that has tests", async () => {
+  const files = ["apps/api", "apps/web", "packages/db", "tests"].map((one) => `${one}/junit.xml`);
+  const results = Object.fromEntries(files.map((file) => [file, PASSED]));
+  const folder = await make(fakes(results).run, "product", ["web"]);
+  const { app } = parse(readFileSync(join(folder, "forge.yml"), "utf8"));
+  expect(app.junit).toEqual(files);
+  const missing = fakes({ ...results, "tests/junit.xml": report("<failure/>") });
+  await expect(make(missing.run, "product", ["web"])).rejects.toThrow(
+    "no passing test in tests/junit.xml",
+  );
 });
 
 it.each([

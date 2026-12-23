@@ -1,0 +1,19 @@
+name: Product
+description: >-
+  One repo for a whole product: an API with NestJS, a Postgres database with Prisma, shared
+  packages and CI. Tests need no Docker and no secret.
+commands:
+  - pnpm install
+  - pnpm format
+  - pnpm lint
+  - pnpm typecheck
+  - pnpm build
+parts:
+  web:
+    description: A page with Next.js that uses the API
+    insert:
+      - file: AGENTS.md
+        at: apps
+        text: |-
+          - `apps/web/`: the page, with Next.js. Its server calls the API through `app/api.ts`; the browser never does.
+          - `tests/`: one test for each feature that goes from the page through the API into the database.

@@ -54,7 +54,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        choice: [web]
+        choice: [web, product, product web]
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: app
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready --username app" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,3 +78,9 @@ jobs:
       - run: node scripts/try-template.mjs "$RUNNER_TEMP/try" $CHOICE
         env:
           CHOICE: ${{ matrix.choice }}
+      # The migrations work on a real Postgres, and make what the schema says.
+      - if: startsWith(matrix.choice, 'product')
+        run: pnpm db:deploy && pnpm db:check
+        working-directory: ${{ runner.temp }}/try/try-it
+        env:
+          DATABASE_URL: postgresql://app:app@localhost:5432/app

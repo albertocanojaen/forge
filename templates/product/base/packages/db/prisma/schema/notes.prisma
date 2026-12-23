@@ -1,0 +1,8 @@
+model Note {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  text      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@map("notes")
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@app/tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.tsx"
+  },
+  "devDependencies": {
+    "@app/api": "workspace:*",
+    "@app/web": "workspace:*",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsx": "4.23.16"
+  }
+}
