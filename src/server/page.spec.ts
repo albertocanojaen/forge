@@ -86,6 +86,10 @@ const answer: typeof fetch = async (address, init) => {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
     return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
   }
+  if (path.includes("/milestones")) {
+    const one = { number: 1, title: "Sprint 1", open_issues: 1, closed_issues: 2 };
+    return Response.json([one]);
+  }
   if (/\/repos\/o\/shop\/issues(\?|$)/.test(path)) {
     if (method === "GET") return Response.json(github.planned);
     const { title, body } = JSON.parse(String(init?.body));
@@ -900,7 +904,8 @@ while read -r line; do echo "# $line" > docs/idea.md; echo "$line" > "$line.txt"
     await file.click();
     const text = page.getByRole("region", { name: "docs/idea.md" });
     await expect(text.locator("code")).toHaveText("# <b>First</b>");
-    await expect(page.locator(".written li")).toHaveCount(1);
+    // In a repo, the other one is what Forge told the agent.
+    await expect(page.locator(".written li")).toHaveCount(place === "project" ? 1 : 2);
     await page.locator(".screen").click();
     await page.keyboard.type(`Second${i}`);
     await page.keyboard.press("Enter");
@@ -965,4 +970,32 @@ test("AC2 of #143 shows the restrictions before the project is created", async (
     page.getByRole("button", { name: "Create ann/tea-shop" }).boundingBox(),
   ]);
   expect(above?.y).toBeLessThan(below?.y ?? 0);
+});
+
+test("AC1 AC2 AC4 of #145 starts the next sprint, and keeps the first one", async ({ page }) => {
+  withShop();
+  const first = terminals.state("o/shop").folder;
+  mkdirSync(first, { recursive: true });
+  const sprint = "sprint: { name: Sprint 1, goal: A cart. }\n";
+  writeFileSync(join(first, "forge-plan.yaml"), `${sprint}${PLAN}`);
+  await page.goto(`${url}#o/shop/plan`);
+  const text = page.getByLabel("Text of forge-plan.yaml");
+  await expect(text).toHaveValue(/Sprint 1/);
+  const plans = page.locator(".stack");
+  await expect(plans.getByRole("link", { name: "First plan" })).toContainText(
+    "Sprint 1: 2 of 3 done",
+  );
+  await plans.getByRole("button", { name: "New plan" }).click();
+  await expect(plans.getByLabel("Title of the new plan")).toHaveValue("Sprint 2");
+  await plans.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("heading", { name: "Sprint 2" })).toBeVisible();
+  await expect(text).toHaveValue("");
+
+  await plans.getByRole("link", { name: "First plan" }).click();
+  await expect(text).toHaveValue(/Sprint 1/);
+  await page.getByRole("button", { name: "Mark as done" }).click();
+  await expect(page.getByRole("button", { name: "Open it again" })).toBeVisible();
+  await expect(plans.getByText("Done (1)")).toBeVisible();
+  await page.goto(`${url}#o/shop/plan/9`);
+  await expect(page.getByRole("alert")).toContainText("There is no such plan");
 });

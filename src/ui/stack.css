@@ -1,0 +1,43 @@
+.stack li a {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 2px solid transparent;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.stack li a:hover {
+  background: var(--hover);
+}
+
+.stack li a[aria-current] {
+  border-left-color: var(--text);
+  background: var(--hover);
+  font-weight: 600;
+}
+
+.stack li a[aria-current] .quiet {
+  font-weight: 400;
+}
+
+.stack .inline {
+  margin-bottom: 1rem;
+}
+
+.stack .inline label {
+  flex: 0 1 20rem;
+}
+
+.current {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.current h3 {
+  font-size: 1.125rem;
+}

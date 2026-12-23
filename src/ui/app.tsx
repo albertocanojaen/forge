@@ -53,13 +53,15 @@ export function App() {
   // "#owner/name", "#owner/name/settings", "#w/workspace" or "#w/workspace/edit"
   const [owner, name = "", view = "", ...rest] = hash.split("/");
   const own = repos?.find((other) => other === `${owner}/${name}`);
+  // "#project/2" is the second draft.
+  const page = own || (name && owner !== "project") ? "" : owner;
   const workspace = own
     ? undefined
     : workspaces?.find((one) =>
         owner === "w" ? one.name === decode(name) : hash === "" && one === workspaces[0],
       );
   const repo =
-    workspace || ["add", "daemon", "new", "project"].includes(hash)
+    workspace || ["add", "daemon", "new", "project"].includes(page ?? "")
       ? undefined
       : (own ?? repos?.[0]);
 
@@ -105,7 +107,7 @@ export function App() {
               href="#add"
               className="plus"
               aria-current={
-                repo || workspace || ["daemon", "new", "project"].includes(hash)
+                repo || workspace || ["daemon", "new", "project"].includes(page ?? "")
                   ? undefined
                   : "page"
               }
@@ -116,7 +118,7 @@ export function App() {
             <a
               href="#project"
               className="more-links"
-              aria-current={hash === "project" ? "page" : undefined}
+              aria-current={page === "project" ? "page" : undefined}
             >
               <Icon name="plus" />
               New project
@@ -162,8 +164,8 @@ export function App() {
             )
           ) : hash === "daemon" ? (
             <BackgroundView />
-          ) : hash === "project" ? (
-            <NewProject onAdd={setChanged} />
+          ) : page === "project" ? (
+            <NewProject onAdd={setChanged} plan={name || undefined} />
           ) : hash === "new" || (workspace && view === "edit") ? (
             <WorkspaceForm
               key={hash}
@@ -204,7 +206,7 @@ const VIEWS = [
 type RepoProps = {
   repo: string;
   view: string;
-  /** Of the file, when `view` is "files". */
+  /** Of the file, when `view` is "files", or the number of a plan. */
   path: string;
   onRemove: (repos: string[]) => void;
 };
@@ -274,7 +276,7 @@ function Repo({ repo, view, path, onRemove }: RepoProps) {
             <Remove repo={repo} onRemove={onRemove} />
           </>
         ) : view === "plan" ? (
-          <PlanView repo={repo} />
+          <PlanView repo={repo} plan={path || undefined} />
         ) : view === "merge" ? (
           <MergesView repo={repo} />
         ) : view === "backlog" ? (

@@ -47,6 +47,8 @@ export type NewRepo = z.infer<typeof newRepoSchema>;
 
 const planSchema = z.strictObject({
   brief: z.string().trim().default(""),
+  /** The issues go in a milestone with this name. Several plans can add to one sprint. */
+  sprint: z.strictObject({ name: line.max(60), goal: line }).optional(),
   /** Only for a project that has no repo yet. */
   project: newRepoSchema.optional(),
   /** The same for a project that gets several repos. */
@@ -90,6 +92,7 @@ export type PlanStory = Plan["stories"][number];
 
 const EXAMPLE: z.input<typeof planSchema> = {
   brief: "A small shop where people buy without an account.",
+  sprint: { name: "Sprint 1", goal: "A person can fill a cart and sees what it costs." },
   stories: [
     {
       key: "empty-cart",
@@ -122,7 +125,8 @@ const RULES = `- "key" is a short name that no other story has. Keep it when you
 - One story is one small pull request. Use at most ${MAX_STORIES} stories.
 - Each criterion is one line that says "Given ..., when ..., then ...", and a test can check it. Do not number them.
 - "needs" has the keys of stories that must be done first. Those come earlier in the file.
-- "brief", "read_first", "out_of_scope" and "needs" can be left out. Use no other fields.
+- "sprint" has a name and one goal that a person can try at the end. Put in it only the stories that the goal needs.
+- "brief", "sprint", "read_first", "out_of_scope" and "needs" can be left out. Use no other fields.
 - Put texts with ": " or "#" between quotes, because the file is YAML.`;
 
 const CHECKS = `  - { kind: imports, in: [paths], never: [packages or paths], except: [the same] }: these files do not import those

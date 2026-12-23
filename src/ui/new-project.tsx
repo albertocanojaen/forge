@@ -3,13 +3,14 @@ import type { ProjectJob, ProjectReview } from "../server/new-project.js";
 import { call, messageOf, useLoad } from "./api.js";
 import { Icon, Problem, Text } from "./parts.js";
 import { issues, PlanDesk, StoryRow } from "./plan.js";
+import { PlanStack } from "./stack.js";
 
 /** The name that the server has for a project without a repo. */
 const DRAFT = "-/new";
 
 type Props = { onAdd: (repos: string[]) => void };
 
-export const NewProject = ({ onAdd }: Props) => (
+export const NewProject = ({ onAdd, plan }: Props & { plan: string | undefined }) => (
   <>
     <div className="heading">
       <h2>New project</h2>
@@ -18,9 +19,18 @@ export const NewProject = ({ onAdd }: Props) => (
       Tell your agent what you want to build. Nothing is created until you have read the plan and
       say yes.
     </p>
-    <PlanDesk<ProjectReview> repo={DRAFT} check="new/check" prompt="new-prompt">
-      {(review, text) => <Create review={review} text={text} onAdd={onAdd} />}
-    </PlanDesk>
+    <PlanStack
+      repo={DRAFT}
+      chosen={plan}
+      link={(id) => `project/${id}`}
+      suggest={(count) => `Project ${count}`}
+    >
+      {({ id }) => (
+        <PlanDesk<ProjectReview> place={`${DRAFT}/${id}`} check="new/check" prompt="new-prompt">
+          {(review, text) => <Create review={review} text={text} plan={id} onAdd={onAdd} />}
+        </PlanDesk>
+      )}
+    </PlanStack>
     <Templates />
   </>
 );
@@ -122,7 +132,9 @@ const Restrictions = ({ all }: { all: ProjectReview["repos"][number]["restrictio
   </>
 );
 
-function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: string }) {
+type CreateProps = Props & { review: ProjectReview; text: string; plan: number };
+
+function Create({ review, text, plan, onAdd }: CreateProps) {
   const { name, owners, repos, stories, brief, decisions } = review;
   const several = repos.length > 1;
   const [owner, setOwner] = useState(owners[0] ?? "");
@@ -148,7 +160,7 @@ function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: 
     setAsked(true);
     setProblem(undefined);
     try {
-      await call("new/create", "POST", { text, owner, private: hidden });
+      await call("new/create", "POST", { text, owner, private: hidden, plan });
       reload();
     } catch (error) {
       setProblem(messageOf(error));

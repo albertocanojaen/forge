@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { AGENT_IDS, type Terminals } from "../agent/terminal.js";
+import type { PlanEntry } from "../agent/plans.js";
+import { AGENT_IDS, DRAFT, type Terminals } from "../agent/terminal.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { PLAN_PROMPT, parsePlan } from "../core/plan.js";
@@ -9,9 +10,10 @@ import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
+import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
 import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
-import { createStories, reviewPlan } from "../github/plan.js";
+import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
@@ -83,6 +85,7 @@ const settingsSchema = z.strictObject({
 const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
+export type ListedPlan = PlanEntry & { progress?: Progress | undefined };
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
 const startSchema = z.strictObject({
@@ -105,7 +108,11 @@ const projectSchema = z.strictObject({
   text: z.string(),
   owner: z.string(),
   private: z.boolean(),
+  /** Which of the drafts it is from. */
+  plan: z.int().positive().default(1),
 });
+const titleSchema = z.strictObject({ title: z.string() });
+const planChange = z.strictObject({ title: z.string().optional(), done: z.boolean().optional() });
 const side = z.int().min(2).max(1000);
 const sizeSchema = z.strictObject({ cols: side, rows: side });
 const agentSchema = sizeSchema.extend({ agent: z.enum(AGENT_IDS) });
@@ -334,31 +341,73 @@ export function createApp({
     return c.json(await createStories(api, repoOf(c), parsePlan(text), keys));
   });
 
+  // The plans of a repo, or of the projects that have none yet, one after the other.
+  const listOf = async (repo: string): Promise<{ plans: ListedPlan[] }> => {
+    const plans = terminals.plans.list(repo);
+    if (repo === DRAFT || !plans.some(({ sprint }) => sprint)) return { plans };
+    try {
+      const progress = await readProgress(api, repo);
+      const of = (sprint?: string) => (sprint ? progress.get(sprint.toLowerCase()) : undefined);
+      return { plans: plans.map((one) => ({ ...one, progress: of(one.sprint) })) };
+    } catch (error) {
+      // The plans are on this computer, so they are there without GitHub too.
+      if (error instanceof ExplainedError) return { plans };
+      throw error;
+    }
+  };
+  const plansPath = "/:token/api/plans/:owner/:name";
+  const planPath = `${plansPath}/:plan{[1-9][0-9]{0,5}}`;
+  const placeOf = (c: Context) => {
+    const [repo, plan] = [repoOf(c), Number(c.req.param("plan"))];
+    if (!terminals.plans.has(repo, plan)) {
+      throw new ExplainedError("There is no such plan any more. Reload the page.");
+    }
+    return plan === 1 ? repo : `${repo}/${plan}`;
+  };
+  app.get(plansPath, async (c) => c.json(await listOf(repoOf(c))));
+  app.post(plansPath, async (c) => {
+    const { title } = await bodyOf(c, titleSchema);
+    return c.json({ id: terminals.plans.add(repoOf(c), title) });
+  });
+  app.post(planPath, async (c) => {
+    terminals.plans.change(repoOf(c), Number(c.req.param("plan")), await bodyOf(c, planChange));
+    return c.json({});
+  });
+
   // A program starts here, but only after the three checks at the top, like everything else.
   app.get("/:token/api/agents", (c) => c.json({ agents: terminals.agents() }));
-  app.get(`${repoPath}/agent`, (c) => c.json(terminals.state(repoOf(c))));
-  app.get(`${repoPath}/agent/file`, (c) => {
+  app.get(`${planPath}/agent`, (c) => c.json(terminals.state(placeOf(c))));
+  app.get(`${planPath}/agent/file`, (c) => {
     const path = c.req.query("path") ?? "";
-    return c.json(contentOf(path, terminals.file(repoOf(c), path)));
+    return c.json(contentOf(path, terminals.file(placeOf(c), path)));
   });
-  app.get(`${repoPath}/agent/output`, (c) =>
-    c.body(terminals.output(repoOf(c)), 200, { "content-type": "application/octet-stream" }),
+  app.get(`${planPath}/agent/output`, (c) =>
+    c.body(terminals.output(placeOf(c)), 200, { "content-type": "application/octet-stream" }),
   );
-  app.post(`${repoPath}/agent/start`, async (c) => {
+  app.post(`${planPath}/agent/start`, async (c) => {
     const { agent, ...size } = await bodyOf(c, agentSchema);
-    await terminals.start(repoOf(c), agent, size);
+    const repo = repoOf(c);
+    // Without it, the agent can still ask the person.
+    const context =
+      repo === DRAFT
+        ? undefined
+        : await readContext(api, repo).catch((error) => {
+            if (error instanceof ExplainedError) return undefined;
+            throw error;
+          });
+    await terminals.start(placeOf(c), agent, size, context);
     return c.json({});
   });
-  app.post(`${repoPath}/agent/keys`, async (c) => {
-    terminals.write(repoOf(c), (await bodyOf(c, keysSchema)).data);
+  app.post(`${planPath}/agent/keys`, async (c) => {
+    terminals.write(placeOf(c), (await bodyOf(c, keysSchema)).data);
     return c.json({});
   });
-  app.post(`${repoPath}/agent/size`, async (c) => {
-    terminals.resize(repoOf(c), await bodyOf(c, sizeSchema));
+  app.post(`${planPath}/agent/size`, async (c) => {
+    terminals.resize(placeOf(c), await bodyOf(c, sizeSchema));
     return c.json({});
   });
-  app.post(`${repoPath}/agent/stop`, async (c) => {
-    await terminals.stop(repoOf(c));
+  app.post(`${planPath}/agent/stop`, async (c) => {
+    await terminals.stop(placeOf(c));
     return c.json({});
   });
 
