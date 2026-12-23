@@ -27,6 +27,10 @@ export type Workspace = z.infer<typeof workspaceSchema>;
 const schema = z.looseObject({
   repos: z.array(repoName).default([]),
   workspaces: z.array(workspaceSchema).optional(),
+  /** Repos to make new projects from, at the commit that the person saw. */
+  templates: z
+    .array(z.object({ repo: repoName, sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/) }))
+    .optional(),
 });
 type Settings = z.infer<typeof schema>;
 
@@ -92,6 +96,15 @@ export function createRepoList(file: string) {
           workspaces: workspaces.map((one) => ({ ...one, repos: without(one.repos, [repo]) })),
         }),
       })).repos,
+    templates: () => read().templates ?? [],
+    /** Adds a template, or its new commit. Without a commit it is removed. */
+    setTemplate: (repo: string, sha?: string) =>
+      change(({ templates = [] }) => ({
+        templates: [
+          ...templates.filter((one) => !isSame(one.repo, repo)),
+          ...(sha ? [{ repo, sha }] : []),
+        ],
+      })),
     workspaces: () => read().workspaces ?? [],
     /** Writes a workspace. `was` is its name until now, or nothing for a new one. */
     save: (workspace: Workspace, was?: string) =>

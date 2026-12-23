@@ -5,6 +5,7 @@ import {
   issueBody,
   keyIn,
   newProjectPrompt,
+  newReposOf,
   PLAN_PROMPT,
   parsePlan,
 } from "./plan.js";
@@ -48,7 +49,7 @@ it("AC3 explains text that is not YAML, and a plan that is too long", () => {
 
 it("AC4 names the issues that block it, and AC5 keeps its key", () => {
   const plan = read(story({ key: "first" }), story({ needs: ["first"] }));
-  const body = issueBody(plan.stories[1] ?? expect.fail(), new Map([["first", 7]]));
+  const body = issueBody(plan.stories[1] ?? expect.fail(), new Map([["first", "#7"]]));
   expect(body).toContain("## Blocked by\n\n- #7\n");
   expect(keyIn(body)).toBe("cart");
   expect(keyIn(`${body}\nmore`)).toBeUndefined();
@@ -128,3 +129,28 @@ it.each(["../x", "-rf", "a b", "$(id)", "a;b", "A", ""])(
     expect(() => parsePlan(source)).toThrow("project name: ");
   },
 );
+
+it("AC3 of #127 needs a template for each repo, and a repo for each story", () => {
+  const product = {
+    name: "shop",
+    repos: [
+      { name: "shop-api", template: "product" },
+      { name: "shop-web", template: "ann/my-template" },
+    ],
+  };
+  const read = (change: object, repo?: string) =>
+    parsePlan(stringify({ product, decisions, ...change, stories: [{ ...story(), repo }] }));
+  const plan = read({}, "shop-api");
+  expect(newReposOf(plan).map(({ name }) => name)).toEqual(["shop-api", "shop-web"]);
+  expect(architectureText({ ...plan, project: newReposOf(plan)[0] })).toContain(
+    "a part of shop. The other repos: `shop-web` (ann/my-template)",
+  );
+  expect(() => read({})).toThrow("repo: say which repo it is for");
+  expect(() => read({}, "shop")).toThrow('"product" has no repo "shop"');
+  expect(() => read({ project }, "shop-api")).toThrow('leave out "project"');
+  expect(() => read({ decisions: [] }, "shop-api")).toThrow("nothing is decided");
+  const twice = { name: "shop", repos: [product.repos[0], product.repos[0]] };
+  expect(() => read({ product: twice }, "shop-api")).toThrow('the name "shop-api"');
+  const odd = { name: "shop", repos: [product.repos[0], { name: "x", template: "../../etc" }] };
+  expect(() => read({ product: odd }, "shop-api")).toThrow("write a name from the list");
+});

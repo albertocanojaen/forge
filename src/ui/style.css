@@ -680,6 +680,13 @@ main:has(.desk) {
   max-width: 48rem;
 }
 
+.template h4,
+.template p,
+.new-repo h4,
+.new-repo p {
+  margin: 0 0 0.5rem;
+}
+
 /* The mistakes of a plan are one on each line. */
 .plan .problem p,
 .brief {
@@ -951,4 +958,13 @@ legend {
 .decisions dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.template {
+  padding: 1rem;
+}
+
+.story > .of-repo {
+  margin: 0;
+  padding: 0.75rem 1rem 0;
 }

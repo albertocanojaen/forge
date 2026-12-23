@@ -4,16 +4,17 @@ import type { AddressInfo } from "node:net";
 import { extname, join, sep } from "node:path";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
+import { newProjectPrompt } from "../core/plan.js";
 import { systemService } from "../daemon/daemon.js";
 import type { Service } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
 import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
-import { createTemplates } from "../templates.js";
 import { createApp, type PageFiles } from "./app.js";
 import { ghToken } from "./login.js";
 import { createProjects, type ProjectOptions } from "./new-project.js";
 import { openInBrowser } from "./open.js";
+import { createOwnTemplates, type OwnTemplatesOptions } from "./own-templates.js";
 import { configFile, createRepoList, dataFolder } from "./repo-list.js";
 
 /** Always the same when it is free, so the address looks familiar. */
@@ -40,6 +41,7 @@ export type UiOptions = {
   terminals?: Terminals;
   /** Other ways to create projects, for tests. */
   projects?: Partial<ProjectOptions>;
+  templates?: Partial<OwnTemplatesOptions>;
   /** Where the list of repos is. */
   config?: string;
 };
@@ -50,18 +52,28 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
   try {
     if (args.length > 0) throw new Error(`"forge ui" takes no options, but got "${args[0]}".`);
     const data = dataFolder(process.env);
-    const terminals =
-      options.terminals ?? createTerminals({ root: join(data, "plans"), environment: process.env });
     const token = randomBytes(32).toString("base64url");
     const page = readPage(options.folder ?? join(import.meta.dirname, "../ui"));
     const repos = createRepoList(options.config ?? configFile(process.env));
     const api = options.api ?? createApi({ token: ghToken });
     const own = options.own ?? { commit: packedCommit(), story: storyTemplate() };
+    const templates = createOwnTemplates({
+      root: join(data, "templates"),
+      token: ghToken,
+      ...{ api, repos },
+      ...options.templates,
+    });
+    const terminals =
+      options.terminals ??
+      createTerminals({
+        root: join(data, "plans"),
+        environment: process.env,
+        newPrompt: () => newProjectPrompt(templates.list()),
+      });
     const projects = createProjects({
       root: join(data, "projects"),
       token: ghToken,
-      templates: createTemplates(),
-      ...{ api, own, repos, terminals, log },
+      ...{ api, own, repos, terminals, templates, log },
       ...options.projects,
     });
     const app = createApp({

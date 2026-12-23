@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./core/failure.js";
 import { INIT_PATHS, planInit } from "./core/init.js";
 import { findPackages } from "./core/packages.js";
-import { architectureText, type Plan } from "./core/plan.js";
+import { architectureText, type NewRepo, type Plan } from "./core/plan.js";
 import { compose, type Template } from "./core/template.js";
 import { parseJUnit } from "./core/test-report.js";
 import type { Package } from "./github/setup.js";
@@ -21,7 +21,7 @@ export type ScaffoldOptions = {
   /** A folder that has nothing in it that matters. The project gets a folder with its name there. */
   parent: string;
   /** From `parsePlan`, so the name is safe in a path. */
-  plan: Plan & { project: NonNullable<Plan["project"]> };
+  plan: Plan & { project: NewRepo };
   template: Template;
   own: Package;
   run?: Run;
@@ -44,7 +44,10 @@ export async function scaffold(options: ScaffoldOptions): Promise<string> {
   // An earlier try can have stopped anywhere.
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
-  for (const [path, content] of files) put(path, content);
+  for (const [path, content] of files) {
+    put(path, content);
+    if (template.programs?.has(path)) chmodSync(join(folder, path), 0o755);
+  }
   put(ARCHITECTURE, architectureText(plan));
   const rules = text("AGENTS.md")?.trimEnd() ?? "# Instructions for coding agents";
   put(

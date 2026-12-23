@@ -40,6 +40,8 @@ export type Template = {
   base: Files;
   /** By the name of the folder: one part, or several with "+" when they are chosen together. */
   parts: Map<string, Files>;
+  /** The files that are programs. */
+  programs?: Set<string>;
 };
 
 export function parseManifest(source: string): Manifest {

@@ -15,7 +15,7 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 Run `forge init` in the root of your repo (see [how to get the package](#make-a-trial-version)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
 
-Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). There you group your repos in workspaces, set up Forge in a repo and change its settings, which opens a pull request. You also choose issues from the backlog, read them, and start several runs at once, up to the limit of the workspace. In the tab "Plan" you talk to your own Claude Code, Codex or OpenCode in a terminal, read the plan that it writes, and create its stories as issues. What is connected to your agent, such as Notion, works there too. Without a repo, choose "New project": you first decide the architecture with your agent, and then the stories. Forge then creates the repo from a [template](templates) with tests that pass, your decisions in `docs/ARCHITECTURE.md`, the files of Forge and your stories as issues. Only this computer can reach it, and only with the address that the command prints.
+Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). There you group your repos in workspaces, set up Forge in a repo and change its settings, which opens a pull request. You also choose issues from the backlog, read them, and start several runs at once, up to the limit of the workspace. In the tab "Plan" you talk to your own Claude Code, Codex or OpenCode in a terminal, read the plan that it writes, and create its stories as issues. What is connected to your agent, such as Notion, works there too. Without a repo, choose "New project": you first decide the architecture with your agent, and then the stories. Forge then creates the repo from a [template](templates) with tests that pass, your decisions in `docs/ARCHITECTURE.md`, the files of Forge and your stories as issues. A project can also get several repos, which then share a workspace. Only this computer can reach it, and only with the address that the command prints.
 
 In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes; it starts no runs. For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
 
@@ -53,6 +53,23 @@ Before the first run, check that:
 - Your tests run on Node 24.
 
 The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. To work from a branch such as `staging`, set [`base_branch`](docs/MVP.md#another-base-branch) there. If a permission is missing, the run does not start, and its page under Actions names the permission.
+
+
+### Templates for new projects
+
+- `product`: one repo with an API (NestJS), Postgres (Prisma), CI, and the deployment to staging and production with Docker. Parts to add: `web` (Next.js), `worker`, `storage` and `login`.
+- `web`: only a page with React.
+- Your own: add a file `forge-template.yml` to any GitHub repo that has a `package.json`, and add the repo on the page "New project". Forge uses the commit that you saw until you take a newer one. Its commands run on your computer, so add only repos that you trust.
+
+```yaml
+name: My start
+description: What it is good for. Your agent reads this to choose a template.
+commands: # run in the new project, one after another and without a shell
+  - pnpm install
+  - pnpm build
+```
+
+`__NAME__` in a file becomes the name of the project. To offer parts, put the files of all projects in `base/` and those of each part in `parts/NAME/`, like [the template `product`](templates/product).
 
 ## Make a trial version
 

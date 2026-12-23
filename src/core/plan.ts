@@ -28,10 +28,28 @@ export const TOPICS = {
 } as const;
 export type Topic = keyof typeof TOPICS;
 
+/** A template of Forge, or one of a person: the repo that it is in. */
+const templateId = z
+  .string()
+  .max(200)
+  .regex(
+    /^([a-z0-9-]+|[\w.-]+\/(?!\.{1,2}$)[\w.-]+)$/,
+    'write a name from the list, or "owner/name"',
+  );
+/** The name is used in paths and commands. */
+const newRepoSchema = z.strictObject({
+  name: key,
+  template: templateId,
+  parts: z.array(key).default([]),
+});
+export type NewRepo = z.infer<typeof newRepoSchema>;
+
 const planSchema = z.strictObject({
   brief: z.string().trim().default(""),
-  /** Only for a project that has no repo yet. The name is used in paths and commands. */
-  project: z.strictObject({ name: key, template: key, parts: z.array(key).default([]) }).optional(),
+  /** Only for a project that has no repo yet. */
+  project: newRepoSchema.optional(),
+  /** The same for a project that gets several repos. */
+  product: z.strictObject({ name: key, repos: z.array(newRepoSchema).min(2).max(10) }).optional(),
   /** The architecture. A topic can have several decisions. */
   decisions: z
     .array(
@@ -53,6 +71,8 @@ const planSchema = z.strictObject({
         read_first: z.array(line).default([]),
         out_of_scope: z.array(line).default([]),
         needs: z.array(key).default([]),
+        /** Which repo of `product` it is for. */
+        repo: key.optional(),
       }),
     )
     .min(1, "write at least one story")
@@ -168,6 +188,7 @@ Rules:
 - "project" has the name of the new repo, in small letters, digits and "-", its template and its parts.
 - "decisions" has at least one entry for each topic: ${Object.keys(TOPICS).join(", ")}. Give the real reason in "why".
 - Prefer one repo. Take several only when parts have other teams, other access or another language.
+- For several repos, write "product" in the place of "project", with a name and a list "repos", where each one has "name", "template" and "parts". Then each story has "repo" with the name of its repo. Agree with me on what the repos give each other, such as an API, and write it in the stories of both.
 - Do not write stories for what the template and its parts have already.
 - The agent that builds the stories cannot install packages and has no secret, so tests use no service from outside.
 ${RULES}
@@ -175,15 +196,39 @@ ${RULES}
 `;
 }
 
+/** The repos that a plan starts, if it starts any. */
+export const newReposOf = ({ project, product }: Plan): NewRepo[] =>
+  product?.repos ?? (project ? [project] : []);
+
+function wrongRepos({ project, product, stories }: Plan): string[] {
+  if (project && product) return ['product: leave out "project" when you have several repos'];
+  const names = product?.repos.map(({ name }) => name) ?? [];
+  const problems = names
+    .filter((name, i) => names.indexOf(name) !== i)
+    .map((name) => `product: two repos have the name "${name}"`);
+  for (const { key, repo } of stories) {
+    if (product && !repo) problems.push(`${key}, repo: say which repo it is for`);
+    else if (repo && !names.includes(repo)) {
+      problems.push(`${key}, repo: "product" has no repo "${repo}"`);
+    }
+  }
+  return problems;
+}
+
 /** What the repo keeps of the plan, for people and for agents. */
-export function architectureText({ project, brief, decisions }: Plan): string {
+export function architectureText({ project, product, brief, decisions }: Plan): string {
   const topics = Object.entries(TOPICS).map(([topic, text]) => {
     const own = decisions.filter((one) => one.topic === topic);
     const list = own.map(({ choice, why }) => `- **${choice}**\n  Why: ${why}`).join("\n");
     return `## ${topic[0]?.toUpperCase()}${topic.slice(1)}\n\n${text}.\n\n${list}`;
   });
+  const others = product?.repos.filter(({ name }) => name !== project?.name) ?? [];
+  const list = others.map(({ name, template }) => `\`${name}\` (${template})`).join(", ");
+  const place = product
+    ? `This repo is a part of ${product.name}. The other repos: ${list}.\n\n`
+    : "";
   const parts = project?.parts.length ? ` with ${project.parts.join(", ")}` : "";
-  return `# Architecture\n\n${brief ? `${brief}\n\n` : ""}Made from the template \`${project?.template}\`${parts}. Change this file in the same pull request that changes a decision.\n\n${topics.join("\n\n")}\n`;
+  return `# Architecture\n\n${brief ? `${brief}\n\n` : ""}${place}Made from the template \`${project?.template}\`${parts}. Change this file in the same pull request that changes a decision.\n\n${topics.join("\n\n")}\n`;
 }
 
 /** Reads the untrusted text of a plan. Every error says where the mistake is. */
@@ -212,7 +257,8 @@ export function parsePlan(source: string): Plan {
     before.add(story.key);
     return [...found, ...unreadable(story)];
   });
-  if (plan.project) {
+  problems.push(...wrongRepos(plan));
+  if (plan.project || plan.product) {
     for (const [topic, text] of Object.entries(TOPICS)) {
       if (!plan.decisions.some((one) => one.topic === topic)) {
         problems.push(`decisions: nothing is decided about "${topic}" (${text})`);
@@ -228,12 +274,9 @@ const HIDDEN_KEY = /<!-- forge-story:([a-z0-9-]+) -->\s*$/;
 export const keyIn = (body: string) => HIDDEN_KEY.exec(body)?.[1];
 
 /** The text of the issue. `numbers` has the issues of the stories that must be done first. */
-export function issueBody(story: PlanStory, numbers: ReadonlyMap<string, number>): string {
+export function issueBody(story: PlanStory, links: ReadonlyMap<string, string>): string {
   const list = (items: string[]) => items.map((item) => `- ${item}`).join("\n");
-  const blockers = story.needs.map((need) => {
-    const number = numbers.get(need);
-    return number === undefined ? need : `#${number}`;
-  });
+  const blockers = story.needs.map((need) => links.get(need) ?? need);
   const sections = [
     ["Story", story.story],
     ["Acceptance criteria", list(story.criteria.map((text, i) => `AC${i + 1}: ${text}`))],

@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { createTerminals } from "../agent/terminal.js";
 import { createApi } from "../github/api.js";
-import { createTemplates } from "../templates.js";
 import { createProjects } from "./new-project.js";
+import { createOwnTemplates } from "./own-templates.js";
 import { createRepoList } from "./repo-list.js";
 
 const story = (key: string, needs: string[] = []) => ({
@@ -32,11 +32,15 @@ let folder: string;
 let github: {
   repos: Map<string, number>;
   writes: string[];
-  issues: { number: number; title: string; body: string }[];
+  issues: { number: number; repo: string; title: string; body: string }[];
   broken: string;
   created: unknown[];
 };
 let made: number;
+const ownCommit = () =>
+  execFileSync("git", ["-C", join(folder, "own"), "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
 const remote = () => join(folder, "remote.git");
 const git = (...args: string[]) =>
   execFileSync("git", ["-C", remote(), ...args], { encoding: "utf8" }).trim();
@@ -60,10 +64,12 @@ const send: typeof fetch = async (address, init) => {
   const [, owner, name, ...rest] = path.split("/");
   const id = github.repos.get(`${owner}/${name}`);
   if (id === undefined) return new Response("{}", { status: 404 });
-  if (rest.length === 0) return Response.json({ id });
+  if (rest.length === 0) return Response.json({ id, default_branch: "main" });
+  if (rest[0] === "git") return Response.json({ object: { sha: ownCommit() } });
   if (rest[0] === "labels") return Response.json(method === "GET" ? [] : {});
-  if (method === "GET") return Response.json(github.issues.map(withUrl));
-  const issue = { number: github.issues.length + 1, ...input };
+  const same = github.issues.filter((issue) => issue.repo === name);
+  if (method === "GET") return Response.json(same.map(withUrl));
+  const issue = { number: same.length + 1, repo: name, ...input };
   github.issues.push(issue);
   return Response.json(withUrl(issue));
 };
@@ -84,37 +90,43 @@ afterEach(() => rmSync(folder, { recursive: true, force: true }));
 /** Like Forge after a restart, every time. */
 function setUp() {
   const repos = createRepoList(join(folder, "config.yaml"));
+  const api = createApi({ token: async () => "t", fetch: send });
+  const token = async () => "secret-token";
+  const templates = createOwnTemplates({
+    root: join(folder, "templates"),
+    ...{ api, token, repos },
+    urlOf: () => `file://${join(folder, "own")}`,
+  });
   const projects = createProjects({
     root: join(folder, "projects"),
-    api: createApi({ token: async () => "t", fetch: send }),
-    token: async () => "secret-token",
+    ...{ api, token, templates },
     own: { commit: "", story: "" },
     repos,
     terminals: createTerminals({ root: join(folder, "plans"), environment: {} }),
-    templates: createTemplates(),
     log: (line) => expect.fail(line),
-    urlOf: () => `file://${remote()}`,
+    urlOf: (repo) => `file://${repo.endsWith("/shop-web") ? join(folder, "web.git") : remote()}`,
     make: async ({ parent, plan }) => {
       const { name } = plan.project;
       made += 1;
+      rmSync(join(parent, name), { recursive: true, force: true });
       mkdirSync(join(parent, name), { recursive: true });
       writeFileSync(join(parent, name, "package.json"), "{}");
       return join(parent, name);
     },
   });
-  const run = async (owner = "ann", hidden = true) => {
-    const job = await projects.start({ text, owner, private: hidden });
+  const run = async (owner = "ann", hidden = true, plan = text) => {
+    const job = await projects.start({ text: plan, owner, private: hidden });
     await vi.waitFor(() => expect(job.state).not.toBe("working"), 5_000);
     return job;
   };
-  return { projects, repos, run };
+  return { projects, repos, run, templates };
 }
 
 it("AC2 of #115 shows what would be created, and creates nothing", async () => {
   const review = await setUp().projects.review(text);
   expect(review).toMatchObject({ name: "shop", owners: ["ann", "team"] });
-  expect(review.commands[0]).toMatch(/^npm install --ignore-scripts/);
-  expect(review).toMatchObject({ template: "Web page", parts: [] });
+  expect(review.repos[0]?.commands[0]).toMatch(/^npm install --ignore-scripts/);
+  expect(review).toMatchObject({ repos: [{ name: "shop", template: "Web page", parts: [] }] });
   expect(review.decisions[0]).toEqual({
     topic: "shape",
     choice: "Our shape",
@@ -129,7 +141,7 @@ it("AC2 of #115 shows what would be created, and creates nothing", async () => {
 it("AC3 and AC4 of #115 create the repo with the app and the issues, and add it", async () => {
   const { repos, run } = setUp();
   mkdirSync(join(folder, "plans/-/new"), { recursive: true });
-  expect(await run()).toMatchObject({ repo: "ann/shop", state: "done" });
+  expect(await run()).toMatchObject({ repos: ["ann/shop"], state: "done" });
   expect(github.created).toEqual([{ name: "shop", private: true }]);
   expect(git("log", "--format=%an <%ae>", "main")).toBe("ann <7+ann@users.noreply.github.com>");
   expect(git("ls-tree", "--name-only", "main")).toBe("package.json");
@@ -142,7 +154,7 @@ it("AC3 and AC4 of #115 create the repo with the app and the issues, and add it"
 it("creates a public repo for an organization, but not for a stranger", async () => {
   const { run } = setUp();
   await expect(run("eve")).rejects.toThrow("no account or organization eve");
-  expect(await run("team", false)).toMatchObject({ repo: "team/shop", state: "done" });
+  expect(await run("team", false)).toMatchObject({ repos: ["team/shop"], state: "done" });
   expect(github.created).toEqual([{ name: "shop", private: false }]);
 });
 
@@ -198,7 +210,9 @@ it("AC6 of #123 shows the parts with those that they need, and refuses unknown o
   const review = await projects.review(
     text.replace("template: web", "template: product\n  parts: [web]"),
   );
-  expect(review.parts).toEqual([{ id: "web", description: expect.stringContaining("Next.js") }]);
+  expect(review.repos[0]?.parts).toEqual([
+    { id: "web", description: expect.stringContaining("Next.js") },
+  ]);
   for (const project of ["template: nothing", "template: web\n  parts: [x]"]) {
     const other = text.replace("template: web", project);
     await expect(projects.review(other)).rejects.toThrow(/no (template|part)/);
@@ -206,4 +220,99 @@ it("AC6 of #123 shows the parts with those that they need, and refuses unknown o
       "no ",
     );
   }
+});
+
+/** A repo of a person that is a template: a normal project with one more file. */
+function writeOwn(manifest: string) {
+  const own = join(folder, "own");
+  const run = (...args: string[]) => execFileSync("git", ["-C", own, ...args], { stdio: "pipe" });
+  if (!existsSync(own)) {
+    mkdirSync(own);
+    run("init", "--quiet", "--initial-branch=main");
+    run("config", "uploadpack.allowAnySHA1InWant", "true");
+    symlinkSync("/etc/hostname", join(own, "link"));
+    writeFileSync(join(own, "run.sh"), "echo", { mode: 0o755 });
+  }
+  writeFileSync(join(own, "forge-template.yml"), manifest);
+  run("add", "--all");
+  run("-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "--quiet", "-m", "x");
+}
+const MANIFEST = "name: Mine\ndescription: My own\ncommands: [make all]\n";
+
+it("AC1 and AC2 of #127 use an own template at the commit that the person saw", async () => {
+  github.repos.set("ann/base", 1);
+  writeOwn("name: Mine\n");
+  const { projects, templates, repos } = setUp();
+  await expect(templates.add("ann/base")).rejects.toThrow("description: ");
+  expect(repos.templates()).toEqual([]);
+  writeOwn(MANIFEST);
+  await templates.add("ann/base");
+  const sha = ownCommit();
+  writeOwn(MANIFEST.replace("make all", "make evil"));
+
+  const plan = text.replace("template: web", "template: ann/base");
+  const [repo] = (await projects.review(plan)).repos;
+  expect(repo).toMatchObject({ from: { repo: "ann/base", sha }, commands: ["make all"] });
+  expect(projects.prompt()).toContain("- ann/base: My own");
+  const { base, programs } = templates.read("ann/base");
+  // A link could give a file of this computer to the new repo.
+  expect([...base.keys()]).toEqual(["run.sh"]);
+  expect(programs?.has("run.sh")).toBe(true);
+
+  await templates.add("ann/base");
+  expect((await projects.review(plan)).repos[0]?.commands).toEqual(["make evil"]);
+  templates.remove("ann/base");
+  await expect(projects.review(plan)).rejects.toThrow('no template "ann/base"');
+});
+
+const SEVERAL = text
+  .replace("project:", "product:")
+  .replace(
+    "  template: web\n",
+    "  repos:\n    - { name: shop-api, template: product }\n    - { name: shop-web, template: web }\n",
+  )
+  .replace("key: a\n", "key: a\n    repo: shop-api\n")
+  .replace("key: b\n", "key: b\n    repo: shop-web\n");
+
+it("AC4 to AC6 of #127 create several repos once, in one workspace, with links", async () => {
+  const { run, repos, projects } = setUp();
+  expect((await projects.review(SEVERAL)).repos.map(({ name }) => name)).toEqual([
+    "shop-api",
+    "shop-web",
+  ]);
+  // The second repo cannot be pushed yet.
+  const failed = await run("ann", true, SEVERAL);
+  expect(failed).toMatchObject({
+    state: "failed",
+    error: expect.stringContaining("git ls-remote"),
+  });
+  expect(github.issues).toEqual([]);
+  execFileSync("git", ["init", "--quiet", "--bare", join(folder, "web.git")]);
+  expect(await setUp().run("ann", true, SEVERAL)).toMatchObject({
+    repos: ["ann/shop-api", "ann/shop-web"],
+    state: "done",
+  });
+  expect([github.created.length, made]).toEqual([2, 2]);
+  expect(repos.workspaces()).toEqual([
+    { name: "shop", repos: ["ann/shop-api", "ann/shop-web"], parallel: 2 },
+  ]);
+  expect(github.issues.map(({ repo, number }) => [repo, number])).toEqual([
+    ["shop-api", 1],
+    ["shop-web", 1],
+  ]);
+  expect(github.issues[1]?.body).toContain("## Blocked by\n\n- ann/shop-api#1");
+
+  await setUp().run("ann", true, SEVERAL);
+  expect([github.created.length, made, github.issues.length]).toEqual([2, 2, 2]);
+});
+
+it("makes the project again when the plan changed after a failed try", async () => {
+  github.broken = "user/repos";
+  expect(await setUp().run()).toMatchObject({ state: "failed" });
+  await setUp().run();
+  expect(made).toBe(1);
+  github.broken = "";
+  const changed = text.replace("Our data", "Another database");
+  expect(await setUp().run("ann", true, changed)).toMatchObject({ state: "done" });
+  expect(made).toBe(2);
 });
