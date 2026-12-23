@@ -86,6 +86,58 @@ it.each([
   expect(text).toContain(`Vitest: ${vitestFlags}`);
 });
 
+const nodeOptions = (file: string) =>
+  `NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${file}"`;
+
+it.each(["node --test", "tsc && tsx --test src/*.test.ts", "CI=1 node --import tsx --test"])(
+  "AC5 sets the JUnit output of the Node test runner for %j",
+  (test) => {
+    const { app } = plan({ scripts: { test } }, ["pnpm-lock.yaml"]);
+    expect(app.test).toBe(`mkdir -p reports && ${nodeOptions("reports/junit.xml")} pnpm run test`);
+    expect(app.junit).toBe("reports/junit.xml");
+  },
+);
+
+it.each([
+  "node run.js --test",
+  "node --test --test-reporter=dot",
+  "NODE_OPTIONS=--no-warnings node --test",
+  "node --test a && node --test b",
+  "node --test && vitest run",
+  "cd sub && node --test",
+])("AC5 does not guess for the script %j", (test) => {
+  expect(plan({ scripts: { test } }, ["package-lock.json"]).app.test).toBe("npm test");
+});
+
+it("AC5 says exactly what to add when Turbo runs the tests", () => {
+  const { app, text } = plan({ scripts: { test: "turbo run test" } }, ["pnpm-lock.yaml"]);
+  expect(app.test).toBe("pnpm run test");
+  const added = /under "app" in forge.yml.*:\n([\s\S]*?)\n {3}Listing/.exec(text)?.[1] ?? "";
+  expect(parseConfig(`app:\n${added}`).app).toMatchObject({
+    test: `${nodeOptions("junit.xml")} pnpm run test --force --continue --env-mode=loose`,
+    junit: ["apps/web/junit.xml", "packages/core/junit.xml"],
+  });
+  const other = plan({ scripts: { test: "npm test --workspaces" } }, []).text;
+  expect(other).toContain("with Turbo, also add --force --continue");
+});
+
+it.each([
+  ["turbo run test --force", "--continue --env-mode=loose"],
+  ["turbo run test --continue=always --env-mode strict", "--force"],
+  ["turbo run test --force --continue --env-mode=loose", ""],
+])("AC5 gives Turbo no flag twice for %j", (test, added) => {
+  const { text } = plan({ scripts: { test } }, ["package-lock.json"]);
+  expect(text).toContain(`junit.xml" npm test${added && ` -- ${added}`}\n`);
+});
+
+it("AC5 says how no report gets lost when several packages run tests", () => {
+  const { text } = plan({ scripts: { test: "turbo run test" } }, ["pnpm-lock.yaml"]);
+  expect(text).toContain("only one test command in each package");
+  expect(text).toMatch(
+    /Listing the path of each package that has tests is the safest.*A pattern such as/,
+  );
+});
+
 it("AC1 says that there are no tests, or that a second tool does not count", () => {
   const scripts = { test: 'echo "Error: no test specified" && exit 1' };
   expect(plan({ scripts }, []).text).toContain("Add tests and a script");

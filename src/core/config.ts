@@ -1,5 +1,6 @@
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
+import { junitPathProblem } from "./junit-paths.js";
 
 /** Paths the agent may never change. A config file can add to this list, never remove from it. */
 export const BUILT_IN_PROTECTED_PATHS = [
@@ -23,6 +24,11 @@ const protectedPath = text
     error: 'use only names, "*", "**" and "?"; write one path per line instead of "{a,b}"',
   });
 
+const junitPath = text.superRefine((path, context) => {
+  const message = junitPathProblem(path);
+  if (message) context.addIssue({ code: "custom", message });
+});
+
 const configSchema = z.strictObject({
   version: z.literal(1).default(1),
   agent: z
@@ -37,7 +43,7 @@ const configSchema = z.strictObject({
     .strictObject({
       install: text.default("pnpm install --frozen-lockfile"),
       test: text.default("pnpm test"),
-      junit: text.default("reports/junit.xml"),
+      junit: z.union([junitPath, z.array(junitPath).min(1)]).default("reports/junit.xml"),
       screenshots: text.default("evidence/"),
     })
     .prefault({}),
