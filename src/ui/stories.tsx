@@ -38,7 +38,8 @@ export function StoryList({ repo, loaded }: { repo: string; loaded: Loaded<Stori
           <h3>No stories yet</h3>
           <p>
             Write an issue with acceptance criteria and add the label <code>forge:ready</code>. It
-            shows up here with its state and proof.
+            shows up here with its state and proof. The first time, look at{" "}
+            <a href={`#${repo}/setup`}>what this repo needs</a>.
           </p>
           <Out href={`https://github.com/${repo}/issues/new/choose`}>Write an issue on GitHub</Out>
         </div>

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { call, messageOf, useLoad } from "./api.js";
 import { Out, Problem, Skeleton } from "./parts.js";
 import { AddRepo, RepoLink } from "./repos.js";
+import { SettingsView } from "./settings.js";
+import { SetupView } from "./setup.js";
 import { StoryList, useStories } from "./stories.js";
 
 /** What the page shows is in the part of the address after "#", so "back" and reload work. */
@@ -20,7 +22,12 @@ export function App() {
   const [changed, setChanged] = useState<string[]>();
   const hash = useHash();
   const repos = changed ?? data?.repos;
-  const repo = hash === "add" ? undefined : (repos?.find((name) => name === hash) ?? repos?.[0]);
+  // "#owner/name" or "#owner/name/settings"
+  const [owner, name, view = ""] = hash.split("/");
+  const repo =
+    hash === "add"
+      ? undefined
+      : (repos?.find((other) => other === `${owner}/${name}`) ?? repos?.[0]);
 
   return (
     <>
@@ -42,7 +49,7 @@ export function App() {
           </nav>
           <main>
             {repo ? (
-              <Repo key={repo} repo={repo} onRemove={setChanged} />
+              <Repo key={repo} repo={repo} view={view} onRemove={setChanged} />
             ) : (
               <AddRepo added={repos} onAdd={setChanged} />
             )}
@@ -53,7 +60,15 @@ export function App() {
   );
 }
 
-function Repo({ repo, onRemove }: { repo: string; onRemove: (repos: string[]) => void }) {
+const VIEWS = [
+  ["", "Stories"],
+  ["setup", "Setup"],
+  ["settings", "Settings"],
+] as const;
+
+type RepoProps = { repo: string; view: string; onRemove: (repos: string[]) => void };
+
+function Repo({ repo, view, onRemove }: RepoProps) {
   const stories = useStories(repo);
   const [problem, setProblem] = useState<string>();
   const remove = () =>
@@ -72,7 +87,25 @@ function Repo({ repo, onRemove }: { repo: string; onRemove: (repos: string[]) =>
         </button>
       </div>
       {problem && <Problem text={problem} />}
-      <StoryList repo={repo} loaded={stories} />
+      <div className="tabs">
+        {VIEWS.map(([path, name]) => (
+          <a
+            key={path}
+            className="tab"
+            href={`#${repo}${path && `/${path}`}`}
+            aria-current={view === path ? "page" : undefined}
+          >
+            {name}
+          </a>
+        ))}
+      </div>
+      {view === "setup" ? (
+        <SetupView repo={repo} />
+      ) : view === "settings" ? (
+        <SettingsView repo={repo} />
+      ) : (
+        <StoryList repo={repo} loaded={stories} />
+      )}
     </>
   );
 }
