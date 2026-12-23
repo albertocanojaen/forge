@@ -132,6 +132,29 @@ const Restrictions = ({ all }: { all: ProjectReview["repos"][number]["restrictio
   </>
 );
 
+const Servers = ({ all }: { all: ProjectReview["repos"][number]["mcp"] }) =>
+  all.length > 0 && (
+    <>
+      <p>Agents that a person starts in this repo get these MCP servers. Runs in CI get none:</p>
+      <ul className="restrictions">
+        {all.map((one) => {
+          const names = "url" in one ? [one.token].filter(Boolean) : one.env;
+          return (
+            <li key={one.id}>
+              <p>
+                {one.id}: {one.description}
+              </p>
+              <p className="quiet">
+                <code>{"url" in one ? one.url : one.command}</code>
+                {names.length > 0 && ` with your ${names.join(", ")}`}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+
 type CreateProps = Props & { review: ProjectReview; text: string; plan: number };
 
 function Create({ review, text, plan, onAdd }: CreateProps) {
@@ -216,6 +239,7 @@ function Create({ review, text, plan, onAdd }: CreateProps) {
               </p>
             )}
             <Restrictions all={one.restrictions} />
+            <Servers all={one.mcp} />
             <p className="quiet">These commands make it on this computer:</p>
             <pre className="commands">{one.commands.join("\n")}</pre>
           </div>

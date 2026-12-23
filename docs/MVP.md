@@ -190,7 +190,7 @@ Someone who can push to the base branch but not to the default one cannot change
 
 When each package of a repo writes its own JUnit file, `junit` can be a list or a pattern, such as `"{apps,packages}/*/junit.xml"`. All files count as one report, and if one of them cannot be used, nothing is proven. Listing the path of each file is the safest: a missing one that is on the list is always noticed, so add each new package to it. With a `*`, Forge cannot notice a missing file while the test command succeeds, or a folder that is missing before the tests start. When the command fails, nothing is proven unless every folder found for the `*` has its file, and a pattern that finds no folder proves nothing either. Use one test command in each package, or a file for each command: a second one writes over the file of the first and can hide a failure. A `*` in the file name proves nothing after a failure. A `*` stands for one name, but not for a hidden one or `node_modules`. Give the tests a full run without a cache, because old files are removed first.
 
-The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `forge.yml`.
+The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `.opencode/**`, `opencode.json`, `opencode.jsonc`, `forge.yml`.
 
 ### Plans and sprints
 
@@ -198,6 +198,12 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 - The plans are in `~/.local/share/forge/plans/OWNER/NAME` (the first one) and `~/.local/share/forge/plans-more/OWNER/NAME/NUMBER`, only on this computer.
 - Before an agent starts, Forge writes `forge-context.md` in the folder of the plan: the architecture, the restrictions, the instructions of the repo, and the newest stories with their state. Issues of people without write access are left out, because anybody can write in a public repo.
 - `sprint` in a plan has a name and a goal. Its issues go in a GitHub milestone with that name, and the list shows how many are done.
+
+### MCP servers of a new project
+
+- A template says in `mcp` which MCP servers it has prepared, and a plan chooses some. Each has a `url` with maybe the name of a `token`, or a `command` with an exact version and maybe names in `env`.
+- Forge writes them for Claude Code (`.mcp.json`), Codex (`.codex/config.toml`) and OpenCode (`opencode.json`). These files have names of variables, never a secret.
+- They are for the agents of people. Runs in CI have none, because a server gets what the agent reads, and gives it text that nobody checked.
 
 ### The server of a new project
 

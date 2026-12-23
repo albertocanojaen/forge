@@ -11,6 +11,9 @@ export const BUILT_IN_PROTECTED_PATHS = [
   ".claude/**",
   ".codex/**",
   ".mcp.json",
+  ".opencode/**",
+  "opencode.json",
+  "opencode.jsonc",
   "forge.yml",
 ] as const;
 

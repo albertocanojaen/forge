@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Terminals } from "../agent/terminal.js";
 import { ExplainedError } from "../core/failure.js";
+import type { McpServer } from "../core/mcp.js";
 import {
   addedTo,
   issueBody,
@@ -14,7 +15,7 @@ import {
   parsePlan,
 } from "../core/plan.js";
 import type { Restriction } from "../core/restrictions.js";
-import { restrictionsOf, withNeeds } from "../core/template.js";
+import { mcpOf, restrictionsOf, withNeeds } from "../core/template.js";
 import type { Api } from "../github/api.js";
 import {
   createLabels,
@@ -56,6 +57,8 @@ export type ReviewedRepo = {
   commands: string[];
   /** Those of the template first. They hold as long as the project is there. */
   restrictions: Restriction[];
+  /** Those that the plan chose. */
+  mcp: McpServer[];
 };
 export type ProjectReview = {
   /** Of the repo, or of the workspace when there are several. */
@@ -121,8 +124,10 @@ export function createProjects(options: ProjectOptions) {
       );
     }
     // Says what is wrong with a template before anything starts.
-    for (const { name, template, parts } of all) {
-      restrictionsOf(templates.choice(template).manifest, parts, addedTo(plan, name));
+    for (const { name, template, parts, mcp } of all) {
+      const { manifest } = templates.choice(template);
+      restrictionsOf(manifest, parts, addedTo(plan, name));
+      mcpOf(manifest, parts, mcp);
     }
     return { plan, name, all };
   }
@@ -260,6 +265,7 @@ export function createProjects(options: ProjectOptions) {
             })),
             commands: manifest.commands,
             restrictions: restrictionsOf(manifest, project.parts, addedTo(plan, project.name)),
+            mcp: mcpOf(manifest, project.parts, project.mcp),
           };
         }),
         decisions: plan.decisions,

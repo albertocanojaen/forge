@@ -1,6 +1,7 @@
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "./failure.js";
+import { chooseMcp, type McpServer, mcpListSchema } from "./mcp.js";
 import { type Restriction, restrictionsSchema } from "./restrictions.js";
 
 export const TEMPLATE_FILE = "forge-template.yml";
@@ -20,6 +21,8 @@ const manifestSchema = z.strictObject({
   commands: z.array(command).min(1).max(10),
   /** What always holds in a project of this template. A plan can add some, and remove none. */
   restrictions: restrictionsSchema.default([]),
+  /** What a plan can choose for the agents of people. */
+  mcp: mcpListSchema,
   parts: z
     .record(
       id,
@@ -27,6 +30,7 @@ const manifestSchema = z.strictObject({
         description: line,
         needs: z.array(id).default([]),
         restrictions: restrictionsSchema.default([]),
+        mcp: mcpListSchema,
         /** Text for a line "forge:<at>" in a file of the base, such as an import. */
         insert: z
           .array(z.strictObject({ file: line, at: id, text: z.string().min(1) }))
@@ -111,6 +115,12 @@ export function restrictionsOf(
     );
   }
   return [...own, ...added];
+}
+
+/** The MCP servers that a plan chose from those of the template and of its chosen parts. */
+export function mcpOf(manifest: Manifest, parts: string[], chosen: string[]): McpServer[] {
+  const own = withNeeds(manifest, parts).flatMap((part) => manifest.parts[part]?.mcp ?? []);
+  return chooseMcp([...manifest.mcp, ...own], chosen, manifest.name);
 }
 
 /** All files of a project. `name` goes in the place of `__NAME__`. */

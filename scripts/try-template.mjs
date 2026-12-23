@@ -9,11 +9,16 @@ const [parent, id, ...parts] = process.argv.slice(2);
 if (!parent || !id) throw new Error("Give a folder and the name of a template.");
 const start = Date.now();
 const onStep = (step) => console.log(`${((Date.now() - start) / 1000).toFixed(1)}s ${step}`);
+const template = createTemplates().read(id);
+// All that these parts have.
+const mcp = [template.manifest, ...parts.map((part) => template.manifest.parts[part])]
+  .flatMap((one) => one.mcp)
+  .map((one) => one.id);
 const decisions = Object.keys(TOPICS).map((topic) => ({ topic, choice: "A test", why: "A test" }));
 const folder = await scaffold({
   parent,
-  plan: { brief: "", project: { name: "try-it", template: id, parts }, decisions, restrictions: [], stories: [] },
-  template: createTemplates().read(id),
+  plan: { brief: "", project: { name: "try-it", template: id, parts, mcp }, decisions, restrictions: [], stories: [] },
+  template,
   own: { commit: "0".repeat(64), story: "" },
   onStep,
 });
