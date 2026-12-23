@@ -241,7 +241,7 @@ function severalPackages(script: string, test: string, args: string): string {
     test: `${nodeOptions("junit.xml")}${test}${turbo && flags ? `${args} ${flags}` : ""}`,
     junit: ["apps/web/junit.xml", "packages/core/junit.xml"],
   };
-  const advice = `Listing the path of each package that has tests is the safest, because Forge always notices when a listed file is missing. A pattern such as "packages/*/junit.xml" also works, but then a missing file is not noticed when the command succeeds, and nothing is proven when it fails and a folder has no file. Both work with only one test command in each package: a second one writes over the file of the first and can hide a failure. Join them, or let the script of the second set NODE_OPTIONS with another file, and add that file to junit.`;
+  const advice = `Listing the path of each package that has tests is the safest, because Forge always notices when a listed file is missing. Add each new package to the list. A pattern such as "packages/*/junit.xml" also works, but then a missing file is not noticed when the command succeeds, and nothing is proven when it fails and a folder has no file. Both work with only one test command in each package: a second one writes over the file of the first and can hide a failure. Join them, or let the script of the second set NODE_OPTIONS with another file, and add that file to junit.`;
   return `If the script "test" starts "node --test" or "tsx --test" in several packages${turbo || !flags ? "" : ` (with Turbo, also add ${flags} to its command)`}, put this under "app" in forge.yml, with the paths of your packages that have tests:\n   ${stringify(app, { lineWidth: 0 }).trimEnd().replaceAll("\n", "\n   ")}\n   ${advice}`;
 }
 
