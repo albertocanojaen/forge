@@ -94,3 +94,10 @@ it("AC5 of #114 ends the agent and what it started, also when they do not want t
   expect(pids.map(alive)).toEqual([false, false]);
   expect(terminals.state("o/r").running).toBe(false);
 });
+
+it("AC5 of #114 starts OpenCode without the service that would outlive it", async () => {
+  install("opencode", 'printf "%s\\n" "$#" "$1" "$2" > "$OUT/args"');
+  await terminals.start("o/r", "opencode", size);
+  await new Response(terminals.output("o/r")).text();
+  expect(read("args")).toBe("3\n--standalone\n--prompt\n");
+});

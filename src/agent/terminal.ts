@@ -21,7 +21,8 @@ const AGENTS = {
   opencode: {
     name: "OpenCode",
     install: "npm install --global opencode-ai",
-    args: (prompt: string) => ["--prompt", prompt],
+    // Without "--standalone", it works in a service that goes on after its terminal ends.
+    args: (prompt: string) => ["--standalone", "--prompt", prompt],
   },
 } as const;
 export type AgentId = keyof typeof AGENTS;
