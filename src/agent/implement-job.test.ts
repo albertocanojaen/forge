@@ -12,8 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { runClaude } from "./claude.js";
-import { implementJob } from "./implement-job.js";
+import { implementJob, startAgent } from "./implement-job.js";
 
 const KEY = "sk-model-key";
 const done = {
@@ -101,7 +100,7 @@ ${script}`,
     },
     folder: root,
     log: (line) => lines.push(line),
-    runAgent: (options) => runClaude({ ...options, ...time }),
+    runAgent: (options) => startAgent({ ...options, ...time }),
     now: () => {
       clock += 250;
       return clock;

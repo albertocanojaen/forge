@@ -4,6 +4,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
+import { AGENT_SECRETS } from "../core/agent-run.js";
 import { type Config, parseConfig } from "../core/config.js";
 import {
   SCREENSHOT_LIMITS,
@@ -28,7 +29,7 @@ const envSchema = z.object({
   FORGE_CHECKOUT: z.string().min(1),
   FORGE_COMMIT: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
 });
-const SECRETS = ["ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GH_TOKEN"];
+const SECRETS = [...Object.values(AGENT_SECRETS), "GITHUB_TOKEN", "GH_TOKEN"];
 /** How many paths one line of the log names. */
 const MAX_LISTED = 20;
 const MINUTE = 60_000;

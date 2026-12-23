@@ -2,14 +2,22 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
-import { type AgentRun, agentRunSchema, buildPrompt, readAgentExit } from "../core/agent-run.js";
-import { parseConfig } from "../core/config.js";
+import {
+  AGENT_SECRETS,
+  type AgentExit,
+  type AgentRun,
+  agentRunSchema,
+  buildPrompt,
+  readAgentExit,
+} from "../core/agent-run.js";
+import { parseConfig, type Runtime } from "../core/config.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
+import { runCopilot } from "./copilot.js";
+import type { AgentOptions } from "./program.js";
 import { takeSnapshot } from "./snapshot.js";
 
 const envSchema = z.object({
-  ANTHROPIC_API_KEY: z.string().min(1),
   /** The clean checkout of the base commit that the agent works in. */
   FORGE_CHECKOUT: z.string().min(1),
   PATH: z.string().min(1),
@@ -20,16 +28,24 @@ export type ImplementOptions = {
   /** Where `work-item.json` is, and where the results go. Must be outside the checkout. */
   folder: string;
   log: (line: string) => void;
-  runAgent?: typeof runClaude;
+  runAgent?: typeof startAgent;
   now?: () => number;
 };
+
+/** Runs the agent that `forge.yml` of the base commit chooses. */
+export function startAgent(options: AgentOptions): Promise<AgentExit> {
+  const { limits } = options;
+  return limits.runtime === "copilot"
+    ? runCopilot({ ...options, limits })
+    : runClaude({ ...options, limits });
+}
 
 /**
  * The `implement` job: writes `run.json`, and `changes.patch` only when the status is "ok".
  * Any exit code other than 0 stops the jobs that need this one.
  */
 export async function implementJob(options: ImplementOptions): Promise<number> {
-  const { environment, folder, log, runAgent = runClaude, now = Date.now } = options;
+  const { environment, folder, log, runAgent = startAgent, now = Date.now } = options;
   const patchFile = join(folder, "changes.patch");
   const runFile = join(folder, "run.json");
   for (const file of [patchFile, runFile]) rmSync(file, { force: true });
@@ -46,7 +62,8 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     log(`Error: ${token} is set, and the agent must not get it. Remove it from this job.`);
     return 1;
   }
-  const { ANTHROPIC_API_KEY: modelKey, PATH: path } = env.data;
+  const { PATH: path } = env.data;
+  const secrets = Object.values(AGENT_SECRETS).flatMap((name) => environment[name] || []);
 
   let checkout: string;
   let workItem: WorkItem;
@@ -75,8 +92,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
       throw new Error("The checkout is not a clean copy of the base commit. Check it out again.");
     }
     const config = parseConfig(snapshot.readFile("forge.yml"));
-    const { agent: limits } = config;
-    if (limits.runtime !== "claude-code") throw new Error("Forge cannot run Copilot yet.");
+    const modelKey = keyFor(config.agent.runtime, environment);
     const instructionsFile = join(temp, "AGENTS.md");
     writeFileSync(instructionsFile, snapshot.readFile("AGENTS.md") ?? "");
     const home = join(temp, "home");
@@ -88,17 +104,18 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
         home,
         instructionsFile,
         prompt: buildPrompt(workItem, config.app),
-        limits,
+        limits: config.agent,
         modelKey,
         path,
         timeoutMs: config.agent.timeout_minutes * 60_000,
       }),
+      config.agent,
     );
     if (run.status === "ok") {
       try {
         patch = snapshot.diff();
         if (patch.length === 0) run.status = "no_changes";
-        if (patch.includes(modelKey)) {
+        if (secrets.some((secret) => patch?.includes(secret))) {
           throw new Error(
             "The changes contain the model key, so they are not used. Replace the key.",
           );
@@ -113,10 +130,12 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     rmSync(temp, { recursive: true, force: true });
   }
 
+  // The summary can get to the issue. The home folder of the agent is in `temp`.
+  let summary = run.summary.replaceAll(temp, "[temp]");
+  for (const secret of secrets) summary = summary.replaceAll(secret, "[model key]");
   const result = agentRunSchema.parse({
     ...run,
-    // The summary can get to the issue. The home folder of the agent is in `temp`.
-    summary: run.summary.replaceAll(modelKey, "[model key]").replaceAll(temp, "[temp]"),
+    summary,
     durationMs: Math.max(0, Math.round(now() - start)),
   });
   if (result.status === "ok" && patch) writeFileSync(patchFile, patch);
@@ -124,6 +143,22 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   // The summary can hold agent output, which GitHub Actions could read as a command in the log.
   log(`The agent run ended as "${result.status}". The summary is in run.json.`);
   return result.status === "ok" ? 0 : 1;
+}
+
+/** The key of the chosen agent. The key of another one must not be here, because a child can read it. */
+function keyFor(runtime: Runtime, environment: NodeJS.ProcessEnv): string {
+  const name = AGENT_SECRETS[runtime];
+  const other = Object.values(AGENT_SECRETS).find((key) => key !== name && environment[key]);
+  if (other) {
+    throw new Error(
+      `${other} is set, but forge.yml chooses the agent "${runtime}". Remove it from this job.`,
+    );
+  }
+  const key = environment[name];
+  if (key) return key;
+  throw new Error(
+    `The agent "${runtime}" needs the secret ${name}. Add it in the settings of the repo, under Secrets and variables > Actions, pass it on in the workflow that calls Forge, and run again.`,
+  );
 }
 
 function messageOf(error: unknown): string {

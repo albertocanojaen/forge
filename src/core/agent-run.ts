@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Config } from "./config.js";
+import type { Config, Runtime } from "./config.js";
 import type { WorkItem } from "./work-item.js";
 
 export const agentRunSchema = z.strictObject({
@@ -12,12 +12,20 @@ export const agentRunSchema = z.strictObject({
 
 export type AgentRun = z.infer<typeof agentRunSchema>;
 
+/** The environment variable with the key of each agent, which is also the name of the secret. */
+export const AGENT_SECRETS: Record<Runtime, string> = {
+  "claude-code": "ANTHROPIC_API_KEY",
+  copilot: "COPILOT_GITHUB_TOKEN",
+};
+
 /** How the agent process ended. Everything in it is untrusted. */
 export type AgentExit = {
   exitCode: number | null;
   timedOut: boolean;
   stdout: string;
   stderr: string;
+  /** The file in which Copilot CLI says what it used. */
+  usage?: string;
 };
 
 /** The task for the agent. Only the text around the JSON comes from Forge. */
@@ -62,7 +70,16 @@ const LIMITS = new Map([
 ]);
 
 /** Reads what the agent reported. "ok" still has to become "no_changes" when the patch is empty. */
-export function readAgentExit(exit: AgentExit): Omit<AgentRun, "durationMs"> {
+export function readAgentExit(
+  exit: AgentExit,
+  agent: Config["agent"],
+): Omit<AgentRun, "durationMs"> {
+  return agent.runtime === "copilot"
+    ? readCopilotExit(exit, agent.max_credits)
+    : readClaudeExit(exit);
+}
+
+function readClaudeExit(exit: AgentExit): Omit<AgentRun, "durationMs"> {
   const result = resultSchema.safeParse(parseJson(exit.stdout)).data;
   const costUsd = result?.total_cost_usd ?? null;
   const limit = exit.timedOut ? "timeout_minutes" : LIMITS.get(result?.subtype ?? "");
@@ -85,6 +102,45 @@ export function readAgentExit(exit: AgentExit): Omit<AgentRun, "durationMs"> {
       `The agent stopped with an error (exit code ${exit.exitCode ?? "none"}). Check the model key and the model name, and run again.\n\n${details}`.trim(),
     costUsd,
   };
+}
+
+// 10^9 of these are 1 AI credit.
+const usageSchema = z.object({
+  totalNanoAiu: z.number().positive(),
+  /** Anything but "complete" means that the number is only a part of what was used. */
+  aiCreditsStatus: z.string().default("complete"),
+});
+
+/** Copilot CLI reports credits and no money, so the cost stays unknown. */
+function readCopilotExit(exit: AgentExit, maxCredits: number): Omit<AgentRun, "durationMs"> {
+  const usage = usageSchema.safeParse(parseJson(exit.usage ?? "")).data;
+  const credits = usage && usage.totalNanoAiu / 1e9;
+  const end = (status: AgentRun["status"], summary: string) => ({ status, summary, costUsd: null });
+  // From 90% of the limit Copilot takes away the tools, so the work can be half done.
+  const spent = credits !== undefined && credits >= maxCredits * 0.9;
+  if (exit.timedOut || spent) {
+    const limit = exit.timedOut ? "timeout_minutes" : "max_credits";
+    const used = credits === undefined ? "an unknown number of" : credits.toFixed(1);
+    return end(
+      "limit_reached",
+      `The agent reached the limit agent.${limit}, so its changes are not used. It used ${used} AI credits; Copilot stops working at 90% of agent.max_credits. Make the story smaller or raise the limit in forge.yml, and run again.`,
+    );
+  }
+  const answer = exit.stdout.trim();
+  if (exit.exitCode !== 0 || !answer) {
+    const details = exit.stderr.trim().slice(-2_000) || answer.slice(-2_000);
+    return end(
+      "failed",
+      `The agent stopped with an error (exit code ${exit.exitCode ?? "none"}). Check the token in COPILOT_GITHUB_TOKEN and the model name, and run again.\n\n${details}`.trim(),
+    );
+  }
+  if (usage?.aiCreditsStatus !== "complete") {
+    return end(
+      "failed",
+      "Copilot did not say how many AI credits it used, or not for the whole run, so Forge cannot know if agent.max_credits stopped it, and its changes are not used. Check that your Copilot plan counts AI credits and not premium requests.",
+    );
+  }
+  return end("ok", answer);
 }
 
 function parseJson(source: string): unknown {
