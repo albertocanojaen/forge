@@ -886,3 +886,31 @@ while read -r line; do echo "# $line" > docs/idea.md; echo "$line" > "$line.txt"
     await expect(page.locator(".xterm-rows")).toContainText(`Second${i}`);
   }
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`AC1 AC2 of #142 is flat, and only the logo and a problem have a color in ${colorScheme} mode`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(`${url}#project`);
+    await page.getByLabel("Text of forge-plan.yaml").fill("a: b");
+    await page.getByRole("button", { name: "Check the plan" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    const found = await page.evaluate(() => {
+      const wrong: string[] = [];
+      for (const one of document.querySelectorAll("body *")) {
+        const style = getComputedStyle(one);
+        const name = `${one.tagName} ${one.className}`;
+        if (style.borderRadius !== "0px") wrong.push(`${name} is round`);
+        if (style.boxShadow !== "none") wrong.push(`${name} has a shadow`);
+        if (one.closest(".problem, .bad")) continue;
+        for (const value of [style.color, style.backgroundColor, style.borderTopColor]) {
+          const [r, g, b] = value.match(/[\d.]+/g) ?? [];
+          if (r !== g || g !== b) wrong.push(`${name} is ${value}`);
+        }
+      }
+      return wrong;
+    });
+    expect(found).toEqual([]);
+  });
+}
