@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,7 +44,7 @@ const xml = (inside = "") => `<testsuite><testcase name="AC1 x">${inside}</testc
 const good = { passed: 1, failed: 0, skipped: 0 };
 
 /** Runs the job with these commands in the base commit's config, and gives what it leaves. */
-async function verify(app: Record<string, string>, environment: NodeJS.ProcessEnv = {}) {
+async function verify(app: Record<string, string | string[]>, environment: NodeJS.ProcessEnv = {}) {
   write("base/forge.yml", JSON.stringify({ app: { install: "true", junit: "out/j.xml", ...app } }));
   write("checkout/good.xml", xml());
   write("checkout/bad.xml", xml("<failure/>"));
@@ -127,6 +128,127 @@ it.each([
   ["only an old file is there", { test: "true", junit: "good.xml" }, "no_junit"],
 ])("AC4 ends well without a report when %s", async (_name, app, problem) => {
   expect(await verify(app)).toMatchObject({ code: 0, results: { problem } });
+});
+
+const PACKAGES = { junit: "{apps,packages}/*/j.xml" };
+const both = "cp good.xml packages/a/j.xml; cp bad.xml apps/b/j.xml";
+
+it.each([
+  ["all files count", `${both}; exit 1`, { report: { passed: 1, failed: 1, skipped: 0 } }],
+  ["one is broken", `${both}; echo '<testsuite>' > apps/b/j.xml`, { problem: "bad_junit" }],
+  ["only old files are there", "true", { problem: "no_junit" }],
+  [
+    "an old file comes back with its folder",
+    "cp good.xml packages/a/j.xml; mv old apps/c",
+    { problem: "bad_junit" },
+  ],
+])("#83 AC1 AC2 AC3 with several packages: %s", async (_name, test, results) => {
+  for (const path of ["packages/a", "apps/b", "old"]) write(`checkout/${path}/j.xml`, xml());
+  expect(await verify({ ...PACKAGES, test })).toMatchObject({ code: 0, results });
+});
+
+it("AC2 is incomplete when the tests fail and a package left no report, and names it safely", async () => {
+  for (const name of ["a", "b", "c", "\n::error::##[x"]) write(`checkout/packages/${name}/x`, "");
+  const junit = "packages/*/j.xml";
+  // The tests of c are for the same criterion as those of a, and stop before they write a file.
+  const test = "cp good.xml packages/a/j.xml; cp bad.xml packages/b/j.xml";
+  const failed = await verify({ junit, test: `${test}; exit 1` });
+  expect(failed.results).toEqual({ problem: "tests_incomplete" });
+  expect(failed.log).toContain('"packages/c/j.xml"');
+  expect(failed.log).toContain('"packages/\\n::error::#\\u0023[x/j.xml"');
+  expect(failed.log).not.toMatch(/"packages\/[ab]\//);
+  // A package can have no tests.
+  expect(await verify({ junit, test })).toMatchObject({ results: { report: { passed: 1 } } });
+});
+
+const some = "cp good.xml packages/a/j.xml; cp bad.xml packages/ab/j.xml";
+it.each([
+  [
+    "another report of the package is there",
+    ["packages/*/j.xml", "packages/*/e2e.xml"],
+    `${some}; for p in a ab; do cp good.xml packages/$p/e2e.xml; done; cp good.xml packages/c/j.xml`,
+    '"packages/c/e2e.xml"',
+  ],
+  [
+    "the same with braces",
+    "packages/*/{j,e2e}.xml",
+    `${some}; for p in a ab; do cp good.xml packages/$p/e2e.xml; done; cp good.xml packages/c/j.xml`,
+    '"packages/c/e2e.xml"',
+  ],
+  [
+    "the name of another package starts the same",
+    "packages/{a,ab,c}*/j.xml",
+    "cp bad.xml packages/ab/j.xml; cp good.xml packages/c/j.xml",
+    '"packages/a/j.xml"',
+  ],
+  ["the file name has a *", "r/*.xml", "cp good.xml r/a.xml; cp bad.xml r/b.xml", '"r/*.xml"'],
+  [
+    "a folder in the middle is not there",
+    "packages/*/e*/j.xml",
+    "cp good.xml packages/a/e/j.xml; cp bad.xml packages/ab/e/j.xml",
+    '"packages/c/e*/j.xml"',
+  ],
+  [
+    "the tests make the folders",
+    "out/*/j.xml",
+    "mkdir -p out/a out/b; cp good.xml out/a/j.xml; cp bad.xml out/b/j.xml",
+    '"out/a/j.xml"',
+  ],
+  [
+    "the tests remove a folder",
+    "packages/*/j.xml",
+    `${some}; rm -r packages/c`,
+    '"packages/c/j.xml"',
+  ],
+  [
+    "the tests remove a folder that had no place for a report",
+    "packages/*/e*/j.xml",
+    "for p in a ab; do cp good.xml packages/$p/e/j.xml; done; cp bad.xml packages/a/e/j.xml; rm -r packages/c",
+    '"packages/c/e*/j.xml"',
+  ],
+  [
+    "a package becomes a file",
+    "packages/*/j.xml",
+    `${some}; rm -r packages/c; touch packages/c`,
+    '"packages/c/j.xml"',
+  ],
+  [
+    "a package is a link that leads nowhere",
+    "{packages,links}/*/j.xml",
+    `${some}; cp good.xml packages/c/j.xml`,
+    '"links/x/j.xml"',
+  ],
+  [
+    "one pattern finds nothing",
+    "{packages,apps}/*/j.xml",
+    `${some}; cp good.xml packages/c/j.xml`,
+    '"apps/*/j.xml"',
+  ],
+])("AC2 proves nothing after a failure when %s", async (_name, junit, test, named) => {
+  for (const path of ["packages/a/e", "packages/ab/e", "packages/c", "r"]) {
+    write(`checkout/${path}/x`, "");
+  }
+  mkdirSync(at("checkout/links"));
+  symlinkSync("nowhere", at("checkout/links/x"));
+  const { results, log } = await verify({ junit, test: `${test}; exit 1` });
+  expect(results).toEqual({ problem: "tests_incomplete" });
+  expect(log.split("The command ended").at(-1)).toContain(named);
+});
+
+it("AC1 reads a * in the file name when the command goes well", async () => {
+  const test = "mkdir r; cp good.xml r/a.xml; cp good.xml r/b.xml";
+  const { results } = await verify({ junit: "r/*.xml", test });
+  expect(results).toMatchObject({ report: { passed: 2 } });
+});
+
+it.each(["true", "exit 1"])("AC2 needs every listed file, also after %j", async (end) => {
+  write("checkout/packages/a/x", "");
+  const test = `cp good.xml packages/a/j.xml; cp bad.xml bad/j.xml; ${end}`;
+  write("checkout/bad/x", "");
+  const junit = ["packages/a/j.xml", "{bad,packages/zzz}/j.xml"];
+  const result = await verify({ junit, test });
+  expect(result.results).toEqual({ problem: "no_junit" });
+  expect(result.log).toContain('"packages/zzz/j.xml"');
 });
 
 it("AC4 stops what the tests leave behind, and writes the results through no link", async () => {
