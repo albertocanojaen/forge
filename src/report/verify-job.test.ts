@@ -146,6 +146,30 @@ it.each([
   expect(await verify({ ...PACKAGES, test })).toMatchObject({ code: 0, results });
 });
 
+it("AC2 is incomplete when the tests fail and a package left no report, and names it safely", async () => {
+  for (const name of ["a", "b", "c", "\n::error::##[x"]) write(`checkout/packages/${name}/x`, "");
+  const junit = "packages/*/j.xml";
+  // The tests of c are for the same criterion as those of a, and stop before they write a file.
+  const test = "cp good.xml packages/a/j.xml; cp bad.xml packages/b/j.xml";
+  const failed = await verify({ junit, test: `${test}; exit 1` });
+  expect(failed.results).toEqual({ problem: "tests_incomplete" });
+  expect(failed.log).toContain('"packages/c"');
+  expect(failed.log).toContain('"packages/\\n::error::#\\u0023[x"');
+  expect(failed.log).not.toMatch(/"packages\/[ab]"/);
+  // A package can have no tests.
+  expect(await verify({ junit, test })).toMatchObject({ results: { report: { passed: 1 } } });
+});
+
+it.each(["true", "exit 1"])("AC2 needs every listed file, also after %j", async (end) => {
+  write("checkout/packages/a/x", "");
+  const test = `cp good.xml packages/a/j.xml; cp bad.xml bad/j.xml; ${end}`;
+  write("checkout/bad/x", "");
+  const junit = ["packages/a/j.xml", "{bad,packages/zzz}/j.xml"];
+  const result = await verify({ junit, test });
+  expect(result.results).toEqual({ problem: "no_junit" });
+  expect(result.log).toContain('"packages/zzz/j.xml"');
+});
+
 it("AC4 stops what the tests leave behind, and writes the results through no link", async () => {
   write("other.txt", "keep");
   const later = `(sleep 1; ${save("bad.xml")}; touch late) &`;

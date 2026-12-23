@@ -21,7 +21,7 @@ type Options = {
 export function removeJUnitFiles(options: Options) {
   try {
     const root = realpathSync(options.checkout);
-    for (const path of findFiles(root, options)) {
+    for (const path of findFiles(root, options).files) {
       const file = join(root, path);
       try {
         if (file.startsWith(root + sep) && realpathSync(dirname(file)) === dirname(file)) {
@@ -36,16 +36,26 @@ export function removeJUnitFiles(options: Options) {
   }
 }
 
+export type JUnitFiles = {
+  /** All reports as one, or `undefined` when there is none. */
+  report: TestReport | undefined;
+  /** The paths without "*" that do not exist. */
+  missing: string[];
+  /** The folders that a "*" stands for and that hold no report. */
+  empty: string[];
+};
+
 /**
- * Reads all reports as one, or gives `undefined` when there is none. Throws when one of them cannot
- * be used, because the tests in it could be the ones that failed.
+ * Reads all reports. Throws when one of them cannot be used, because the tests in it could be the
+ * ones that failed.
  */
-export function readJUnitFiles(options: Options & { since: number }): TestReport | undefined {
+export function readJUnitFiles(options: Options & { since: number }): JUnitFiles {
   const { checkout, since, limits = JUNIT_LIMITS } = options;
   const root = realpathSync(checkout);
-  const reports: TestReport[] = [];
+  const reports = new Map<string, TestReport>();
+  const { files, listed, folders } = findFiles(root, options);
   let bytes = 0;
-  for (const path of findFiles(root, options)) {
+  for (const path of files) {
     try {
       const xml = readUntrustedFile(root, path, limits.bytes - bytes);
       if (xml === undefined) continue;
@@ -53,17 +63,26 @@ export function readJUnitFiles(options: Options & { since: number }): TestReport
         throw new Error("The file is older than the tests.");
       }
       bytes += Buffer.byteLength(xml);
-      reports.push(parseJUnit(xml));
+      reports.set(path, parseJUnit(xml));
     } catch (error) {
       throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return reports.length > 0 ? joinReports(reports) : undefined;
+  const read = [...reports.keys()];
+  return {
+    report: read.length > 0 ? joinReports([...reports.values()]) : undefined,
+    missing: listed.filter((path) => !reports.has(path)),
+    empty: folders.filter((folder) => !read.some((path) => path.startsWith(folder + sep))),
+  };
 }
 
-/** The paths that `junit` stands for, inside the checkout. One without "*" may not exist. */
-function findFiles(root: string, { junit, limits = JUNIT_LIMITS }: Options): string[] {
+/**
+ * The `files` that `junit` stands for, inside the checkout; they may not exist. `listed` are those
+ * without a "*", and `folders` are the ones that a "*" stands for.
+ */
+function findFiles(root: string, { junit, limits = JUNIT_LIMITS }: Options) {
   const found = new Set<string>();
+  const folders = new Set<string>();
   let entries = 0;
 
   const walk = (path: string) => {
@@ -92,14 +111,20 @@ function findFiles(root: string, { junit, limits = JUNIT_LIMITS }: Options): str
         if (!matches(entry.name)) continue;
         const next = join(folder, entry.name);
         // A link to a folder goes on, so that a report behind it is refused and not left out.
-        if (rest.length === 0 || isFolder(join(root, next))) walk([next, ...rest].join("/"));
+        if (rest.length > 0) {
+          if (!isFolder(join(root, next))) continue;
+          folders.add(next);
+        }
+        walk([next, ...rest].join("/"));
       }
     } finally {
       handle.closeSync();
     }
   };
-  for (const path of [junit].flat().flatMap(expandBraces)) walk(path);
-  return [...found].sort();
+  const paths = [junit].flat().flatMap(expandBraces);
+  for (const path of paths) walk(path);
+  const listed = new Set(paths.filter((path) => !path.includes("*")).map((path) => join(path)));
+  return { files: [...found].sort(), listed: [...listed], folders: [...folders].sort() };
 }
 
 function isFolder(path: string): boolean {

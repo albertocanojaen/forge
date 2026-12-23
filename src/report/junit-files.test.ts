@@ -1,7 +1,9 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -33,7 +35,7 @@ const link = (target: string, path: string) => {
 };
 const PATTERN = "{apps,packages}/*/reports/junit.xml";
 const read = (junit: string | string[] = PATTERN, limits = {}, since = 0) =>
-  readJUnitFiles({ checkout, junit, since, limits: { ...JUNIT_LIMITS, ...limits } });
+  readJUnitFiles({ checkout, junit, since, limits: { ...JUNIT_LIMITS, ...limits } }).report;
 const names = (junit?: string | string[]) => read(junit)?.tests.map(({ name }) => name);
 
 it.each([
@@ -107,6 +109,30 @@ it("AC2 removes the old reports and nothing else", () => {
   for (const path of kept) expect(existsSync(join(checkout, path))).toBe(true);
   expect(existsSync(join(checkout, "packages/dir/reports/junit.xml/x"))).toBe(true);
   expect(readFileSync(join(root, "outside/reports/junit.xml"), "utf8")).toBe("keep");
+});
+
+it("AC2 takes the characters of a name as they are, so it never removes another file", () => {
+  for (const name of ["a.xml", "fooxxml", "a+(b).xml"]) write(`out/${name}`);
+  expect(names("out/*+(b).xml")).toEqual(["out/a+(b).xml"]);
+  removeJUnitFiles({ checkout, junit: "out/*.xml" });
+  expect(readdirSync(join(checkout, "out"))).toEqual(["fooxxml"]);
+});
+
+it("AC2 refuses to look for files behind a link, also when there are none", () => {
+  mkdirSync(join(root, "outside"));
+  link("../outside", "apps");
+  expect(() => read("apps/*.xml")).toThrow("link in it");
+});
+
+it("AC2 refuses all files when a folder cannot be searched", () => {
+  write("packages/a/reports/junit.xml");
+  write("packages/b/reports/junit.xml");
+  chmodSync(join(checkout, "packages/b"), 0o600);
+  try {
+    expect(() => read("packages/*/reports/*.xml")).toThrow("EACCES");
+  } finally {
+    chmodSync(join(checkout, "packages/b"), 0o700);
+  }
 });
 
 it("AC3 gives nothing when no file matches", () => {

@@ -16,10 +16,9 @@ import {
   MAX_RESULTS_BYTES,
   RESULTS_FILE,
   type TestProblem,
-  type TestReport,
   type TestResults,
 } from "../core/test-report.js";
-import { readJUnitFiles, removeJUnitFiles } from "./junit-files.js";
+import { type JUnitFiles, readJUnitFiles, removeJUnitFiles } from "./junit-files.js";
 import { collectScreenshots } from "./screenshots.js";
 
 const envSchema = z.object({
@@ -30,6 +29,8 @@ const envSchema = z.object({
   FORGE_COMMIT: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
 });
 const SECRETS = ["ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GH_TOKEN"];
+/** How many paths one line of the log names. */
+const MAX_LISTED = 20;
 const MINUTE = 60_000;
 
 export type VerifyOptions = {
@@ -83,14 +84,24 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     return ended.ok;
   };
   const collect = (testsOk: boolean, since: number): TestResults => {
-    let report: TestReport | undefined;
+    let files: JUnitFiles;
     try {
-      report = readJUnitFiles({ checkout, junit: app.junit, since });
+      files = readJUnitFiles({ checkout, junit: app.junit, since });
     } catch (error) {
       log(`The JUnit file cannot be used: ${inLog(messageOf(error))}`);
       return problem("bad_junit");
     }
+    const { report, missing, empty } = files;
     if (!report) return problem("no_junit");
+    // The tests that did not run could be the ones that fail, so the others prove nothing.
+    if (missing.length > 0) {
+      log(`These files of app.junit are missing: ${listInLog(missing)}`);
+      return problem("no_junit");
+    }
+    if (!testsOk && empty.length > 0) {
+      log(`The tests failed, and these folders have no JUnit file: ${listInLog(empty)}`);
+      return problem("tests_incomplete");
+    }
     return !testsOk && report.failed === 0 ? problem("tests_incomplete") : { report };
   };
 
@@ -167,6 +178,11 @@ function writeNew(file: string, text: string) {
 /** Untrusted text on one line, without "##[", which the runner reads as a command anywhere. */
 function inLog(text: string): string {
   return JSON.stringify(text).replaceAll("##[", "#\\u0023[");
+}
+
+function listInLog(paths: string[]): string {
+  const more = paths.length > MAX_LISTED ? ` and ${paths.length - MAX_LISTED} more` : "";
+  return paths.slice(0, MAX_LISTED).map(inLog).join(", ") + more;
 }
 
 const problem = (name: TestProblem): TestResults => ({ problem: name });

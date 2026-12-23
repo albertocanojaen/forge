@@ -17,8 +17,16 @@ export function junitPathProblem(path: string): string | undefined {
   if (/[{}]/.test(path.replace(/\{[^{}]*,[^{}]*\}/g, ""))) {
     return 'write "{a,b}" with a comma and without another "{" in it';
   }
-  if (path.includes("**")) return 'use one "*" for each folder instead of "**"';
-  if (path.includes("*") && /(^|[/{,])\.\.([/},]|$)/.test(path)) {
+  // The braces can join parts of a name, such as "{.,a}./x".
+  const names = expandBraces(path).map((one) => one.split("/"));
+  if (names.flat().some((name) => name.includes("**"))) {
+    return 'use one "*" for each folder instead of "**"';
+  }
+  // Every "*" more makes it much slower to compare a long name.
+  if (names.flat().some((name) => name.split("*").length > 3)) {
+    return 'use at most two "*" in one name';
+  }
+  if (names.some((one) => one.includes("..") && one.some((name) => name.includes("*")))) {
     return 'a path with "*" cannot have ".."';
   }
   return undefined;

@@ -112,6 +112,9 @@ describe("app.junit", () => {
     [["a.xml", "{a,{b,c}}/j.xml"], "app.junit.1: write"],
     ["{a}/j.xml", "app.junit: write"],
     ["{..,a}/*/j.xml", 'app.junit: a path with "*" cannot have ".."'],
+    ["{.,a}./*/j.xml", 'app.junit: a path with "*" cannot have ".."'],
+    ["a/*{*,b}/j.xml", "app.junit: use one"],
+    ["*a*a*a*a*b/j.xml", "app.junit: use at most two"],
     [[], "app.junit: Too small"],
   ])("AC1 refuses %j and says why", (junit, problem) => {
     expect(errorFor(JSON.stringify({ app: { junit } }))).toContain(problem);
