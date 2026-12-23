@@ -112,10 +112,10 @@ it.each([
 it("AC5 says exactly what to add when Turbo runs the tests", () => {
   const { app, text } = plan({ scripts: { test: "turbo run test" } }, ["pnpm-lock.yaml"]);
   expect(app.test).toBe("pnpm run test");
-  const added = /under "app" in forge.yml.*:\n([\s\S]*?)\n {3}If you can/.exec(text)?.[1] ?? "";
+  const added = /under "app" in forge.yml.*:\n([\s\S]*?)\n {3}Listing/.exec(text)?.[1] ?? "";
   expect(parseConfig(`app:\n${added}`).app).toMatchObject({
     test: `${nodeOptions("junit.xml")} pnpm run test --force --continue --env-mode=loose`,
-    junit: ["apps/*/junit.xml", "packages/*/junit.xml"],
+    junit: ["apps/web/junit.xml", "packages/core/junit.xml"],
   });
   const other = plan({ scripts: { test: "npm test --workspaces" } }, []).text;
   expect(other).toContain("with Turbo, also add --force --continue");
@@ -133,7 +133,9 @@ it.each([
 it("AC5 says how no report gets lost when several packages run tests", () => {
   const { text } = plan({ scripts: { test: "turbo run test" } }, ["pnpm-lock.yaml"]);
   expect(text).toContain("only one test command in each package");
-  expect(text).toContain("list the path of each package that has tests");
+  expect(text).toMatch(
+    /Listing the path of each package that has tests is the safest.*A pattern such as/,
+  );
 });
 
 it("AC1 says that there are no tests, or that a second tool does not count", () => {
