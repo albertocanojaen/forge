@@ -30,7 +30,9 @@ export function WorkspaceView({ workspace, view }: { workspace: Workspace; view:
     <>
       <div className="heading">
         <h2>{name}</h2>
-        <a href={spaceLink(name, "edit")}>Edit workspace</a>
+        <a href={spaceLink(name, "edit")} className="button">
+          Edit workspace
+        </a>
       </div>
       <p className="quiet">
         {repos.length === 1 ? "1 repo" : `${repos.length} repos`}, up to {parallel}{" "}
@@ -136,6 +138,7 @@ export function WorkspaceForm({ workspace, repos, workspaces, onSave }: FormProp
         Runs at once
         <input
           type="number"
+          className="short"
           min={1}
           max={20}
           required

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 /** Text with `code` in it, as the messages of Forge have. */
 export function Text({ children }: { children: string }) {
@@ -24,12 +24,31 @@ export function Problem({ text, retry }: { text: string; retry?: () => void }) {
 }
 
 /** Only pages of GitHub, whatever the answer says. */
-export function Out({ href, children }: { href: string; children: ReactNode }) {
+type OutProps = { href: string; children: ReactNode; className?: string | undefined };
+export function Out({ href, children, className }: OutProps) {
   if (!href.startsWith("https://github.com/")) return children;
   return (
-    <a href={href} target="_blank" rel="noreferrer">
+    <a className={className} href={href} target="_blank" rel="noreferrer">
       {children}
     </a>
+  );
+}
+
+/** A command for a terminal. */
+export function Command({ children }: { children: string }) {
+  const [word, setWord] = useState("Copy");
+  const copy = () =>
+    navigator.clipboard.writeText(children).then(
+      () => setWord("Copied"),
+      () => setWord("Select it to copy"),
+    );
+  return (
+    <div className="command">
+      <code>{children}</code>
+      <button type="button" onClick={copy} aria-live="polite">
+        {word}
+      </button>
+    </div>
   );
 }
 
@@ -63,6 +82,8 @@ export const Skeleton = ({ rows }: { rows: number }) => (
 );
 
 const ICONS = {
+  plus: <path d="M8 3v10M3 8h10" />,
+  open: <path d="m6 3.5 4.5 4.5L6 12.5" />,
   waiting: <circle cx="8" cy="8" r="5.5" strokeDasharray="2.2 2.4" />,
   running: <path d="M8 2.5A5.5 5.5 0 1 1 2.5 8" />,
   stopped: <path d="M5.5 2.5h5l3 3v5l-3 3h-5l-3-3v-5zM6 6l4 4M10 6l-4 4" />,

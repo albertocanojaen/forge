@@ -4,7 +4,7 @@ import logoLight from "../../assets/logo/logo-light.svg";
 import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
 import { BacklogView } from "./backlog.js";
-import { Out, Problem, Skeleton, Tabs } from "./parts.js";
+import { Icon, Out, Problem, Skeleton, Tabs } from "./parts.js";
 import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
 import { SetupView } from "./setup.js";
@@ -28,6 +28,10 @@ export function App() {
   const spaces = useLoad<Spaces>("workspaces");
   const [saved, setSaved] = useState<Spaces["workspaces"]>();
   const hash = useHash();
+  // Only on a small screen, where the list would push the page down.
+  const [menu, setMenu] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another page closes the list.
+  useEffect(() => setMenu(false), [hash]);
   const workspaces = saved ?? spaces.data?.workspaces;
   const repos = workspaces && (changed ?? data?.repos);
   const problem = error ?? spaces.error;
@@ -54,33 +58,29 @@ export function App() {
     workspace || ["add", "daemon", "new"].includes(hash) ? undefined : (own ?? repos?.[0]);
 
   return (
-    <>
-      <header className="top">
-        <h1>
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcSet={logoDark} />
-            <img src={logoLight} alt="Forge" width="94" height="28" />
-          </picture>
-        </h1>
-      </header>
-      {!repos && (
-        <main>
-          {problem ? (
-            <Problem
-              text={problem}
-              retry={() => {
-                reload();
-                spaces.reload();
-              }}
-            />
-          ) : (
-            <Skeleton rows={4} />
+    <div className="frame">
+      <div className="side">
+        <header className="top">
+          <h1>
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcSet={logoDark} />
+              <img src={logoLight} alt="Forge" width="94" height="28" />
+            </picture>
+          </h1>
+          {repos && (
+            <button
+              type="button"
+              className="menu"
+              aria-expanded={menu}
+              aria-controls="repos"
+              onClick={() => setMenu(!menu)}
+            >
+              Repos
+            </button>
           )}
-        </main>
-      )}
-      {repos && workspaces && (
-        <div className="frame">
-          <nav aria-label="Repos">
+        </header>
+        {repos && workspaces && (
+          <nav id="repos" aria-label="Repos" className={menu ? "open" : undefined}>
             {workspaces.map((one) => (
               <div key={one.name} className="space">
                 <a
@@ -105,6 +105,7 @@ export function App() {
                 repo || workspace || hash === "daemon" || hash === "new" ? undefined : "page"
               }
             >
+              <Icon name="plus" />
               Add a repo
             </a>
             <a
@@ -112,34 +113,47 @@ export function App() {
               className="more-links"
               aria-current={hash === "new" ? "page" : undefined}
             >
+              <Icon name="plus" />
               New workspace
             </a>
             <a href="#daemon" aria-current={hash === "daemon" ? "page" : undefined}>
               Background
             </a>
           </nav>
-          <main>
-            {hash === "daemon" ? (
-              <BackgroundView />
-            ) : hash === "new" || (workspace && view === "edit") ? (
-              <WorkspaceForm
-                key={hash}
-                workspace={workspace}
-                repos={repos}
-                workspaces={workspaces}
-                onSave={setSaved}
-              />
-            ) : workspace ? (
-              <WorkspaceView key={workspace.name} workspace={workspace} view={view} />
-            ) : repo ? (
-              <Repo key={repo} repo={repo} view={view} onRemove={setRepos} />
-            ) : (
-              <AddRepo added={repos} onAdd={setChanged} />
-            )}
-          </main>
-        </div>
-      )}
-    </>
+        )}
+      </div>
+      <main>
+        {!repos || !workspaces ? (
+          problem ? (
+            <Problem
+              text={problem}
+              retry={() => {
+                reload();
+                spaces.reload();
+              }}
+            />
+          ) : (
+            <Skeleton rows={4} />
+          )
+        ) : hash === "daemon" ? (
+          <BackgroundView />
+        ) : hash === "new" || (workspace && view === "edit") ? (
+          <WorkspaceForm
+            key={hash}
+            workspace={workspace}
+            repos={repos}
+            workspaces={workspaces}
+            onSave={setSaved}
+          />
+        ) : workspace ? (
+          <WorkspaceView key={workspace.name} workspace={workspace} view={view} />
+        ) : repo ? (
+          <Repo key={repo} repo={repo} view={view} onRemove={setRepos} />
+        ) : (
+          <AddRepo added={repos} onAdd={setChanged} />
+        )}
+      </main>
+    </div>
   );
 }
 

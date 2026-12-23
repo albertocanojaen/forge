@@ -222,6 +222,73 @@ test("AC2 says why a run stopped, and shows a title as text", async ({ page }) =
   expect(problems).toEqual([]);
 });
 
+test("AC1 of #110 shows nothing that a browser extension puts next to the page", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(url);
+  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await page.evaluate(`
+    for (const parent of [document.body, document.documentElement]) {
+      const panel = document.createElement("div");
+      panel.className = "extension";
+      panel.style.setProperty("display", "block");
+      panel.textContent = "Save item";
+      parent.append(panel);
+    }
+  `);
+  await expect(page.locator(".extension")).toHaveCount(2);
+  for (const panel of await page.locator(".extension").all()) await expect(panel).toBeHidden();
+  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+});
+
+test("AC2 of #110 shows the stories first on a phone, and the repos in a menu", async ({
+  page,
+}) => {
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop, o/site]\n");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url);
+  await expect(page.getByText("Say when the cart is empty")).toBeInViewport();
+  const site = page.getByRole("navigation").getByRole("link", { name: "o/site" });
+  await expect(site).toBeHidden();
+  await page.getByRole("button", { name: "Repos" }).click();
+  await site.click();
+  await expect(page.getByRole("heading", { name: "o/site" })).toBeVisible();
+  await expect(site).toBeHidden();
+});
+
+test("AC3 of #110 says why a story stopped, and which repo has an agent, without a click", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(url);
+  const row = page.locator("summary").filter({ hasText: TITLE });
+  await expect(row.getByText("reached its limit of 60 turns")).toBeVisible();
+  await expect(page.getByRole("navigation").getByTitle("An agent is working")).toBeVisible();
+  await page.goto(`${url}#o/shop/backlog`);
+  await expect(page.getByText("Show the price")).toBeVisible();
+  await expect(page.getByText("Only an idea")).toBeHidden();
+  await page.getByText("1 issue is not ready").click();
+  await expect(page.getByText("Only an idea")).toBeVisible();
+});
+
+test("AC4 of #110 says what is missing first, and copies the command", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  withShop();
+  await page.goto(`${url}#o/shop/setup`);
+  await expect(page.locator(".checks > li").first()).toContainText("Missing");
+  await expect(page.getByText(/^\d missing, and \d that Forge cannot see/)).toBeVisible();
+  const secret = page.getByRole("listitem").filter({ hasText: "The secret ANTHROPIC_API_KEY" });
+  await secret.getByRole("button", { name: "Copy" }).click();
+  await expect(secret.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate("navigator.clipboard.readText()")).toBe(
+    "gh secret set ANTHROPIC_API_KEY --repo o/shop",
+  );
+});
+
 test("AC4 says what to do without a login, and goes on after it", async ({ page }) => {
   withShop();
   github.login = false;

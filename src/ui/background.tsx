@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ServiceState } from "../daemon/service.js";
 import { call, messageOf, useLoad } from "./api.js";
-import { Icon, Problem, Skeleton } from "./parts.js";
+import { Command, Icon, Problem, Skeleton } from "./parts.js";
 
 type Background = ServiceState & { log: string };
 
@@ -46,7 +46,7 @@ export function BackgroundView() {
             As a service in WSL2 it watches your repos while you do something else. Run this in a
             terminal. It asks before it changes anything in Windows.
           </p>
-          <code className="command">forge daemon install</code>
+          <Command>forge daemon install</Command>
         </div>
       )}
       {data?.installed && (
