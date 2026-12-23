@@ -9,6 +9,8 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 Run `forge init` in the root of your repo (see [how to get the package](#make-a-trial-version)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
 
+Run `forge ui` to open the local page of Forge in your browser. Only this computer can reach it, and only with the address that the command prints.
+
 Or do it by hand:
 
 1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a full commit id from the `main` branch of this repo, so that the version cannot change by itself.

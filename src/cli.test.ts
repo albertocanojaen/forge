@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "..");
 const tsc = join(root, "node_modules/typescript/bin/tsc");
-const commands = ["init", "gate", "implement", "publish", "verify", "report"];
+const commands = ["init", "ui", "gate", "implement", "publish", "verify", "report"];
 
 describe("the built CLI", () => {
   let outDir: string;
