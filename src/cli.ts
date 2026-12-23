@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { implementJob } from "./agent/implement-job.js";
 import { COMMANDS } from "./core/commands.js";
+import { daemon } from "./daemon/daemon.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
@@ -20,6 +21,8 @@ Options:
 `;
 
 const [command, ...args] = process.argv.slice(2);
+const print = (line: string) => process.stdout.write(`${line}\n`);
+const ask = process.stdin.isTTY && process.stdout.isTTY ? askInTerminal : undefined;
 const log = (line: string) => process.stderr.write(`${line}\n`);
 
 if (command === "--help" || command === "-h") {
@@ -28,13 +31,15 @@ if (command === "--help" || command === "-h") {
   process.exitCode = await init({
     args,
     folder: process.cwd(),
-    log: (line) => process.stdout.write(`${line}\n`),
-    ask: process.stdin.isTTY && process.stdout.isTTY ? askInTerminal : undefined,
+    log: print,
+    ask,
   });
 } else if (command === "ui") {
   // The server keeps the process alive.
-  const server = await startUi({ args, log: (line) => process.stdout.write(`${line}\n`) });
+  const server = await startUi({ args, log: print });
   if (!server) process.exitCode = 1;
+} else if (command === "daemon") {
+  process.exitCode = await daemon({ args, environment: process.env, log: print, ask });
 } else if (command === "gate") {
   process.exitCode = await gateJob(process.env, log);
 } else if (command === "implement") {

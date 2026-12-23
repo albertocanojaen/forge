@@ -1,0 +1,208 @@
+import { existsSync } from "node:fs";
+import { userInfo } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { ExplainedError } from "../core/failure.js";
+import { createApi } from "../github/api.js";
+import { readStories } from "../github/stories.js";
+import { ghToken } from "../server/login.js";
+import { configFile, createRepoList } from "../server/repo-list.js";
+import { createRun, type Run } from "./run.js";
+import {
+  createService,
+  notInstalled,
+  type Service,
+  unitFile,
+  unitText,
+  userEnvironment,
+} from "./service.js";
+import { createWatch } from "./watch.js";
+import {
+  existsScript,
+  isSafeName,
+  keepAwakeTask,
+  powershell,
+  registerScript,
+  unregisterScript,
+} from "./windows-task.js";
+
+const USAGE = "Usage: forge daemon install | start | stop | status | logs | uninstall";
+const ROUND_SECONDS = 300;
+
+export type DaemonOptions = {
+  args: string[];
+  environment: NodeJS.ProcessEnv;
+  log: (line: string) => void;
+  /** Leave it out when nobody can answer. Then nothing changes in Windows. */
+  ask?: ((question: string) => Promise<boolean>) | undefined;
+  run?: Run;
+  user?: string;
+  /** Is there while systemd runs as the first program. */
+  systemd?: string;
+  wait?: (ms: number) => Promise<unknown>;
+};
+
+export const systemService = (environment: NodeJS.ProcessEnv): Service =>
+  createService(createRun(userEnvironment(environment)), unitFile(environment));
+
+/** `forge daemon …`. Gives the exit code. */
+export async function daemon(options: DaemonOptions): Promise<number> {
+  const { args, environment, log } = options;
+  const run = options.run ?? createRun(userEnvironment(environment));
+  const service = createService(run, unitFile(environment));
+  const [command, ...rest] = args;
+  try {
+    if (rest.length > 0) throw new ExplainedError(USAGE);
+    switch (command) {
+      case "run":
+        return await watchForever(environment, log);
+      case "install":
+        return await install(options, run, service);
+      case "uninstall":
+        return await uninstall(options, run, service);
+      case "start":
+      case "stop":
+        await service.change(command);
+        log(
+          command === "start"
+            ? "Forge is running."
+            : "Forge is stopped, until the next start of WSL.",
+        );
+        return 0;
+      case "status": {
+        const { installed, state, since } = await service.state();
+        if (!installed) throw notInstalled();
+        log(`Forge: ${state}${since && ` since ${since}`}`);
+        log(await windowsStatus(options, run));
+        return state === "running" ? 0 : 1;
+      }
+      case "logs":
+        if (!(await service.state()).installed) throw notInstalled();
+        log((await service.log(200)) || "The log is empty.");
+        return 0;
+      default:
+        throw new ExplainedError(USAGE);
+    }
+  } catch (error) {
+    log(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+}
+
+function taskOf({ environment, user = userInfo().username }: DaemonOptions) {
+  const distro = environment.WSL_DISTRO_NAME ?? "";
+  return isSafeName(distro) && isSafeName(user) ? keepAwakeTask(distro, user) : undefined;
+}
+
+async function install(options: DaemonOptions, run: Run, service: Service): Promise<number> {
+  const { environment, log, ask, systemd = "/run/systemd/system", wait = sleep } = options;
+  if (!environment.WSL_DISTRO_NAME) {
+    throw new ExplainedError("`forge daemon` works only in WSL2. Use `forge ui` here.");
+  }
+  if (!existsSync(systemd)) {
+    throw new ExplainedError(`This WSL runs without systemd, so nothing was changed.
+
+1. Add these lines to /etc/wsl.conf:
+
+[boot]
+systemd=true
+
+2. Run "wsl.exe --shutdown" in PowerShell. It stops everything that runs in WSL.
+3. Open WSL and run "forge daemon install" again.`);
+  }
+  // Checked before the first change.
+  const cli = join(import.meta.dirname, "../cli.js");
+  const text = unitText({ node: process.execPath, cli, environment });
+
+  // Without this, systemd runs the services of a person only while that person has a session.
+  const linger = await run("loginctl", ["enable-linger"]);
+  if (linger.code !== 0) {
+    throw new ExplainedError(
+      'systemd may not start your services by itself. Run "sudo loginctl enable-linger $USER" and then "forge daemon install" again.',
+    );
+  }
+  for (let i = 0; i < 20; i++) {
+    if ((await run("systemctl", ["--user", "show-environment"])).code === 0) break;
+    await wait(250);
+  }
+  await service.install(text);
+  log(`Forge runs as a service of systemd (${service.file}).`);
+
+  const task = taskOf(options);
+  if (!task) {
+    log(
+      "The name of this distro or user is not usual, so Forge makes no Windows task. WSL stops when you close its last terminal.",
+    );
+    return 0;
+  }
+  log(`
+WSL stops when its last terminal closes, and Forge with it. This Windows task prevents that:
+
+  Name:    ${task.name}
+  When:    you sign in to Windows, and once now
+  Runs:    ${task.program} ${task.args}
+
+WSL then keeps its memory while you are signed in. "forge daemon uninstall" removes the task.
+`);
+  if (!(await ask?.("Create this task in Windows?"))) {
+    log(
+      `Not created${ask ? "" : ", because nobody can answer here"}. Forge runs while WSL is open.`,
+    );
+    return 0;
+  }
+  const result = await powershell(run, registerScript(task));
+  if (result.problem !== undefined) {
+    throw new ExplainedError(
+      `Windows did not create the task: ${result.problem}\nForge runs while WSL is open. To create the task yourself, run this in PowerShell as administrator:\n\n${registerScript(task)}`,
+    );
+  }
+  log("Created. Forge now starts when you sign in to Windows.");
+  return 0;
+}
+
+async function uninstall(options: DaemonOptions, run: Run, service: Service): Promise<number> {
+  const { log } = options;
+  log((await service.uninstall()) ? "The service is removed." : "There was no service of Forge.");
+  const task = taskOf(options);
+  if (task) {
+    const result = await powershell(run, unregisterScript(task));
+    if (result.problem !== undefined) {
+      throw new ExplainedError(
+        `Windows did not remove the task "${task.name}": ${result.problem}\nDelete it in the Task Scheduler of Windows.`,
+      );
+    }
+    log(
+      result.output === "removed" ? "The Windows task is removed." : "There was no Windows task.",
+    );
+  }
+  log(
+    'Your services can still run without a session. If you do not need that, run "loginctl disable-linger".',
+  );
+  return 0;
+}
+
+async function windowsStatus(options: DaemonOptions, run: Run): Promise<string> {
+  const task = taskOf(options);
+  const answer = task && (await powershell(run, existsScript(task)));
+  if (answer?.output === "yes") return "Windows task: there, so Forge starts when you sign in";
+  if (answer?.output === "no") return "Windows task: none, so Forge stops with the last terminal";
+  return "Windows task: unknown";
+}
+
+async function watchForever(
+  environment: NodeJS.ProcessEnv,
+  log: DaemonOptions["log"],
+): Promise<never> {
+  const api = createApi({ token: ghToken });
+  const list = createRepoList(configFile(environment));
+  const round = createWatch({
+    repos: list.read,
+    stories: (repo) => readStories(api, repo),
+    log,
+  });
+  log("Forge started");
+  for (;;) {
+    await round();
+    await sleep(ROUND_SECONDS * 1_000);
+  }
+}

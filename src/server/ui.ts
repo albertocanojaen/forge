@@ -3,6 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { extname, join, sep } from "node:path";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
+import { systemService } from "../daemon/daemon.js";
+import type { Service } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
 import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
@@ -31,6 +33,7 @@ export type UiOptions = {
   folder?: string;
   api?: Api;
   own?: Package;
+  service?: Service;
   /** Where the list of repos is. */
   config?: string;
 };
@@ -49,6 +52,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       repos: createRepoList(options.config ?? configFile(process.env)),
       api: options.api ?? createApi({ token: ghToken }),
       own: options.own ?? { commit: packedCommit(), story: storyTemplate() },
+      service: options.service ?? systemService(process.env),
       log,
     });
     const server = createAdaptorServer({ fetch: app.fetch });

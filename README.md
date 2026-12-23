@@ -11,6 +11,8 @@ Run `forge init` in the root of your repo (see [how to get the package](#make-a-
 
 Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). There you see your repos and their runs, set up Forge in a repo and change its settings; every change is a pull request. Only this computer can reach it, and only with the address that the command prints.
 
+In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes; it starts no runs. For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
+
 Or do it by hand:
 
 1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a full commit id from the `main` branch of this repo, so that the version cannot change by itself.

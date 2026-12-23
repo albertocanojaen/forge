@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
 import { expect, test } from "@playwright/test";
 import { ExplainedError, failureComment } from "../core/failure.js";
+import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeRepo } from "../github/repo.fake.js";
 import { proofComment } from "../report/proof-comment.js";
@@ -16,6 +17,7 @@ const TITLE = "Show <img src=x onerror=alert(1)> as text";
 /** What the fake GitHub knows. A test can change it while the page is open. */
 let github: { login: boolean; running: boolean };
 let shop: ReturnType<typeof fakeRepo>;
+let active: boolean;
 let folder: string;
 let server: ServerType | undefined;
 let url: string;
@@ -92,6 +94,7 @@ const answer: typeof fetch = async (address, init) => {
 
 test.beforeEach(async () => {
   github = { login: true, running: true };
+  active = true;
   shop = fakeRepo(
     {
       "package.json": '{ "scripts": { "test": "vitest run" } }',
@@ -111,6 +114,16 @@ test.beforeEach(async () => {
     folder: join(import.meta.dirname, "../../dist/ui"),
     config: join(folder, "config.yaml"),
     api: createApi({ token, fetch: answer }),
+    service: createService(
+      async (program, args) => {
+        if (args.includes("start")) active = true;
+        if (args.includes("stop")) active = false;
+        const state = `ActiveState=${active ? "active" : "inactive"}\nStateChangeTimestamp=today`;
+        const stdout = program === "journalctl" ? "o/shop #1 <b>is running</b>" : state;
+        return { code: 0, stdout, stderr: "" };
+      },
+      join(folder, "forge.service"),
+    ),
     own: { commit: "c".repeat(64), story: "story\n" },
     open: async (address) => {
       url = address;
@@ -241,4 +254,21 @@ test("AC3 of #70 says what is missing and how to add it, without a place for a v
   const actions = page.getByRole("listitem").filter({ hasText: "Actions may run Forge" });
   await expect(actions).toContainText("Cannot see");
   await expect(page.locator("input:not([type=checkbox]), textarea")).toHaveCount(0);
+});
+
+test("AC4 of #71 shows the state and the log of the service, and starts and stops it", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(`${url}#daemon`);
+  await expect(page.getByText("forge daemon install")).toBeVisible();
+  const unit = unitText({ node: "/node", cli: "/cli.js", environment: {} });
+  writeFileSync(join(folder, "forge.service"), unit);
+  await page.reload();
+  await expect(page.getByRole("status")).toHaveText("Runningsince today");
+  await expect(page.locator(".log")).toHaveText("o/shop #1 <b>is running</b>");
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("status")).toContainText("Stopped");
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("status")).toContainText("Running");
 });
