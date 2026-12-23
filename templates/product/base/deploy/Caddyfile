@@ -1,0 +1,11 @@
+# Caddy gets the certificate for the domain by itself.
+{$DOMAIN} {
+	encode
+	handle_path /api/* {
+		# A request waits while a new version starts.
+		reverse_proxy api:4000 {
+			lb_try_duration 30s
+		}
+	}
+	# forge:sites
+}

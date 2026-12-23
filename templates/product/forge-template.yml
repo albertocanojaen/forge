@@ -1,7 +1,8 @@
 name: Product
 description: >-
   One repo for a whole product: an API with NestJS, a Postgres database with Prisma, shared
-  packages and CI. Tests need no Docker and no secret.
+  packages, CI, and the deployment with Docker to a server for staging and one for production, with
+  backups and a way back. Tests need no Docker and no secret.
 commands:
   - pnpm install
   - pnpm format
@@ -17,3 +18,11 @@ parts:
         text: |-
           - `apps/web/`: the page, with Next.js. Its server calls the API through `app/api.ts`; the browser never does.
           - `tests/`: one test for each feature that goes from the page through the API into the database.
+      - file: deploy/Caddyfile
+        at: sites
+        text: |2-
+          	handle {
+          		reverse_proxy web:3000 {
+          			lb_try_duration 30s
+          		}
+          	}

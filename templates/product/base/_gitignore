@@ -10,3 +10,5 @@ evidence
 .env
 .env.*
 !.env.example
+release.env
+backups
