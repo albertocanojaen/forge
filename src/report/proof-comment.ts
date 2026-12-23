@@ -125,7 +125,7 @@ function aboutScreenshots({ screenshots, screenshotsUrl }: Proof, limit: Limit):
 }
 
 function aboutRun(run: Proof["run"]): string {
-  // 0 is what a run has that ended before it could report its cost.
+  // Never $0: a run always costs something, so 0 only means that the agent did not know.
   const cost = !run?.costUsd
     ? "unknown"
     : run.costUsd < 0.01

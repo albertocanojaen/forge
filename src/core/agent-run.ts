@@ -5,8 +5,8 @@ import type { WorkItem } from "./work-item.js";
 export const agentRunSchema = z.strictObject({
   status: z.enum(["ok", "no_changes", "limit_reached", "failed"]),
   summary: z.string(),
-  /** An estimate reported by the agent. 0 when it was stopped before it could report. */
-  costUsd: z.number().nonnegative(),
+  /** An estimate reported by the agent. `null` when it did not report one. */
+  costUsd: z.number().nonnegative().nullable(),
   durationMs: z.int().nonnegative(),
 });
 
@@ -64,7 +64,7 @@ const LIMITS = new Map([
 /** Reads what the agent reported. "ok" still has to become "no_changes" when the patch is empty. */
 export function readAgentExit(exit: AgentExit): Omit<AgentRun, "durationMs"> {
   const result = resultSchema.safeParse(parseJson(exit.stdout)).data;
-  const costUsd = result?.total_cost_usd ?? 0;
+  const costUsd = result?.total_cost_usd ?? null;
   const limit = exit.timedOut ? "timeout_minutes" : LIMITS.get(result?.subtype ?? "");
   if (limit) {
     const cost = result ? "" : " The cost is unknown, because the agent was stopped.";

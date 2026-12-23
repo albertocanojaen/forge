@@ -20,6 +20,13 @@ export function editConfig(source: string | undefined, values: EditableConfig): 
         changed = true;
       }
     }
+    // Another agent has other limits, and those of the old one would not be valid.
+    for (const key of Object.keys(before)) {
+      if (!Object.hasOwn(values[section], key) && document.hasIn([section, key])) {
+        document.deleteIn([section, key]);
+        changed = true;
+      }
+    }
   }
   if (!changed) return source ?? "";
   // Like the lists that are there, so that other lines stay the same.

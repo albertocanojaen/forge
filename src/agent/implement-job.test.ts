@@ -181,7 +181,7 @@ it("AC2 stops an agent that ignores the time limit, with everything it started",
     { timeoutMs: 1_500, graceMs: 200 },
   );
   expect(code).toBe(1);
-  expect(run).toMatchObject({ status: "limit_reached", costUsd: 0 });
+  expect(run).toMatchObject({ status: "limit_reached", costUsd: null });
   expect(run.summary).toContain("agent.timeout_minutes");
   expect(run.summary).toContain("cost is unknown");
   expect(hasPatch).toBe(false);

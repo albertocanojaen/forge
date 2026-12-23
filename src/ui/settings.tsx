@@ -15,11 +15,28 @@ export function SettingsView({ repo }: { repo: string }) {
   );
 }
 
-const LIMITS = [
-  ["max_usd", "US dollars", "0.01"],
-  ["max_turns", "Turns of the agent", "1"],
-  ["timeout_minutes", "Minutes", "1"],
-] as const;
+type Agent = Settings["values"]["agent"];
+const MINUTES = { key: "timeout_minutes", label: "Minutes", min: "1", step: "1" };
+const AGENTS: Record<Agent["runtime"], { name: string; limits: (typeof MINUTES)[] }> = {
+  "claude-code": {
+    name: "Claude Code",
+    limits: [
+      { key: "max_usd", label: "US dollars", min: "0.01", step: "0.01" },
+      { key: "max_turns", label: "Turns of the agent", min: "1", step: "1" },
+      MINUTES,
+    ],
+  },
+  copilot: {
+    name: "GitHub Copilot",
+    limits: [
+      { key: "max_credits", label: "AI credits, each $0.01", min: "30", step: "1" },
+      MINUTES,
+    ],
+  },
+};
+/** As text, so that a field can be empty while a person types. */
+const textsOf = (agent: Agent): Record<string, string> =>
+  Object.fromEntries(Object.entries(agent).map(([key, value]) => [key, String(value)]));
 const COMMANDS = [
   ["install", "Install"],
   ["test", "Test"],
@@ -29,12 +46,17 @@ const COMMANDS = [
 function Form({ repo, settings }: { repo: string; settings: Settings }) {
   const { base, exists, values } = settings;
   const { agent, app } = values;
-  const [limits, setLimits] = useState({
-    max_usd: String(agent.max_usd),
-    max_turns: String(agent.max_turns),
-    timeout_minutes: String(agent.timeout_minutes),
+  const [runtime, setRuntime] = useState(agent.runtime);
+  // One for each agent, so nothing is lost when a person looks at the other one.
+  const [drafts, setDrafts] = useState(() => {
+    const { timeout_minutes } = agent;
+    const all = [...settings.agents.map((other) => ({ ...other, timeout_minutes })), agent];
+    return Object.fromEntries(all.map((one) => [one.runtime, textsOf(one)]));
   });
-  const [model, setModel] = useState(agent.model);
+  const draft = drafts[runtime] ?? {};
+  const change = (key: string, value: string) =>
+    setDrafts({ ...drafts, [runtime]: { ...draft, [key]: value } });
+  const { name, limits } = AGENTS[runtime];
   const [commands, setCommands] = useState({
     install: app.install,
     test: app.test,
@@ -48,16 +70,16 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
   const one = files.length === 1 && !Array.isArray(app.junit) ? files[0] : undefined;
   const next = {
     agent: {
-      model,
-      max_usd: Number(limits.max_usd),
-      max_turns: Number(limits.max_turns),
-      timeout_minutes: Number(limits.timeout_minutes),
+      runtime,
+      model: draft.model,
+      ...Object.fromEntries(limits.map(({ key }) => [key, Number(draft[key])])),
     },
     app: { ...commands, junit: one ?? files },
   };
   const changed =
-    [...LIMITS].some(([key]) => next.agent[key] !== agent[key]) ||
-    model !== agent.model ||
+    runtime !== agent.runtime ||
+    draft.model !== agent.model ||
+    limits.some(({ key }) => Number(draft[key]) !== Number(textsOf(agent)[key])) ||
     COMMANDS.some(([key]) => commands[key] !== app[key]) ||
     JSON.stringify(next.app.junit) !== JSON.stringify(app.junit);
   const submit = (event: FormEvent) => {
@@ -75,10 +97,23 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
       <fieldset>
         <legend>Agent</legend>
         <label>
-          Model of Claude Code
+          Program
+          <select
+            value={runtime}
+            onChange={(event) => setRuntime(event.target.value as Agent["runtime"])}
+          >
+            {Object.entries(AGENTS).map(([key, other]) => (
+              <option key={key} value={key}>
+                {other.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Model of {name}
           <input
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
+            value={draft.model}
+            onChange={(event) => change("model", event.target.value)}
             spellCheck={false}
             required
           />
@@ -86,15 +121,15 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
       </fieldset>
       <fieldset className="row">
         <legend>Limits of one run</legend>
-        {LIMITS.map(([key, name, step]) => (
+        {limits.map(({ key, label, min, step }) => (
           <label key={key}>
-            {name}
+            {label}
             <input
               type="number"
-              min={step}
+              min={min}
               step={step}
-              value={limits[key]}
-              onChange={(event) => setLimits({ ...limits, [key]: event.target.value })}
+              value={draft[key]}
+              onChange={(event) => change(key, event.target.value)}
               required
             />
           </label>

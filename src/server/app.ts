@@ -41,12 +41,21 @@ const setupSchema = z.strictObject({ base: baseSchema, paths: z.array(z.string()
 const settingsSchema = z.strictObject({
   base: baseSchema,
   values: z.strictObject({
-    agent: z.strictObject({
-      model: z.string(),
-      max_turns: z.number(),
-      max_usd: z.number(),
-      timeout_minutes: z.number(),
-    }),
+    agent: z.discriminatedUnion("runtime", [
+      z.strictObject({
+        runtime: z.literal("claude-code"),
+        model: z.string(),
+        max_turns: z.number(),
+        max_usd: z.number(),
+        timeout_minutes: z.number(),
+      }),
+      z.strictObject({
+        runtime: z.literal("copilot"),
+        model: z.string(),
+        max_credits: z.number(),
+        timeout_minutes: z.number(),
+      }),
+    ]),
     app: z.strictObject({
       install: z.string(),
       test: z.string(),

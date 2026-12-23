@@ -1,4 +1,4 @@
-import { type Config, parseConfig } from "../core/config.js";
+import { type Config, parseConfig, RUNTIMES } from "../core/config.js";
 import { type EditableConfig, editConfig } from "../core/edit-config.js";
 import { ExplainedError } from "../core/failure.js";
 import { INIT_PATHS, lineDiff, planInit } from "../core/init.js";
@@ -74,13 +74,20 @@ export async function openSetup(
   });
 }
 
-export type Settings = { base: Base; exists: boolean; values: EditableConfig };
+export type Settings = {
+  base: Base;
+  exists: boolean;
+  values: EditableConfig;
+  /** The defaults of each agent, to start from when a person chooses the other one. */
+  agents: Config["agent"][];
+};
 
 export async function readSettings(api: Api, repo: string): Promise<Settings> {
   const base = await readBase(api, repo);
   const source = await readText(api, repo, base.sha, INIT_PATHS.config);
   const { agent, app }: Config = parseConfig(source);
-  return { base, exists: source !== undefined, values: { agent, app } };
+  const agents = RUNTIMES.map((runtime) => parseConfig(`agent: { runtime: ${runtime} }`).agent);
+  return { base, exists: source !== undefined, values: { agent, app }, agents };
 }
 
 /** Opens a PR with the new values, which are checked like in a run. */

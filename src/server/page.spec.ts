@@ -243,6 +243,19 @@ test("AC2 of #70 checks the settings and opens a pull request", async ({ page })
     expect(text).toContain(part);
 });
 
+test("changes the agent, with the limits that this agent has", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#o/shop/settings`);
+  await page.getByLabel("Program").selectOption("GitHub Copilot");
+  await expect(page.getByLabel("Model of GitHub Copilot")).toHaveValue("auto");
+  await expect(page.getByLabel("US dollars")).toHaveCount(0);
+  await page.getByLabel("AI credits").fill("200");
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["runtime: copilot", "max_credits: 200"]) expect(text).toContain(part);
+});
+
 test("AC3 of #70 says what is missing and how to add it, without a place for a value", async ({
   page,
 }) => {

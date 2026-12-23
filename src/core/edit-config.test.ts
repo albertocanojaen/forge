@@ -18,8 +18,7 @@ guardrails:
 
 it("AC2 changes only what is different, and keeps comments and other keys", () => {
   const values = valuesOf(SOURCE);
-  values.agent.max_usd = 3;
-  values.agent.model = "claude-opus-5-6";
+  Object.assign(values.agent, { max_usd: 3, model: "claude-opus-5-6" });
   values.app.junit = ["a.xml", "b.xml"];
   expect(editConfig(SOURCE, values)).toBe(`# Ours
 version: 1
@@ -41,9 +40,21 @@ it("AC2 gives the same text when nothing is different", () => {
     expect(editConfig(source, valuesOf(source))).toBe(source);
 });
 
+it("changes the agent, and removes the limits that only the other one has", () => {
+  const { app } = valuesOf(SOURCE);
+  const { agent } = parseConfig("agent: { runtime: copilot }");
+  const text = editConfig(SOURCE, { agent, app });
+  expect(text).not.toContain("max_usd");
+  expect(parseConfig(text)).toMatchObject({ agent, app });
+  expect(text).toContain("# Ours\n");
+  const back = editConfig(text, valuesOf(SOURCE));
+  expect(back).not.toContain("max_credits");
+  expect(parseConfig(back)).toEqual(parseConfig(SOURCE));
+});
+
 it("AC2 makes a file with only the changes when there is none", () => {
   const values = valuesOf(undefined);
-  values.agent.max_turns = 20;
+  Object.assign(values.agent, { max_turns: 20 });
   expect(editConfig(undefined, values)).toBe("agent:\n  max_turns: 20\n");
 });
 

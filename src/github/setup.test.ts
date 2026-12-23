@@ -70,7 +70,7 @@ it.each([
 it("AC2 opens a PR with the new settings, and shows the change in it", async () => {
   const { api, writes } = repo({ [INIT_PATHS.config]: "# ours\nagent:\n  max_usd: 2\n" });
   const { base, values, exists } = await readSettings(api, "o/r");
-  expect([exists, values.agent.max_usd]).toEqual([true, 2]);
+  expect([exists, values.agent]).toEqual([true, expect.objectContaining({ max_usd: 2 })]);
   await expect(openSettings(api, "o/r", { base, values })).rejects.toThrow("Change one first");
   const bad = { ...values, agent: { ...values.agent, max_usd: -1 } };
   await expect(openSettings(api, "o/r", { base, values: bad })).rejects.toThrow("agent.max_usd");
