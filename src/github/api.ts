@@ -1,0 +1,79 @@
+import type { z } from "zod";
+import { ExplainedError } from "../core/failure.js";
+
+const API = "https://api.github.com";
+
+export type ApiOptions = {
+  /** Asked for every request, so a new login works without a restart. */
+  token: () => Promise<string>;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+};
+
+export type Api = ReturnType<typeof createApi>;
+
+/** GitHub with the login of a person, for the local page. The jobs in CI use `client.ts`. */
+export function createApi({ token, fetch: send = fetch, timeoutMs = 15_000 }: ApiOptions) {
+  /** Gives the answer for a good status, and explains every other one. */
+  async function request<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+    const authorization = `Bearer ${await token()}`;
+    let status: number;
+    let headers: Headers;
+    let text: string;
+    try {
+      const response = await send(`${API}/${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization,
+          "user-agent": "forge",
+          "x-github-api-version": "2022-11-28",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      ({ status, headers } = response);
+      text = await response.text();
+    } catch {
+      throw new ExplainedError(
+        "Forge cannot reach GitHub. Check your network and https://www.githubstatus.com, and try again.",
+      );
+    }
+    if (status === 401) {
+      throw new ExplainedError(
+        "GitHub does not accept your login any more. Run `gh auth login` in a terminal and try again.",
+      );
+    }
+    if (status === 429 || (status === 403 && headers.get("x-ratelimit-remaining") === "0")) {
+      throw new ExplainedError(
+        "Your login has used up its requests to GitHub for now. Wait some minutes and try again.",
+      );
+    }
+    if (status === 404 || status === 403) throw new NoAccessError(status);
+    if (status < 200 || status > 299) {
+      throw new ExplainedError(`GitHub answered ${status}. Try again in a minute.`);
+    }
+    const answer = schema.safeParse(text ? JSON.parse(text) : undefined);
+    if (answer.success) return answer.data;
+    throw new ExplainedError(
+      "GitHub gave an answer that Forge does not understand. Update Forge and try again.",
+    );
+  }
+
+  return {
+    get: request as <T>(path: string, schema: z.ZodType<T>) => Promise<T>,
+    post: request as <T>(path: string, schema: z.ZodType<T>, body: unknown) => Promise<T>,
+    query: <T>(query: string, variables: Record<string, unknown>, schema: z.ZodType<T>) =>
+      request("graphql", schema, { query, variables }),
+  };
+}
+
+/** GitHub says "not found" too when the login may not see something. */
+export class NoAccessError extends ExplainedError {
+  constructor(readonly status: number) {
+    super(
+      "GitHub does not have this, or your login has no access to it. Check both and try again.",
+    );
+  }
+}

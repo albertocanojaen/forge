@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 import type { GateGitHub } from "../core/gate.js";
+import type { OpenPullRequest } from "../core/open-pulls.js";
 
 /** What `publish` needs from GitHub. */
 export type PublishGitHub = {
-  /** The number of the open PR of a branch in this repo, not in a fork. */
-  findOpenPullRequest(branch: string): Promise<number | undefined>;
+  /** The open PRs of a branch in this repo, not in a fork. GitHub allows one for each base. */
+  openPullRequests(branch: string): Promise<OpenPullRequest[]>;
   createDraftPullRequest(input: {
     title: string;
     head: string;
@@ -46,6 +47,18 @@ const permissionSchema = z.object({
 const pullRequestSchema = z.object({
   number: z.int().positive(),
   head: z.object({ ref: z.string(), repo: z.object({ full_name: z.string() }).nullable() }),
+});
+
+const openPullRequestsSchema = z.array(
+  pullRequestSchema.extend({ base: z.object({ ref: z.string() }) }),
+);
+
+const refSchema = z.object({
+  ref: z.string(),
+  object: z.object({
+    type: z.literal("commit"),
+    sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+  }),
 });
 
 const commentsSchema = z.array(
@@ -111,6 +124,16 @@ export function createGitHubClient(
       return text;
     },
 
+    async branchTip(branch) {
+      const name = branch.split("/").map(encodeURIComponent).join("/");
+      const { status, text } = await request(`git/ref/heads/${name}`, JSON_TYPE);
+      if (status === 404) return undefined;
+      expectStatus(status, 200, "look for the base branch");
+      const { ref, object } = refSchema.parse(JSON.parse(text));
+      if (ref !== `refs/heads/${branch}`) throw new Error("GitHub answered for another branch.");
+      return object.sha;
+    },
+
     async comment(issue, body) {
       const { status } = await request(`issues/${issue}/comments`, JSON_TYPE, { body });
       expectStatus(status, 201, `comment on #${issue}`);
@@ -146,15 +169,17 @@ export function createGitHubClient(
       if (status !== 404) expectStatus(status, 200, "remove a label from the issue");
     },
 
-    async findOpenPullRequest(branch) {
+    async openPullRequests(branch) {
       const head = encodeURIComponent(`${repo.split("/")[0]}:${branch}`);
       const { status, text } = await request(`pulls?state=open&head=${head}`, JSON_TYPE);
       expectStatus(status, 200, "look for the pull request");
-      const found = z.array(pullRequestSchema).parse(JSON.parse(text));
-      return found.find(
-        ({ head }) =>
-          head.ref === branch && head.repo?.full_name.toLowerCase() === repo.toLowerCase(),
-      )?.number;
+      return openPullRequestsSchema
+        .parse(JSON.parse(text))
+        .filter(
+          ({ head }) =>
+            head.ref === branch && head.repo?.full_name.toLowerCase() === repo.toLowerCase(),
+        )
+        .map(({ number, base }) => ({ number, base: base.ref }));
     },
 
     async createDraftPullRequest(input) {

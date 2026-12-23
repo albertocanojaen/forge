@@ -1,0 +1,75 @@
+import { expect, it } from "vitest";
+import { ConfigError, parseConfig } from "./config.js";
+import { editConfig } from "./edit-config.js";
+
+const valuesOf = (source: string | undefined) => {
+  const { agent, app } = structuredClone(parseConfig(source));
+  return { agent, app };
+};
+const SOURCE = `# Ours
+version: 1
+agent:
+  max_usd: 2.5 # not more
+app:
+  test: "npm test"
+guardrails:
+  protected_paths: ["infra/**"]
+`;
+
+it("AC2 changes only what is different, and keeps comments and other keys", () => {
+  const values = valuesOf(SOURCE);
+  Object.assign(values.agent, { max_usd: 3, model: "claude-opus-5-6" });
+  values.app.junit = ["a.xml", "b.xml"];
+  expect(editConfig(SOURCE, values)).toBe(`# Ours
+version: 1
+agent:
+  max_usd: 3 # not more
+  model: claude-opus-5-6
+app:
+  test: "npm test"
+  junit:
+    - a.xml
+    - b.xml
+guardrails:
+  protected_paths: ["infra/**"]
+`);
+});
+
+it("AC2 gives the same text when nothing is different", () => {
+  for (const source of [SOURCE, SOURCE.replaceAll("\n", "\r\n")])
+    expect(editConfig(source, valuesOf(source))).toBe(source);
+});
+
+it("changes the agent, and removes the limits that only the other one has", () => {
+  const { app } = valuesOf(SOURCE);
+  const { agent } = parseConfig("agent: { runtime: copilot }");
+  const text = editConfig(SOURCE, { agent, app });
+  expect(text).not.toContain("max_usd");
+  expect(parseConfig(text)).toMatchObject({ agent, app });
+  expect(text).toContain("# Ours\n");
+  const back = editConfig(text, valuesOf(SOURCE));
+  expect(back).not.toContain("max_credits");
+  expect(parseConfig(back)).toEqual(parseConfig(SOURCE));
+});
+
+it("AC2 makes a file with only the changes when there is none", () => {
+  const values = valuesOf(undefined);
+  Object.assign(values.agent, { max_turns: 20 });
+  expect(editConfig(undefined, values)).toBe("agent:\n  max_turns: 20\n");
+});
+
+it.each([
+  ["max_usd", 0],
+  ["max_turns", 1.5],
+  ["timeout_minutes", Number.NaN],
+  ["model", " "],
+])("AC2 refuses %s: %s with the rules of forge.yml", (key, value) => {
+  const values = valuesOf(SOURCE);
+  Object.assign(values.agent, { [key]: value });
+  expect(() => editConfig(SOURCE, values)).toThrow(ConfigError);
+  expect(() => editConfig(SOURCE, values)).toThrow(`agent.${key}`);
+});
+
+it("AC2 does not write over a file that is not valid", () => {
+  expect(() => editConfig("a: 1", valuesOf(""))).toThrow("a: unknown key");
+});

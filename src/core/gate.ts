@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ConfigError, parseConfig, type Runtime } from "./config.js";
+import { type OpenPullRequest, openPullsProblem, workBranch } from "./open-pulls.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
 export const READY_LABEL = "forge:ready";
@@ -10,18 +11,28 @@ export type GateGitHub = {
   permissionOf(login: string, userId: number): Promise<string>;
   /** The text of a file at a commit, or `undefined` when that commit does not have it. */
   readFile(path: string, ref: string): Promise<string | undefined>;
+  /** The newest commit of a branch, or `undefined` when there is no such branch. */
+  branchTip(branch: string): Promise<string | undefined>;
+  /** The open PRs of a branch in this repo. */
+  openPullRequests(branch: string): Promise<OpenPullRequest[]>;
 };
 
 export type GateInput = {
   /** The untrusted payload of the `issues` event. */
   event: unknown;
-  /** The commit the run started from. Everything is read from it. */
+  /** The commit of the default branch that the run started from. Its `forge.yml` names the base. */
   baseSha: string;
+  defaultBranch: string;
   github: GateGitHub;
 };
 
+/**
+ * The run works from `workItem.baseSha`, a commit of `baseBranch`, and its PR goes to that branch.
+ * `runtime` is the agent in the `forge.yml` of that commit.
+ */
 export type GateResult =
-  { allowed: true; workItem: WorkItem; runtime: Runtime } | { allowed: false; reason: string };
+  | { allowed: true; workItem: WorkItem; baseBranch: string; runtime: Runtime }
+  | { allowed: false; reason: string };
 
 const labelEventSchema = z.object({
   action: z.literal("labeled"),
@@ -38,7 +49,8 @@ const labelEventSchema = z.object({
 const CAN_WRITE: readonly string[] = ["admin", "write"];
 
 /** Decides if a run may start. Every answer that is not a clear yes is a no. */
-export async function runGate({ event, baseSha, github }: GateInput): Promise<GateResult> {
+export async function runGate(input: GateInput): Promise<GateResult> {
+  const { event, github } = input;
   const parsed = labelEventSchema.safeParse(event);
   if (!parsed.success) {
     return {
@@ -65,15 +77,18 @@ export async function runGate({ event, baseSha, github }: GateInput): Promise<Ga
     );
   }
 
+  let workItem: WorkItem;
+  let baseBranch: string;
+  let runtime: Runtime;
   try {
-    const { agent } = parseConfig(await github.readFile("forge.yml", baseSha));
-    const workItem = parseWorkItem({
+    const base = await findBase(input);
+    ({ baseBranch, runtime } = base);
+    workItem = parseWorkItem({
       issue: issue.number,
       title: issue.title,
       body: issue.body,
-      baseSha,
+      baseSha: base.baseSha,
     });
-    return { allowed: true, workItem, runtime: agent.runtime };
   } catch (error) {
     if (error instanceof WorkItemError || error instanceof ConfigError) {
       return refuse(`Forge did not start. ${error.message}`);
@@ -81,5 +96,49 @@ export async function runGate({ event, baseSha, github }: GateInput): Promise<Ga
     return refuse(
       `Forge did not start, because it could not read \`forge.yml\` or this issue. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
     );
+  }
+
+  // `publish` checks this again. Here it saves the cost of a run that cannot be published.
+  const branch = workBranch(issue.number);
+  let pulls: OpenPullRequest[];
+  try {
+    pulls = await github.openPullRequests(branch);
+  } catch {
+    return refuse(
+      `Forge did not start, because it could not look for open pull requests of \`${branch}\`. Check that the workflow gives \`pull-requests\` access, remove the label \`${READY_LABEL}\` and add it again to retry.`,
+    );
+  }
+  const problem = openPullsProblem(pulls, branch, baseBranch);
+  if (problem) return refuse(`Forge did not start. ${problem}`);
+  return { allowed: true, workItem, baseBranch, runtime };
+}
+
+/** Looks up the base once, so that all jobs use the same commit when the branch moves later. */
+async function findBase({ baseSha, defaultBranch, github }: GateInput) {
+  const config = parseConfig(await github.readFile("forge.yml", baseSha));
+  const branch = config.base_branch;
+  if (!branch || branch === defaultBranch) {
+    return { baseSha, baseBranch: defaultBranch, runtime: config.agent.runtime };
+  }
+
+  const tip = await github.branchTip(branch);
+  if (!tip) {
+    throw new ConfigError(
+      `The branch \`${branch}\` of \`base_branch\` in \`forge.yml\` does not exist. Create it, or correct the name in \`${defaultBranch}\`, and run again.`,
+    );
+  }
+  const source = await github.readFile("forge.yml", tip);
+  // The defaults would drop the limits and protected paths of the project without a word.
+  if (source === undefined) {
+    throw new ConfigError(
+      `The branch \`${branch}\` has no \`forge.yml\`, and a run takes its settings from there. Bring the file from \`${defaultBranch}\` to \`${branch}\` and run again.`,
+    );
+  }
+  try {
+    const { agent } = parseConfig(source);
+    return { baseSha: tip, baseBranch: branch, runtime: agent.runtime };
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    throw new ConfigError(`In the branch \`${branch}\`: ${error.message}`);
   }
 }

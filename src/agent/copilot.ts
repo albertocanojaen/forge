@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import type { AgentExit } from "../core/agent-run.js";
 import type { Config } from "../core/config.js";
 import { type AgentOptions, runProgram } from "./program.js";
@@ -8,6 +9,9 @@ type Limits = Extract<Config["agent"], { runtime: "copilot" }>;
 
 /** What GitHub documents as the most that the instructions of a custom agent can be. */
 const MAX_INSTRUCTIONS = 30_000;
+
+const PROGRAM = { name: "GitHub Copilot CLI", command: "copilot" };
+const skillsSchema = z.array(z.object({ name: z.string() }));
 
 /**
  * Runs GitHub Copilot CLI once. Never pass `--trust-folder`, `--allow-all` or `--add-dir`: only a
@@ -18,14 +22,20 @@ export async function runCopilot(options: AgentOptions<Limits>): Promise<AgentEx
   const config = join(options.home, "copilot");
   const usageFile = join(options.home, "usage.json");
   mkdirSync(join(config, "agents"), { recursive: true });
-  // The skills of a checkout are found without trust too.
+  const environment = { COPILOT_HOME: config, COPILOT_TELEMETRY_DISABLED: "true" };
   const settings = {
     customAgents: { defaultLocalOnly: true },
     disableAllHooks: true,
+    // The skills of a checkout are found without trust too.
     ignoredSkillsLocations: [checkout],
     memory: false,
   };
-  writeFileSync(join(config, "settings.json"), JSON.stringify(settings));
+  const save = (value: object) =>
+    writeFileSync(join(config, "settings.json"), JSON.stringify(value));
+  save(settings);
+  // That leaves the files in .claude/commands, which can only be turned off by the name that Copilot
+  // makes of them.
+  save({ ...settings, disabledSkills: await listSkills(options, environment) });
 
   // A personal agent goes before one of the checkout with the same name. In the prompt instead,
   // Copilot would replace every "@path" in the instructions by that file.
@@ -52,11 +62,27 @@ export async function runCopilot(options: AgentOptions<Limits>): Promise<AgentEx
     ...["--silent", "--no-color", "--no-auto-update", `--usage-output-file=${usageFile}`],
   ];
   const env = {
+    ...environment,
     COPILOT_GITHUB_TOKEN: options.modelKey,
-    COPILOT_HOME: config,
-    COPILOT_TELEMETRY_DISABLED: "true",
   };
-  const program = { name: "GitHub Copilot CLI", command: "copilot", args, env };
+  const program = { ...PROGRAM, args, env };
   const exit = await runProgram(program, options);
   return existsSync(usageFile) ? { ...exit, usage: readFileSync(usageFile, "utf8") } : exit;
+}
+
+/** The names of all skills that Copilot still finds. It does not need the token for this. */
+async function listSkills(
+  options: AgentOptions<Limits>,
+  env: Record<string, string>,
+): Promise<string[]> {
+  const program = { ...PROGRAM, args: ["skill", "list", "--json"], env };
+  const exit = await runProgram(program, { ...options, prompt: "", timeoutMs: 60_000 });
+  try {
+    if (exit.exitCode === 0) return skillsSchema.parse(JSON.parse(exit.stdout)).map((s) => s.name);
+  } catch {
+    // Not the list. The error below says so.
+  }
+  throw new Error(
+    `GitHub Copilot CLI did not list its skills (exit code ${exit.exitCode ?? "none"}), so Forge cannot turn off those of the repo. Run again.`,
+  );
 }

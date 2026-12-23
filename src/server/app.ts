@@ -1,0 +1,171 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { type Context, Hono } from "hono";
+import { z } from "zod";
+import { ConfigError } from "../core/config.js";
+import { ExplainedError } from "../core/failure.js";
+import type { Service } from "../daemon/service.js";
+import type { Api } from "../github/api.js";
+import { readChecks } from "../github/checks.js";
+import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
+import { readStories } from "../github/stories.js";
+import { type RepoList, repoName } from "./repo-list.js";
+
+/** The files of the built page, by their path, such as "assets/index.js". */
+export type PageFiles = ReadonlyMap<string, { type: string; body: Uint8Array<ArrayBuffer> }>;
+
+export type AppOptions = {
+  /** Changes with every start. It is the first part of every path. */
+  token: string;
+  /** Only known after the start, because the port can be any free one. */
+  port: () => number;
+  page: PageFiles;
+  repos: RepoList;
+  api: Api;
+  /** What this Forge writes in a repo. */
+  own: Package;
+  /** What `forge daemon` installed. */
+  service: Service;
+  log: (line: string) => void;
+};
+
+const availableSchema = z.array(
+  z.object({ full_name: repoName, private: z.boolean(), archived: z.boolean() }),
+);
+
+const baseSchema = z.strictObject({
+  branch: z.string().min(1),
+  sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+});
+const setupSchema = z.strictObject({ base: baseSchema, paths: z.array(z.string()) });
+// Only the types. The rules are those of `forge.yml`, whose messages say what is wrong.
+const settingsSchema = z.strictObject({
+  base: baseSchema,
+  values: z.strictObject({
+    agent: z.discriminatedUnion("runtime", [
+      z.strictObject({
+        runtime: z.literal("claude-code"),
+        model: z.string(),
+        max_turns: z.number(),
+        max_usd: z.number(),
+        timeout_minutes: z.number(),
+      }),
+      z.strictObject({
+        runtime: z.literal("copilot"),
+        model: z.string(),
+        max_credits: z.number(),
+        timeout_minutes: z.number(),
+      }),
+    ]),
+    app: z.strictObject({
+      install: z.string(),
+      test: z.string(),
+      junit: z.union([z.string(), z.array(z.string())]),
+      screenshots: z.string(),
+    }),
+  }),
+});
+
+const HEADERS = {
+  "cache-control": "no-store",
+  "content-security-policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "cross-origin-resource-policy": "same-origin",
+  // The token is in the address.
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+};
+
+/** Same time for every wrong token, so nobody can find it one character at a time. */
+const same = (a: string, b: string) => {
+  const hash = (text: string) => createHash("sha256").update(text).digest();
+  return timingSafeEqual(hash(a), hash(b));
+};
+
+/** The app of `forge ui`. Nothing is answered before the three checks at the top. */
+export function createApp({ token, port, page, repos, api, own, service, log }: AppOptions) {
+  const app = new Hono();
+
+  const refuse = (c: Context, why: string) =>
+    c.json({ error: `${why} Open the address that "forge ui" printed.` }, 403, HEADERS);
+  app.use(async (c, next) => {
+    const hosts = [`127.0.0.1:${port()}`, `localhost:${port()}`];
+    // Another site can point its own name at this computer, but then the host is that name.
+    const host = c.req.header("host") ?? "";
+    if (!hosts.includes(host)) return refuse(c, "This is not the address of Forge.");
+    const origin = c.req.header("origin");
+    if (origin !== undefined && origin !== `http://${host}`)
+      return refuse(c, "This request comes from another page.");
+    if (!same(c.req.path.split("/")[1] ?? "", token))
+      return refuse(c, "The address has no token, or one of an earlier start.");
+    await next();
+    for (const [name, value] of Object.entries(HEADERS)) c.header(name, value);
+  });
+
+  app.onError((error, c) => {
+    if (error instanceof ExplainedError || error instanceof ConfigError)
+      return c.json({ error: error.message }, 502, HEADERS);
+    // As JSON, so its text cannot send commands to the terminal.
+    log(`Error: ${JSON.stringify(error instanceof Error ? error.message : String(error))}`);
+    const text = "Forge made a mistake. The terminal of `forge ui` says more.";
+    return c.json({ error: text }, 500, HEADERS);
+  });
+
+  app.notFound((c) => c.json({ error: "There is nothing at this address." }, 404, HEADERS));
+
+  const repoOf = (c: Context) => {
+    const repo = repoName.safeParse(`${c.req.param("owner")}/${c.req.param("name")}`);
+    if (repo.success) return repo.data;
+    throw new ExplainedError('This is not the name of a repo. It looks like "owner/name".');
+  };
+  app.get("/:token/api/repos", (c) => c.json({ repos: repos.read() }));
+  app.put("/:token/api/repos/:owner/:name", (c) => c.json({ repos: repos.add(repoOf(c)) }));
+  app.delete("/:token/api/repos/:owner/:name", (c) => c.json({ repos: repos.remove(repoOf(c)) }));
+  app.get("/:token/api/available", async (c) => {
+    // The repos with the newest work, which is enough to choose from. Others can be typed.
+    const found = await api.get("user/repos?sort=pushed&per_page=100", availableSchema);
+    const open = found.filter(({ archived }) => !archived);
+    return c.json({
+      repos: open.map(({ full_name, private: hidden }) => ({ name: full_name, private: hidden })),
+    });
+  });
+  app.get("/:token/api/repos/:owner/:name/stories", async (c) =>
+    c.json({ stories: await readStories(api, repoOf(c)) }),
+  );
+
+  app.get("/:token/api/daemon", async (c) => {
+    const state = await service.state();
+    return c.json({ ...state, log: state.installed ? await service.log(200) : "" });
+  });
+  for (const action of ["start", "stop"] as const) {
+    app.post(`/:token/api/daemon/${action}`, async (c) => {
+      await service.change(action);
+      return c.json({});
+    });
+  }
+
+  /** Checks the body of a request of the page. */
+  const bodyOf = async <T>(c: Context, schema: z.ZodType<T>): Promise<T> => {
+    const body = schema.safeParse(await c.req.json().catch(() => undefined));
+    if (body.success) return body.data;
+    const keys = body.error.issues.map(({ path }) => path.join(".")).join(", ");
+    throw new ExplainedError(`A value is missing or wrong: ${keys}. Correct it and try again.`);
+  };
+  const repoPath = "/:token/api/repos/:owner/:name";
+  app.get(`${repoPath}/checks`, async (c) => c.json({ checks: await readChecks(api, repoOf(c)) }));
+  app.get(`${repoPath}/setup`, async (c) => c.json(await readSetup(api, repoOf(c), own)));
+  app.post(`${repoPath}/setup`, async (c) =>
+    c.json(await openSetup(api, repoOf(c), own, await bodyOf(c, setupSchema))),
+  );
+  app.get(`${repoPath}/settings`, async (c) => c.json(await readSettings(api, repoOf(c))));
+  app.post(`${repoPath}/settings`, async (c) =>
+    c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
+  );
+
+  app.get("/:token/*", (c) => {
+    const path = c.req.path.split("/").slice(2).join("/");
+    const file = page.get(path || "index.html");
+    if (!file) return c.notFound();
+    return c.body(file.body, 200, { "content-type": file.type });
+  });
+  return app;
+}

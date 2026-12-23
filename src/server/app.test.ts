@@ -1,0 +1,115 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { z } from "zod";
+import { createService } from "../daemon/service.js";
+import { createApi } from "../github/api.js";
+import { createApp } from "./app.js";
+import { ghToken } from "./login.js";
+import { configFile, createRepoList } from "./repo-list.js";
+
+let folder: string;
+let file: string;
+let logged: string[];
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "forge-app-"));
+  file = join(folder, "forge/config.yaml");
+  logged = [];
+});
+afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+type Fakes = { token?: () => Promise<string>; github?: typeof fetch };
+async function call(path: string, method = "GET", { token, github }: Fakes = {}) {
+  const app = createApp({
+    token: "T",
+    port: () => 1,
+    page: new Map(),
+    repos: createRepoList(file),
+    own: { commit: "c".repeat(64), story: "story\n" },
+    service: createService(async () => ({ code: 1, stdout: "", stderr: "" }), join(folder, "unit")),
+    log: (line) => logged.push(line),
+    api: createApi({
+      token: token ?? (async () => "secret"),
+      fetch: github ?? (async () => Response.json([])),
+    }),
+  });
+  const headers = { host: "127.0.0.1:1" };
+  const response = await app.request(`http://127.0.0.1:1/T/api/${path}`, { method, headers });
+  const body = z.looseObject({ error: z.string().optional() }).parse(await response.json());
+  return { status: response.status, body };
+}
+
+it("AC1 adds and removes repos, and keeps them in one YAML file", async () => {
+  expect(await call("repos")).toEqual({ status: 200, body: { repos: [] } });
+  await call("repos/o/zoo", "PUT");
+  await call("repos/O/App.js", "PUT");
+  expect((await call("repos/o/app.js", "PUT")).body).toEqual({ repos: ["o/app.js", "o/zoo"] });
+  expect(readFileSync(file, "utf8")).toBe("repos:\n  - o/app.js\n  - o/zoo\n");
+  expect((await call("repos/o/ZOO", "DELETE")).body).toEqual({ repos: ["o/app.js"] });
+  expect((await call("repos")).body).toEqual({ repos: ["o/app.js"] });
+});
+
+it("AC1 keeps the other settings of the file, and does not write over a broken one", async () => {
+  await call("repos/o/r", "PUT");
+  writeFileSync(file, "later: 1\nrepos: [o/r]\n");
+  await call("repos/o/s", "PUT");
+  expect(readFileSync(file, "utf8")).toContain("later: 1");
+  for (const broken of ["repos: [", "repos: 3", "repos: [../x/y]", "text"]) {
+    writeFileSync(file, broken);
+    const { status, body } = await call("repos/o/t", "PUT");
+    expect([status, body.error]).toEqual([502, expect.stringContaining("is not valid")]);
+    expect(readFileSync(file, "utf8")).toBe(broken);
+  }
+});
+
+it.each(["repos/o/..", "repos/o/%2e%2e", "repos/o/a%2Fb", "repos/o/a%3Fb"])(
+  "AC1 refuses the name in %s",
+  async (path) => {
+    expect((await call(path, "PUT")).status).not.toBe(200);
+    expect((await call("repos")).body).toEqual({ repos: [] });
+  },
+);
+
+it("AC1 the file is in the config folder of the person", () => {
+  expect(configFile({ XDG_CONFIG_HOME: "/x" })).toBe("/x/forge/config.yaml");
+  expect(configFile({ XDG_CONFIG_HOME: "relative" })).toMatch(
+    /^\/.*\.config\/forge\/config\.yaml$/,
+  );
+});
+
+it("AC1 offers the repos of the login that are not archived", async () => {
+  const github = async () =>
+    Response.json([
+      { full_name: "o/a", private: true, archived: false },
+      { full_name: "o/b", private: false, archived: true },
+    ]);
+  const { body } = await call("available", "GET", { github });
+  expect(body).toEqual({ repos: [{ name: "o/a", private: true }] });
+});
+
+const limited = { "x-ratelimit-remaining": "0" };
+it.each<[string, Fakes, string]>([
+  ["gh is missing", { token: () => ghToken("/no/such/gh") }, "is not installed. Install it from"],
+  ["there is no login", { token: () => ghToken("false") }, "Run `gh auth login`"],
+  ["there is no network", { github: () => Promise.reject(new Error("x")) }, "cannot reach GitHub"],
+  ["the login ended", { github: async () => new Response("", { status: 401 }) }, "gh auth login"],
+  [
+    "there were too many requests",
+    { github: async () => new Response("", { status: 403, headers: limited }) },
+    "Wait some minutes",
+  ],
+  ["the repo is gone", { github: async () => new Response("", { status: 404 }) }, "no access"],
+  ["GitHub changed", { github: async () => Response.json({ a: 1 }) }, "Update Forge"],
+])("AC4 says what to do when %s", async (_name, fakes, text) => {
+  const { status, body } = await call("available", "GET", fakes);
+  expect([status, body.error]).toEqual([502, expect.stringContaining(text)]);
+  expect(logged).toEqual([]);
+});
+
+it("AC4 gives no details of a mistake of Forge to the page", async () => {
+  const token = () => Promise.reject(new Error("detail\u001b[2J"));
+  const { status, body } = await call("available", "GET", { token });
+  expect([status, body.error]).toEqual([500, expect.stringContaining("terminal")]);
+  expect(logged).toEqual(['Error: "detail\\u001b[2J"']);
+});

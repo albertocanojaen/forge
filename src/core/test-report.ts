@@ -129,6 +129,15 @@ export function parseJUnit(xml: string): TestReport {
   return { ...totals, tests };
 }
 
+/** All tests of several reports as one. */
+export function joinReports(reports: TestReport[]): TestReport {
+  const totals: Totals = { passed: 0, failed: 0, skipped: 0 };
+  for (const report of reports) {
+    for (const status of STATUSES) totals[status] += report[status];
+  }
+  return { ...totals, tests: reports.flatMap(({ tests }) => tests) };
+}
+
 function isSuite(tag: string): boolean {
   return tag === "testsuites" || tag === "testsuite";
 }
@@ -182,10 +191,10 @@ export const MAX_RESULTS_BYTES = 5_000_000;
 /** Fixed texts, because code of the agent could write any other text into the file. */
 export const TEST_PROBLEMS = {
   install_failed: "The install command failed or took too long, so no test ran.",
-  no_junit: "The test command left no JUnit file at the path `app.junit` of `forge.yml`.",
+  no_junit: "The test command left no JUnit file at a path that `app.junit` of `forge.yml` names.",
   bad_junit: "The JUnit file is broken, too large or not complete.",
   tests_incomplete:
-    "The test command failed or took too long, but the JUnit file has no failed test. Some tests may not have run.",
+    "The test command failed or took too long, but the JUnit file has no failed test or another file may be missing. Some tests may not have run.",
   bad_results: "The file with the test results is missing or not valid.",
 } as const;
 

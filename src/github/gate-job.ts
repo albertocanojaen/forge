@@ -8,13 +8,16 @@ const envSchema = z.object({
   GITHUB_API_URL: z.url(),
   GITHUB_EVENT_PATH: z.string().min(1),
   GITHUB_OUTPUT: z.string().min(1),
+  /** For an `issues` event this is the default branch, and GITHUB_SHA its last commit. */
+  GITHUB_REF_NAME: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SHA: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
   GITHUB_TOKEN: z.string().min(1),
 });
 
 /**
- * The `gate` job: writes `work-item.json`, names the agent for the workflow, and gives exit code 0 only when the run may start.
+ * The `gate` job: writes `work-item.json`, the base of the run and the agent for the workflow, and
+ * gives exit code 0 only when the run may start.
  * Any other exit code stops the jobs that need this one.
  */
 export async function gateJob(
@@ -41,8 +44,8 @@ export async function gateJob(
 
   const result = await runGate({
     event,
-    // For an `issues` event this is the last commit of the default branch.
     baseSha: data.GITHUB_SHA,
+    defaultBranch: data.GITHUB_REF_NAME,
     github: createGitHubClient({
       apiUrl: data.GITHUB_API_URL,
       repo: data.GITHUB_REPOSITORY,
@@ -55,8 +58,13 @@ export async function gateJob(
     return 1;
   }
   writeFileSync(outFile, `${JSON.stringify(result.workItem, null, 2)}\n`);
-  // The workflow installs this agent and gives it its key. It is one of the names that Forge knows.
-  appendFileSync(data.GITHUB_OUTPUT, `agent=${result.runtime}\n`);
+  // The other jobs use this commit and not the one of the event or the newest one of the branch. The
+  // workflow installs this agent and gives it its key. It is one of the names that Forge knows.
+  const { baseBranch, runtime, workItem } = result;
+  appendFileSync(
+    data.GITHUB_OUTPUT,
+    `base_sha=${workItem.baseSha}\nbase_branch=${baseBranch}\nagent=${runtime}\n`,
+  );
   log(`Issue #${result.workItem.issue} may start. Wrote ${outFile}.`);
   return 0;
 }

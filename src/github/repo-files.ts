@@ -1,0 +1,115 @@
+import { z } from "zod";
+import { ExplainedError } from "../core/failure.js";
+import { type Api, NoAccessError } from "./api.js";
+
+const shaSchema = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
+
+export type Base = { branch: string; sha: string };
+
+/** The default branch and its newest commit. */
+export async function readBase(api: Api, repo: string): Promise<Base> {
+  const { default_branch: branch } = await api.get(
+    `repos/${repo}`,
+    z.object({ default_branch: z.string().min(1) }),
+  );
+  const path = branch.split("/").map(encodeURIComponent).join("/");
+  const { object } = await api.get(
+    `repos/${repo}/git/ref/heads/${path}`,
+    z.object({ object: z.object({ sha: shaSchema }) }),
+  );
+  return { branch, sha: object.sha };
+}
+
+const treeSchema = z.object({
+  tree: z.array(z.object({ path: z.string(), type: z.string(), mode: z.string() })),
+  truncated: z.boolean(),
+});
+
+/** The names in a folder at a commit. Empty when there is no such folder. */
+export async function listFolder(api: Api, repo: string, sha: string, folder = "") {
+  try {
+    const place = encodeURIComponent(folder ? `${sha}:${folder}` : sha);
+    return (await api.get(`repos/${repo}/git/trees/${place}`, treeSchema)).tree;
+  } catch (error) {
+    if (folder && error instanceof NoAccessError && error.status === 404) return [];
+    throw error;
+  }
+}
+
+const fileSchema = z.object({
+  type: z.string(),
+  encoding: z.string().optional(),
+  content: z.string().optional(),
+});
+
+/** The text of a normal file at a commit, or `undefined` when there is none. */
+export async function readText(api: Api, repo: string, sha: string, path: string) {
+  let file: z.infer<typeof fileSchema>;
+  try {
+    const place = path.split("/").map(encodeURIComponent).join("/");
+    file = await api.get(`repos/${repo}/contents/${place}?ref=${sha}`, fileSchema);
+  } catch (error) {
+    if (error instanceof NoAccessError && error.status === 404) return undefined;
+    throw error;
+  }
+  // GitHub leaves out the content of a file above 1 MB.
+  if (file.type !== "file" || file.encoding !== "base64" || file.content === undefined) {
+    throw new ExplainedError(
+      `${path} in ${repo} is a link, a folder or very large, so Forge cannot use it. Replace it and try again.`,
+    );
+  }
+  return Buffer.from(file.content, "base64").toString("utf8");
+}
+
+const madeSchema = z.object({ sha: shaSchema });
+
+/** Puts files on a new branch and opens a PR to the default one. It changes no other branch. */
+export async function openPull(
+  api: Api,
+  repo: string,
+  input: {
+    base: Base;
+    files: { path: string; content: string }[];
+    name: string;
+    title: string;
+    body: string;
+  },
+): Promise<{ number: number; url: string }> {
+  const { base, files, title, body } = input;
+  const git = `repos/${repo}/git`;
+  let branch: string;
+  try {
+    const { tree: old } = await api.get(
+      `${git}/commits/${base.sha}`,
+      z.object({ tree: madeSchema }),
+    );
+    const entries = files.map((file) => ({ ...file, mode: "100644", type: "blob" }));
+    const tree = await api.post(`${git}/trees`, madeSchema, { base_tree: old.sha, tree: entries });
+    const commit = await api.post(`${git}/commits`, madeSchema, {
+      message: title,
+      tree: tree.sha,
+      parents: [base.sha],
+    });
+    // The commit has the time in it, so the name is new. GitHub refuses one that exists.
+    branch = `forge-ui/${input.name}-${commit.sha.slice(0, 10)}`;
+    await api.post(`${git}/refs`, z.unknown(), { ref: `refs/heads/${branch}`, sha: commit.sha });
+  } catch (error) {
+    if (!(error instanceof NoAccessError)) throw error;
+    throw new ExplainedError(
+      `GitHub did not let your login add a branch to ${repo}. You need write access, and the right to change workflows. Run \`gh auth refresh -s repo,workflow\` in a terminal and try again.`,
+    );
+  }
+  try {
+    const pull = await api.post(
+      `repos/${repo}/pulls`,
+      z.object({ number: z.int().positive(), html_url: z.url() }),
+      { title, body, head: branch, base: base.branch },
+    );
+    return { number: pull.number, url: pull.html_url };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new ExplainedError(
+      `The change is on the branch \`${branch}\`, but the pull request could not be opened. ${reason} You can also open it from that branch on GitHub.`,
+    );
+  }
+}
