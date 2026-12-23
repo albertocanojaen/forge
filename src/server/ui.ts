@@ -4,6 +4,8 @@ import type { AddressInfo } from "node:net";
 import { extname, join, sep } from "node:path";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { type Api, createApi } from "../github/api.js";
+import type { Package } from "../github/setup.js";
+import { packedCommit, storyTemplate } from "../init.js";
 import { createApp, type PageFiles } from "./app.js";
 import { ghToken } from "./login.js";
 import { openInBrowser } from "./open.js";
@@ -28,6 +30,7 @@ export type UiOptions = {
   /** The built page. */
   folder?: string;
   api?: Api;
+  own?: Package;
   /** Where the list of repos is. */
   config?: string;
 };
@@ -45,6 +48,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       port: () => portOf(server),
       repos: createRepoList(options.config ?? configFile(process.env)),
       api: options.api ?? createApi({ token: ghToken }),
+      own: options.own ?? { commit: packedCommit(), story: storyTemplate() },
       log,
     });
     const server = createAdaptorServer({ fetch: app.fetch });

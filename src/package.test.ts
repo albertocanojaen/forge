@@ -50,7 +50,7 @@ it("AC1 packs only the built code, its commit, the story template, the license, 
   execFileSync("pnpm", ["pack", "--out", file], { cwd: repo, stdio: "pipe" });
   const packed = execFileSync("tar", ["-tzf", file], { encoding: "utf8" }).trim().split("\n");
   const code = readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
-    .filter((name) => /(?<!\.(test|spec))\.ts$/.test(name) && !name.startsWith("ui/"))
+    .filter((name) => /(?<!\.(test|spec|fake))\.ts$/.test(name) && !name.startsWith("ui/"))
     .map((name) => `package/dist/${name.replace(/\.ts$/, ".js")}`);
   // npm and pnpm always add the readme.
   const added = ["dist/commit", ".github/ISSUE_TEMPLATE/story.md"];

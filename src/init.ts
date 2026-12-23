@@ -87,7 +87,8 @@ export async function askInTerminal(question: string): Promise<boolean> {
   }
 }
 
-function packedCommit(): string {
+/** The commit that `pnpm pack` recorded in this package, or "" in a folder with the source. */
+export function packedCommit(): string {
   const file = join(PACKAGE, "dist/commit");
   return existsSync(file) ? readFileSync(file, "utf8").trim() : "";
 }
@@ -102,9 +103,11 @@ function planFor(folder: string, commit: string): InitPlan {
     rootFiles,
     yarnLock: readUntrustedFile(folder, "yarn.lock", MAX_LOCK_BYTES),
   };
-  const story = readFileSync(join(PACKAGE, ".github/ISSUE_TEMPLATE/story.md"), "utf8");
-  return planInit({ facts, commit, story });
+  return planInit({ facts, commit, story: storyTemplate() });
 }
+
+export const storyTemplate = () =>
+  readFileSync(join(PACKAGE, ".github/ISSUE_TEMPLATE/story.md"), "utf8");
 
 /** The file as it is now, or `undefined`. Throws when a link could lead out of the repo. */
 function readTarget(folder: string, path: string): string | undefined {

@@ -25,6 +25,7 @@ async function call(path: string, method = "GET", { token, github }: Fakes = {})
     port: () => 1,
     page: new Map(),
     repos: createRepoList(file),
+    own: { commit: "c".repeat(64), story: "story\n" },
     log: (line) => logged.push(line),
     api: createApi({
       token: token ?? (async () => "secret"),
