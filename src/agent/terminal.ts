@@ -1,0 +1,241 @@
+import { execFile } from "node:child_process";
+import { accessSync, constants, mkdirSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+import type { IPty } from "@lydell/node-pty";
+import { ExplainedError } from "../core/failure.js";
+import { PLAN_FILE, PLAN_PROMPT } from "../core/plan.js";
+import { readUntrustedFile } from "../report/untrusted-file.js";
+
+/** The agents that a person can talk to. None gets an option that turns off its questions. */
+const AGENTS = {
+  claude: {
+    name: "Claude Code",
+    install: "npm install --global @anthropic-ai/claude-code",
+    args: (prompt: string) => [prompt],
+  },
+  codex: {
+    name: "Codex",
+    install: "npm install --global @openai/codex",
+    args: (prompt: string) => [prompt],
+  },
+  opencode: {
+    name: "OpenCode",
+    install: "npm install --global opencode-ai",
+    // Without "--standalone", it works in a service that goes on after its terminal ends.
+    args: (prompt: string) => ["--standalone", "--prompt", prompt],
+  },
+} as const;
+export type AgentId = keyof typeof AGENTS;
+export const AGENT_IDS = Object.keys(AGENTS) as [AgentId, ...AgentId[]];
+
+export type AgentChoice = { id: AgentId; name: string; install: string; installed: boolean };
+export type TerminalState = {
+  /** The agent that runs, or ran last. */
+  agent?: AgentId;
+  running: boolean;
+  folder: string;
+  /** The text of the plan that the agent wrote. Untrusted. */
+  plan?: string | undefined;
+  /** Why the plan cannot be read. */
+  problem?: string;
+};
+export type Size = { cols: number; rows: number };
+
+type Session = {
+  agent: AgentId;
+  pty: IPty;
+  running: boolean;
+  /** The last output, for a page that opens later. */
+  output: string;
+  readers: Set<ReadableStreamDefaultController<Uint8Array>>;
+};
+
+const MAX_OUTPUT = 500_000;
+const MAX_PLAN = 1_000_000;
+
+export type Terminals = ReturnType<typeof createTerminals>;
+
+type Options = {
+  /** Has one folder for each repo. */
+  root: string;
+  environment: NodeJS.ProcessEnv;
+  /** How long an agent gets to end by itself. */
+  graceMs?: number;
+};
+
+/** Runs the agents of this computer for a person, one for each repo, with the login they have. */
+export function createTerminals({ root, environment, graceMs = 3_000 }: Options) {
+  const sessions = new Map<string, Session>();
+  const keyOf = (repo: string) => repo.toLowerCase();
+  const folderOf = (repo: string) => join(root, ...keyOf(repo).split("/"));
+
+  function running(repo: string): Session {
+    const session = sessions.get(keyOf(repo));
+    if (session?.running) return session;
+    throw new ExplainedError("No agent runs here any more. Start it again.");
+  }
+
+  async function end(session: Session): Promise<void> {
+    if (!session.running) return;
+    const { pid } = session.pty;
+    const family = await familyOf(pid);
+    const done = new Promise<void>((resolve) => session.pty.onExit(() => resolve()));
+    signal(family.keys(), "SIGTERM");
+    const deadline = Date.now() + graceMs;
+    let left = family;
+    while (left.size > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      left = stillThere(family, await processes());
+    }
+    signal(left.keys(), "SIGKILL");
+    if (session.running) await done;
+  }
+
+  return {
+    agents: (): AgentChoice[] =>
+      AGENT_IDS.map((id) => {
+        const { name, install } = AGENTS[id];
+        return { id, name, install, installed: programOf(id, environment) !== undefined };
+      }),
+
+    state(repo: string): TerminalState {
+      const session = sessions.get(keyOf(repo));
+      const folder = folderOf(repo);
+      const state = {
+        ...(session && { agent: session.agent }),
+        running: session?.running ?? false,
+        folder,
+      };
+      try {
+        return { ...state, plan: readUntrustedFile(folder, PLAN_FILE, MAX_PLAN) };
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return state;
+        const reason = error instanceof Error ? error.message : String(error);
+        return { ...state, problem: `Forge cannot read ${PLAN_FILE} in ${folder}. ${reason}` };
+      }
+    },
+
+    async start(repo: string, agent: AgentId, size: Size): Promise<void> {
+      // Only here, so the jobs in CI never load it.
+      const { spawn } = await import("@lydell/node-pty");
+      const program = programOf(agent, environment);
+      const { name, install, args } = AGENTS[agent];
+      if (!program) {
+        throw new ExplainedError(
+          `${name} is not installed. Run \`${install}\` in a terminal and try again.`,
+        );
+      }
+      if (sessions.get(keyOf(repo))?.running) {
+        throw new ExplainedError("An agent runs here already. Stop it first.");
+      }
+      const folder = folderOf(repo);
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      const prompt = `${PLAN_PROMPT}\nThe project is the GitHub repo ${repo}. This folder is only for the plan, and has no code of the project.\n`;
+      const pty = spawn(program, args(prompt), {
+        ...size,
+        name: "xterm-256color",
+        cwd: folder,
+        // The environment of the person, as in their own terminal. Forge adds no token to it.
+        env: environment,
+      });
+      const session: Session = { agent, pty, running: true, output: "", readers: new Set() };
+      sessions.set(keyOf(repo), session);
+      const encoder = new TextEncoder();
+      pty.onData((data) => {
+        session.output = (session.output + data).slice(-MAX_OUTPUT);
+        for (const reader of session.readers) reader.enqueue(encoder.encode(data));
+      });
+      pty.onExit(() => {
+        session.running = false;
+        signal([-pty.pid], "SIGKILL");
+        for (const reader of session.readers) reader.close();
+        session.readers.clear();
+      });
+    },
+
+    /** All that the agent printed, and then what it prints until it ends. */
+    output(repo: string): ReadableStream<Uint8Array> {
+      const session = sessions.get(keyOf(repo));
+      let own: ReadableStreamDefaultController<Uint8Array>;
+      return new ReadableStream({
+        start(controller) {
+          own = controller;
+          if (session?.output) controller.enqueue(new TextEncoder().encode(session.output));
+          if (session?.running) session.readers.add(controller);
+          else controller.close();
+        },
+        cancel: () => void session?.readers.delete(own),
+      });
+    },
+
+    write: (repo: string, data: string) => running(repo).pty.write(data),
+    resize: (repo: string, { cols, rows }: Size) => running(repo).pty.resize(cols, rows),
+    async stop(repo: string) {
+      const session = sessions.get(keyOf(repo));
+      if (session) await end(session);
+    },
+    stopAll: async () => void (await Promise.all([...sessions.values()].map(end))),
+  };
+}
+
+function programOf(id: AgentId, { PATH = "" }: NodeJS.ProcessEnv): string | undefined {
+  return PATH.split(delimiter)
+    .filter(isAbsolute)
+    .map((folder) => join(folder, id))
+    .find((file) => {
+      try {
+        accessSync(file, constants.X_OK);
+        return statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    });
+}
+
+function signal(pids: Iterable<number>, name: NodeJS.Signals) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, name);
+    } catch {
+      // It is already gone.
+    }
+  }
+}
+
+type Processes = Map<number, { parent: number; started: string }>;
+
+function processes(): Promise<Processes> {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, LC_ALL: "C" };
+    execFile("ps", ["-A", "-o", "pid=,ppid=,lstart="], { env }, (error, stdout) => {
+      if (error) return reject(error);
+      const rows = stdout.matchAll(/^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/gm);
+      resolve(
+        new Map(
+          [...rows].map(([, pid, ppid, started = ""]) => [
+            Number(pid),
+            { parent: Number(ppid), started },
+          ]),
+        ),
+      );
+    });
+  });
+}
+
+/** A process and all that it started, also those with a group of their own. */
+async function familyOf(pid: number): Promise<Processes> {
+  const all = await processes();
+  const family: Processes = new Map();
+  const add = (id: number) => {
+    const found = all.get(id);
+    if (!found || family.has(id)) return;
+    family.set(id, found);
+    for (const [child, { parent }] of all) if (parent === id) add(child);
+  };
+  add(pid);
+  return family;
+}
+
+/** With the time of the start, because a number can belong to another process later. */
+const stillThere = (family: Processes, now: Processes): Processes =>
+  new Map([...family].filter(([pid, { started }]) => now.get(pid)?.started === started));

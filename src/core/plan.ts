@@ -64,10 +64,12 @@ const EXAMPLE: z.input<typeof planSchema> = {
   ],
 };
 
+export const PLAN_FILE = "forge-plan.yaml";
+
 /** What a person gives to any agent, so that it writes a plan that `parsePlan` accepts. */
 export const PLAN_PROMPT = `Help me plan the work on this project as small stories. Another agent will build each story alone, with only the text of that story, and a test must prove each criterion.
 
-First ask me what you need to know, and read the context that I point you to. Do not write code. When we agree, write the plan to the file forge-plan.yaml in this format:
+First ask me what you need to know, and read the context that I point you to. Do not write code. When we agree, write the plan to the file ${PLAN_FILE} in this format:
 
 ${stringify(EXAMPLE, { lineWidth: 0 })}
 Rules:

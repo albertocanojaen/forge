@@ -1,0 +1,103 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PLAN_PROMPT } from "../core/plan.js";
+import { createTerminals, type Terminals } from "./terminal.js";
+
+let folder: string;
+let terminals: Terminals;
+const size = { cols: 80, rows: 24 };
+
+/** An agent that does what `script` says. */
+function install(name: string, script: string) {
+  writeFileSync(join(folder, "bin", name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+}
+const read = (name: string) => readFileSync(join(folder, name), "utf8");
+const alive = (pid: string) => {
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "forge-terminal-"));
+  mkdirSync(join(folder, "bin"));
+  const environment = { PATH: `${join(folder, "bin")}:/usr/bin:/bin`, OUT: folder, MINE: "yes" };
+  terminals = createTerminals({ root: join(folder, "plans"), environment, graceMs: 300 });
+});
+afterEach(async () => {
+  await terminals.stopAll();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+it("AC1 of #114 says which agents are installed, and how to install the others", async () => {
+  install("codex", "");
+  mkdirSync(join(folder, "bin/claude"));
+  expect(terminals.agents().map(({ id, installed }) => [id, installed])).toEqual([
+    ["claude", false],
+    ["codex", true],
+    ["opencode", false],
+  ]);
+  await expect(terminals.start("o/r", "claude", size)).rejects.toThrow(
+    "Run `npm install --global @anthropic-ai/claude-code`",
+  );
+});
+
+it("AC2 and AC6 of #114 start it in a terminal with only the prompt, in its own folder", async () => {
+  install(
+    "claude",
+    'printf "%s\\n" "$#" "$@" > "$OUT/args"; env > "$OUT/env"; pwd; stty size; read x; echo "got $x"',
+  );
+  await terminals.start("O/App", "claude", size);
+  await expect(terminals.start("o/app", "claude", size)).rejects.toThrow("runs here already");
+  terminals.write("o/app", "hello\r");
+  const text = await new Response(terminals.output("o/app")).text();
+  expect(text).toContain(join(folder, "plans/o/app"));
+  expect(text).toContain("24 80");
+  expect(text).toContain("got hello");
+  expect(read("args").startsWith(`1\n${PLAN_PROMPT}`)).toBe(true);
+  expect(read("args")).toContain("the GitHub repo O/App.");
+  expect(read("env")).toContain("MINE=yes");
+  expect(read("env")).not.toMatch(/token/i);
+  expect(terminals.state("o/app")).toMatchObject({ agent: "claude", running: false });
+  expect(() => terminals.write("o/app", "x")).toThrow("No agent runs here");
+});
+
+it("AC3 of #114 gives the plan that the agent wrote, but not what a link points at", async () => {
+  expect(terminals.state("o/r")).toEqual({ running: false, folder: join(folder, "plans/o/r") });
+  mkdirSync(join(folder, "plans/o/r"), { recursive: true });
+  expect(terminals.state("o/r").plan).toBeUndefined();
+  writeFileSync(join(folder, "plans/o/r/forge-plan.yaml"), "stories: []");
+  expect(terminals.state("o/r").plan).toBe("stories: []");
+  mkdirSync(join(folder, "plans/o/s"));
+  writeFileSync(join(folder, "secret"), "secret");
+  symlinkSync(join(folder, "secret"), join(folder, "plans/o/s/forge-plan.yaml"));
+  expect(terminals.state("o/s")).toMatchObject({ problem: expect.stringContaining("link") });
+  expect(terminals.state("o/s").plan).toBeUndefined();
+});
+
+it("AC5 of #114 ends the agent and what it started, also when they do not want to", async () => {
+  // The second one has a session of its own, as the tools of an agent can have.
+  install(
+    "codex",
+    `trap "" TERM HUP INT; setsid sh -c 'trap "" TERM HUP; echo $$ > "$OUT/child"; while :; do sleep 0.1; done' & echo $$ > "$OUT/agent"; while :; do sleep 0.1; done`,
+  );
+  await terminals.start("o/r", "codex", size);
+  await vi.waitFor(() => expect(read("child") && read("agent")).toBeTruthy(), 5_000);
+  const pids = [read("child"), read("agent")];
+  expect(pids.map(alive)).toEqual([true, true]);
+  await terminals.stop("o/r");
+  expect(pids.map(alive)).toEqual([false, false]);
+  expect(terminals.state("o/r").running).toBe(false);
+});
+
+it("AC5 of #114 starts OpenCode without the service that would outlive it", async () => {
+  install("opencode", 'printf "%s\\n" "$#" "$1" "$2" > "$OUT/args"');
+  await terminals.start("o/r", "opencode", size);
+  await new Response(terminals.output("o/r")).text();
+  expect(read("args")).toBe("3\n--standalone\n--prompt\n");
+});
