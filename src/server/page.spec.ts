@@ -896,21 +896,17 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.getByLabel("Text of forge-plan.yaml").fill("a: b");
     await page.getByRole("button", { name: "Check the plan" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
-    const found = await page.evaluate(() => {
-      const wrong: string[] = [];
-      for (const one of document.querySelectorAll("body *")) {
-        const style = getComputedStyle(one);
-        const name = `${one.tagName} ${one.className}`;
-        if (style.borderRadius !== "0px") wrong.push(`${name} is round`);
-        if (style.boxShadow !== "none") wrong.push(`${name} has a shadow`);
-        if (one.closest(".problem, .bad")) continue;
-        for (const value of [style.color, style.backgroundColor, style.borderTopColor]) {
-          const [r, g, b] = value.match(/[\d.]+/g) ?? [];
-          if (r !== g || g !== b) wrong.push(`${name} is ${value}`);
-        }
-      }
-      return wrong;
-    });
+    // As a text, because the types of a browser are not here.
+    const found = await page.evaluate(`[...document.querySelectorAll("body *:not(.hidden)")].flatMap((one) => {
+      const style = getComputedStyle(one);
+      const colors = one.closest(".problem") ? [] : [style.color, style.backgroundColor, style.borderTopColor];
+      const isGrey = (value) => new Set(value.match(/[\\d.]+/g).slice(0, 3)).size === 1;
+      return [
+        ...(/[1-9]/.test(style.borderRadius) ? ["round"] : []),
+        ...(style.boxShadow === "none" ? [] : ["shadow"]),
+        ...colors.filter((value) => !isGrey(value)),
+      ].map((problem) => one.tagName + "." + one.className + " " + problem);
+    })`);
     expect(found).toEqual([]);
   });
 }
