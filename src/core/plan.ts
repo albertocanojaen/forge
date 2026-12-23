@@ -17,8 +17,16 @@ const key = z
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'use small letters, digits and "-", such as "empty-cart"')
   .max(60);
 
+/** How the repo of a new project is made. */
+export const LAYOUTS = { spa: "A web page with React and TypeScript, made by Vite" } as const;
+export type Layout = keyof typeof LAYOUTS;
+
 const planSchema = z.strictObject({
   brief: z.string().trim().default(""),
+  /** Only for a project that has no repo yet. The name is used in paths and commands. */
+  project: z
+    .strictObject({ name: key, layout: z.enum(Object.keys(LAYOUTS) as [Layout, ...Layout[]]) })
+    .optional(),
   stories: z
     .array(
       z.strictObject({
@@ -67,20 +75,31 @@ const EXAMPLE: z.input<typeof planSchema> = {
 export const PLAN_FILE = "forge-plan.yaml";
 
 /** What a person gives to any agent, so that it writes a plan that `parsePlan` accepts. */
-export const PLAN_PROMPT = `Help me plan the work on this project as small stories. Another agent will build each story alone, with only the text of that story, and a test must prove each criterion.
+function promptFor(isNew: boolean): string {
+  const example = isNew ? { project: { name: "small-shop", layout: "spa" }, ...EXAMPLE } : EXAMPLE;
+  const project = `
+- "project" has the name of the new repo, in small letters, digits and "-", and its layout:
+${Object.entries(LAYOUTS)
+  .map(([name, text]) => `  - ${name}: ${text}. It has one example page and a test.`)
+  .join("\n")}
+- Forge creates the repo with this layout. Do not write stories to set up the project or its tests.`;
+  return `Help me plan ${isNew ? "a new project that has no code yet" : "the work on this project"} as small stories. Another agent will build each story alone, with only the text of that story, and a test must prove each criterion.
 
 First ask me what you need to know, and read the context that I point you to. Do not write code. When we agree, write the plan to the file ${PLAN_FILE} in this format:
 
-${stringify(EXAMPLE, { lineWidth: 0 })}
-Rules:
+${stringify(example, { lineWidth: 0 })}
+Rules:${isNew ? project : ""}
 - "key" is a short name that no other story has. Keep it when you change the story.
 - One story is one small pull request. Use at most ${MAX_STORIES} stories.
 - Each criterion is one line that says "Given ..., when ..., then ...", and a test can check it. Do not number them.
 - "needs" has the keys of stories that must be done first. Those come earlier in the file.
 - "brief", "read_first", "out_of_scope" and "needs" can be left out. Use no other fields.
 - Put texts with ": " or "#" between quotes, because the file is YAML.
-- Do not create issues. I do that with Forge after I have read the plan.
+- Do not create issues${isNew ? " or repos" : ""}. I do that with Forge after I have read the plan.
 `;
+}
+export const PLAN_PROMPT = promptFor(false);
+export const NEW_PROJECT_PROMPT = promptFor(true);
 
 /** Reads the untrusted text of a plan. Every error says where the mistake is. */
 export function parsePlan(source: string): Plan {
