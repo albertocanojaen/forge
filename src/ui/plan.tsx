@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { TerminalState } from "../agent/terminal.js";
 import type { PlanResult, PlanReview, ReviewedStory } from "../github/plan.js";
 import { call, messageOf, useLoad } from "./api.js";
 import { Icon, Out, Problem } from "./parts.js";
+import { AgentView } from "./terminal.js";
 
 /** The review, with the text that it belongs to, because a person can go on writing. */
 type Checked = PlanReview & { text: string };
@@ -11,61 +13,102 @@ export function PlanView({ repo }: { repo: string }) {
   const [checked, setChecked] = useState<Checked>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const check = async () => {
-    setBusy(true);
-    setProblem(undefined);
-    try {
-      const review = await call<PlanReview>(`repos/${repo}/plan/check`, "POST", { text });
-      setChecked({ ...review, text });
-    } catch (error) {
-      setChecked(undefined);
-      setProblem(messageOf(error));
-    } finally {
-      setBusy(false);
-    }
-  };
+  // A later answer counts more than an earlier one that took longer.
+  const last = useRef(0);
+  const check = useCallback(
+    async (text: string) => {
+      last.current += 1;
+      const turn = last.current;
+      setBusy(true);
+      setProblem(undefined);
+      try {
+        const review = await call<PlanReview>(`repos/${repo}/plan/check`, "POST", { text });
+        if (turn === last.current) setChecked({ ...review, text });
+      } catch (error) {
+        if (turn !== last.current) return;
+        setChecked(undefined);
+        setProblem(messageOf(error));
+      } finally {
+        if (turn === last.current) setBusy(false);
+      }
+    },
+    [repo],
+  );
+
+  const agent = useLoad<TerminalState>(`repos/${repo}/agent`, () => 2);
+  const { plan, problem: unread } = agent.data ?? {};
+  /** The plan of the agent that is in the field. Text of a person is not replaced without a click. */
+  const [used, setUsed] = useState("");
+  const use = useCallback(
+    (plan: string) => {
+      setUsed(plan);
+      setText(plan);
+      check(plan);
+    },
+    [check],
+  );
+  const news = plan?.trim() && plan !== used ? plan : undefined;
+  const edited = text !== used;
+  useEffect(() => {
+    if (news && !edited) use(news);
+  }, [news, edited, use]);
   return (
-    <>
-      <Prompt />
+    <div className="desk">
       <section>
-        <h3>2. Check the plan</h3>
-        <form
-          className="form plan"
-          onSubmit={(event) => {
-            event.preventDefault();
-            check();
-          }}
-        >
-          <label>
-            Text of forge-plan.yaml
-            <textarea
-              className="code"
-              rows={12}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              required
-              spellCheck={false}
-            />
-          </label>
-          <label>
-            Or choose the file
-            <input
-              type="file"
-              accept=".yaml,.yml"
-              onChange={async ({ target }) => {
-                const file = target.files?.[0];
-                if (file) setText(await file.text());
-              }}
-            />
-          </label>
-          {problem && <Problem text={problem} />}
-          <button type="submit" className={checked ? undefined : "main"} disabled={busy}>
-            {busy ? "Checking…" : "Check the plan"}
-          </button>
-        </form>
+        <h3>1. Make a plan with your agent</h3>
+        <AgentView repo={repo} state={agent} />
+        <Prompt />
       </section>
-      {checked && <Review key={checked.text} repo={repo} checked={checked} />}
-    </>
+      <div>
+        <section>
+          <h3>2. Check the plan</h3>
+          <form
+            className="form plan"
+            onSubmit={(event) => {
+              event.preventDefault();
+              check(text);
+            }}
+          >
+            {unread && <Problem text={unread} />}
+            {news && edited && (
+              <div className="note">
+                <p>The agent changed its plan. Your text is still here.</p>
+                <button type="button" onClick={() => use(news)}>
+                  Use the plan of the agent
+                </button>
+              </div>
+            )}
+            <label>
+              Text of forge-plan.yaml
+              <textarea
+                className="code"
+                rows={12}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                required
+                spellCheck={false}
+              />
+            </label>
+            <label>
+              Or choose the file
+              <input
+                type="file"
+                accept=".yaml,.yml"
+                onChange={async ({ target }) => {
+                  const file = target.files?.[0];
+                  if (file) setText(await file.text());
+                }}
+              />
+            </label>
+            {problem && <Problem text={problem} />}
+            <button type="submit" className={checked ? undefined : "main"} disabled={busy}>
+              {busy ? "Checking…" : "Check the plan"}
+            </button>
+          </form>
+        </section>
+        {checked && <Review key={checked.text} repo={repo} checked={checked} />}
+      </div>
+    </div>
   );
 }
 
@@ -75,15 +118,17 @@ function Prompt() {
   const copy = (prompt: string) =>
     navigator.clipboard.writeText(prompt).then(
       () => setWord("Copied"),
-      () => setWord("Open it below and copy it"),
+      () => setWord("Select it below to copy"),
     );
   return (
-    <section>
-      <h3>1. Make a plan with your agent</h3>
+    <details className="fold elsewhere">
+      <summary>
+        <Icon name="open" />
+        Use an agent outside this page
+      </summary>
       <div className="form">
         <p className="quiet">
-          Start Claude Code, Codex or OpenCode in the folder of your project and give it this
-          prompt. It can also read what you connected to it, such as Notion.
+          Give this prompt to any agent, and put the plan that it writes in the field.
         </p>
         {error && <Problem text={error} retry={reload} />}
         {data && (
@@ -91,17 +136,11 @@ function Prompt() {
             <button type="button" onClick={() => copy(data.prompt)} aria-live="polite">
               {word}
             </button>
-            <details className="fold">
-              <summary>
-                <Icon name="open" />
-                Read the prompt
-              </summary>
-              <pre>{data.prompt}</pre>
-            </details>
+            <pre>{data.prompt}</pre>
           </>
         )}
       </div>
-    </section>
+    </details>
   );
 }
 

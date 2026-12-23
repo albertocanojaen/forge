@@ -638,6 +638,33 @@ input[type="radio"] {
   max-width: 28rem;
 }
 
+/* The terminal is next to the plan when there is room for both. */
+main:has(.desk) {
+  max-width: 110rem;
+}
+
+@media (min-width: 80rem) {
+  .desk {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 0 2rem;
+  }
+}
+
+.form > .screen {
+  width: 100%;
+  height: 32rem;
+  max-width: none;
+  padding: 0.5rem;
+  border-radius: 8px;
+  background: #000;
+  overflow: hidden;
+}
+
+.elsewhere {
+  margin-top: 1rem;
+}
+
 .plan > label {
   max-width: 48rem;
 }
