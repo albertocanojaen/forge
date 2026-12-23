@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PLAN_PROMPT } from "../core/plan.js";
-import { createTerminals, type Terminals } from "./terminal.js";
+import { NEW_PROJECT_PROMPT, PLAN_PROMPT } from "../core/plan.js";
+import { createTerminals, DRAFT, type Terminals } from "./terminal.js";
 
 let folder: string;
 let terminals: Terminals;
@@ -100,4 +100,15 @@ it("AC5 of #114 starts OpenCode without the service that would outlive it", asyn
   await terminals.start("o/r", "opencode", size);
   await new Response(terminals.output("o/r")).text();
   expect(read("args")).toBe("3\n--standalone\n--prompt\n");
+});
+
+it("AC1 of #115 plans a project without a repo, and moves the plan to the repo later", async () => {
+  install("claude", 'printf "%s" "$1" > "$OUT/args"; echo "stories: []" > forge-plan.yaml; read x');
+  await terminals.start(DRAFT, "claude", size);
+  await vi.waitFor(() => expect(terminals.state(DRAFT).plan).toBeTruthy());
+  expect(read("args").startsWith(NEW_PROJECT_PROMPT)).toBe(true);
+  expect(read("args")).not.toContain("-/new");
+  await terminals.moveDraft("O/Shop");
+  expect(terminals.state("o/shop").plan).toBe("stories: []\n");
+  expect(terminals.state(DRAFT)).toEqual({ running: false, folder: join(folder, "plans/-/new") });
 });

@@ -97,7 +97,13 @@ export async function scaffold(options: ScaffoldOptions): Promise<string> {
   appendFileSync(join(folder, ".gitignore"), "\n# Test results\nreports\nevidence\n");
 
   const packageJson = readFileSync(join(folder, "package.json"), "utf8");
-  const plan = planInit({ facts: { packageJson, rootFiles: readdirSync(folder) }, ...own });
+  let plan: ReturnType<typeof planInit>;
+  try {
+    plan = planInit({ facts: { packageJson, rootFiles: readdirSync(folder) }, ...own });
+  } catch (error) {
+    // Its messages are for people.
+    throw new ExplainedError(error instanceof Error ? error.message : String(error));
+  }
   for (const { path, content } of plan.files) put(path, content);
 
   onStep("Running its test and its build");

@@ -11,8 +11,9 @@ import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
 import { createApp, type PageFiles } from "./app.js";
 import { ghToken } from "./login.js";
+import { createProjects, type ProjectOptions } from "./new-project.js";
 import { openInBrowser } from "./open.js";
-import { configFile, createRepoList, plansFolder } from "./repo-list.js";
+import { configFile, createRepoList, dataFolder } from "./repo-list.js";
 
 /** Always the same when it is free, so the address looks familiar. */
 const PORT = 4680;
@@ -36,6 +37,8 @@ export type UiOptions = {
   own?: Package;
   service?: Service;
   terminals?: Terminals;
+  /** Other ways to create projects, for tests. */
+  projects?: Partial<ProjectOptions>;
   /** Where the list of repos is. */
   config?: string;
 };
@@ -45,18 +48,28 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
   const { args, log, open = openInBrowser, port = PORT } = options;
   try {
     if (args.length > 0) throw new Error(`"forge ui" takes no options, but got "${args[0]}".`);
+    const data = dataFolder(process.env);
     const terminals =
-      options.terminals ??
-      createTerminals({ root: plansFolder(process.env), environment: process.env });
+      options.terminals ?? createTerminals({ root: join(data, "plans"), environment: process.env });
     const token = randomBytes(32).toString("base64url");
     const page = readPage(options.folder ?? join(import.meta.dirname, "../ui"));
+    const repos = createRepoList(options.config ?? configFile(process.env));
+    const api = options.api ?? createApi({ token: ghToken });
+    const own = options.own ?? { commit: packedCommit(), story: storyTemplate() };
+    const projects = createProjects({
+      root: join(data, "projects"),
+      token: ghToken,
+      ...{ api, own, repos, terminals, log },
+      ...options.projects,
+    });
     const app = createApp({
       token,
       page,
       port: () => portOf(server),
-      repos: createRepoList(options.config ?? configFile(process.env)),
-      api: options.api ?? createApi({ token: ghToken }),
-      own: options.own ?? { commit: packedCommit(), story: storyTemplate() },
+      repos,
+      api,
+      own,
+      projects,
       service: options.service ?? systemService(process.env),
       terminals,
       log,

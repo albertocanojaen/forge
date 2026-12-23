@@ -4,7 +4,7 @@ import { z } from "zod";
 import { AGENT_IDS, type Terminals } from "../agent/terminal.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
-import { PLAN_PROMPT, parsePlan } from "../core/plan.js";
+import { NEW_PROJECT_PROMPT, PLAN_PROMPT, parsePlan } from "../core/plan.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
@@ -13,6 +13,7 @@ import { createStories, reviewPlan } from "../github/plan.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
+import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
 
 /** The files of the built page, by their path, such as "assets/index.js". */
@@ -32,6 +33,7 @@ export type AppOptions = {
   service: Service;
   /** The agents that a person talks to on the page. */
   terminals: Terminals;
+  projects: Projects;
   log: (line: string) => void;
 };
 
@@ -97,6 +99,11 @@ const startSchema = z.strictObject({
 const planSchema = z.strictObject({ text: z.string() });
 const createSchema = z.strictObject({ text: z.string(), keys: z.array(z.string()).min(1) });
 
+const projectSchema = z.strictObject({
+  text: z.string(),
+  owner: z.string(),
+  private: z.boolean(),
+});
 const side = z.int().min(2).max(1000);
 const sizeSchema = z.strictObject({ cols: side, rows: side });
 const agentSchema = sizeSchema.extend({ agent: z.enum(AGENT_IDS) });
@@ -129,6 +136,7 @@ export function createApp({
   own,
   service,
   terminals,
+  projects,
   log,
 }: AppOptions) {
   const app = new Hono();
@@ -271,6 +279,14 @@ export function createApp({
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );
   app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
+  app.get("/:token/api/new-prompt", (c) => c.json({ prompt: NEW_PROJECT_PROMPT }));
+  app.get("/:token/api/new", (c) => c.json({ job: projects.job() }));
+  app.post("/:token/api/new/check", async (c) =>
+    c.json(await projects.review((await bodyOf(c, planSchema)).text)),
+  );
+  app.post("/:token/api/new/create", async (c) =>
+    c.json({ job: await projects.start(await bodyOf(c, projectSchema)) }),
+  );
   app.post(`${repoPath}/plan/check`, async (c) => {
     const { text } = await bodyOf(c, planSchema);
     return c.json(await reviewPlan(api, repoOf(c), parsePlan(text)));

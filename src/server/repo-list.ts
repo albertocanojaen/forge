@@ -36,10 +36,10 @@ export function configFile(environment: NodeJS.ProcessEnv): string {
   return join(isAbsolute(folder) ? folder : join(homedir(), ".config"), "forge/config.yaml");
 }
 
-/** Where the agents write their plans. */
-export function plansFolder(environment: NodeJS.ProcessEnv): string {
+/** Where Forge keeps the plans of the agents and the projects that it is creating. */
+export function dataFolder(environment: NodeJS.ProcessEnv): string {
   const { XDG_DATA_HOME: folder = "" } = environment;
-  return join(isAbsolute(folder) ? folder : join(homedir(), ".local/share"), "forge/plans");
+  return join(isAbsolute(folder) ? folder : join(homedir(), ".local/share"), "forge");
 }
 
 /** The repos on the page. Every call reads the file, so a person can edit it too. */
