@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# On the server: deploy.sh RELEASE starts releases/RELEASE, or keeps the version that runs now.
+# On the server, for one environment: deploy.sh RELEASE starts releases/RELEASE, or keeps the version that runs now.
 # Gets a token for the images from its input, when they are private.
 set -euo pipefail
 

@@ -1,5 +1,11 @@
-# Caddy gets the certificate for the domain by itself.
-{$DOMAIN} {
+# The proxy of the server has the certificate, and says who asks and how.
+{
+	auto_https off
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+:80 {
 	encode
 	handle_path /api/* {
 		# A request waits while a new version starts.
