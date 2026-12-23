@@ -21,11 +21,12 @@ const GROUPS: [string, StoryState[]][] = [
 export const needYou = (stories: Story[]) =>
   stories.filter(({ state }) => GROUPS[0]?.[1].includes(state)).length;
 
+export const isWorking = (stories: Story[]) =>
+  stories.some(({ state }) => state === "running" || state === "waiting");
+
 /** Often while a run is going on, because then the answer changes. */
 export const useStories = (repo: string) =>
-  useLoad<Stories>(`repos/${repo}/stories`, (data) =>
-    data?.stories.some(({ state }) => state === "running" || state === "waiting") ? 8 : 40,
-  );
+  useLoad<Stories>(`repos/${repo}/stories`, (data) => (isWorking(data?.stories ?? []) ? 8 : 40));
 
 export function StoryList({ repo, loaded }: { repo: string; loaded: Loaded<Stories> }) {
   const { data, error, reload } = loaded;
@@ -44,28 +45,35 @@ export function StoryList({ repo, loaded }: { repo: string; loaded: Loaded<Stori
           <Out href={`https://github.com/${repo}/issues/new/choose`}>Write an issue on GitHub</Out>
         </div>
       )}
-      {GROUPS.map(([title, states]) => {
-        const stories = data?.stories.filter(({ state }) => states.includes(state)) ?? [];
-        if (stories.length === 0) return null;
-        return (
-          <section key={title}>
-            <h3>
-              {title} <span className="count">{stories.length}</span>
-            </h3>
-            <ul className="stories">
-              {stories.map((story) => (
-                <StoryRow key={story.number} story={story} />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      <StoryGroups stories={data?.stories ?? []} />
     </>
   );
 }
 
-function StoryRow({ story }: { story: Story }) {
-  const { number, title, url, state, pull, run, proof, reason } = story;
+/** A story with its repo, when the list has more than one. */
+type Listed = Story & { repo?: string };
+
+export function StoryGroups({ stories }: { stories: Listed[] }) {
+  return GROUPS.map(([title, states]) => {
+    const found = stories.filter(({ state }) => states.includes(state));
+    if (found.length === 0) return null;
+    return (
+      <section key={title}>
+        <h3>
+          {title} <span className="count">{found.length}</span>
+        </h3>
+        <ul className="stories">
+          {found.map((story) => (
+            <StoryRow key={story.url} story={story} />
+          ))}
+        </ul>
+      </section>
+    );
+  });
+}
+
+function StoryRow({ story }: { story: Listed }) {
+  const { number, title, url, state, pull, run, proof, reason, repo } = story;
   const proven = proof?.criteria.filter(({ status }) => status === "proven").length;
   return (
     <li className="story">
@@ -75,7 +83,10 @@ function StoryRow({ story }: { story: Story }) {
             <Icon name={state} />
             {STATES[state]}
           </span>
-          <span className="title">{title}</span>
+          <span className="title">
+            {title}
+            {repo && <span className="repo">{repo}</span>}
+          </span>
           <span className="number">{proof && `${proven} of ${proof.criteria.length} proven`}</span>
           <span className="number">{proof && costOf(proof.cost)}</span>
         </summary>

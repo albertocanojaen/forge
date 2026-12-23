@@ -8,6 +8,7 @@ import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
 import { SetupView } from "./setup.js";
 import { StoryList, useStories } from "./stories.js";
+import { freeRepos, type Spaces, spaceLink, WorkspaceForm, WorkspaceView } from "./workspaces.js";
 
 /** What the page shows is in the part of the address after "#", so "back" and reload work. */
 function useHash() {
@@ -23,14 +24,33 @@ function useHash() {
 export function App() {
   const { data, error, reload } = useLoad<{ repos: string[] }>("repos");
   const [changed, setChanged] = useState<string[]>();
+  const spaces = useLoad<Spaces>("workspaces");
+  const [saved, setSaved] = useState<Spaces["workspaces"]>();
   const hash = useHash();
-  const repos = changed ?? data?.repos;
-  // "#owner/name" or "#owner/name/settings"
-  const [owner, name, view = ""] = hash.split("/");
+  const workspaces = saved ?? spaces.data?.workspaces;
+  const repos = workspaces && (changed ?? data?.repos);
+  const problem = error ?? spaces.error;
+  // Removing a repo also takes it out of its workspace.
+  const setRepos = (names: string[]) => {
+    setChanged(names);
+    const low = names.map((one) => one.toLowerCase());
+    setSaved(
+      workspaces?.map((one) => ({
+        ...one,
+        repos: one.repos.filter((repo) => low.includes(repo.toLowerCase())),
+      })),
+    );
+  };
+  // "#owner/name", "#owner/name/settings", "#w/workspace" or "#w/workspace/edit"
+  const [owner, name = "", view = ""] = hash.split("/");
+  const own = repos?.find((other) => other === `${owner}/${name}`);
+  const workspace = own
+    ? undefined
+    : workspaces?.find((one) =>
+        owner === "w" ? one.name === decode(name) : hash === "" && one === workspaces[0],
+      );
   const repo =
-    hash === "add" || hash === "daemon"
-      ? undefined
-      : (repos?.find((other) => other === `${owner}/${name}`) ?? repos?.[0]);
+    workspace || ["add", "daemon", "new"].includes(hash) ? undefined : (own ?? repos?.[0]);
 
   return (
     <>
@@ -43,20 +63,55 @@ export function App() {
         </h1>
       </header>
       {!repos && (
-        <main>{error ? <Problem text={error} retry={reload} /> : <Skeleton rows={4} />}</main>
+        <main>
+          {problem ? (
+            <Problem
+              text={problem}
+              retry={() => {
+                reload();
+                spaces.reload();
+              }}
+            />
+          ) : (
+            <Skeleton rows={4} />
+          )}
+        </main>
       )}
-      {repos && (
+      {repos && workspaces && (
         <div className="frame">
           <nav aria-label="Repos">
-            {repos.map((name) => (
+            {workspaces.map((one) => (
+              <div key={one.name} className="space">
+                <a
+                  href={spaceLink(one.name)}
+                  aria-current={one === workspace ? "page" : undefined}
+                  className="name"
+                >
+                  {one.name}
+                </a>
+                {one.repos.map((name) => (
+                  <RepoLink key={name} repo={name} selected={name === repo} />
+                ))}
+              </div>
+            ))}
+            {freeRepos(repos, workspaces).map((name) => (
               <RepoLink key={name} repo={name} selected={name === repo} />
             ))}
             <a
               href="#add"
               className="plus"
-              aria-current={repo || hash === "daemon" ? undefined : "page"}
+              aria-current={
+                repo || workspace || hash === "daemon" || hash === "new" ? undefined : "page"
+              }
             >
               Add a repo
+            </a>
+            <a
+              href="#new"
+              className="more-links"
+              aria-current={hash === "new" ? "page" : undefined}
+            >
+              New workspace
             </a>
             <a href="#daemon" aria-current={hash === "daemon" ? "page" : undefined}>
               Background
@@ -65,8 +120,18 @@ export function App() {
           <main>
             {hash === "daemon" ? (
               <BackgroundView />
+            ) : hash === "new" || (workspace && view === "edit") ? (
+              <WorkspaceForm
+                key={hash}
+                workspace={workspace}
+                repos={repos}
+                workspaces={workspaces}
+                onSave={setSaved}
+              />
+            ) : workspace ? (
+              <WorkspaceView key={workspace.name} workspace={workspace} />
             ) : repo ? (
-              <Repo key={repo} repo={repo} view={view} onRemove={setChanged} />
+              <Repo key={repo} repo={repo} view={view} onRemove={setRepos} />
             ) : (
               <AddRepo added={repos} onAdd={setChanged} />
             )}
@@ -75,6 +140,15 @@ export function App() {
       )}
     </>
   );
+}
+
+/** A person can type anything in the address. */
+function decode(text: string) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
 }
 
 const VIEWS = [

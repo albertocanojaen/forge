@@ -19,8 +19,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-type Fakes = { token?: () => Promise<string>; github?: typeof fetch };
-async function call(path: string, method = "GET", { token, github }: Fakes = {}) {
+type Fakes = { body?: unknown; token?: () => Promise<string>; github?: typeof fetch };
+async function call(path: string, method = "GET", { token, github, body: sent }: Fakes = {}) {
   const app = createApp({
     token: "T",
     port: () => 1,
@@ -35,7 +35,11 @@ async function call(path: string, method = "GET", { token, github }: Fakes = {})
     }),
   });
   const headers = { host: "127.0.0.1:1" };
-  const response = await app.request(`http://127.0.0.1:1/T/api/${path}`, { method, headers });
+  const response = await app.request(`http://127.0.0.1:1/T/api/${path}`, {
+    method,
+    headers,
+    ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
+  });
   const body = z.looseObject({ error: z.string().optional() }).parse(await response.json());
   return { status: response.status, body };
 }
@@ -61,6 +65,59 @@ it("AC1 keeps the other settings of the file, and does not write over a broken o
     expect([status, body.error]).toEqual([502, expect.stringContaining("is not valid")]);
     expect(readFileSync(file, "utf8")).toBe(broken);
   }
+});
+
+const save = (workspace: object, was?: string) =>
+  call("workspaces", "PUT", { body: { workspace, was } });
+
+it("AC1 of #103 keeps workspaces in the file, with a repo in only one of them", async () => {
+  expect((await call("workspaces")).body).toEqual({ workspaces: [] });
+  await call("repos/o/free", "PUT");
+  await save({ name: "Shop", repos: ["o/api", "o/web"], parallel: 3 });
+  const { body } = await save({ name: "Blog", repos: ["O/Web"] });
+  const workspaces = [
+    { name: "Blog", repos: ["O/Web"], parallel: 2 },
+    { name: "Shop", repos: ["o/api"], parallel: 3 },
+  ];
+  expect(body).toEqual({ workspaces });
+  expect((await call("workspaces")).body).toEqual({ workspaces });
+  expect((await call("repos")).body).toEqual({ repos: ["o/api", "o/free", "O/Web"] });
+  await save({ name: "Store", repos: ["o/api"], parallel: 1 }, "Shop");
+  expect(readFileSync(file, "utf8")).not.toContain("Shop");
+});
+
+it("AC1 of #103 refuses a name that is taken or cannot be in an address, and a wrong limit", async () => {
+  await save({ name: "Shop" });
+  expect((await save({ name: "shop" })).body.error).toContain("already a workspace");
+  expect((await save({ name: "New" }, "Gone")).body.error).toContain("no workspace");
+  for (const wrong of [{ name: "" }, { name: "a/b" }, { name: "x", parallel: 0 }])
+    expect((await save(wrong)).status).toBe(502);
+  expect((await call("workspaces")).body).toMatchObject({ workspaces: [{ name: "Shop" }] });
+});
+
+it("AC5 of #103 keeps the repos of a removed workspace, and takes a removed repo out of it", async () => {
+  await save({ name: "Shop", repos: ["o/api", "o/web"] });
+  await call("repos/o/WEB", "DELETE");
+  expect((await call("workspaces")).body).toMatchObject({ workspaces: [{ repos: ["o/api"] }] });
+  await call("workspaces", "DELETE", { body: { name: "Shop" } });
+  expect((await call("workspaces")).body).toEqual({ workspaces: [] });
+  expect((await call("repos")).body).toEqual({ repos: ["o/api"] });
+});
+
+it("AC4 of #103 says which repo has a problem, and still gives the others", async () => {
+  await save({ name: "Shop", repos: ["o/gone", "o/web"] });
+  const github: typeof fetch = async (address, init) => {
+    if (!String(address).endsWith("/graphql")) return Response.json({ workflow_runs: [] });
+    const gone = String(init?.body).includes('"gone"');
+    return Response.json({ data: { repository: gone ? null : { issues: { nodes: [] } } } });
+  };
+  expect((await call("stories?workspace=Shop", "GET", { github })).body).toEqual({
+    repos: [
+      { repo: "o/gone", stories: [], error: expect.stringContaining("no repo o/gone") },
+      { repo: "o/web", stories: [] },
+    ],
+  });
+  expect((await call("stories?workspace=x")).status).toBe(502);
 });
 
 it.each(["repos/o/..", "repos/o/%2e%2e", "repos/o/a%2Fb", "repos/o/a%3Fb"])(

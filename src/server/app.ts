@@ -3,12 +3,13 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
+import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { readStories } from "../github/stories.js";
-import { type RepoList, repoName } from "./repo-list.js";
+import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
 
 /** The files of the built page, by their path, such as "assets/index.js". */
 export type PageFiles = ReadonlyMap<string, { type: string; body: Uint8Array<ArrayBuffer> }>;
@@ -64,6 +65,11 @@ const settingsSchema = z.strictObject({
     }),
   }),
 });
+
+const nameSchema = z.strictObject({ name: z.string() });
+const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
+
+export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
 const HEADERS = {
   "cache-control": "no-store",
@@ -131,6 +137,30 @@ export function createApp({ token, port, page, repos, api, own, service, log }: 
   app.get("/:token/api/repos/:owner/:name/stories", async (c) =>
     c.json({ stories: await readStories(api, repoOf(c)) }),
   );
+
+  app.get("/:token/api/workspaces", (c) => c.json({ workspaces: repos.workspaces() }));
+  app.put("/:token/api/workspaces", async (c) => {
+    const { was, workspace } = await bodyOf(c, saveSchema);
+    return c.json({ workspaces: repos.save(workspace, was) });
+  });
+  app.delete("/:token/api/workspaces", async (c) =>
+    c.json({ workspaces: repos.drop((await bodyOf(c, nameSchema)).name) }),
+  );
+  app.get("/:token/api/stories", async (c) => {
+    const name = c.req.query("workspace");
+    const workspace = repos.workspaces().find((one) => one.name === name);
+    if (!workspace) throw new ExplainedError("There is no such workspace. Reload the page.");
+    // One repo with a problem must not hide the others.
+    const read = async (repo: string): Promise<RepoStories> => {
+      try {
+        return { repo, stories: await readStories(api, repo) };
+      } catch (error) {
+        if (error instanceof ExplainedError) return { repo, stories: [], error: error.message };
+        throw error;
+      }
+    };
+    return c.json({ repos: await Promise.all(workspace.repos.map(read)) });
+  });
 
   app.get("/:token/api/daemon", async (c) => {
     const state = await service.state();

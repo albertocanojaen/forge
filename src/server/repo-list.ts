@@ -10,8 +10,25 @@ export const repoName = z
   .max(200)
   .regex(/^[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/);
 
+/** Without "/" and "#", because the name is a part of the address of the page. */
+const workspaceName = z
+  .string()
+  .trim()
+  .regex(/^[^\p{C}/#]{1,60}$/u, 'A name has 1 to 60 characters, without "/" and "#".');
+export const workspaceSchema = z.object({
+  name: workspaceName,
+  repos: z.array(repoName).default([]),
+  /** How many runs may go on at once. */
+  parallel: z.int().min(1).max(20).default(2),
+});
+export type Workspace = z.infer<typeof workspaceSchema>;
+
 // Other keys stay, because later versions of Forge can add some.
-const schema = z.looseObject({ repos: z.array(repoName).default([]) });
+const schema = z.looseObject({
+  repos: z.array(repoName).default([]),
+  workspaces: z.array(workspaceSchema).optional(),
+});
+type Settings = z.infer<typeof schema>;
 
 /** The one file with the settings of `forge ui`. */
 export function configFile(environment: NodeJS.ProcessEnv): string {
@@ -21,7 +38,7 @@ export function configFile(environment: NodeJS.ProcessEnv): string {
 
 /** The repos on the page. Every call reads the file, so a person can edit it too. */
 export function createRepoList(file: string) {
-  function read(): z.infer<typeof schema> {
+  function read(): Settings {
     let source = "";
     try {
       source = readFileSync(file, "utf8");
@@ -34,31 +51,66 @@ export function createRepoList(file: string) {
       return schema.parse(parse(source) ?? {});
     } catch {
       throw new ExplainedError(
-        `${file} is not valid. It needs a list "repos" with names such as "owner/name". Fix it, or delete it to start again.`,
+        `${file} is not valid. It needs a list "repos" with names such as "owner/name", and each of its "workspaces" needs a "name". Fix it, or delete it to start again.`,
       );
     }
   }
-  function change(edit: (repos: string[]) => string[]): string[] {
-    const settings = read();
-    const repos = edit(settings.repos).sort((a, b) => a.localeCompare(b));
+  function change(edit: (settings: Settings) => Partial<Settings>): Settings {
+    const old = read();
+    const settings = { ...old, ...edit(old) };
+    settings.repos.sort((a, b) => a.localeCompare(b));
     const temporary = `${file}.${process.pid}`;
     try {
       mkdirSync(dirname(file), { recursive: true });
       // In one step, so that the list is never half written.
-      writeFileSync(temporary, stringify({ ...settings, repos }), { mode: 0o600 });
+      writeFileSync(temporary, stringify(settings), { mode: 0o600 });
       renameSync(temporary, file);
     } catch {
       rmSync(temporary, { force: true });
       throw new ExplainedError(`Forge cannot write ${file}. Check its permissions and try again.`);
     }
-    return repos;
+    return settings;
   }
   // GitHub does not look at capitals in names.
   const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const without = (repos: string[], gone: string[]) =>
+    repos.filter((repo) => !gone.some((other) => isSame(repo, other)));
   return {
     read: () => read().repos,
-    add: (repo: string) => change((all) => [...all.filter((name) => !isSame(name, repo)), repo]),
-    remove: (repo: string) => change((all) => all.filter((name) => !isSame(name, repo))),
+    add: (repo: string) =>
+      change(({ repos }) => ({ repos: [...without(repos, [repo]), repo] })).repos,
+    remove: (repo: string) =>
+      change(({ repos, workspaces }) => ({
+        repos: without(repos, [repo]),
+        ...(workspaces && {
+          workspaces: workspaces.map((one) => ({ ...one, repos: without(one.repos, [repo]) })),
+        }),
+      })).repos,
+    workspaces: () => read().workspaces ?? [],
+    /** Writes a workspace. `was` is its name until now, or nothing for a new one. */
+    save: (workspace: Workspace, was?: string) =>
+      change(({ repos, workspaces = [] }) => {
+        const others = workspaces.filter(({ name }) => name !== was);
+        if (was !== undefined && others.length === workspaces.length) {
+          throw new ExplainedError(`There is no workspace "${was}" any more. Reload the page.`);
+        }
+        if (others.some(({ name }) => isSame(name, workspace.name))) {
+          throw new ExplainedError(
+            `There is already a workspace "${workspace.name}". Choose another name.`,
+          );
+        }
+        // A repo is in one workspace, so that only one limit counts for it.
+        const rest = others.map((one) => ({ ...one, repos: without(one.repos, workspace.repos) }));
+        return {
+          repos: [...without(repos, workspace.repos), ...workspace.repos],
+          workspaces: [...rest, workspace].sort((a, b) => a.name.localeCompare(b.name)),
+        };
+      }).workspaces ?? [],
+    /** The repos stay. */
+    drop: (name: string) =>
+      change(({ workspaces = [] }) => ({
+        workspaces: workspaces.filter((one) => one.name !== name),
+      })).workspaces ?? [],
   };
 }
 export type RepoList = ReturnType<typeof createRepoList>;
