@@ -1,0 +1,67 @@
+import type { CriterionResult } from "./criteria.js";
+import { BLOCKED_LABEL } from "./failure.js";
+
+export type StoryState =
+  /** The label is there, but no run is known. */
+  | "waiting"
+  | "running"
+  /** The run ended without a pull request that can be judged. */
+  | "stopped"
+  /** There is a pull request, but not every criterion is proven. */
+  | "check"
+  /** Every criterion is proven, so a person can review it. */
+  | "review"
+  | "merged"
+  | "closed";
+
+/** What the proof on the pull request says. */
+export type StoryProof = {
+  criteria: CriterionResult[];
+  /** Such as "0 failed, 4 passed, 0 skipped". */
+  tests: string;
+  /** As Forge wrote them, such as "about $0.42", because an unknown cost is not 0. */
+  cost: string;
+  duration: string;
+};
+
+export type StoryRun = { url: string; active: boolean; good: boolean };
+
+export type StoryPull = {
+  number: number;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+};
+
+export type Story = {
+  number: number;
+  title: string;
+  url: string;
+  state: StoryState;
+  pull?: StoryPull | undefined;
+  run?: { url: string } | undefined;
+  proof?: StoryProof | undefined;
+  /** Why the last run stopped. */
+  reason?: string | undefined;
+};
+
+export function storyState(facts: {
+  open: boolean;
+  labels: string[];
+  run?: StoryRun | undefined;
+  pull?: StoryPull | undefined;
+  proof?: StoryProof | undefined;
+}): StoryState {
+  const { open, labels, run, pull, proof } = facts;
+  if (run?.active) return "running";
+  if (pull?.state === "MERGED") return "merged";
+  if (!open) return "closed";
+  if (labels.includes(BLOCKED_LABEL) || (run && !run.good)) return "stopped";
+  if (pull?.state === "CLOSED") return "closed";
+  if (!pull) return "waiting";
+  // A test without the id of a criterion can fail too.
+  const proven =
+    proof?.tests.startsWith("0 failed,") &&
+    proof.criteria.length > 0 &&
+    proof.criteria.every(({ status }) => status === "proven");
+  return proven ? "review" : "check";
+}

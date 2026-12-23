@@ -3,8 +3,11 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { extname, join, sep } from "node:path";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
+import { createApi } from "../github/api.js";
 import { createApp, type PageFiles } from "./app.js";
+import { ghToken } from "./login.js";
 import { openInBrowser } from "./open.js";
+import { configFile, createRepoList } from "./repo-list.js";
 
 /** Always the same when it is free, so the address looks familiar. */
 const PORT = 4680;
@@ -33,7 +36,14 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
     if (args.length > 0) throw new Error(`"forge ui" takes no options, but got "${args[0]}".`);
     const token = randomBytes(32).toString("base64url");
     const page = readPage(options.folder ?? join(import.meta.dirname, "../ui"));
-    const app = createApp({ token, page, port: () => portOf(server) });
+    const app = createApp({
+      token,
+      page,
+      port: () => portOf(server),
+      repos: createRepoList(configFile(process.env)),
+      api: createApi({ token: ghToken }),
+      log,
+    });
     const server = createAdaptorServer({ fetch: app.fetch });
     await listen(server, port);
 

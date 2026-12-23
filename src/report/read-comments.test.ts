@@ -1,0 +1,84 @@
+import { expect, it } from "vitest";
+import { failureComment } from "../core/failure.js";
+import { type Proof, proofComment } from "./proof-comment.js";
+import { readFailure, readProof, readRunUrl } from "./read-comments.js";
+
+const runUrl = "https://github.com/o/r/actions/runs/77/attempts/2";
+const test = (name: string, status: "passed" | "failed", ...criteria: string[]) => ({
+  name,
+  status,
+  criteria,
+});
+const proof = (change: Partial<Proof> = {}): Proof => ({
+  criteria: [
+    { id: "AC1", text: "a <b> & </td><td> `c` &lt;" },
+    { id: "AC2", text: "two" },
+    { id: "AC3", text: "three" },
+  ],
+  results: {
+    report: {
+      passed: 1,
+      failed: 1,
+      skipped: 0,
+      tests: [test("AC1 <works>", "passed", "AC1"), test("AC2 no", "failed", "AC2")],
+    },
+  },
+  screenshots: { saved: ["AC1-a.png"], skipped: [], complete: true },
+  run: { costUsd: 0.421, durationMs: 61_000 },
+  commit: "abc",
+  runUrl,
+  resultsUrl: undefined,
+  screenshotsUrl: undefined,
+  ...change,
+});
+
+it("AC2 reads back the proof that Forge wrote, with every character", () => {
+  const body = proofComment(proof());
+  expect(readProof(body)).toEqual({
+    criteria: [
+      {
+        id: "AC1",
+        text: "a <b> & </td><td> `c` &lt;",
+        status: "proven",
+        tests: ["AC1 <works>"],
+        screenshots: ["AC1-a.png"],
+      },
+      { id: "AC2", text: "two", status: "failed", tests: ["AC2 no"], screenshots: [] },
+      { id: "AC3", text: "three", status: "no_proof", tests: [], screenshots: [] },
+    ],
+    tests: "1 failed, 1 passed, 0 skipped",
+    cost: "about $0.42",
+    duration: "1 min 1 s",
+  });
+  expect(readRunUrl(body)).toBe("https://github.com/o/r/actions/runs/77");
+});
+
+it("AC2 never shows an unknown cost as 0, and says when there are no results", () => {
+  const body = proofComment(proof({ run: undefined, results: { problem: "bad_results" } }));
+  expect(readProof(body)).toMatchObject({
+    cost: "unknown",
+    duration: "unknown",
+    tests: "no test results",
+    criteria: [{ status: "no_proof" }, { status: "no_proof" }, { status: "no_proof" }],
+  });
+});
+
+it("AC2 counts the criteria that did not fit in the comment", () => {
+  const criteria = Array.from({ length: 900 }, (_, i) => ({ id: `AC${i + 1}`, text: "x" }));
+  const last = readProof(proofComment(proof({ criteria })))?.criteria.at(-1);
+  expect(last).toMatchObject({ text: expect.stringMatching(/^\d+ more/), status: "no_proof" });
+});
+
+it("AC2 reads why a run stopped", () => {
+  const comment = (reason: string | undefined, cancelled = false) =>
+    failureComment({ job: "gate", cancelled, reason, runUrl });
+  expect(readFailure(comment("a ```b```\n\nc"))).toBe("gate: a ```b```\n\nc");
+  expect(readFailure(comment(undefined, true))).toContain("gate: The run was cancelled");
+  expect(readRunUrl(comment("x"))).toBe("https://github.com/o/r/actions/runs/77");
+});
+
+it("AC2 takes nothing from other comments", () => {
+  expect(readProof("hello")).toBeUndefined();
+  expect(readFailure("I saw **Forge stopped in the job `gate`.**\n")).toBeUndefined();
+  expect(readRunUrl("[Open the run](javascript:alert(1))")).toBeUndefined();
+});
