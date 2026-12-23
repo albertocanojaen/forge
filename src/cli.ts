@@ -21,6 +21,11 @@ Options:
 `;
 
 const [command, ...args] = process.argv.slice(2);
+// The reader can stop early, such as in "forge daemon logs | head".
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EPIPE") throw error;
+  process.exit();
+});
 const print = (line: string) => process.stdout.write(`${line}\n`);
 const ask = process.stdin.isTTY && process.stdout.isTTY ? askInTerminal : undefined;
 const log = (line: string) => process.stderr.write(`${line}\n`);

@@ -7,7 +7,7 @@ import { createApi } from "../github/api.js";
 import { readStories } from "../github/stories.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList } from "../server/repo-list.js";
-import { createRun, type Run } from "./run.js";
+import { createRun, plain, type Run } from "./run.js";
 import {
   createService,
   notInstalled,
@@ -18,6 +18,7 @@ import {
 } from "./service.js";
 import { createWatch } from "./watch.js";
 import {
+  endKeepAwake,
   existsScript,
   isSafeName,
   keepAwakeTask,
@@ -96,6 +97,7 @@ function taskOf({ environment, user = userInfo().username }: DaemonOptions) {
 
 async function install(options: DaemonOptions, run: Run, service: Service): Promise<number> {
   const { environment, log, ask, systemd = "/run/systemd/system", wait = sleep } = options;
+  const { user = userInfo().username } = options;
   if (!environment.WSL_DISTRO_NAME) {
     throw new ExplainedError("`forge daemon` works only in WSL2. Use `forge ui` here.");
   }
@@ -115,10 +117,11 @@ systemd=true
   const text = unitText({ node: process.execPath, cli, environment });
 
   // Without this, systemd runs the services of a person only while that person has a session.
-  const linger = await run("loginctl", ["enable-linger"]);
+  // With the name, because a shell of WSL often has no session to take it from.
+  const linger = await run("loginctl", ["enable-linger", user]);
   if (linger.code !== 0) {
     throw new ExplainedError(
-      'systemd may not start your services by itself. Run "sudo loginctl enable-linger $USER" and then "forge daemon install" again.',
+      `systemd may not start your services by itself: ${plain(linger.stderr) || "no reason given"}. Run "sudo loginctl enable-linger ${user}" and then "forge daemon install" again.`,
     );
   }
   for (let i = 0; i < 20; i++) {
@@ -150,6 +153,8 @@ WSL then keeps its memory while you are signed in. "forge daemon uninstall" remo
     );
     return 0;
   }
+  // The one of an earlier install.
+  await endKeepAwake(run, user);
   const result = await powershell(run, registerScript(task));
   if (result.problem !== undefined) {
     throw new ExplainedError(
@@ -161,7 +166,7 @@ WSL then keeps its memory while you are signed in. "forge daemon uninstall" remo
 }
 
 async function uninstall(options: DaemonOptions, run: Run, service: Service): Promise<number> {
-  const { log } = options;
+  const { log, user = userInfo().username } = options;
   log((await service.uninstall()) ? "The service is removed." : "There was no service of Forge.");
   const task = taskOf(options);
   if (task) {
@@ -171,12 +176,13 @@ async function uninstall(options: DaemonOptions, run: Run, service: Service): Pr
         `Windows did not remove the task "${task.name}": ${result.problem}\nDelete it in the Task Scheduler of Windows.`,
       );
     }
+    await endKeepAwake(run, user);
     log(
       result.output === "removed" ? "The Windows task is removed." : "There was no Windows task.",
     );
   }
   log(
-    'Your services can still run without a session. If you do not need that, run "loginctl disable-linger".',
+    `Your services can still run without a session. If you do not need that, run "loginctl disable-linger ${user}".`,
   );
   return 0;
 }

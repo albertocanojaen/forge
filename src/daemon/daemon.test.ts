@@ -65,7 +65,7 @@ describe("install", () => {
     const { code } = await forge("install", { yes: false });
     expect(code).toBe(0);
     expect(calls).toEqual([
-      "loginctl enable-linger",
+      "loginctl enable-linger ana",
       "systemctl --user show-environment",
       "systemctl --user daemon-reload",
       "systemctl --user enable forge.service",
@@ -88,14 +88,14 @@ describe("install", () => {
 
   it("AC1 says what to do when systemd may not run services without a session", async () => {
     const { code, text } = await forge("install", { answers: { linger: { code: 1 } } });
-    expect([code, text]).toEqual([1, expect.stringContaining("sudo loginctl enable-linger $USER")]);
+    expect([code, text]).toEqual([1, expect.stringContaining("sudo loginctl enable-linger ana")]);
     expect(existsSync(unit)).toBe(false);
   });
 
   it("AC2 shows the Windows task and creates it only after a yes", async () => {
     const no = await forge("install", { yes: false });
     expect(no.questions[0]).toContain(
-      "conhost.exe --headless wsl.exe --distribution Ubuntu-24.04 --user ana --exec sleep infinity",
+      "conhost.exe --headless wsl.exe --distribution Ubuntu-24.04 --user ana --exec sleep infinity 4680",
     );
     await forge("install");
     expect(windows()).toEqual([]);
@@ -181,6 +181,8 @@ describe("an installed service", () => {
     ]);
     expect(windows()[0]).toContain("TaskName -eq 'Forge (Ubuntu-24.04)'");
     expect(text).toContain("The Windows task is removed");
+    // Windows does not end it, and then WSL would stay open.
+    expect(calls.at(-1)).toBe("pkill --uid ana --full --exact sleep infinity 4680");
   });
 
   it("AC1 says why systemd refused", async () => {

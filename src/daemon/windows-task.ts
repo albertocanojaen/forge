@@ -1,5 +1,8 @@
 import { plain, type Run } from "./run.js";
 
+/** `sleep` adds its numbers up, so the second one only makes this process easy to find. */
+const KEEP_AWAKE = "sleep infinity 4680";
+
 export type WindowsTask = { name: string; program: string; args: string };
 
 /**
@@ -11,7 +14,7 @@ export function keepAwakeTask(distro: string, user: string): WindowsTask {
   return {
     name: `Forge (${distro})`,
     program: "conhost.exe",
-    args: `--headless wsl.exe --distribution ${distro} --user ${user} --exec sleep infinity`,
+    args: `--headless wsl.exe --distribution ${distro} --user ${user} --exec ${KEEP_AWAKE}`,
   };
 }
 
@@ -35,6 +38,10 @@ export function unregisterScript({ name }: WindowsTask): string {
 $task = Get-ScheduledTask | Where-Object TaskName -eq ${literal(name)}
 if ($task) { $task | Unregister-ScheduledTask -Confirm:$false; 'removed' }`;
 }
+
+/** Windows does not end what a task started when the task is removed. */
+export const endKeepAwake = (run: Run, user: string) =>
+  run("pkill", ["--uid", user, "--full", "--exact", KEEP_AWAKE]);
 
 export const existsScript = ({ name }: WindowsTask) =>
   `if (Get-ScheduledTask | Where-Object TaskName -eq ${literal(name)}) { 'yes' } else { 'no' }`;

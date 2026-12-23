@@ -51,6 +51,7 @@ ${variables.join("\n")}
 Restart=on-failure
 RestartSec=30
 NoNewPrivileges=yes
+SyslogIdentifier=forge
 
 [Install]
 WantedBy=default.target
