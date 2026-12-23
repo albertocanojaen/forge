@@ -2,6 +2,7 @@ import type { NewNote, Note } from "@app/contracts";
 import type { Database } from "@app/db";
 import { Inject, Injectable } from "@nestjs/common";
 import { DATABASE } from "../database.ts";
+// forge:imports
 
 @Injectable()
 export class NotesService {
@@ -13,7 +14,12 @@ export class NotesService {
   }
 
   async add({ text }: NewNote): Promise<Note> {
-    return toNote(await this.db.note.create({ data: { text } }));
+    // One transaction, so a change and all that belongs to it happen together or not at all.
+    return this.db.$transaction(async (tx) => {
+      const note = await tx.note.create({ data: { text } });
+      // forge:added
+      return toNote(note);
+    });
   }
 }
 

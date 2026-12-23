@@ -1,0 +1,23 @@
+/// Work for the worker. A job that is done is deleted.
+model Job {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  kind      String
+  data      Json
+  /// Not before this time. While a job runs, this is when it counts as lost.
+  runAt     DateTime @default(now()) @map("run_at") @db.Timestamptz(3)
+  attempts  Int      @default(0)
+  /// Why the last try failed.
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([runAt])
+  @@map("jobs")
+}
+
+/// What the example job makes. Delete it with the notes.
+model NoteLength {
+  noteId String @id @map("note_id") @db.Uuid
+  words  Int
+
+  @@map("note_lengths")
+}

@@ -6,6 +6,7 @@ One product in one repo, with pnpm and Turborepo.
 forge:apps
 - `deploy/`: the images and what runs on a server. See `docs/DEPLOY.md`.
 - `packages/contracts/`: what the API takes and gives, as Zod schemas. All apps use these types.
+forge:packages
 - `packages/db/`: the database, with Prisma. One file for each feature in `prisma/schema/`.
 
 An app never imports from another app. Only the API and workers use `@app/db`.
@@ -21,6 +22,7 @@ An app never imports from another app. Only the API and workers use `@app/db`.
 - Tests are next to the code and use the test runner of Node, in `*.test.ts`. `startTestApi()` gives a real API with an empty database.
 - Change the database with a new folder in `packages/db/prisma/migrations/`, and never change an old one. The old version of the app must still work after a migration, because both run during a deployment.
 - NestJS gets its values by name here: write `@Inject(NotesService)` in each constructor.
+forge:rules
 - A new package with tests needs its `junit.xml` in `forge.yml`.
 - Write the test first, and put the id of the criterion in its name: `test("AC2 refuses an empty name", ...)`.
 - Do only what the issue asks.
