@@ -1,0 +1,71 @@
+# Puts a release on one server. `release.yml` and `production.yml` use it.
+name: Deploy
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      run:
+        required: true
+        type: string
+permissions: {}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+    permissions:
+      actions: read
+      packages: read
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      RUN: ${{ inputs.run }}
+      # Such as deploy@203.0.113.7
+      TARGET: ${{ vars.DEPLOY_TARGET }}
+      HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+    steps:
+      - id: ready
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          missing=()
+          [[ -n "$TARGET" ]] || missing+=("the variable DEPLOY_TARGET")
+          [[ -n "$HOSTS" ]] || missing+=("the variable DEPLOY_KNOWN_HOSTS")
+          [[ -n "$KEY" ]] || missing+=("the secret DEPLOY_KEY")
+          if (( ${#missing[@]} == 0 )); then
+            install -m 700 -d ~/.ssh
+            printf '%s\n' "$HOSTS" >~/.ssh/known_hosts
+            (umask 077 && printf '%s\n' "$KEY" >~/.ssh/id_deploy)
+            echo "yes=true" >>"$GITHUB_OUTPUT"
+            exit
+          fi
+          text="Nothing was deployed. The environment $ENVIRONMENT of this repo does not have: $(printf '%s, ' "${missing[@]}" | sed 's/, $//'). See docs/DEPLOY.md."
+          echo "$text" >>"$GITHUB_STEP_SUMMARY"
+          # Staging is not there from the first day. Somebody asked for production.
+          [[ "$ENVIRONMENT" == staging ]] || { echo "::error::$text"; exit 1; }
+          echo "::warning::$text"
+      - if: steps.ready.outputs.yes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$RUN" --name release --dir release
+      - if: steps.ready.outputs.yes
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9.:-]+$ && "$RUN" =~ ^[0-9]+$ ]]
+          server() { ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "$TARGET" "$@"; }
+          tar -C release -c . | server "mkdir -p __NAME__/releases/$RUN && tar -x -C __NAME__/releases/$RUN"
+          server "bash __NAME__/releases/$RUN/deploy.sh $RUN" <<<"$TOKEN"
+      - if: steps.ready.outputs.yes
+        run: echo "$RUN" >deployed
+      - if: steps.ready.outputs.yes && inputs.environment == 'staging'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deployed-staging
+          path: deployed
+          retention-days: 90

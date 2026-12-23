@@ -1,0 +1,48 @@
+# A person starts this. It gives production what staging has, or an older release to go back.
+name: Release to production
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Number of the run of "Release" (in its address). Empty takes the newest one that works on staging.
+        required: false
+        type: string
+permissions: {}
+jobs:
+  choose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.choose.outputs.run }}
+    steps:
+      - id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ inputs.run }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RUN" ]]; then
+            RUN="$(gh run list --workflow release.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          fi
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::There is no release that works on staging."; exit 1; }
+          gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '[.path, .conclusion, .head_branch] | join(" ")' |
+            grep -qxF ".github/workflows/release.yml success main" ||
+            { echo "::error::Run $RUN is not a release that works on staging."; exit 1; }
+          # A release without a staging server was never tried.
+          gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" --jq '.artifacts[] | select(.expired | not) | .name' |
+            grep -qx deployed-staging ||
+            { echo "::error::Run $RUN was not on staging, or is older than 90 days."; exit 1; }
+          echo "run=$RUN" >>"$GITHUB_OUTPUT"
+  production:
+    needs: choose
+    permissions:
+      actions: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      run: ${{ needs.choose.outputs.run }}
+    secrets: inherit

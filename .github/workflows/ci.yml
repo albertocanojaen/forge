@@ -84,3 +84,6 @@ jobs:
         working-directory: ${{ runner.temp }}/try/try-it
         env:
           DATABASE_URL: postgresql://app:app@localhost:5432/app
+      # The real images, a release, a broken release and a backup. This computer is the server.
+      - if: matrix.choice == 'product web'
+        run: scripts/try-deploy.sh "$RUNNER_TEMP/try/try-it" "$RUNNER_TEMP/server"

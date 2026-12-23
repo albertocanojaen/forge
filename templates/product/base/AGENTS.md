@@ -4,6 +4,7 @@ One product in one repo, with pnpm and Turborepo.
 
 - `apps/api/`: the API, with NestJS. One folder for each feature.
 forge:apps
+- `deploy/`: the images and what runs on a server. See `docs/DEPLOY.md`.
 - `packages/contracts/`: what the API takes and gives, as Zod schemas. All apps use these types.
 - `packages/db/`: the database, with Prisma. One file for each feature in `prisma/schema/`.
 
