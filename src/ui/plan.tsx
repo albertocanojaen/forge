@@ -2,6 +2,7 @@ import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } fr
 import type { TerminalState } from "../agent/terminal.js";
 import type { PlanResult, PlanReview, ReviewedStory } from "../github/plan.js";
 import { call, messageOf, useLoad } from "./api.js";
+import { WrittenFiles } from "./files.js";
 import { Icon, Out, Problem } from "./parts.js";
 import { AgentView } from "./terminal.js";
 
@@ -71,6 +72,7 @@ export function PlanDesk<Review>({ repo, check: path, prompt, children }: DeskPr
       <section>
         <h3>1. Make a plan with your agent</h3>
         <AgentView repo={repo} state={agent} />
+        {agent.data && <WrittenFiles repo={repo} written={agent.data.written} />}
         <Prompt path={prompt} />
       </section>
       <div>

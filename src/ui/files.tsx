@@ -1,9 +1,11 @@
 import { common, createLowlight } from "lowlight";
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { AgentFile, AgentFiles } from "../agent/folder.js";
 import type { RepoFile, RepoTree } from "../github/files.js";
 import { useLoad } from "./api.js";
 import { Icon, Out, Problem, Skeleton } from "./parts.js";
 import "./files.css";
+import "./written.css";
 
 const encode = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 export const fileLink = (repo: string, path: string) => `#${repo}/files/${encode(path)}`;
@@ -178,19 +180,69 @@ export function FileView({ repo, path }: { repo: string; path: string }) {
       </div>
       {error && <Problem text={error} retry={reload} />}
       {!data && !error && <Skeleton rows={6} />}
-      {data?.kind === "text" && <Code text={data.text} path={path} />}
-      {data?.kind === "image" && (
-        <div className="picture">
-          <img src={data.url} alt={path} />
-        </div>
-      )}
-      {(data?.kind === "large" || data?.kind === "binary") && (
-        <div className="empty">
-          <p>{WHY[data.kind]}</p>
-        </div>
-      )}
+      {data && <Content file={data} path={path} />}
     </section>
   );
+}
+
+function Content({ file, path }: { file: RepoFile; path: string }) {
+  if (file.kind === "text") return <Code text={file.text} path={path} />;
+  if (file.kind === "image") {
+    return (
+      <div className="picture">
+        <img src={file.url} alt={path} />
+      </div>
+    );
+  }
+  return (
+    <div className="empty">
+      <p>{WHY[file.kind]}</p>
+    </div>
+  );
+}
+
+/** What the agent wrote until now, next to its terminal. */
+export function WrittenFiles({ repo, written }: { repo: string; written: AgentFiles }) {
+  if (written.files.length === 0) return null;
+  return (
+    <section className="written">
+      <h4>Files of the agent</h4>
+      <ul>
+        {written.files.map((file) => (
+          <WrittenFile key={file.path} repo={repo} file={file} />
+        ))}
+      </ul>
+      {written.cut && <p className="quiet hint">Not all files of the folder are shown.</p>}
+    </section>
+  );
+}
+
+function WrittenFile({ repo, file: { path, changed } }: { repo: string; file: AgentFile }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="open" />
+        <span>{path}</span>
+      </button>
+      {open && <Written repo={repo} path={path} changed={changed} />}
+    </li>
+  );
+}
+
+function Written({ repo, path, changed }: { repo: string; path: string; changed: number }) {
+  const { data, error, reload } = useLoad<RepoFile>(
+    `repos/${repo}/agent/file?path=${encodeURIComponent(path)}`,
+  );
+  // The old text stays until the new one is there.
+  const shown = useRef(changed);
+  useEffect(() => {
+    if (shown.current === changed) return;
+    shown.current = changed;
+    reload();
+  }, [changed, reload]);
+  if (error) return <Problem text={error} retry={reload} />;
+  return data ? <Content file={data} path={path} /> : <Skeleton rows={2} />;
 }
 
 const colors = createLowlight(common);

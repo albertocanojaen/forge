@@ -226,6 +226,12 @@ function Repo({ repo, view, path, onRemove }: RepoProps) {
     if (!matchMedia(WIDE).matches) setFiles(false);
   }, [view, path]);
   useEffect(() => {
+    const wide = matchMedia(WIDE);
+    const change = () => setFiles(wide.matches && remembered("files") !== "closed");
+    wide.addEventListener("change", change);
+    return () => wide.removeEventListener("change", change);
+  }, []);
+  useEffect(() => {
     if (!files) return;
     const close = ({ key }: KeyboardEvent) => {
       if (key !== "Escape" || matchMedia(WIDE).matches) return;
