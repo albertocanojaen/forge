@@ -109,48 +109,68 @@ export function BacklogView({ path, stories }: { path: string; stories: string }
           ),
       )}
       <p className="quiet slots">
+        <span className="places" aria-hidden="true">
+          {Array.from({ length: data.parallel }, (_, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the places have no other name.
+            <i key={i} className={i < data.working ? "taken" : undefined} />
+          ))}
+        </span>
         {data.working} of {runs(data.parallel)} going on.{" "}
         {free === 0 ? "Wait until one ends to start more." : `${free} more can start.`}
       </p>
-      {data.repos.map(({ repo, issues, limit, error }) => (
-        <section key={repo}>
-          {several && <h3>{repo}</h3>}
-          {error && (
-            <div className="problem">
-              <p>
-                <Text>{error}</Text>
+      {data.repos.map(({ repo, issues, limit, error }) => {
+        const ready = issues.filter(({ problem }) => !problem);
+        const rest = issues.filter(({ problem }) => problem);
+        const rows = (list: BacklogIssue[]) => (
+          <ul className="stories">
+            {list.map((issue) => {
+              const choice = { ...issue, repo, limit };
+              const on = picked.some((one) => keyOf(one) === keyOf(choice));
+              return (
+                <li key={issue.number} className="story file">
+                  <input
+                    type="checkbox"
+                    aria-label={`Choose ${issue.title}`}
+                    checked={on}
+                    disabled={!!error || !!issue.problem || (!on && picked.length >= free)}
+                    onChange={({ target }) => pick(choice, target.checked)}
+                  />
+                  <IssueRow issue={issue} />
+                </li>
+              );
+            })}
+          </ul>
+        );
+        return (
+          <section key={repo}>
+            {several && <h3>{repo}</h3>}
+            {error && (
+              <div className="note">
+                <p>
+                  <Text>{error}</Text>
+                </p>
+                <a href={`#${repo}/setup`}>Open Setup</a>
+              </div>
+            )}
+            {!error && issues.length === 0 && (
+              <p className="quiet">
+                No open issue waits here.{" "}
+                <Out href={`https://github.com/${repo}/issues/new/choose`}>Write one on GitHub</Out>
               </p>
-              <a href={`#${repo}/setup`}>Open Setup</a>
-            </div>
-          )}
-          {!error && issues.length === 0 && (
-            <p className="quiet">
-              No open issue waits here.{" "}
-              <Out href={`https://github.com/${repo}/issues/new/choose`}>Write one on GitHub</Out>
-            </p>
-          )}
-          {issues.length > 0 && (
-            <ul className="stories">
-              {issues.map((issue) => {
-                const choice = { ...issue, repo, limit };
-                const on = picked.some((one) => keyOf(one) === keyOf(choice));
-                return (
-                  <li key={issue.number} className="story file">
-                    <input
-                      type="checkbox"
-                      aria-label={`Choose ${issue.title}`}
-                      checked={on}
-                      disabled={!!error || !!issue.problem || (!on && picked.length >= free)}
-                      onChange={({ target }) => pick(choice, target.checked)}
-                    />
-                    <IssueRow issue={issue} />
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      ))}
+            )}
+            {ready.length > 0 && rows(ready)}
+            {rest.length > 0 && (
+              <details className="fold" open={ready.length === 0 && !error}>
+                <summary>
+                  <Icon name="open" />
+                  {rest.length === 1 ? "1 issue is" : `${rest.length} issues are`} not ready
+                </summary>
+                {rows(rest)}
+              </details>
+            )}
+          </section>
+        );
+      })}
       {picked.length > 0 && (
         <div className="bar">
           <span>
@@ -172,9 +192,10 @@ function IssueRow({ issue }: { issue: BacklogIssue }) {
     <details>
       <summary>
         <span className="title">{title}</span>
-        <span className={problem ? "check" : stopped ? "stopped" : "quiet"}>
+        <span className={problem ? "check" : stopped ? "check" : "quiet"}>
           {problem ? "Not ready" : stopped ? "Stopped before" : count}
         </span>
+        <Icon name="open" />
       </summary>
       <div className="more">
         {problem && <pre>{problem}</pre>}

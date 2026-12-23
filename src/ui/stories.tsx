@@ -89,10 +89,14 @@ function StoryRow({ story, showRepo, onStop }: { story: Listed } & Shown) {
           </span>
           <span className="title">
             {title}
-            {showRepo && <span className="repo">{repo}</span>}
+            {showRepo && <span className="under">{repo}</span>}
+            {state === "stopped" && reason && (
+              <span className="under why">{reason.split("\n", 1)[0]}</span>
+            )}
           </span>
           <span className="number">{proof && `${proven} of ${proof.criteria.length} proven`}</span>
           <span className="number">{proof && costOf(proof.cost)}</span>
+          <Icon name="open" />
         </summary>
         <div className="more">
           {reason && <pre>{reason}</pre>}
@@ -132,7 +136,11 @@ function StoryRow({ story, showRepo, onStop }: { story: Listed } & Shown) {
             </p>
           )}
           <p className="links">
-            {pull && <Out href={pull.url}>Pull request #{pull.number}</Out>}
+            {pull && (
+              <Out href={pull.url} className={state === "review" ? "main" : undefined}>
+                {state === "review" ? "Review pull request" : "Pull request"} #{pull.number}
+              </Out>
+            )}
             {run && <Out href={run.url}>Run</Out>}
             <Out href={url}>Issue #{number}</Out>
           </p>

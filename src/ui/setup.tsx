@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Check } from "../github/checks.js";
 import type { Setup, SetupFile } from "../github/setup.js";
 import { call, messageOf, useLoad } from "./api.js";
-import { Icon, Out, Problem, Skeleton, Text } from "./parts.js";
+import { Command, Icon, Out, Problem, Skeleton, Text } from "./parts.js";
 
 export type Pull = { number: number; url: string };
 
@@ -45,8 +45,11 @@ export function SetupView({ repo }: { repo: string }) {
         </div>
         {checks.error && <Problem text={checks.error} retry={checks.reload} />}
         {!checks.data && !checks.error && <Skeleton rows={6} />}
+        {checks.data && <p className="quiet">{summaryOf(checks.data.checks)}</p>}
         <ul className="checks">
-          {checks.data?.checks.map((check) => (
+          {ORDER.flatMap((state) =>
+            (checks.data?.checks ?? []).filter((check) => check.state === state),
+          ).map((check) => (
             <CheckRow key={check.name} check={check} />
           ))}
         </ul>
@@ -143,6 +146,22 @@ function BranchChoice({ setup, work, onChoose }: BranchProps) {
   );
 }
 
+/** What a person must do comes first. */
+const ORDER = ["missing", "unknown", "ok"] as const;
+
+function summaryOf(checks: Check[]) {
+  const [missing, unknown] = ORDER.map(
+    (state) => checks.filter((check) => check.state === state).length,
+  );
+  if (!missing && !unknown) return "Everything is ready.";
+  const parts = [
+    missing && `${missing} missing`,
+    unknown &&
+      `${unknown} that Forge cannot see, so look at ${unknown === 1 ? "it" : "them"} on GitHub`,
+  ];
+  return `${parts.filter(Boolean).join(", and ")}.`;
+}
+
 const WORDS = { ok: "Ready", missing: "Missing", unknown: "Cannot see" };
 
 function CheckRow({ check: { name, state, help, command, url } }: { check: Check }) {
@@ -160,7 +179,7 @@ function CheckRow({ check: { name, state, help, command, url } }: { check: Check
               {state === "unknown" && "Your login may not look at this. "}
               {help} {url && <Out href={url}>Open on GitHub</Out>}
             </p>
-            {command && <code className="command">{command}</code>}
+            {command && <Command>{command}</Command>}
           </>
         )}
       </div>
@@ -203,6 +222,7 @@ function Files({ repo, setup }: { repo: string; setup: Setup }) {
                 <span className={file.state === "different" ? "check" : "quiet"}>
                   {FILE_WORDS[file.state]}
                 </span>
+                <Icon name="open" />
               </summary>
               <pre>{file.diff ?? file.content}</pre>
             </details>
@@ -226,8 +246,11 @@ function Files({ repo, setup }: { repo: string; setup: Setup }) {
               : `Open a pull request with ${count(paths.length)}`}
         </button>
       )}
-      <details className="todo">
-        <summary>What is left to do after that</summary>
+      <details className="fold todo">
+        <summary>
+          <Icon name="open" />
+          What is left to do after that
+        </summary>
         <ol>
           {todo.map((step) => (
             <li key={step}>
