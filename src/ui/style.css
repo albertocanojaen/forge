@@ -19,6 +19,27 @@
     0.9375rem / 1.5 system-ui,
     sans-serif;
   accent-color: var(--accent);
+  scrollbar-color: var(--edge) transparent;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Only for people who hear the page. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  opacity: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 * {
@@ -199,6 +220,26 @@ textarea:hover {
   border-color: var(--quiet);
 }
 
+::file-selector-button {
+  margin-right: 0.75rem;
+  padding: 0.125rem 0.625rem;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+::file-selector-button:hover {
+  background: var(--hover);
+}
+
+::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+
 input[type="checkbox"] {
   width: 1rem;
   height: 1rem;
@@ -282,7 +323,13 @@ nav > .plus {
 
 nav > .plus,
 nav > .more-links {
-  color: var(--accent);
+  color: var(--quiet);
+}
+
+nav > .plus:hover,
+nav > .more-links:hover,
+nav > a[aria-current] {
+  color: var(--text);
 }
 
 .count {
@@ -298,8 +345,9 @@ nav > .more-links {
 
 main {
   width: 100%;
-  max-width: 72rem;
+  max-width: 80rem;
   padding: 1.25rem 2rem 3rem;
+  container-type: inline-size;
 }
 
 .heading {
@@ -482,7 +530,7 @@ summary .number {
 }
 
 .note {
-  margin-top: 0;
+  margin-block: 0 1rem;
   border-color: var(--line);
 }
 
@@ -643,7 +691,7 @@ main:has(.desk) {
   max-width: 110rem;
 }
 
-@media (min-width: 80rem) {
+@container (min-width: 58rem) {
   .desk {
     display: grid;
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
@@ -960,11 +1008,28 @@ legend {
   overflow-wrap: anywhere;
 }
 
-.template {
+.story.template {
   padding: 1rem;
 }
 
 .story > .of-repo {
   margin: 0;
   padding: 0.75rem 1rem 0;
+}
+
+main .apart {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  margin-top: 2.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+}
+
+main .apart > h3 {
+  margin: 0;
+}
+
+.missing + .missing {
+  margin-top: 1.25rem;
 }
