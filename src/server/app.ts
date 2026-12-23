@@ -10,6 +10,7 @@ import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
+import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
 import { createStories, reviewPlan } from "../github/plan.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { createStarter, type Group } from "../github/starter.js";
@@ -279,6 +280,20 @@ export function createApp({
   app.get(`${repoPath}/file`, async (c) =>
     c.json(await readFile(api, repoOf(c), c.req.query("path") ?? "")),
   );
+  app.get(`${repoPath}/merges`, async (c) => {
+    const { pulls, ...rest } = await readMerges(api, repoOf(c));
+    return c.json({ ...rest, pulls: pulls.map((one) => ({ ...one, blocker: blockerOf(one) })) });
+  });
+  app.post(`${repoPath}/merges/:number`, async (c) => {
+    const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
+    if (!number.success) return c.notFound();
+    const { sha } = await bodyOf(c, z.strictObject({ sha: z.string() }));
+    return c.json({ text: await mergePull(api, repoOf(c), { number: number.data, sha }) });
+  });
+  app.post(`${repoPath}/release`, async (c) => {
+    const { number } = await openRelease(api, repoOf(c));
+    return c.json({ text: `The release is open as #${number}.` });
+  });
   app.get(`${repoPath}/settings`, async (c) => c.json(await readSettings(api, repoOf(c))));
   app.post(`${repoPath}/settings`, async (c) =>
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),

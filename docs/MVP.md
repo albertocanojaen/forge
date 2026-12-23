@@ -192,6 +192,21 @@ When each package of a repo writes its own JUnit file, `junit` can be a list or 
 
 The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `forge.yml`.
 
+### Branches of a new project
+
+| Pull request | Method | Why |
+| --- | --- | --- |
+| A change, or a branch of Forge, into `develop` | Squash and merge | One change is one commit |
+| `develop` into `main`: a release | Create a merge commit | `main` keeps the commits of `develop`. After a squash, the next release has conflicts |
+| `hotfix/…` into `main` | Create a merge commit | It goes back to `develop` with the same commits |
+| `main` into `develop`: a sync, after a hotfix | Create a merge commit | Both have the same commits again |
+
+- `develop` is the default branch, so a merged story closes its issue. Staging has `develop`, and production has `main`.
+- The check "Merge" of each pull request has the name of the button to use, and fails when a branch may not go to `main`. `sync.yml` opens the pull request that brings a hotfix back.
+- Forge gives both branches rules on GitHub that allow only these methods. GitHub has them for public repos, and for private ones with a paid plan. In `develop` both methods are allowed, because GitHub cannot look at the other branch.
+- The tab "Merge" of the local page has one button for each pull request, with the right method, and only after the checks passed.
+- In another repo, `base_branch` in `forge.yml` takes the place of `develop`, and the default branch the place of `main`.
+
 ### Restrictions
 
 A restriction is a rule that always holds in a project. It is agreed when the project is created: first those of the template and its parts, then those that the plan adds. A plan cannot remove or change one of its template. They are in `forge.yml`, which no run can change, and people read them in `docs/RESTRICTIONS.md` and `AGENTS.md`.
@@ -224,7 +239,7 @@ restrictions:
 1. A run starts only when the person who added the label has write access to the repo.
 2. The agent of a run never sees a token that can write. The agent on the local page has what its person has.
 3. A patch that touches a protected path is not published.
-4. Forge never merges and never approves a PR.
+4. No job of Forge merges or approves a PR. On the local page, a person can merge one with their own login, and only after the checks passed.
 5. Every run has a limit on time and on money or credits, and on turns when the agent can count them.
 6. A change that breaks a restriction with a check is not published. The agent gets all restrictions with its task.
 7. Config and instructions come from one base commit, fixed by the gate, not from the agent's changes.

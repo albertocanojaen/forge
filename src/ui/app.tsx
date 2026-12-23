@@ -3,6 +3,7 @@ import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
 import { BacklogView } from "./backlog.js";
 import { FilePanel, FileView } from "./files.js";
+import { MergesView } from "./merges.js";
 import { NewProject } from "./new-project.js";
 import { Icon, Out, Problem, Skeleton, Tabs } from "./parts.js";
 import { PlanView } from "./plan.js";
@@ -194,6 +195,7 @@ function decode(text: string) {
 const VIEWS = [
   ["", "Stories"],
   ["backlog", "Backlog"],
+  ["merge", "Merge"],
   ["plan", "Plan"],
   ["setup", "Setup"],
   ["settings", "Settings"],
@@ -273,6 +275,8 @@ function Repo({ repo, view, path, onRemove }: RepoProps) {
           </>
         ) : view === "plan" ? (
           <PlanView repo={repo} />
+        ) : view === "merge" ? (
+          <MergesView repo={repo} />
         ) : view === "backlog" ? (
           <BacklogView path={`repos/${repo}/backlog`} stories={`#${repo}`} />
         ) : (

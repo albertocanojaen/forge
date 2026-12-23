@@ -94,6 +94,10 @@ const answer: typeof fetch = async (address, init) => {
     github.planned.push(issue);
     return Response.json(issue, { status: 201 });
   }
+  if (/\/pulls\/\d+\/merge$/.test(path)) {
+    github.writes.push(`${path.split("/repos/")[1]} ${init?.body}`);
+    return Response.json({ merged: true });
+  }
   if (path.endsWith("/user")) return Response.json({ login: "ann", id: 7 });
   if (path.includes("/user/orgs")) return Response.json([{ login: "team" }]);
   if (path.endsWith("/user/repos") && method === "POST") {
@@ -133,6 +137,25 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
   const { query } = JSON.parse(String(init?.body));
+  if (query.includes("headRefOid")) {
+    const pull = (number: number, title: string, head: string, base: string, state: string) => ({
+      ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
+      ...{ headRefName: head, baseRefName: base, headRefOid: "abc", isCrossRepository: false },
+      mergeable: "MERGEABLE",
+      commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
+    });
+    const nodes = [
+      pull(31, "Show the price", "forge/issue-3", "develop", "SUCCESS"),
+      pull(32, "Release develop to main", "develop", "main", "SUCCESS"),
+      pull(33, "Skip staging", "feature/x", "main", "SUCCESS"),
+      pull(34, "Break the build", "feature/y", "develop", "FAILURE"),
+    ].filter(({ number }) => !github.writes.some((one) => one.includes(`/${number}/merge`)));
+    const repository = {
+      ...{ defaultBranchRef: { name: "develop" }, main: { name: "main" }, config: null },
+      pullRequests: { nodes },
+    };
+    return Response.json({ data: { repository } });
+  }
   if (query.includes("states: OPEN")) {
     const nodes = [WAITING, { ...WAITING, number: 4, title: "Only an idea", body: "Later" }];
     return Response.json({ data: { repository: { issues: { nodes } } } });
@@ -911,3 +934,35 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(found).toEqual([]);
   });
 }
+
+test("AC5 of #144 offers the one right way to merge, and only after the checks", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(`${url}#o/shop/merge`);
+  const row = (title: string) => page.getByRole("listitem").filter({ hasText: title });
+  await expect(
+    row("Release develop to main").getByRole("button", { name: "Create a merge commit" }),
+  ).toBeEnabled();
+  await expect(row("Skip staging")).toContainText("Send this to develop.");
+  await expect(row("Skip staging").getByRole("button")).toHaveCount(0);
+  await expect(row("Break the build").getByRole("button")).toBeDisabled();
+  await expect(row("Break the build")).toContainText("A check failed.");
+  await row("Show the price").getByRole("button", { name: "Squash and merge" }).click();
+  await expect(page.getByRole("status")).toContainText("#31 is merged into develop");
+  await expect(row("Show the price")).toHaveCount(0);
+  expect(github.writes).toEqual(['o/shop/pulls/31/merge {"merge_method":"squash","sha":"abc"}']);
+});
+
+test("AC2 of #143 shows the restrictions before the project is created", async ({ page }) => {
+  await page.goto(`${url}#project`);
+  await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  const rule = page.getByRole("listitem").filter({ hasText: "The page has no secret" });
+  await expect(rule).toContainText("Forge checks it in every pull request.");
+  const [above, below] = await Promise.all([
+    rule.boundingBox(),
+    page.getByRole("button", { name: "Create ann/tea-shop" }).boundingBox(),
+  ]);
+  expect(above?.y).toBeLessThan(below?.y ?? 0);
+});
