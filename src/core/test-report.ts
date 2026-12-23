@@ -194,7 +194,7 @@ export const TEST_PROBLEMS = {
   no_junit: "The test command left no JUnit file at a path that `app.junit` of `forge.yml` names.",
   bad_junit: "The JUnit file is broken, too large or not complete.",
   tests_incomplete:
-    "The test command failed or took too long, but the JUnit file has no failed test or a package left no file. Some tests may not have run.",
+    "The test command failed or took too long, but the JUnit file has no failed test or another file may be missing. Some tests may not have run.",
   bad_results: "The file with the test results is missing or not valid.",
 } as const;
 
