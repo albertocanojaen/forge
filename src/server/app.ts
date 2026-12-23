@@ -1,5 +1,10 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
+import { z } from "zod";
+import { ExplainedError } from "../core/failure.js";
+import type { Api } from "../github/api.js";
+import { readStories } from "../github/stories.js";
+import { type RepoList, repoName } from "./repo-list.js";
 
 /** The files of the built page, by their path, such as "assets/index.js". */
 export type PageFiles = ReadonlyMap<string, { type: string; body: Uint8Array<ArrayBuffer> }>;
@@ -10,7 +15,14 @@ export type AppOptions = {
   /** Only known after the start, because the port can be any free one. */
   port: () => number;
   page: PageFiles;
+  repos: RepoList;
+  api: Api;
+  log: (line: string) => void;
 };
+
+const availableSchema = z.array(
+  z.object({ full_name: repoName, private: z.boolean(), archived: z.boolean() }),
+);
 
 const HEADERS = {
   "cache-control": "no-store",
@@ -29,7 +41,7 @@ const same = (a: string, b: string) => {
 };
 
 /** The app of `forge ui`. Nothing is answered before the three checks at the top. */
-export function createApp({ token, port, page }: AppOptions) {
+export function createApp({ token, port, page, repos, api, log }: AppOptions) {
   const app = new Hono();
 
   const refuse = (c: Context, why: string) =>
@@ -48,10 +60,40 @@ export function createApp({ token, port, page }: AppOptions) {
     for (const [name, value] of Object.entries(HEADERS)) c.header(name, value);
   });
 
+  app.onError((error, c) => {
+    if (error instanceof ExplainedError) return c.json({ error: error.message }, 502, HEADERS);
+    // As JSON, so its text cannot send commands to the terminal.
+    log(`Error: ${JSON.stringify(error instanceof Error ? error.message : String(error))}`);
+    const text = "Forge made a mistake. The terminal of `forge ui` says more.";
+    return c.json({ error: text }, 500, HEADERS);
+  });
+
+  app.notFound((c) => c.json({ error: "There is nothing at this address." }, 404, HEADERS));
+
+  const repoOf = (c: Context) => {
+    const repo = repoName.safeParse(`${c.req.param("owner")}/${c.req.param("name")}`);
+    if (repo.success) return repo.data;
+    throw new ExplainedError('This is not the name of a repo. It looks like "owner/name".');
+  };
+  app.get("/:token/api/repos", (c) => c.json({ repos: repos.read() }));
+  app.put("/:token/api/repos/:owner/:name", (c) => c.json({ repos: repos.add(repoOf(c)) }));
+  app.delete("/:token/api/repos/:owner/:name", (c) => c.json({ repos: repos.remove(repoOf(c)) }));
+  app.get("/:token/api/available", async (c) => {
+    // The repos with the newest work, which is enough to choose from. Others can be typed.
+    const found = await api.get("user/repos?sort=pushed&per_page=100", availableSchema);
+    const open = found.filter(({ archived }) => !archived);
+    return c.json({
+      repos: open.map(({ full_name, private: hidden }) => ({ name: full_name, private: hidden })),
+    });
+  });
+  app.get("/:token/api/repos/:owner/:name/stories", async (c) =>
+    c.json({ stories: await readStories(api, repoOf(c)) }),
+  );
+
   app.get("/:token/*", (c) => {
     const path = c.req.path.split("/").slice(2).join("/");
     const file = page.get(path || "index.html");
-    if (!file) return c.json({ error: "There is nothing at this address." }, 404);
+    if (!file) return c.notFound();
     return c.body(file.body, 200, { "content-type": file.type });
   });
   return app;
