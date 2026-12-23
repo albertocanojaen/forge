@@ -43,5 +43,6 @@ jobs:
           curl --fail --silent "$(grep -o 'http://.*' "$RUNNER_TEMP/ui.log")" | grep '<div id="root">'
           kill %1
       - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - run: pnpm test:ui
       - run: pnpm test:demo
       - run: ls examples/demo-app/reports/junit.xml examples/demo-app/evidence/AC[0-9]*.png

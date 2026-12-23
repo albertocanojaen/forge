@@ -22,6 +22,7 @@
     "lint": "biome check --error-on-warnings",
     "prepack": "rm -rf dist && pnpm build && git describe --always --dirty --abbrev=64 --exclude='*' > dist/commit",
     "test": "vitest run",
+    "test:ui": "vite build --logLevel warn && playwright test",
     "test:demo": "playwright test -c examples/demo-app",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/core && tsc -p src/ui && tsc -p examples/demo-app"
   },
