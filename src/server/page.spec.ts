@@ -744,6 +744,100 @@ test("AC1 and AC2 of #127 add an own template, and warn before its commands run"
   expect(github.writes).toEqual([]);
 });
 
+const withFiles = () => {
+  shop = fakeRepo({
+    "package.json": '{ "name": "shop" }\n',
+    "src/cart.ts": `// ${TITLE}\nexport const total = 1;\n`,
+    "src/ui/button.tsx": "export {};\n",
+    "long.txt": "word ".repeat(200),
+    "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>',
+    "data.bin": "a\0b",
+  });
+  withShop();
+};
+
+test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ page }) => {
+  withFiles();
+  await page.goto(`${url}#o/shop`);
+  const files = page.getByRole("complementary", { name: "Files" });
+  await expect(files.getByText("main", { exact: true })).toBeVisible();
+  await expect(files.locator(".tree li")).toHaveText([
+    "src",
+    "data.bin",
+    "logo.svg",
+    "long.txt",
+    "package.json",
+  ]);
+  await files.getByRole("button", { name: "src" }).click();
+  await expect(files.locator(".tree ul ul li")).toHaveText(["ui", "cart.ts"]);
+
+  await files.getByLabel("Find a file").fill("BUTTON");
+  await expect(files.locator(".tree a")).toHaveText(["button.tsxsrc/ui"]);
+  await files.getByLabel("Find a file").fill("nothing");
+  await expect(files.getByText("No file has “nothing”")).toBeVisible();
+  await files.getByLabel("Find a file").fill("");
+
+  await files.getByRole("link", { name: "cart.ts" }).click();
+  const source = page.getByRole("region", { name: "src/cart.ts" });
+  await expect(source.locator("code")).toHaveText(`// ${TITLE} export const total = 1;`);
+  await expect(source.locator("pre").first()).toHaveText("1 2");
+  await expect(source.locator(".hljs-keyword").first()).toHaveText("export");
+  await expect(source.locator("img")).toHaveCount(0);
+  await page.reload();
+  await expect(source).toBeVisible();
+  await expect(files.locator("[aria-current]")).toHaveText("cart.ts");
+
+  await files.getByRole("link", { name: "long.txt" }).click();
+  const long = page.getByRole("region", { name: "long.txt" });
+  await long.evaluate((box: { scrollLeft: number }) => {
+    box.scrollLeft = 900;
+  });
+  await expect(long.getByText("1", { exact: true })).toBeInViewport({ ratio: 1 });
+
+  await files.getByRole("link", { name: "logo.svg" }).click();
+  const picture = page.getByRole("img", { name: "logo.svg" });
+  await expect
+    .poll(() => picture.evaluate((img: { naturalWidth: number }) => img.naturalWidth))
+    .toBe(40);
+  await files.getByRole("link", { name: "data.bin" }).click();
+  await expect(page.getByText("This file is not text")).toBeVisible();
+  await page.goBack();
+  await expect(picture).toBeVisible();
+
+  await page.getByRole("button", { name: "Close the files" }).click();
+  await page.reload();
+  await expect(picture).toBeVisible();
+  await expect(files).toHaveCount(0);
+  await page.getByRole("button", { name: "Files", exact: true }).click();
+  await expect(files).toBeVisible();
+});
+
+test("AC5 of #135 refuses a path outside the repo", async ({ page }) => {
+  withFiles();
+  await page.goto(`${url}#o/shop/files/..%2F..%2Fuser`);
+  await expect(page.getByRole("alert")).toContainText("not the path of a file");
+});
+
+test("AC6 of #135 shows the files over the page on a small screen", async ({ page }) => {
+  withFiles();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${url}#o/shop`);
+  const files = page.getByRole("complementary", { name: "Files" });
+  const open = page.getByRole("button", { name: "Files", exact: true });
+  await expect(open).toBeVisible();
+  await expect(files).toHaveCount(0);
+  await open.click();
+  await expect(files.getByLabel("Find a file")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(files).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await open.click();
+  await files.getByRole("link", { name: "package.json" }).click();
+  await expect(files).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "package.json" })).toBeVisible();
+  expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+});
+
 test("AC1 of #136 keeps the chosen colors, and follows the computer again", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(url);
