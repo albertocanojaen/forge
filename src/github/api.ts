@@ -69,6 +69,10 @@ export function createApi({ token, fetch: send = fetch, timeoutMs = 15_000 }: Ap
   return {
     get: request as <T>(path: string, schema: z.ZodType<T>) => Promise<T>,
     post: request as <T>(path: string, schema: z.ZodType<T>, body: unknown) => Promise<T>,
+    patch: <T>(path: string, schema: z.ZodType<T>, body: unknown) =>
+      request(path, schema, body, "PATCH"),
+    put: <T>(path: string, schema: z.ZodType<T>, body: unknown) =>
+      request(path, schema, body, "PUT"),
     remove: (path: string) => request(path, z.unknown(), undefined, "DELETE"),
     query: <T>(query: string, variables: Record<string, unknown>, schema: z.ZodType<T>) =>
       request("graphql", schema, { query, variables }),

@@ -35,6 +35,10 @@ let github: {
   issues: { number: number; repo: string; title: string; body: string }[];
   broken: string;
   created: unknown[];
+  settings: { default_branch: string }[];
+  rules: { name: string; rules: { type: string; parameters?: object }[] }[];
+  /** A free account has no rules for private repos. */
+  isFree: boolean;
 };
 let made: number;
 const ownCommit = () =>
@@ -64,8 +68,17 @@ const send: typeof fetch = async (address, init) => {
   const [, owner, name, ...rest] = path.split("/");
   const id = github.repos.get(`${owner}/${name}`);
   if (id === undefined) return new Response("{}", { status: 404 });
-  if (rest.length === 0) return Response.json({ id, default_branch: "main" });
+  if (rest.length === 0 && method === "GET") return Response.json({ id, default_branch: "main" });
   if (rest[0] === "git") return Response.json({ object: { sha: ownCommit() } });
+  if (method === "PATCH") {
+    github.settings.push(input);
+    return Response.json({});
+  }
+  if (rest[0] === "rulesets") {
+    if (github.isFree) return new Response("{}", { status: 403 });
+    if (method === "POST") github.rules.push(input);
+    return Response.json(method === "GET" ? github.rules : {});
+  }
   if (rest[0] === "labels") return Response.json(method === "GET" ? [] : {});
   const same = github.issues.filter((issue) => issue.repo === name);
   if (method === "GET") return Response.json(same.map(withUrl));
@@ -81,7 +94,16 @@ const withUrl = (issue: { number: number }) => ({
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "forge-project-"));
   made = 0;
-  github = { repos: new Map(), writes: [], issues: [], broken: "", created: [] };
+  github = {
+    repos: new Map(),
+    writes: [],
+    issues: [],
+    broken: "",
+    created: [],
+    settings: [],
+    rules: [],
+    isFree: false,
+  };
   mkdirSync(remote());
   git("init", "--quiet", "--bare", "--initial-branch=main");
 });
@@ -318,4 +340,33 @@ it("makes the project again when the plan changed after a failed try", async () 
   const changed = text.replace("Our data", "Another database");
   expect(await setUp().run("ann", true, changed)).toMatchObject({ state: "done" });
   expect(made).toBe(2);
+});
+
+it("AC3 of #144 starts develop and main, with rules for how a change gets there", async () => {
+  await setUp().run();
+  expect(git("rev-parse", "develop")).toBe(git("rev-parse", "main"));
+  expect(github.settings[0]).toMatchObject({
+    default_branch: "develop",
+    allow_rebase_merge: false,
+  });
+  const methods = github.rules.map(({ name, rules }) => [
+    name,
+    rules.find(({ type }) => type === "pull_request")?.parameters,
+    rules.some(({ type }) => type === "required_status_checks"),
+  ]);
+  expect(methods).toEqual([
+    [
+      "Forge: develop",
+      expect.objectContaining({ allowed_merge_methods: ["squash", "merge"] }),
+      true,
+    ],
+    ["Forge: main", expect.objectContaining({ allowed_merge_methods: ["merge"] }), true],
+  ]);
+});
+
+it("AC3 of #144 says it when GitHub keeps no rules for the repo, and goes on", async () => {
+  github.isFree = true;
+  const job = await setUp().run();
+  expect(job.state).toBe("done");
+  expect(job.steps.join()).toContain("a private repo needs a paid plan");
 });

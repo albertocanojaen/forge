@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
+import { NEW_BRANCHES } from "../core/merges.js";
 import { type Api, NoAccessError } from "./api.js";
 
 const userSchema = z.object({ login: z.string(), id: z.int().positive() });
@@ -65,7 +66,84 @@ export async function createLabels(api: Api, repo: string): Promise<void> {
   }
 }
 
-const BRANCH = "refs/heads/main";
+const refOf = (branch: string) => `refs/heads/${branch}`;
+const BRANCH = refOf(NEW_BRANCHES.release);
+
+const RESTRICTIONS_CHECK = "restrictions / Restrictions";
+
+/** The rules of both branches. GitHub cannot look at the other branch, so `develop` allows both. */
+const rulesOf = (branch: string, methods: string[], hasRestrictions: boolean) => ({
+  name: `Forge: ${branch}`,
+  target: "branch",
+  enforcement: "active",
+  conditions: { ref_name: { include: [refOf(branch)], exclude: [] } },
+  rules: [
+    { type: "deletion" },
+    { type: "non_fast_forward" },
+    {
+      type: "pull_request",
+      parameters: {
+        required_approving_review_count: 0,
+        dismiss_stale_reviews_on_push: false,
+        require_code_owner_review: false,
+        require_last_push_approval: false,
+        required_review_thread_resolution: false,
+        allowed_merge_methods: methods,
+      },
+    },
+    ...(hasRestrictions
+      ? [
+          {
+            type: "required_status_checks",
+            parameters: {
+              strict_required_status_checks_policy: false,
+              required_status_checks: [{ context: RESTRICTIONS_CHECK }],
+            },
+          },
+        ]
+      : []),
+  ],
+});
+
+/**
+ * Makes `develop` the default branch and gives both branches their rules. Can be done again. Gives
+ * `false` when GitHub keeps no rules for this repo.
+ */
+export async function protectBranches(
+  api: Api,
+  repo: string,
+  hasRestrictions: boolean,
+): Promise<boolean> {
+  const { work, release } = NEW_BRANCHES;
+  await api.patch(`repos/${repo}`, z.unknown(), {
+    default_branch: work,
+    allow_squash_merge: true,
+    allow_merge_commit: true,
+    allow_rebase_merge: false,
+    squash_merge_commit_title: "PR_TITLE",
+    squash_merge_commit_message: "PR_BODY",
+    // It would also delete the branch of a release or of a sync.
+    delete_branch_on_merge: false,
+  });
+  try {
+    const there = await api.get(
+      `repos/${repo}/rulesets?per_page=100`,
+      z.array(z.object({ name: z.string() })),
+    );
+    for (const rules of [
+      rulesOf(work, ["squash", "merge"], hasRestrictions),
+      rulesOf(release, ["merge"], hasRestrictions),
+    ]) {
+      if (there.some(({ name }) => name === rules.name)) continue;
+      await api.post(`repos/${repo}/rulesets`, z.unknown(), rules);
+    }
+    return true;
+  } catch (error) {
+    // A private repo of a free account has no rules.
+    if (error instanceof NoAccessError) return false;
+    throw error;
+  }
+}
 
 /** Git without the config and hooks of this computer, so only what is written here happens. */
 function git(folder: string, args: string[], extra: Record<string, string> = {}): Promise<string> {
@@ -138,7 +216,8 @@ export async function firstPush(
     );
   }
   try {
-    await git(folder, ["push", "--quiet", "--no-verify", url, `${commit}:${BRANCH}`], login);
+    const both = Object.values(NEW_BRANCHES).map((branch) => `${commit}:${refOf(branch)}`);
+    await git(folder, ["push", "--quiet", "--no-verify", "--atomic", url, ...both], login);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new ExplainedError(
