@@ -115,7 +115,9 @@ export async function fetchCommit(
   folder: string,
   { commit, url, token }: { commit: string; url: string; token: string },
 ): Promise<void> {
-  await git(folder, ["init", "--quiet", "--template="]);
+  // Some repos have the longer ids of SHA-256, and Git must know that from the start.
+  const format = commit.length === 64 ? "sha256" : "sha1";
+  await git(folder, ["init", "--quiet", "--template=", `--object-format=${format}`]);
   const login = loginFor(url, token);
   await git(folder, ["fetch", "--quiet", "--depth=1", "--no-tags", url, commit], login);
   await git(folder, ["checkout", "--quiet", "--detach", commit]);

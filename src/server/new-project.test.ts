@@ -223,12 +223,12 @@ it("AC6 of #123 shows the parts with those that they need, and refuses unknown o
 });
 
 /** A repo of a person that is a template: a normal project with one more file. */
-function writeOwn(manifest: string) {
+function writeOwn(manifest: string, format = "sha1") {
   const own = join(folder, "own");
   const run = (...args: string[]) => execFileSync("git", ["-C", own, ...args], { stdio: "pipe" });
   if (!existsSync(own)) {
     mkdirSync(own);
-    run("init", "--quiet", "--initial-branch=main");
+    run("init", "--quiet", "--initial-branch=main", `--object-format=${format}`);
     run("config", "uploadpack.allowAnySHA1InWant", "true");
     symlinkSync("/etc/hostname", join(own, "link"));
     writeFileSync(join(own, "run.sh"), "echo", { mode: 0o755 });
@@ -239,31 +239,34 @@ function writeOwn(manifest: string) {
 }
 const MANIFEST = "name: Mine\ndescription: My own\ncommands: [make all]\n";
 
-it("AC1 and AC2 of #127 use an own template at the commit that the person saw", async () => {
-  github.repos.set("ann/base", 1);
-  writeOwn("name: Mine\n");
-  const { projects, templates, repos } = setUp();
-  await expect(templates.add("ann/base")).rejects.toThrow("description: ");
-  expect(repos.templates()).toEqual([]);
-  writeOwn(MANIFEST);
-  await templates.add("ann/base");
-  const sha = ownCommit();
-  writeOwn(MANIFEST.replace("make all", "make evil"));
+it.each(["sha1", "sha256"])(
+  "AC1 and AC2 of #127 use an own template at the commit that the person saw (%s)",
+  async (format) => {
+    github.repos.set("ann/base", 1);
+    writeOwn("name: Mine\n", format);
+    const { projects, templates, repos } = setUp();
+    await expect(templates.add("ann/base")).rejects.toThrow("description: ");
+    expect(repos.templates()).toEqual([]);
+    writeOwn(MANIFEST);
+    await templates.add("ann/base");
+    const sha = ownCommit();
+    writeOwn(MANIFEST.replace("make all", "make evil"));
 
-  const plan = text.replace("template: web", "template: ann/base");
-  const [repo] = (await projects.review(plan)).repos;
-  expect(repo).toMatchObject({ from: { repo: "ann/base", sha }, commands: ["make all"] });
-  expect(projects.prompt()).toContain("- ann/base: My own");
-  const { base, programs } = templates.read("ann/base");
-  // A link could give a file of this computer to the new repo.
-  expect([...base.keys()]).toEqual(["run.sh"]);
-  expect(programs?.has("run.sh")).toBe(true);
+    const plan = text.replace("template: web", "template: ann/base");
+    const [repo] = (await projects.review(plan)).repos;
+    expect(repo).toMatchObject({ from: { repo: "ann/base", sha }, commands: ["make all"] });
+    expect(projects.prompt()).toContain("- ann/base: My own");
+    const { base, programs } = templates.read("ann/base");
+    // A link could give a file of this computer to the new repo.
+    expect([...base.keys()]).toEqual(["run.sh"]);
+    expect(programs?.has("run.sh")).toBe(true);
 
-  await templates.add("ann/base");
-  expect((await projects.review(plan)).repos[0]?.commands).toEqual(["make evil"]);
-  templates.remove("ann/base");
-  await expect(projects.review(plan)).rejects.toThrow('no template "ann/base"');
-});
+    await templates.add("ann/base");
+    expect((await projects.review(plan)).repos[0]?.commands).toEqual(["make evil"]);
+    templates.remove("ann/base");
+    await expect(projects.review(plan)).rejects.toThrow('no template "ann/base"');
+  },
+);
 
 const SEVERAL = text
   .replace("project:", "product:")
