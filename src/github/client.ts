@@ -1,13 +1,12 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 import type { GateGitHub } from "../core/gate.js";
-
-export type OpenPullRequest = { number: number; base: string };
+import type { OpenPullRequest } from "../core/open-pulls.js";
 
 /** What `publish` needs from GitHub. */
 export type PublishGitHub = {
-  /** The open PR of a branch in this repo, not in a fork. One that goes to `base` comes first. */
-  findOpenPullRequest(branch: string, base: string): Promise<OpenPullRequest | undefined>;
+  /** The open PRs of a branch in this repo, not in a fork. GitHub allows one for each base. */
+  openPullRequests(branch: string): Promise<OpenPullRequest[]>;
   createDraftPullRequest(input: {
     title: string;
     head: string;
@@ -170,18 +169,17 @@ export function createGitHubClient(
       if (status !== 404) expectStatus(status, 200, "remove a label from the issue");
     },
 
-    async findOpenPullRequest(branch, base) {
+    async openPullRequests(branch) {
       const head = encodeURIComponent(`${repo.split("/")[0]}:${branch}`);
       const { status, text } = await request(`pulls?state=open&head=${head}`, JSON_TYPE);
       expectStatus(status, 200, "look for the pull request");
-      const found = openPullRequestsSchema
+      return openPullRequestsSchema
         .parse(JSON.parse(text))
         .filter(
           ({ head }) =>
             head.ref === branch && head.repo?.full_name.toLowerCase() === repo.toLowerCase(),
         )
         .map(({ number, base }) => ({ number, base: base.ref }));
-      return found.find((pull) => pull.base === base) ?? found[0];
     },
 
     async createDraftPullRequest(input) {

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
 import { parseConfig } from "../core/config.js";
 import { ExplainedError, FAILURE_FILE } from "../core/failure.js";
+import { openPullsProblem, workBranch } from "../core/open-pulls.js";
 import { findBadNames, findProblems, type Problem, quote } from "../core/protected-paths.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { createGitHubClient, type PublishGitHub } from "./client.js";
@@ -67,7 +68,7 @@ export async function publishJob(options: PublishOptions): Promise<number> {
   }
 
   const { issue, title } = workItem;
-  const branch = `forge/issue-${issue}`;
+  const branch = workBranch(issue);
   const github =
     options.github ??
     createGitHubClient({
@@ -81,14 +82,19 @@ export async function publishJob(options: PublishOptions): Promise<number> {
     const git = createGit(gitDir, url, env.GITHUB_TOKEN);
     const patchFile = join(folder, "changes.patch");
     const base = env.FORGE_BASE_BRANCH;
-    // Before the push, which would fill a PR to another branch with commits that are not its own.
-    const open = await github.findOpenPullRequest(branch, base);
-    if (open && open.base !== base) {
+    git.init(workItem.baseSha);
+    // First, because GitHub closes or moves the PRs to a branch that is deleted.
+    const baseTip = git.remoteTip(base);
+    if (!baseTip) {
       throw new ExplainedError(
-        `Pull request #${open.number} of \`${branch}\` goes to \`${open.base}\`, but this run works from \`${base}\`. Nothing was pushed. Close that pull request, rename or delete its branch, and run again.`,
+        `The branch \`${base}\` was deleted during the run, so there is nowhere to send the pull request. Nothing was pushed. Restore the branch, or correct \`base_branch\` in \`forge.yml\`, and run again.`,
       );
     }
-    const commit = pushPatch(git, workItem, branch, base, patchFile);
+    const pulls = await github.openPullRequests(branch);
+    const problem = openPullsProblem(pulls, branch, base);
+    if (problem) throw new ExplainedError(problem);
+    const [open] = pulls;
+    const commit = pushPatch(git, workItem, branch, { name: base, tip: baseTip }, patchFile);
     const number =
       open?.number ??
       (await github.createDraftPullRequest({
@@ -119,15 +125,11 @@ function pushPatch(
   git: ReturnType<typeof createGit>,
   { issue, baseSha }: WorkItem,
   branch: string,
-  baseBranch: string,
+  base: { name: string; tip: string },
   patchFile: string,
 ): string {
-  git.init(baseSha);
   const tip = git.remoteTip(branch);
-  const main = tip && git.remoteTip(baseBranch);
-  if (tip && !main)
-    throw new ExplainedError(`The branch \`${baseBranch}\` is gone. Check the repo and run again.`);
-  git.fetch(tip && main ? [baseSha, tip, main] : [baseSha], { history: tip !== undefined });
+  git.fetch(tip ? [baseSha, tip, base.tip] : [baseSha], { history: tip !== undefined });
   const patterns = parseConfig(git.readFile(baseSha, "forge.yml")).guardrails.protected_paths;
 
   // Git gives no clear reason when it refuses a path, so look at the names first.
@@ -143,7 +145,7 @@ function pushPatch(
 
   const message = (text: string) => `${text} #${issue}\n\nForge-Issue: ${issue}`;
   const work = git.commit(tree, [baseSha], message("Implement issue"));
-  if (!tip || !main) {
+  if (!tip) {
     git.push(work, branch);
     return work;
   }
@@ -156,7 +158,7 @@ function pushPatch(
     );
   }
   // Where the branch is now on main. An older base would undo what the branch got from main.
-  const [mainPart = "", ...others] = git.mergeBases(tip, main);
+  const [mainPart = "", ...others] = git.mergeBases(tip, base.tip);
   const lastWork = last.parents[1] ?? last.id;
   const [lastBase = ""] = last.parents[1] ? git.parentsOf(lastWork) : last.parents;
   if (
@@ -166,7 +168,7 @@ function pushPatch(
     !git.isAncestor(mainPart, baseSha)
   ) {
     throw new ExplainedError(
-      `This run started from an older or different commit of \`${baseBranch}\` than the one in \`${branch}\`, so it could undo newer work. Nothing was pushed. Running the same job again does not help; start a new run. If \`${branch}\` was made for another base branch, rename or delete it first.`,
+      `This run started from an older or different commit of \`${base.name}\` than the one in \`${branch}\`, so it could undo newer work. Nothing was pushed. Running the same job again does not help; start a new run. If \`${branch}\` was made for another base branch, rename or delete it first.`,
     );
   }
   // The branch as it would be without people: the old work of Forge on that commit of main. Its

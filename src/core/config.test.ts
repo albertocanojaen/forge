@@ -88,6 +88,12 @@ describe("invalid files", () => {
     expect(message.split("Valid example:")[1]).toContain(example);
   });
 
+  it.each(["nope: 1", "hello"])("AC5 the example for '%s' does not set base_branch", (source) => {
+    const message = errorFor(source);
+    expect(message).toContain("Valid example:");
+    expect(message).not.toContain("base_branch");
+  });
+
   it("AC2 reports every problem at once", () => {
     const message = errorFor("nope: 1\nagent: { max_turns: x }\n");
     expect(message).toContain("- nope: unknown key");

@@ -267,7 +267,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
   expect(workflow.permissions).toEqual({});
   expect(Object.fromEntries(jobs.map(([name, job]) => [name, job.permissions]))).toEqual({
     build: { contents: "read" }, // not in the table: packs Forge, without any secret
-    gate: { contents: "read", issues: "write" },
+    gate: { contents: "read", issues: "write", "pull-requests": "read" },
     implement: { contents: "read" },
     publish: { contents: "write", "pull-requests": "write" },
     verify: { contents: "read" },
@@ -410,6 +410,8 @@ type Scenario = {
   screenshots?: Record<string, string>;
   /** The comments that the pull request has already. */
   comments?: object[];
+  /** The open pull requests of the branch of the issue. */
+  pulls?: object[];
   /** An artifact that is gone when a job wants it. */
   lose?: string;
   /** An artifact that cannot be uploaded. */
@@ -430,6 +432,7 @@ async function runWorkflow(scenario: Scenario = {}) {
     junit = PASSED,
     screenshots = {},
     comments = [],
+    pulls = [],
     lose,
     refuse,
   } = scenario;
@@ -464,7 +467,7 @@ async function runWorkflow(scenario: Scenario = {}) {
         response.end(
           JSON.stringify({ ref: "refs/heads/staging", object: { type: "commit", sha } }),
         );
-      } else if (request.url?.includes("/pulls?")) response.end("[]");
+      } else if (request.url?.includes("/pulls?")) response.end(JSON.stringify(pulls));
       else if (request.url?.includes("/issues/41/comments?"))
         response.end(JSON.stringify(comments));
       else if (request.method === "PATCH") response.end("{}");
@@ -816,10 +819,18 @@ const env = { ...process.env, PATH: process.env.PATH.split(":").slice(1).join(":
 const options = { env, stdio: "inherit" };
 process.exit(require("node:child_process").spawnSync("git", process.argv.slice(2), options).status);`;
 
+const OWN_HEAD = { ref: "forge/issue-9", repo: { full_name: "o/r" } };
+
 it.each<[string, Scenario, string, string]>([
   ["build fails", { programs: { pnpm: crash } }, "build", "could not read why"],
   ["the gate refuses", { permission: "read" }, "gate", "only people with write access"],
   ["the base branch is gone", { config: "base_branch: x" }, "gate", "`x` of `base_branch`"],
+  [
+    "the open PR goes to another base",
+    { pulls: [{ number: 41, base: { ref: "staging" }, head: OWN_HEAD }] },
+    "gate",
+    "#41 of `forge/issue-9` goes to `staging`",
+  ],
   ["the agent crashes", { programs: { claude: crash } }, "implement", "stopped with an error"],
   ["the patch is refused", { programs: { claude: protectedChange } }, "publish", "is protected"],
   ["publish crashes", { programs: { git: crashInPublish } }, "publish", "before it could say why"],

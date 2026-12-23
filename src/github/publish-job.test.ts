@@ -23,8 +23,8 @@ let root: string;
 let work: string;
 let baseSha: string;
 let baseBranch: string;
-/** Where the open PR goes. */
-let openBase: string;
+/** Where the open PRs go. */
+let openBases: string[];
 let pulls: Parameters<PublishGitHub["createDraftPullRequest"]>[0][];
 let reasons: string[];
 
@@ -59,7 +59,7 @@ beforeEach(() => {
   pulls = [];
   reasons = [];
   baseBranch = "main";
-  openBase = "main";
+  openBases = ["main"];
   mkdirSync(work);
   git("init", "--quiet", "--bare", remote());
   git("init", "--quiet", "--initial-branch=main");
@@ -113,8 +113,8 @@ async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
     folder,
     log: (line) => lines.push(line),
     github: {
-      findOpenPullRequest: async () =>
-        pulls.length > 0 ? { number: 40, base: openBase } : undefined,
+      openPullRequests: async () =>
+        pulls.length > 0 ? openBases.map((base, i) => ({ number: 40 + i, base })) : [],
       createDraftPullRequest: async (input) => pulls.push(input) + 39,
     },
   });
@@ -416,6 +416,7 @@ it("AC4 gives the token only to the git calls that talk to GitHub, in their envi
   const calls = readFileSync(seen, "utf8");
   expect([...calls.matchAll(/^token (\S+)/gm)].map((match) => match[1])).toEqual([
     "ls-remote",
+    "ls-remote",
     "fetch",
     "push",
   ]);
@@ -477,7 +478,7 @@ it("AC1 AC2 opens the PR to the base branch from the fixed commit, and says who 
   expect(git("rev-parse", "FETCH_HEAD^").trim()).toBe(baseSha);
 
   // A second run updates the same PR.
-  openBase = "staging";
+  openBases = ["staging"];
   expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(0);
   expect(pulls).toHaveLength(1);
 });
@@ -511,5 +512,39 @@ it("AC5 the agent cannot name another branch in forge.yml or in the work item", 
   expect(reasons[0]).toContain('"forge.yml" is protected');
   const good = patchOf(() => write("a.txt", "x"));
   expect((await publish(good, { item: { baseBranch: "evil" } })).code).toBe(1);
+  expect(pulls).toEqual([]);
+});
+
+it("AC2 pushes nothing when the branch got a second open PR during the run", async () => {
+  await publish(patchOf(() => write("new.txt", "1\n")));
+  const tip = git("ls-remote", remote(), BRANCH);
+  openBases = ["main", "staging"];
+  expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(1);
+  expect(git("ls-remote", remote(), BRANCH)).toBe(tip);
+  expect(pulls).toHaveLength(1);
+  expect(reasons[0]).toContain("more than one open pull request: #40 to `main`, #41 to `staging`");
+});
+
+it.each([
+  ["on a first run", false],
+  ["when GitHub moved the open PR to main", true],
+])("AC3 pushes nothing and says that the base branch was deleted, %s", async (_name, again) => {
+  useStaging();
+  if (again) await publish(patchOf(() => write("new.txt", "1\n")));
+  const before = git("ls-remote", remote(), BRANCH);
+  const opened = pulls.length;
+  git("push", "--quiet", remote(), ":staging");
+  expect((await publish(patchOf(() => write("new.txt", "2\n")))).code).toBe(1);
+  expect(git("ls-remote", remote(), BRANCH)).toBe(before);
+  expect(pulls).toHaveLength(opened);
+  expect(reasons).toEqual([expect.stringContaining("`staging` was deleted during the run")]);
+});
+
+it("AC4 refuses a work item with another real commit than the one of the gate", async () => {
+  const older = baseSha;
+  mainMoves("later.txt", "later\n");
+  const patch = patchOf(() => write("new.txt", "1\n"));
+  expect((await publish(patch, { item: { baseSha: older } })).code).toBe(1);
+  expect(branches()).toEqual(["refs/heads/main"]);
   expect(pulls).toEqual([]);
 });

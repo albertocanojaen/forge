@@ -71,6 +71,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: read
     outputs:
       artifact: ${{ steps.save.outputs.artifact-id }}
       # The branch that the run works from, and one commit of it for all jobs, also when it moves.

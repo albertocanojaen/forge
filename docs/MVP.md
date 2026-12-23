@@ -40,7 +40,7 @@ One workflow with five jobs. Each job is one CLI command, and passes a JSON file
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
-| `gate` | Checks who added the label, reads the issue, fixes the base commit, writes `work-item.json` | Read contents, write issues | None |
+| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue, writes `work-item.json` | Read contents and pull requests, write issues | None |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Model key |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
@@ -155,7 +155,8 @@ The gate looks up the newest commit of that branch once. All jobs use that commi
 - A `base_branch` in the file of the base branch does nothing, and neither does a branch that an issue or the agent names.
 - The base branch needs its own `forge.yml`, or the run stops. The defaults would drop your limits and protected paths without a word.
 - GitHub closes an issue only from a PR to the default branch. The PR says so; close the issue by hand.
-- When the issue already has an open PR to another branch, the run stops and changes nothing.
+- When the issue already has an open PR to another branch, or more than one open PR, the run stops before the agent and changes nothing.
+- When the base branch is deleted during the run, `publish` pushes nothing.
 
 Someone who can push to the base branch but not to the default one cannot change the workflow, the version of Forge or where the PR goes. They can change the limits, commands and instructions of a run. With write access to the repo that is no gain: they can already push a branch with a workflow of their own that reads the same key. It is a gain for an app that may push code but no workflows, or when a rule keeps people from pushing to `.github/`. In those cases protect the base branch like the default one.
 
