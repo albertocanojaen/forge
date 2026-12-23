@@ -38,7 +38,11 @@ const baseSchema = z.strictObject({
   branch: z.string().min(1),
   sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
 });
-const setupSchema = z.strictObject({ base: baseSchema, paths: z.array(z.string()) });
+const setupSchema = z.strictObject({
+  base: baseSchema,
+  paths: z.array(z.string()),
+  work: z.string().optional(),
+});
 // Only the types. The rules are those of `forge.yml`, whose messages say what is wrong.
 const settingsSchema = z.strictObject({
   base: baseSchema,
@@ -227,7 +231,14 @@ export function createApp({ token, port, page, repos, api, own, service, log }: 
   };
   const repoPath = "/:token/api/repos/:owner/:name";
   app.get(`${repoPath}/checks`, async (c) => c.json({ checks: await readChecks(api, repoOf(c)) }));
-  app.get(`${repoPath}/setup`, async (c) => c.json(await readSetup(api, repoOf(c), own)));
+  app.get(`${repoPath}/setup`, async (c) =>
+    c.json(
+      await readSetup(api, repoOf(c), own, {
+        work: c.req.query("work"),
+        target: c.req.query("target"),
+      }),
+    ),
+  );
   app.post(`${repoPath}/setup`, async (c) =>
     c.json(await openSetup(api, repoOf(c), own, await bodyOf(c, setupSchema))),
   );

@@ -31,7 +31,9 @@ export function useSend(path: string) {
 
 export function SetupView({ repo }: { repo: string }) {
   const checks = useLoad<{ checks: Check[] }>(`repos/${repo}/checks`);
-  const setup = useLoad<Setup>(`repos/${repo}/setup`);
+  const [choice, setChoice] = useState<{ work?: string; target?: string }>({});
+  const query = new URLSearchParams(choice).toString();
+  const setup = useLoad<Setup>(`repos/${repo}/setup${query && `?${query}`}`);
   return (
     <>
       <section>
@@ -53,9 +55,91 @@ export function SetupView({ repo }: { repo: string }) {
         <h3>Files of Forge</h3>
         {setup.error && <Problem text={setup.error} retry={setup.reload} />}
         {!setup.data && !setup.error && <Skeleton rows={3} />}
-        {setup.data && <Files key={setup.data.base.sha} repo={repo} setup={setup.data} />}
+        {(setup.data || choice.work) && (
+          <BranchChoice
+            key={`${choice.work}`}
+            setup={setup.data}
+            work={choice.work ?? setup.data?.defaultBranch ?? ""}
+            onChoose={setChoice}
+          />
+        )}
+        {setup.data && (
+          <Files
+            key={`${setup.data.base.branch} ${setup.data.base.sha}`}
+            repo={repo}
+            setup={setup.data}
+          />
+        )}
       </section>
     </>
+  );
+}
+
+type BranchProps = {
+  /** Nothing when the branch cannot be read. */
+  setup: Setup | undefined;
+  work: string;
+  onChoose: (choice: { work?: string; target?: string }) => void;
+};
+
+/** Where the agents work from. The files must be there and on the default branch. */
+function BranchChoice({ setup, work, onChoose }: BranchProps) {
+  const [name, setName] = useState(work);
+  const { suggested, defaultBranch, base } = setup ?? {};
+  const other = defaultBranch !== undefined && work !== defaultBranch;
+  return (
+    <div className="form branch">
+      <form
+        className="inline"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onChoose({ work: name.trim() });
+        }}
+      >
+        <label>
+          Branch where the work happens
+          <input
+            className="code"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </label>
+        <button type="submit" disabled={name.trim() === work}>
+          Use this branch
+        </button>
+      </form>
+      {suggested && (
+        <p>
+          Most of the newest pull requests go to <code>{suggested}</code>.{" "}
+          <button type="button" onClick={() => onChoose({ work: suggested })}>
+            Work from {suggested}
+          </button>
+        </p>
+      )}
+      {other && (
+        <fieldset>
+          <legend>Open the pull request to</legend>
+          <p className="quiet">
+            The files must be on both branches: GitHub starts Forge from{" "}
+            <code>{defaultBranch}</code>, and a run takes its settings from <code>{work}</code>.
+          </p>
+          {[work, defaultBranch].map((branch) => (
+            <label key={branch} className="pick">
+              <input
+                type="radio"
+                name="target"
+                checked={base?.branch === branch}
+                onChange={() => onChoose({ work, target: branch })}
+              />
+              {branch}
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </div>
   );
 }
 
@@ -87,7 +171,7 @@ function CheckRow({ check: { name, state, help, command, url } }: { check: Check
 const FILE_WORDS = { new: "New", same: "Already right", different: "Replaces your file" };
 
 function Files({ repo, setup }: { repo: string; setup: Setup }) {
-  const { files, found, todo, base } = setup;
+  const { files, found, todo, base, work } = setup;
   // A file that somebody wrote is only replaced when a person chooses it.
   const [paths, setPaths] = useState(
     files.filter(({ state }) => state === "new").map(({ path }) => path),
@@ -133,7 +217,7 @@ function Files({ repo, setup }: { repo: string; setup: Setup }) {
           type="button"
           className="main"
           disabled={busy || paths.length === 0}
-          onClick={() => send({ base, paths })}
+          onClick={() => send({ base, paths, work })}
         >
           {busy
             ? "Opening…"

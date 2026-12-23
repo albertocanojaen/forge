@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { type InitPlan, lineDiff, planInit } from "./core/init.js";
+import { findPackages } from "./core/packages.js";
 import { readUntrustedFile } from "./report/untrusted-file.js";
 
 const MAX_FILE_BYTES = 100_000;
@@ -37,7 +38,7 @@ export async function init(options: InitOptions): Promise<number> {
   try {
     const { values } = parseArgs({ args: options.args, options: { commit: { type: "string" } } });
     const commit = values.commit ?? options.commit ?? packedCommit();
-    const plan = planFor(realpathSync(folder), commit);
+    const plan = await planFor(realpathSync(folder), commit);
     // Looks at every path before the first change, so a problem leaves the repo as it was.
     const files = plan.files.map((file) => ({ ...file, old: readTarget(folder, file.path) }));
     for (const line of plan.found) log(line);
@@ -93,15 +94,39 @@ export function packedCommit(): string {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : "";
 }
 
-function planFor(folder: string, commit: string): InitPlan {
+async function planFor(folder: string, commit: string): Promise<InitPlan> {
   const rootFiles = readdirSync(folder);
   if (!rootFiles.includes("package.json") || !rootFiles.includes(".git")) {
     throw new Error("Run this in the root folder of a Git repo that has a package.json.");
   }
+  const packageJson = readUntrustedFile(folder, "package.json", 1_000_000) ?? "";
+  const pnpmWorkspace = readUntrustedFile(folder, "pnpm-workspace.yaml", MAX_FILE_BYTES);
+  // A folder or file that cannot be read is no package for Forge.
+  const packages = await findPackages(
+    { packageJson, pnpmWorkspace },
+    {
+      folders: async (place) => {
+        try {
+          const found = readdirSync(join(folder, place), { withFileTypes: true });
+          return found.filter((one) => one.isDirectory()).map(({ name }) => name);
+        } catch {
+          return [];
+        }
+      },
+      text: async (path) => {
+        try {
+          return readUntrustedFile(folder, path, 1_000_000);
+        } catch {
+          return undefined;
+        }
+      },
+    },
+  );
   const facts = {
-    packageJson: readUntrustedFile(folder, "package.json", 1_000_000) ?? "",
+    packageJson,
     rootFiles,
     yarnLock: readUntrustedFile(folder, "yarn.lock", MAX_LOCK_BYTES),
+    packages,
   };
   return planInit({ facts, commit, story: storyTemplate() });
 }
