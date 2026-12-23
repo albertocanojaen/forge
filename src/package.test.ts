@@ -42,7 +42,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-it("AC1 packs only the built code, its commit, the story template, the license, the readme and package.json", () => {
+it("AC1 packs only the built code, its commit, the templates, the license, the readme and package.json", () => {
   // A file from an older build must not get into the package.
   mkdirSync(join(repo, "dist"), { recursive: true });
   writeFileSync(join(repo, "dist/old.test.js"), "");
@@ -52,6 +52,9 @@ it("AC1 packs only the built code, its commit, the story template, the license, 
   const code = readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
     .filter((name) => /(?<!\.(test|spec|fake))\.ts$/.test(name) && !name.startsWith("ui/"))
     .map((name) => `package/dist/${name.replace(/\.ts$/, ".js")}`);
+  const templates = readdirSync(join(repo, "templates"), { recursive: true, withFileTypes: true })
+    .filter((one) => one.isFile())
+    .map((one) => `package${join(one.parentPath, one.name).slice(repo.replace(/\/$/, "").length)}`);
   // npm and pnpm always add the readme.
   const added = ["dist/commit", ".github/ISSUE_TEMPLATE/story.md"];
   const rest = [...added, "LICENSE", "README.md", "package.json"].map((name) => `package/${name}`);
@@ -68,7 +71,12 @@ it("AC1 packs only the built code, its commit, the story template, the license, 
       )
       .sort(),
   ).toEqual(
-    [...code, ...rest, ...[...page, ...logos].map((name) => `package/dist/ui/${name}`)].sort(),
+    [
+      ...code,
+      ...templates,
+      ...rest,
+      ...[...page, ...logos].map((name) => `package/dist/ui/${name}`),
+    ].sort(),
   );
   const { dependencies } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
   expect(Object.keys(dependencies)).toEqual([

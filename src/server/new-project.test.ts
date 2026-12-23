@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { createTerminals } from "../agent/terminal.js";
 import { createApi } from "../github/api.js";
+import { createTemplates } from "../templates.js";
 import { createProjects } from "./new-project.js";
 import { createRepoList } from "./repo-list.js";
 
@@ -17,7 +18,12 @@ const story = (key: string, needs: string[] = []) => ({
   needs,
 });
 const text = stringify({
-  project: { name: "shop", layout: "spa" },
+  project: { name: "shop", template: "web" },
+  decisions: ["shape", "apps", "data", "services", "delivery"].map((topic) => ({
+    topic,
+    choice: `Our ${topic}`,
+    why: "It is enough.",
+  })),
   stories: [story("a"), story("b", ["a"])],
 });
 
@@ -85,9 +91,11 @@ function setUp() {
     own: { commit: "", story: "" },
     repos,
     terminals: createTerminals({ root: join(folder, "plans"), environment: {} }),
+    templates: createTemplates(),
     log: (line) => expect.fail(line),
     urlOf: () => `file://${remote()}`,
-    make: async ({ parent, name }) => {
+    make: async ({ parent, plan }) => {
+      const { name } = plan.project;
       made += 1;
       mkdirSync(join(parent, name), { recursive: true });
       writeFileSync(join(parent, name, "package.json"), "{}");
@@ -105,7 +113,13 @@ function setUp() {
 it("AC2 of #115 shows what would be created, and creates nothing", async () => {
   const review = await setUp().projects.review(text);
   expect(review).toMatchObject({ name: "shop", owners: ["ann", "team"] });
-  expect(review.commands[0]).toMatch(/^npm exec --yes -- create-vite@[\d.]+ shop /);
+  expect(review.commands[0]).toMatch(/^npm install --ignore-scripts/);
+  expect(review).toMatchObject({ template: "Web page", parts: [] });
+  expect(review.decisions[0]).toEqual({
+    topic: "shape",
+    choice: "Our shape",
+    why: "It is enough.",
+  });
   expect(review.stories.map(({ key }) => key)).toEqual(["a", "b"]);
   expect([github.writes, made]).toEqual([[], 0]);
   const other = stringify({ stories: [story("a")] });

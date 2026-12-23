@@ -3,8 +3,9 @@ import { accessSync, constants, existsSync, mkdirSync, renameSync, statSync } fr
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import type { IPty } from "@lydell/node-pty";
 import { ExplainedError } from "../core/failure.js";
-import { NEW_PROJECT_PROMPT, PLAN_FILE, PLAN_PROMPT } from "../core/plan.js";
+import { newProjectPrompt, PLAN_FILE, PLAN_PROMPT } from "../core/plan.js";
 import { readUntrustedFile } from "../report/untrusted-file.js";
+import { createTemplates } from "../templates.js";
 
 /** The agents that a person can talk to. None gets an option that turns off its questions. */
 const AGENTS = {
@@ -62,12 +63,19 @@ type Options = {
   /** Has one folder for each repo. */
   root: string;
   environment: NodeJS.ProcessEnv;
+  /** What an agent gets when there is no repo yet. */
+  newPrompt?: () => string;
   /** How long an agent gets to end by itself. */
   graceMs?: number;
 };
 
 /** Runs the agents of this computer for a person, one for each repo, with the login they have. */
-export function createTerminals({ root, environment, graceMs = 3_000 }: Options) {
+export function createTerminals({
+  root,
+  environment,
+  newPrompt = () => newProjectPrompt(createTemplates().list()),
+  graceMs = 3_000,
+}: Options) {
   const sessions = new Map<string, Session>();
   const keyOf = (repo: string) => repo.toLowerCase();
   const folderOf = (repo: string) => join(root, ...keyOf(repo).split("/"));
@@ -137,7 +145,7 @@ export function createTerminals({ root, environment, graceMs = 3_000 }: Options)
         repo === DRAFT
           ? "This folder is only for the plan."
           : `The project is the GitHub repo ${repo}. This folder is only for the plan, and has no code of the project.`;
-      const prompt = `${repo === DRAFT ? NEW_PROJECT_PROMPT : PLAN_PROMPT}\n${place}\n`;
+      const prompt = `${repo === DRAFT ? newPrompt() : PLAN_PROMPT}\n${place}\n`;
       const pty = spawn(program, args(prompt), {
         ...size,
         name: "xterm-256color",

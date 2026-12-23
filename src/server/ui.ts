@@ -9,6 +9,7 @@ import type { Service } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
 import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
+import { createTemplates } from "../templates.js";
 import { createApp, type PageFiles } from "./app.js";
 import { ghToken } from "./login.js";
 import { createProjects, type ProjectOptions } from "./new-project.js";
@@ -59,6 +60,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
     const projects = createProjects({
       root: join(data, "projects"),
       token: ghToken,
+      templates: createTemplates(),
       ...{ api, own, repos, terminals, log },
       ...options.projects,
     });

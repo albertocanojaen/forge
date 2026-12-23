@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
 import { stringify } from "yaml";
-import { issueBody, keyIn, NEW_PROJECT_PROMPT, PLAN_PROMPT, parsePlan } from "./plan.js";
+import {
+  architectureText,
+  issueBody,
+  keyIn,
+  newProjectPrompt,
+  PLAN_PROMPT,
+  parsePlan,
+} from "./plan.js";
 import { parseWorkItem } from "./work-item.js";
 
 const story = (change: object = {}) => ({
@@ -75,16 +82,49 @@ it.each([
   expect(() => read(story(change))).toThrow(/cart: a run (would not|cannot) read/);
 });
 
-it("AC1 of #115 gives a prompt for a new project, with an example that is a valid plan", () => {
-  const example = NEW_PROJECT_PROMPT.split("in this format:\n\n")[1]?.split("\nRules:")[0] ?? "";
-  expect(parsePlan(example).project).toEqual({ name: "small-shop", layout: "spa" });
+const TOPICS = ["shape", "apps", "data", "services", "delivery"];
+const decisions = TOPICS.map((topic) => ({ topic, choice: `Our ${topic}`, why: "Simple." }));
+const project = { name: "shop", template: "product", parts: ["web"] };
+
+it("AC1 of #123 asks for the architecture before the stories, with an example that is valid", () => {
+  const manifest = {
+    name: "Product",
+    description: "A whole product",
+    commands: ["x"],
+    parts: { web: { description: "A page", needs: ["api"], insert: [] } },
+  };
+  const prompt = newProjectPrompt([{ id: "product", manifest }]);
+  const example = prompt.split("in this format:\n\n")[1]?.split("\nRules:")[0] ?? "";
+  expect(parsePlan(example).project).toMatchObject({ name: "small-shop", template: "product" });
+  for (const topic of TOPICS) expect(prompt).toContain(`   - ${topic}: `);
+  expect(prompt).toContain("- product: A whole product");
+  expect(prompt).toContain("- web: A page (adds api)");
+  expect(prompt.indexOf("- shape: ")).toBeLessThan(prompt.indexOf("Write the stories"));
   expect(PLAN_PROMPT).not.toContain("project:");
+});
+
+it("AC2 of #123 says which topic is not decided, only for a new project", () => {
+  const left = decisions.filter(({ topic }) => topic !== "data");
+  const source = stringify({ project, decisions: left, stories: [story()] });
+  expect(() => parsePlan(source)).toThrow('decisions: nothing is decided about "data"');
+  expect(parsePlan(stringify({ stories: [story()] })).decisions).toEqual([]);
+});
+
+it("AC5 of #123 writes all decisions for the repo", () => {
+  const more = [...decisions, { topic: "data", choice: "Files in S3", why: "They are large." }];
+  const text = architectureText(
+    parsePlan(stringify({ brief: "A shop.", project, decisions: more, stories: [story()] })),
+  );
+  expect(text).toContain("A shop.\n\nMade from the template `product` with web.");
+  expect(text).toContain(
+    "- **Our data**\n  Why: Simple.\n- **Files in S3**\n  Why: They are large.",
+  );
 });
 
 it.each(["../x", "-rf", "a b", "$(id)", "a;b", "A", ""])(
   "AC6 of #115 refuses the project name %j",
   (name) => {
-    const source = stringify({ project: { name, layout: "spa" }, stories: [story()] });
+    const source = stringify({ project: { ...project, name }, decisions, stories: [story()] });
     expect(() => parsePlan(source)).toThrow("project name: ");
   },
 );

@@ -29,7 +29,7 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | More agents | GitHub Copilot, then OpenCode, chosen in `forge.yml` | No |
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
 | Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
-| New project | From the plan, the local page creates a repo with a generated app that has a passing test, and the issues. The first layout is a web page with Vite | No |
+| New project | From the plan, the local page creates a repo from a template and its parts, with passing tests, the decisions about the architecture, and the issues | No |
 | Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
 | Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | Yes |
 | Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |
@@ -217,6 +217,7 @@ At least half of 10 PRs, from two different repos, are merged with small edits o
 | --- | --- |
 | Hono for the local server, React and Vite only to build the page | The page needs something they cannot do |
 | Settings in YAML files, history on GitHub, no database | Reading the history from GitHub is too slow |
+| A template is a folder of files with a `forge-template.yml`, not a program | A part needs to change what another part wrote |
 | One package instead of a monorepo | A second package needs to share code with this one |
 | No `FORGE.md`; agents read `AGENTS.md` | A role needs instructions that people and other agents must not see |
 | Label as trigger | People ask to work from the board and accept hosting a GitHub App |
