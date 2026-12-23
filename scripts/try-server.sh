@@ -12,13 +12,15 @@ fail() { echo "FAILED: $*" >&2; exit 1; }
 cd "$project"
 ssh-keygen -q -t ed25519 -N "" -f "$work/deploy_key"
 logins() { sudo sshd -T | grep '^passwordauthentication'; }
-prepare() { sudo bash deploy/server.sh "$@" staging=staging.localhost production=production.localhost; }
+address="$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
+prepare() { sudo bash deploy/server.sh "$@" address="$address" staging=staging.localhost production=production.localhost; }
 
 say "Without a key for the login, SSH stays as it is"
 sudo apt-get install -qy openssh-server >/dev/null
 sudo install -d /run/sshd
 sudo systemctl start ssh
-# A runner has web servers that a new server does not have.
+# A runner has web servers that a new server does not have. One of GitHub can listen on a local
+# address, and stays, so the proxy takes only the main address of the runner.
 sudo systemctl stop nginx apache2 2>/dev/null || true
 [[ ! -s ~/.ssh/authorized_keys ]] || fail "this runner has a key already"
 before="$(logins)"
@@ -54,7 +56,7 @@ for environment in staging production; do
 done
 
 # Names that end in .localhost get a certificate that only this server knows.
-get() { curl --insecure --fail --silent --max-time 20 --retry 5 --retry-all-errors "$@"; }
+get() { curl --resolve "staging.localhost:443:$address" --resolve "production.localhost:443:$address" --insecure --fail --silent --max-time 20 --retry 5 --retry-all-errors "$@"; }
 get https://staging.localhost/api/health
 get --json '{"text":"Only here"}' https://staging.localhost/api/notes >/dev/null
 get https://staging.localhost/api/notes | grep "Only here" >/dev/null || fail "staging lost a note"
