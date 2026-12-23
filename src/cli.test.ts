@@ -74,6 +74,8 @@ describe("the built CLI", () => {
         requests.push(`${request.method} ${request.url}`);
         if (request.url?.endsWith("/permission")) {
           response.end(JSON.stringify({ permission, user: { id: 7 } }));
+        } else if (request.url?.includes("/pulls?")) {
+          response.end("[]");
         } else {
           response.writeHead(request.method === "POST" ? 201 : 404).end("{}");
         }
@@ -123,6 +125,7 @@ describe("the built CLI", () => {
       expect(requests).toEqual([
         "GET /repos/o/r/collaborators/ana/permission",
         `GET /repos/o/r/contents/forge.yml?ref=${sha}`,
+        "GET /repos/o/r/pulls?state=open&head=o%3Aforge%2Fissue-6",
       ]);
     });
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ConfigError, parseConfig } from "./config.js";
+import { type OpenPullRequest, openPullsProblem, workBranch } from "./open-pulls.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
 export const READY_LABEL = "forge:ready";
@@ -12,6 +13,8 @@ export type GateGitHub = {
   readFile(path: string, ref: string): Promise<string | undefined>;
   /** The newest commit of a branch, or `undefined` when there is no such branch. */
   branchTip(branch: string): Promise<string | undefined>;
+  /** The open PRs of a branch in this repo. */
+  openPullRequests(branch: string): Promise<OpenPullRequest[]>;
 };
 
 export type GateInput = {
@@ -70,15 +73,17 @@ export async function runGate(input: GateInput): Promise<GateResult> {
     );
   }
 
+  let workItem: WorkItem;
+  let baseBranch: string;
   try {
-    const { baseSha, baseBranch } = await findBase(input);
-    const workItem = parseWorkItem({
+    const base = await findBase(input);
+    baseBranch = base.baseBranch;
+    workItem = parseWorkItem({
       issue: issue.number,
       title: issue.title,
       body: issue.body,
-      baseSha,
+      baseSha: base.baseSha,
     });
-    return { allowed: true, workItem, baseBranch };
   } catch (error) {
     if (error instanceof WorkItemError || error instanceof ConfigError) {
       return refuse(`Forge did not start. ${error.message}`);
@@ -87,6 +92,20 @@ export async function runGate(input: GateInput): Promise<GateResult> {
       `Forge did not start, because it could not read \`forge.yml\` or this issue. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
     );
   }
+
+  // `publish` checks this again. Here it saves the cost of a run that cannot be published.
+  const branch = workBranch(issue.number);
+  let pulls: OpenPullRequest[];
+  try {
+    pulls = await github.openPullRequests(branch);
+  } catch {
+    return refuse(
+      `Forge did not start, because it could not look for open pull requests of \`${branch}\`. Check that the workflow gives \`pull-requests\` access, remove the label \`${READY_LABEL}\` and add it again to retry.`,
+    );
+  }
+  const problem = openPullsProblem(pulls, branch, baseBranch);
+  if (problem) return refuse(`Forge did not start. ${problem}`);
+  return { allowed: true, workItem, baseBranch };
 }
 
 /** Looks up the base once, so that all jobs use the same commit when the branch moves later. */

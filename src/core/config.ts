@@ -74,8 +74,9 @@ const configSchema = z.strictObject({
 
 export type Config = z.infer<typeof configSchema>;
 
+// Without `base_branch`, because a person who copies the example would send the PRs elsewhere.
 const EXAMPLE = {
-  ...configSchema.parse({ base_branch: "staging" }),
+  ...configSchema.parse({}),
   guardrails: { protected_paths: ["infra/**"] },
 };
 
@@ -111,7 +112,8 @@ function parseYaml(source: string): unknown {
 
 function describe(path: PropertyKey[], problem: string): string {
   const key = path.map(String).join(".") || "(whole file)";
-  const example = stringify(exampleFor(path, EXAMPLE)).trimEnd().replaceAll("\n", "\n    ");
+  const good = path[0] === "base_branch" ? { base_branch: "staging" } : EXAMPLE;
+  const example = stringify(exampleFor(path, good)).trimEnd().replaceAll("\n", "\n    ");
   return `- ${key}: ${problem}\n  Valid example:\n    ${example}\n`;
 }
 

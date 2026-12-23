@@ -153,7 +153,7 @@ describe("pull requests", () => {
     head: { ref: "forge/issue-8", repo: { full_name } },
   });
 
-  it("AC3 finds the open PR of the branch, but not one from a fork", async () => {
+  it("AC1 AC2 finds every open PR of the branch, but not one from a fork", async () => {
     const urls: unknown[] = [];
     const github = client(async (url) => {
       urls.push(url);
@@ -161,17 +161,13 @@ describe("pull requests", () => {
         JSON.stringify([pull(1, "x/r"), pull(2, "O/r"), pull(3, "o/r", "staging")]),
       );
     });
-    const find = (base: string) => github.findOpenPullRequest("forge/issue-8", base);
-    expect(await find("main")).toEqual({ number: 2, base: "main" });
-    expect(await find("staging")).toEqual({ number: 3, base: "staging" });
-    expect(await find("other")).toEqual({ number: 2, base: "main" });
-    expect(urls.slice(0, 1)).toEqual([
-      "https://api.test/repos/o/r/pulls?state=open&head=o%3Aforge%2Fissue-8",
+    expect(await github.openPullRequests("forge/issue-8")).toEqual([
+      { number: 2, base: "main" },
+      { number: 3, base: "staging" },
     ]);
-    expect(await answer(200, "[]").findOpenPullRequest("forge/issue-8", "main")).toBeUndefined();
-    await expect(answer(500, "[]").findOpenPullRequest("x", "main")).rejects.toThrow(
-      "answered 500",
-    );
+    expect(urls).toEqual(["https://api.test/repos/o/r/pulls?state=open&head=o%3Aforge%2Fissue-8"]);
+    expect(await answer(200, "[]").openPullRequests("forge/issue-8")).toEqual([]);
+    await expect(answer(500, "[]").openPullRequests("x")).rejects.toThrow("answered 500");
   });
 
   it("AC1 opens the PR as a draft", async () => {

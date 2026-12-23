@@ -32,6 +32,10 @@ async function gate(event: unknown, github: Partial<GateGitHub> = {}) {
         calls.push(`tip ${branch}`);
         return stagingSha;
       },
+      openPullRequests: async (branch) => {
+        calls.push(`pulls ${branch}`);
+        return [];
+      },
       ...github,
     },
   });
@@ -48,7 +52,7 @@ it.each(["admin", "write"])("AC1 gives the work item to a person with %s access"
 
 it("AC1 checks the person who added the label and reads forge.yml from the base commit", async () => {
   const { calls } = await gate(eventWith({ user: { id: 1, login: "author" } }));
-  expect(calls).toEqual(["permission ana 7", `read forge.yml ${baseSha}`]);
+  expect(calls).toEqual(["permission ana 7", `read forge.yml ${baseSha}`, "pulls forge/issue-6"]);
 });
 
 it.each(["read", "triage", "none", "", "WRITE", "constructor"])(
@@ -125,7 +129,7 @@ describe("the base branch", () => {
       baseBranch: "staging",
       workItem: { baseSha: stagingSha },
     });
-    expect(calls).toEqual(["permission ana 7", "tip staging"]);
+    expect(calls).toEqual(["permission ana 7", "tip staging", "pulls forge/issue-6"]);
   });
 
   it.each(["", "base_branch: main"])(
@@ -133,7 +137,7 @@ describe("the base branch", () => {
     async (config) => {
       const { result, calls } = await gate(eventWith(), files(config));
       expect(result).toMatchObject({ baseBranch: "main", workItem: { baseSha } });
-      expect(calls).toEqual(["permission ana 7"]);
+      expect(calls).toEqual(["permission ana 7", "pulls forge/issue-6"]);
     },
   );
 
@@ -150,6 +154,39 @@ describe("the base branch", () => {
     });
     expect(result.allowed).toBe(false);
     expect(reason).toContain(text);
+    expect(reason).not.toContain("secret");
+  });
+});
+
+describe("the open pull requests of the issue", () => {
+  const toMain = { number: 40, base: "main" };
+  const toStaging = { number: 41, base: "staging" };
+  const withPulls = (config: string, ...pulls: (typeof toMain)[]) =>
+    gate(eventWith(), { ...files(config, ""), openPullRequests: async () => pulls });
+
+  it.each([
+    ["", toStaging, "#41 of `forge/issue-6` goes to `staging`, but this run works from `main`"],
+    ["base_branch: staging", toMain, "#40 of `forge/issue-6` goes to `main`, but this run works"],
+  ])("AC1 stops for a PR to another base with the config '%s'", async (config, pull, text) => {
+    const { result, reason } = await withPulls(config, pull);
+    expect(result.allowed).toBe(false);
+    expect(reason).toContain(text);
+  });
+
+  it("AC2 stops for two PRs, also when one of them fits", async () => {
+    const { result, reason } = await withPulls("", toMain, toStaging);
+    expect(result.allowed).toBe(false);
+    expect(reason).toContain("more than one open pull request: #40 to `main`, #41 to `staging`");
+  });
+
+  it("AC1 goes on with one PR to the same base", async () => {
+    expect((await withPulls("base_branch: staging", toStaging)).result.allowed).toBe(true);
+  });
+
+  it("AC1 stops when GitHub does not answer, without the details", async () => {
+    const { result, reason } = await gate(eventWith(), { openPullRequests: fail });
+    expect(result.allowed).toBe(false);
+    expect(reason).toContain("could not look for open pull requests");
     expect(reason).not.toContain("secret");
   });
 });
