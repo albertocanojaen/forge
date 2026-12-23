@@ -395,6 +395,10 @@ it("AC4 lets a second run on the same issue wait, and other labels do not replac
 });
 
 type Scenario = {
+  /** The `forge.yml` of the default branch. */
+  config?: string;
+  /** The `forge.yml` of a branch `staging`, which changes after the gate. */
+  staging?: string;
   /** Scripts that replace the stand-ins for programs. */
   programs?: Record<string, string>;
   permission?: string;
@@ -418,6 +422,8 @@ const PASSED = '<testsuite><testcase name="AC1 x"/></testsuite>';
 /** Runs the steps of every job like GitHub does, and gives what reached GitHub. */
 async function runWorkflow(scenario: Scenario = {}) {
   const {
+    config,
+    staging,
     programs = {},
     permission = "write",
     cancel,
@@ -450,6 +456,14 @@ async function runWorkflow(scenario: Scenario = {}) {
           .end('{ "number": 41, "head": { "ref": "forge/issue-9", "repo": null } }');
       else if (request.url?.endsWith("/permission")) {
         response.end(JSON.stringify({ permission, user: { id: 7 } }));
+      } else if (config && request.url?.includes("/contents/forge.yml?ref=")) {
+        const ref = request.url.split("=")[1];
+        response.end(git("--git-dir", "o/r.git", "show", `${ref}:forge.yml`));
+      } else if (staging && request.url?.endsWith("/git/ref/heads/staging")) {
+        const sha = git("--git-dir", "o/r.git", "rev-parse", "staging");
+        response.end(
+          JSON.stringify({ ref: "refs/heads/staging", object: { type: "commit", sha } }),
+        );
       } else if (request.url?.includes("/pulls?")) response.end("[]");
       else if (request.url?.includes("/issues/41/comments?"))
         response.end(JSON.stringify(comments));
@@ -463,10 +477,18 @@ async function runWorkflow(scenario: Scenario = {}) {
     // The repo that Forge works on.
     git("init", "--quiet", "--initial-branch=main", "work");
     writeFileSync(at("work/a.txt"), "old\n");
-    git("-C", "work", "add", "--all");
-    git("-C", "work", "commit", "--quiet", "--message", "base");
+    const commit = (files: Record<string, string>) => {
+      for (const [name, text] of Object.entries(files)) writeFileSync(at("work", name), text);
+      git("-C", "work", "add", "--all");
+      git("-C", "work", "commit", "--quiet", "--message", "base");
+      return git("-C", "work", "rev-parse", "HEAD");
+    };
+    const sha = commit(config ? { "forge.yml": config } : {});
+    if (staging) {
+      git("-C", "work", "checkout", "--quiet", "-b", "staging");
+      commit({ "forge.yml": staging, "AGENTS.md": "rules of staging\n" });
+    }
     git("clone", "--quiet", "--bare", "work", "o/r.git");
-    const sha = git("-C", "work", "rev-parse", "HEAD");
     // The repo of Forge, which is another one.
     git("init", "--quiet", "--initial-branch=main", "forge");
     git("-C", "forge", "commit", "--quiet", "--allow-empty", "--message", "forge");
@@ -645,6 +667,10 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       }
       needs[name].result = failed ? "failure" : "success";
       for (const [key, value] of Object.entries(job.outputs ?? {})) outputs[key] = fill(value);
+      if (name === "gate" && staging) {
+        commit({ "forge.yml": "app: { test: exit 9 }\n", "AGENTS.md": "later rules\n" });
+        git("-C", "work", "push", "--quiet", at("o/r.git"), "staging");
+      }
       if (name === "publish" && !failed) {
         // Somebody pushes to the branch before the tests run.
         git("clone", "--quiet", "--branch=forge/issue-9", "o/r.git", "person");
@@ -661,8 +687,10 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
     const artifact = (id: string) =>
       existsSync(at("artifacts", id)) ? readdirSync(at("artifacts", id)).sort() : undefined;
     const reportFolder = at("report", "workspace", "verify");
+    const show = (what: string) => git("--git-dir", "o/r.git", "show", what);
     return {
       errors,
+      agentsFile: pushed && staging ? show("forge/issue-9~2:AGENTS.md") : undefined,
       uploaded: { results: artifact("test-results"), screenshots: artifact("screenshots") },
       inReport: existsSync(reportFolder) ? readdirSync(reportFolder).sort() : undefined,
       results: Object.values(needs).map(({ result }) => result),
@@ -686,6 +714,24 @@ it("AC1 AC3 a good run turns an issue with shell code into a draft PR and clears
     "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
   ]);
   expect(bodies[0]).toMatchObject({ draft: true, head: "forge/issue-9" });
+}, 60_000);
+
+it("AC1 AC2 a run from another branch uses one commit of it in every job, also when it moves", async () => {
+  const claude = `const fs = require("node:fs");
+if (fs.readFileSync("AGENTS.md", "utf8") !== "rules of staging\\n") process.exit(1);
+fs.writeFileSync("a.txt", "new\\n");
+console.log('{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}');`;
+  const { errors, writes, bodies, text, agentsFile } = await runWorkflow({
+    config: "base_branch: staging\napp: { test: exit 9 }\n",
+    staging: "app: { test: pnpm test }\n",
+    programs: { claude },
+  });
+  expect(errors).toEqual([]);
+  expect([text, agentsFile]).toEqual(["new", "rules of staging"]);
+  expect(writes[0]).toBe("POST /repos/o/r/pulls");
+  expect(bodies[0]).toMatchObject({ base: "staging", body: expect.stringContaining("by hand") });
+  // Only the tests of the fixed commit pass.
+  expect(JSON.stringify(bodies[1])).toContain("0 failed, 1 passed");
 }, 60_000);
 
 it("AC1 AC2 AC4 AC5 updates the proof of an earlier run on the pull request", async () => {
@@ -773,6 +819,7 @@ process.exit(require("node:child_process").spawnSync("git", process.argv.slice(2
 it.each<[string, Scenario, string, string]>([
   ["build fails", { programs: { pnpm: crash } }, "build", "could not read why"],
   ["the gate refuses", { permission: "read" }, "gate", "only people with write access"],
+  ["the base branch is gone", { config: "base_branch: x" }, "gate", "`x` of `base_branch`"],
   ["the agent crashes", { programs: { claude: crash } }, "implement", "stopped with an error"],
   ["the patch is refused", { programs: { claude: protectedChange } }, "publish", "is protected"],
   ["publish crashes", { programs: { git: crashInPublish } }, "publish", "before it could say why"],

@@ -24,6 +24,19 @@ const protectedPath = text
     error: 'use only names, "*", "**" and "?"; write one path per line instead of "{a,b}"',
   });
 
+// Less than git allows, so that a name is never an option, another kind of ref or Markdown.
+const branchName = text.max(200).refine(
+  (name) =>
+    /^\w[\w./-]*$/.test(name) &&
+    !/\.\.|\/[./]|[./]$|\.lock(\/|$)|^refs\/|^HEAD$/i.test(name) &&
+    // A branch with work of the agent must not give the config and instructions of the next run.
+    !/^forge\/issue-/i.test(name),
+  {
+    error:
+      'use the plain name of a branch, with only letters, numbers and "." "_" "-" "/", and not a branch of Forge ("forge/issue-…")',
+  },
+);
+
 const junitPath = text.superRefine((path, context) => {
   const message = junitPathProblem(path);
   if (message) context.addIssue({ code: "custom", message });
@@ -31,6 +44,8 @@ const junitPath = text.superRefine((path, context) => {
 
 const configSchema = z.strictObject({
   version: z.literal(1).default(1),
+  /** Counts only in the `forge.yml` of the default branch. The gate is the only one that reads it. */
+  base_branch: branchName.optional(),
   agent: z
     .strictObject({
       model: text.default("claude-sonnet-5-6"),
@@ -60,7 +75,7 @@ const configSchema = z.strictObject({
 export type Config = z.infer<typeof configSchema>;
 
 const EXAMPLE = {
-  ...configSchema.parse({}),
+  ...configSchema.parse({ base_branch: "staging" }),
   guardrails: { protected_paths: ["infra/**"] },
 };
 

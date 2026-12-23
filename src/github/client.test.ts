@@ -48,6 +48,26 @@ describe("readFile", () => {
   });
 });
 
+describe("branchTip", () => {
+  const sha = "a".repeat(40);
+  const ref = (name: string, type = "commit") =>
+    JSON.stringify({ ref: `refs/heads/${name}`, object: { type, sha } });
+
+  it("AC1 AC3 gives the newest commit, and undefined only when there is no such branch", async () => {
+    const urls: unknown[] = [];
+    const github = client(async (url) => {
+      urls.push(url);
+      return new Response(ref("release/1.x"));
+    });
+    expect(await github.branchTip("release/1.x")).toBe(sha);
+    expect(urls).toEqual(["https://api.test/repos/o/r/git/ref/heads/release/1.x"]);
+    expect(await answer(404, "{}").branchTip("x")).toBeUndefined();
+    await expect(answer(500, ref("x")).branchTip("x")).rejects.toThrow("answered 500");
+    await expect(answer(200, ref("x2")).branchTip("x")).rejects.toThrow("another branch");
+    await expect(answer(200, ref("x", "tag")).branchTip("x")).rejects.toThrow();
+  });
+});
+
 describe("comment", () => {
   it("AC2 sends the text as JSON", async () => {
     let sent: unknown;
@@ -127,8 +147,9 @@ describe("labels", () => {
 });
 
 describe("pull requests", () => {
-  const pull = (number: number, full_name: string) => ({
+  const pull = (number: number, full_name: string, base = "main") => ({
     number,
+    base: { ref: base },
     head: { ref: "forge/issue-8", repo: { full_name } },
   });
 
@@ -136,12 +157,21 @@ describe("pull requests", () => {
     const urls: unknown[] = [];
     const github = client(async (url) => {
       urls.push(url);
-      return new Response(JSON.stringify([pull(1, "x/r"), pull(2, "O/r")]));
+      return new Response(
+        JSON.stringify([pull(1, "x/r"), pull(2, "O/r"), pull(3, "o/r", "staging")]),
+      );
     });
-    expect(await github.findOpenPullRequest("forge/issue-8")).toBe(2);
-    expect(urls).toEqual(["https://api.test/repos/o/r/pulls?state=open&head=o%3Aforge%2Fissue-8"]);
-    expect(await answer(200, "[]").findOpenPullRequest("forge/issue-8")).toBeUndefined();
-    await expect(answer(500, "[]").findOpenPullRequest("x")).rejects.toThrow("answered 500");
+    const find = (base: string) => github.findOpenPullRequest("forge/issue-8", base);
+    expect(await find("main")).toEqual({ number: 2, base: "main" });
+    expect(await find("staging")).toEqual({ number: 3, base: "staging" });
+    expect(await find("other")).toEqual({ number: 2, base: "main" });
+    expect(urls.slice(0, 1)).toEqual([
+      "https://api.test/repos/o/r/pulls?state=open&head=o%3Aforge%2Fissue-8",
+    ]);
+    expect(await answer(200, "[]").findOpenPullRequest("forge/issue-8", "main")).toBeUndefined();
+    await expect(answer(500, "[]").findOpenPullRequest("x", "main")).rejects.toThrow(
+      "answered 500",
+    );
   });
 
   it("AC1 opens the PR as a draft", async () => {
