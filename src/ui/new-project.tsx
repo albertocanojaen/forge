@@ -21,11 +21,90 @@ export const NewProject = ({ onAdd }: Props) => (
     <PlanDesk<ProjectReview> repo={DRAFT} check="new/check" prompt="new-prompt">
       {(review, text) => <Create review={review} text={text} onAdd={onAdd} />}
     </PlanDesk>
+    <Templates />
   </>
 );
 
+type Choice = { id: string; name: string; description: string; commands: string[]; sha?: string };
+
+function Templates() {
+  const { data, error, reload } = useLoad<{ templates: Choice[] }>("new/templates", () => 60);
+  const [repo, setRepo] = useState("");
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const change = async (method: "PUT" | "DELETE", name: string) => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      await call(`new/templates/${name.split("/").map(encodeURIComponent).join("/")}`, method);
+      if (method === "PUT") setRepo("");
+      reload();
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section>
+      <h3>Templates</h3>
+      <ul className="stories">
+        {data?.templates.map(({ id, name, description, commands, sha }) => (
+          <li key={id} className="story file template">
+            <h4>
+              {name} <span className="quiet">{id}</span>
+            </h4>
+            <p>{description}</p>
+            {sha && (
+              <>
+                <p className="quiet">Commit {sha.slice(0, 10)}. A new project runs:</p>
+                <pre className="commands">{commands.join("\n")}</pre>
+                <p className="links">
+                  <button type="button" disabled={busy} onClick={() => change("PUT", id)}>
+                    Take the newest commit
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => change("DELETE", id)}>
+                    Remove
+                  </button>
+                </p>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          change("PUT", repo.trim());
+        }}
+      >
+        <label>
+          Repo of your own template
+          <input
+            value={repo}
+            required
+            placeholder="owner/name"
+            pattern="\\s*[\\w.\\-]+/[\\w.\\-]+\\s*"
+            onChange={(event) => setRepo(event.target.value)}
+          />
+        </label>
+        <p className="quiet">
+          It needs a file forge-template.yml with "name", "description" and "commands". Add it
+          before you start the agent, so that the agent knows it.
+        </p>
+        {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
+        <button type="submit" disabled={busy}>
+          {busy ? "Working…" : "Add the template"}
+        </button>
+      </form>
+    </section>
+  );
+}
+
 function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: string }) {
-  const { name, owners, commands, stories, brief, template, parts, decisions } = review;
+  const { name, owners, repos, stories, brief, decisions } = review;
+  const several = repos.length > 1;
   const [owner, setOwner] = useState(owners[0] ?? "");
   const [hidden, setHidden] = useState(true);
   const [problem, setProblem] = useState<string>();
@@ -35,7 +114,7 @@ function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: 
     found?.job?.state === "working" ? 1 : 60,
   );
   // An older one can be of another plan.
-  const job = data?.job?.repo === repo ? data.job : undefined;
+  const job = data?.job && `${data.job.owner}/${data.job.name}` === repo ? data.job : undefined;
   const busy = asked || job?.state === "working";
   const done = job?.state === "done";
   useEffect(() => {
@@ -63,10 +142,6 @@ function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: 
       <div className="form plan">
         {brief && <p className="brief">{brief}</p>}
         <div>
-          <h4>
-            Template: {template}
-            {parts.length > 0 && ` with ${parts.map(({ id }) => id).join(", ")}`}
-          </h4>
           <dl className="decisions">
             {decisions.map(({ topic, choice, why }) => (
               <div key={`${topic} ${choice}`}>
@@ -95,18 +170,36 @@ function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: 
           />
           Private
         </label>
-        <div>
-          <p className="quiet">These commands make the project on this computer:</p>
-          <pre className="commands">{commands.join("\n")}</pre>
-        </div>
+        {repos.map((one) => (
+          <div key={one.name} className="new-repo">
+            <h4>
+              {one.name}: {one.template}
+              {one.parts.length > 0 && ` with ${one.parts.map(({ id }) => id).join(", ")}`}
+            </h4>
+            {one.from && (
+              <p>
+                <Icon name="stopped" /> This template is not from Forge. It is from {one.from.repo}{" "}
+                at {one.from.sha.slice(0, 10)}. Its commands and tests can do on this computer all
+                that you can do. Go on only when you trust it.
+              </p>
+            )}
+            <p className="quiet">These commands make it on this computer:</p>
+            <pre className="commands">{one.commands.join("\n")}</pre>
+          </div>
+        ))}
         <p className="quiet">
-          The repo gets the project, these decisions, the files of Forge and{" "}
+          {several
+            ? "Each repo gets its project, these decisions and the files of Forge, and they go in the workspace " +
+              name +
+              ". Together they get"
+            : "The repo gets the project, these decisions, the files of Forge and"}{" "}
           {issues(stories.length)}. Read each one: an agent will work from this text, but only after
           you start it.
         </p>
         <ul className="stories">
           {stories.map((story) => (
             <li key={story.key} className="story file">
+              {several && <p className="quiet of-repo">{story.repo}</p>}
               <StoryRow story={story} />
             </li>
           ))}
@@ -122,12 +215,24 @@ function Create({ review, text, onAdd }: Props & { review: ProjectReview; text: 
           <p className="done" role="status">
             <Icon name="review" />
             <span>
-              {repo} is ready. <a href={`#${repo}/setup`}>See what only you can do</a>
+              {repo} is ready. See what only you can do:{" "}
+              {job.repos.map((one, i) => (
+                <span key={one}>
+                  {i > 0 && ", "}
+                  <a href={`#${one}/setup`}>{one}</a>
+                </span>
+              ))}
             </span>
           </p>
         ) : (
           <button type="button" className="main" disabled={busy} onClick={create}>
-            {busy ? "Creating…" : job?.state === "failed" ? "Try again" : `Create ${repo}`}
+            {busy
+              ? "Creating…"
+              : job?.state === "failed"
+                ? "Try again"
+                : several
+                  ? `Create ${repos.length} repos`
+                  : `Create ${repo}`}
           </button>
         )}
       </div>

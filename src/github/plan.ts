@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
-import { issueBody, keyIn, type Plan } from "../core/plan.js";
+import { issueBody, keyIn, type Plan, type PlanStory } from "../core/plan.js";
 import type { Api } from "./api.js";
 
 const issueSchema = z.object({ number: z.int().positive(), html_url: z.url() });
@@ -9,6 +9,9 @@ const PAGE = 100;
 const MAX_PAGES = 20;
 
 export type MadeIssue = { number: number; url: string };
+type Made = Map<string, MadeIssue & { repo: string }>;
+/** Where the issue of a story goes. */
+type RepoOf = (story: PlanStory) => string;
 export type ReviewedStory = {
   key: string;
   title: string;
@@ -27,16 +30,16 @@ export type PlanResult = {
 
 /** What a plan would create in a repo. Only reads. */
 export async function reviewPlan(api: Api, repo: string, plan: Plan): Promise<PlanReview> {
-  const made = await findMade(api, repo);
-  const numbers = numbersOf(made);
+  const made = await findAll(api, plan, () => repo);
+  const links = linksFrom(made, repo);
   return {
     brief: plan.brief,
     stories: plan.stories.map((story) => ({
       key: story.key,
       title: story.title,
-      text: issueBody(story, numbers),
+      text: issueBody(story, links),
       needs: story.needs,
-      issue: made.get(story.key),
+      issue: issueOf(made.get(story.key)),
     })),
   };
 }
@@ -44,11 +47,12 @@ export async function reviewPlan(api: Api, repo: string, plan: Plan): Promise<Pl
 /** Creates the chosen stories in the order of the plan, and stops at the first problem. */
 export async function createStories(
   api: Api,
-  repo: string,
+  target: string | RepoOf,
   plan: Plan,
   keys: string[],
 ): Promise<PlanResult> {
-  const made = await findMade(api, repo);
+  const repoOf = typeof target === "string" ? () => target : target;
+  const made = await findAll(api, plan, repoOf);
   const chosen = plan.stories.filter(({ key }) => keys.includes(key) && !made.has(key));
   // Before the first issue, so a wrong choice creates nothing.
   for (const { key, needs } of chosen) {
@@ -60,13 +64,14 @@ export async function createStories(
   const created: PlanResult["created"] = [];
   for (const story of chosen) {
     try {
-      const body = issueBody(story, numbersOf(made));
+      const repo = repoOf(story);
+      const body = issueBody(story, linksFrom(made, repo));
       const answer = await api.post(`repos/${repo}/issues`, issueSchema, {
         title: story.title,
         body,
       });
       const issue = { number: answer.number, url: answer.html_url };
-      made.set(story.key, issue);
+      made.set(story.key, { ...issue, repo });
       created.push({ key: story.key, ...issue });
     } catch (error) {
       if (!(error instanceof ExplainedError)) throw error;
@@ -76,8 +81,26 @@ export async function createStories(
   return { created };
 }
 
-const numbersOf = (made: ReadonlyMap<string, MadeIssue>) =>
-  new Map([...made].map(([key, { number }]) => [key, number]));
+const issueOf = (made: (MadeIssue & { repo: string }) | undefined) =>
+  made && { number: made.number, url: made.url };
+
+/** How an issue of `repo` names the others. */
+const linksFrom = (made: Made, repo: string) =>
+  new Map(
+    [...made].map(([key, one]) => [key, `${one.repo === repo ? "" : one.repo}#${one.number}`]),
+  );
+
+async function findAll(api: Api, plan: Plan, repoOf: RepoOf): Promise<Made> {
+  const all: Made = new Map();
+  for (const repo of new Set(plan.stories.map(repoOf))) {
+    const found = await findMade(api, repo);
+    for (const story of plan.stories) {
+      const issue = found.get(story.key);
+      if (issue && repoOf(story) === repo) all.set(story.key, { ...issue, repo });
+    }
+  }
+  return all;
+}
 
 /** The issues that were made from a plan, by the key of their story. The newest one counts. */
 async function findMade(api: Api, repo: string): Promise<Map<string, MadeIssue>> {

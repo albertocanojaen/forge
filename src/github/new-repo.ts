@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
@@ -101,17 +103,33 @@ export async function firstCommit(folder: string, { login, id }: Person): Promis
   return git(folder, ["rev-parse", "HEAD"]);
 }
 
+/** Only for this address, and never as an argument, which other programs could read. */
+const loginFor = (url: string, token: string) => ({
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: `http.${url}.extraHeader`,
+  GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+});
+
+/** Puts the files of one commit in an empty folder, without its history. Runs nothing of them. */
+export async function fetchCommit(
+  folder: string,
+  { commit, url, token }: { commit: string; url: string; token: string },
+): Promise<void> {
+  // Some repos have the longer ids of SHA-256, and Git must know that from the start.
+  const format = commit.length === 64 ? "sha256" : "sha1";
+  await git(folder, ["init", "--quiet", "--template=", `--object-format=${format}`]);
+  const login = loginFor(url, token);
+  await git(folder, ["fetch", "--quiet", "--depth=1", "--no-tags", url, commit], login);
+  await git(folder, ["checkout", "--quiet", "--detach", commit]);
+  rmSync(join(folder, ".git"), { recursive: true });
+}
+
 /** Pushes the commit to an empty repo. Does nothing when it is there, and never forces. */
 export async function firstPush(
   folder: string,
   { commit, url, token }: { commit: string; url: string; token: string },
 ): Promise<void> {
-  // Only for this address, and never as an argument, which other programs could read.
-  const login = {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `http.${url}.extraHeader`,
-    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
-  };
+  const login = loginFor(url, token);
   const refs = await git(folder, ["ls-remote", url], login);
   if (refs.split("\n").some((line) => line === `${commit}\t${BRANCH}`)) return;
   if (refs) {

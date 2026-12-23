@@ -31,6 +31,8 @@ let github: {
   writes: string[];
   planned: object[];
   project: boolean;
+  /** The commit of the template in `own`. */
+  sha: string;
 };
 let shop: ReturnType<typeof fakeRepo>;
 let active: boolean;
@@ -75,6 +77,9 @@ const proof = proofComment({
 });
 
 const answer: typeof fetch = async (address, init) => {
+  if (github.sha && String(address).includes("/git/ref/")) {
+    return Response.json({ object: { sha: github.sha } });
+  }
   const path = String(address);
   const { method = "GET" } = init ?? {};
   if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
@@ -147,7 +152,7 @@ const answer: typeof fetch = async (address, init) => {
 };
 
 test.beforeEach(async () => {
-  github = { login: true, running: true, writes: [], planned: [], project: false };
+  github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
   shop = fakeRepo(
     {
@@ -166,6 +171,11 @@ test.beforeEach(async () => {
   terminals = createTerminals({ root: join(folder, "plans"), environment, graceMs: 300 });
   server = await startUi({
     terminals,
+    templates: {
+      root: join(folder, "templates"),
+      token,
+      urlOf: () => `file://${join(folder, "own")}`,
+    },
     projects: {
       root: join(folder, "projects"),
       token,
@@ -675,7 +685,7 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   expect(github.writes).toEqual(['{"name":"tea-shop","private":true}']);
   expect(github.planned).toHaveLength(3);
   await expect(page.getByRole("navigation").getByRole("link", { name: "tea-shop" })).toBeVisible();
-  await page.getByRole("link", { name: "See what only you can do" }).click();
+  await page.getByRole("link", { name: "ann/tea-shop", exact: true }).click();
   await expect(page.getByRole("heading", { name: "What this repo needs" })).toBeVisible();
 });
 
@@ -689,4 +699,42 @@ test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("status").last()).toContainText("ann/tea-shop is ready");
   expect(github.writes).toHaveLength(1);
+});
+
+test("AC1 and AC2 of #127 add an own template, and warn before its commands run", async ({
+  page,
+}) => {
+  const own = join(folder, "own");
+  mkdirSync(own);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", own, ...args], { encoding: "utf8" }).trim();
+  git("init", "--quiet", "--initial-branch=main");
+  git("config", "uploadpack.allowAnySHA1InWant", "true");
+  const manifest = "name: Mine\ndescription: My own start\ncommands: [make all]\n";
+  writeFileSync(join(own, "forge-template.yml"), manifest);
+  git("add", "--all");
+  git("-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "--quiet", "-m", "x");
+  github.sha = git("rev-parse", "HEAD");
+
+  await page.goto(`${url}#project`);
+  await page.getByLabel("Repo of your own template").fill("o/shop");
+  await page.getByRole("button", { name: "Add the template" }).click();
+  await expect(page.getByText("My own start")).toBeVisible();
+  await expect(page.getByText(`Commit ${github.sha.slice(0, 10)}`)).toBeVisible();
+
+  const several = NEW_PLAN.replace(
+    /^project:.*\n/,
+    "product:\n  name: tea\n  repos:\n    - { name: tea-api, template: o/shop }\n    - { name: tea-web, template: web }\n",
+  ).replace(
+    /^( *)(- )?key: (\w+)$/gm,
+    (line, space, dash = "") => `${line}\n${space}${dash && "  "}repo: tea-api`,
+  );
+  await page.getByLabel("Text of forge-plan.yaml").fill(several);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await expect(page.getByText("This template is not from Forge")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Create 2 repos" })).toBeVisible();
+  await page.setViewportSize({ width: 1500, height: 1400 });
+  await page.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("My own start")).toHaveCount(0);
+  expect(github.writes).toEqual([]);
 });
