@@ -3,6 +3,7 @@
 #   sudo bash server.sh key=FILE.pub staging=DOMAIN production=DOMAIN
 # One environment is enough, when the other one has its own server. Run it again after a change of
 # a domain, or when env.example has a new value: it keeps the secrets and the data.
+# With address=IP, it takes the ports 80 and 443 only of that address of the server. Give it each time.
 set -euo pipefail
 
 PROJECT=__NAME__
@@ -15,9 +16,11 @@ main() {
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   declare -gA domains=()
   key=
+  address=0.0.0.0
   for argument in "$@"; do
     case "$argument" in
       key=*) key="${argument#*=}" ;;
+      address=*) address="${argument#*=}" ;;
       staging=* | production=*) domains[${argument%%=*}]="${argument#*=}" ;;
       *) stop "Unknown argument: $argument" ;;
     esac
@@ -46,6 +49,7 @@ check() {
       stop "\"$domain\" is not a domain. Write it without https:// and in small letters."
   done
   [[ "${domains[staging]:-}" != "${domains[production]:-}" ]] || stop "Each environment needs its own domain."
+  [[ "$address" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || stop "\"$address\" is not an IPv4 address."
   if [[ -n "$key" ]]; then
     [[ "$(wc -l <"$key")" -le 1 ]] && grep -qE '^(ssh|ecdsa|sk)-[a-z0-9@.-]+ ' "$key" && ssh-keygen -lf "$key" >/dev/null ||
       stop "$key is not one public key. It is the file that ends in .pub."
@@ -53,7 +57,9 @@ check() {
     stop "Give the public key of the deployment, such as key=deploy_key.pub."
   fi
   local others
-  others="$(ss -Hltnp 'sport = :80 or sport = :443')"
+  others="$(ss -Hltnp 'sport = :80 or sport = :443' | awk -v own="$address" '
+    { ip = $4; sub(/:[0-9]+$/, "", ip) }
+    own == "0.0.0.0" || ip == own || ip == "0.0.0.0" || ip == "*" || ip == "[::]"')"
   if [[ ! -e "$PROXY/compose.yaml" && -n "$others" ]]; then
     stop "Another program uses port 80 or 443 already. Take a new server, or stop that program:"$'\n'"$others"
   fi
@@ -144,14 +150,17 @@ as_deploy() { (cd / && runuser --user deploy -- "$@"); }
 proxy() {
   say "The proxy, which gets the certificates"
   install -d "$PROXY/config/sites"
-  cat >"$PROXY/compose.yaml" <<'EOF'
+  local all="$address:"
+  # Without an address, also those of IPv6.
+  [[ "$address" != 0.0.0.0 ]] || all=
+  cat >"$PROXY/compose.yaml" <<EOF
 # The only container that opens ports. All projects and environments of this server are behind it.
 name: proxy
 services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    ports: ["80:80", "443:443", "443:443/udp"]
+    ports: ["${all}80:80", "${all}443:443", "${all}443:443/udp"]
     volumes: [./config:/etc/caddy:ro, data:/data]
     networks: [front]
 networks:
@@ -189,12 +198,12 @@ environment() {
 }
 
 next_steps() {
-  local address
-  address="$(awk '{ print $3 }' <<<"${SSH_CONNECTION:-}")"
-  address="${address:-ADDRESS_OF_THIS_SERVER}"
+  local host
+  host="$(awk '{ print $3 }' <<<"${SSH_CONNECTION:-}")"
+  host="${host:-ADDRESS_OF_THIS_SERVER}"
   say "Ready. On GitHub, in Settings > Environments, for: ${!domains[*]}"
-  echo "DEPLOY_TARGET (variable): deploy@$address"
-  echo "DEPLOY_KNOWN_HOSTS (variable): $address $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
+  echo "DEPLOY_TARGET (variable): deploy@$host"
+  echo "DEPLOY_KNOWN_HOSTS (variable): $host $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
   echo "DEPLOY_KEY (secret): the text of the private key, which is only on your computer"
 }
 
