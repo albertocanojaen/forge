@@ -192,3 +192,18 @@ it("AC5 of #115 does not write to another repo that got the name later", async (
   expect(await setUp().run()).toMatchObject({ state: "failed" });
   expect(github.writes).toHaveLength(before);
 });
+
+it("AC6 of #123 shows the parts with those that they need, and refuses unknown ones", async () => {
+  const { projects } = setUp();
+  const review = await projects.review(
+    text.replace("template: web", "template: product\n  parts: [web]"),
+  );
+  expect(review.parts).toEqual([{ id: "web", description: expect.stringContaining("Next.js") }]);
+  for (const project of ["template: nothing", "template: web\n  parts: [x]"]) {
+    const other = text.replace("template: web", project);
+    await expect(projects.review(other)).rejects.toThrow(/no (template|part)/);
+    await expect(projects.start({ text: other, owner: "ann", private: true })).rejects.toThrow(
+      "no ",
+    );
+  }
+});

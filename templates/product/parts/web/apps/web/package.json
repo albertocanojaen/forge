@@ -1,0 +1,32 @@
+{
+  "name": "@app/web",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./api": "./app/api.ts",
+    "./notes": "./app/notes.tsx"
+  },
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "tsx --test app/*.test.tsx",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@app/contracts": "workspace:*",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/react": "16.3.3",
+    "@testing-library/dom": "10.4.2",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "global-jsdom": "31.0.0",
+    "jsdom": "31.3.0",
+    "tsx": "4.23.16"
+  }
+}

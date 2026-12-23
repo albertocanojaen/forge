@@ -1,0 +1,19 @@
+# The database for your own computer. Tests do not need it.
+name: __NAME__-dev
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username app"]
+      interval: 2s
+      retries: 30
+volumes:
+  postgres:

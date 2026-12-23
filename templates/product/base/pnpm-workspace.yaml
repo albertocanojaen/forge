@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+  - tests
+# No package may run a script when it is installed. These have one that is not needed.
+allowBuilds:
+  "@prisma/engines": false
+  esbuild: false
+  prisma: false
