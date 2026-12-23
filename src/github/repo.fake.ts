@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 export type Write = { path: string; body: Record<string, unknown> };
 
-/** A small GitHub in memory with one repo `o/r`, for tests. It keeps every write. */
+/** A small GitHub in memory with one repo, for tests. It keeps every write. */
 export function fakeRepo(files: Record<string, string>, answers: Record<string, unknown> = {}) {
   const writes: Write[] = [];
   const sha = "a".repeat(40);
@@ -18,7 +18,7 @@ export function fakeRepo(files: Record<string, string>, answers: Record<string, 
   };
   const send: typeof fetch = async (address, init) => {
     const url = new URL(String(address));
-    const path = decodeURIComponent(url.pathname.replace(/^\/repos\/o\/r\/?/, ""));
+    const path = decodeURIComponent(url.pathname.replace(/^\/repos\/[^/]+\/[^/]+\/?/, ""));
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       writes.push({ path, body });

@@ -5,6 +5,7 @@ import type { ServerType } from "@hono/node-server";
 import { expect, test } from "@playwright/test";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { createApi } from "../github/api.js";
+import { fakeRepo } from "../github/repo.fake.js";
 import { proofComment } from "../report/proof-comment.js";
 import { startUi } from "./ui.js";
 
@@ -14,6 +15,7 @@ const TITLE = "Show <img src=x onerror=alert(1)> as text";
 
 /** What the fake GitHub knows. A test can change it while the page is open. */
 let github: { login: boolean; running: boolean };
+let shop: ReturnType<typeof fakeRepo>;
 let folder: string;
 let server: ServerType | undefined;
 let url: string;
@@ -72,6 +74,7 @@ const answer: typeof fetch = async (address, init) => {
     };
     return Response.json({ workflow_runs: [run] });
   }
+  if (!path.endsWith("/graphql")) return shop.send(address, init);
   const { query } = JSON.parse(String(init?.body));
   const issues = [issue(1, "Say when the cart is empty"), issue(2, TITLE, true)];
   const pull = {
@@ -89,6 +92,13 @@ const answer: typeof fetch = async (address, init) => {
 
 test.beforeEach(async () => {
   github = { login: true, running: true };
+  shop = fakeRepo(
+    {
+      "package.json": '{ "scripts": { "test": "vitest run" } }',
+      "forge.yml": "agent: { max_usd: 2 }\n",
+    },
+    { "actions/secrets": { secrets: [] }, "actions/permissions": 403 },
+  );
   folder = mkdtempSync(join(tmpdir(), "forge-page-"));
   const token = async () => {
     if (github.login) return "t";
@@ -101,6 +111,7 @@ test.beforeEach(async () => {
     folder: join(import.meta.dirname, "../../dist/ui"),
     config: join(folder, "config.yaml"),
     api: createApi({ token, fetch: answer }),
+    own: { commit: "c".repeat(64), story: "story\n" },
     open: async (address) => {
       url = address;
       return true;
@@ -186,4 +197,48 @@ test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {
   await page.clock.runFor(9_000);
   await expect(page.getByRole("alert")).toContainText("Start forge ui again");
   await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+});
+
+test("AC1 of #70 shows the files, and adds them only after a yes", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#o/shop/setup`);
+  await page.getByText(".github/workflows/forge.yml", { exact: true }).click();
+  await expect(page.locator("pre").first()).toContainText("uses: albertocanojaen/forge/");
+  // The file that exists is not chosen by itself.
+  await expect(page.getByLabel("Add forge.yml", { exact: true })).not.toBeChecked();
+  expect(shop.writes).toEqual([]);
+  await page.getByRole("button", { name: "Open a pull request with 2 files" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  expect(shop.writes[0]?.body.tree).toHaveLength(2);
+});
+
+test("AC2 of #70 checks the settings and opens a pull request", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#o/shop/settings`);
+  await expect(page.getByRole("button", { name: "Nothing changed" })).toBeDisabled();
+  await page.getByLabel("Model of Claude Code").fill(" ");
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("alert")).toContainText("agent.model");
+  expect(shop.writes).toEqual([]);
+  await page.getByLabel("Model of Claude Code").fill("claude-opus-5-6");
+  await page.getByLabel("US dollars").fill("3.5");
+  await page.getByLabel("JUnit files").fill("a.xml\nb.xml");
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["max_usd: 3.5", "model: claude-opus-5-6", "a.xml", "b.xml"])
+    expect(text).toContain(part);
+});
+
+test("AC3 of #70 says what is missing and how to add it, without a place for a value", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(`${url}#o/shop/setup`);
+  const secret = page.getByRole("listitem").filter({ hasText: "The secret ANTHROPIC_API_KEY" });
+  await expect(secret).toContainText("Missing");
+  await expect(secret).toContainText("gh secret set ANTHROPIC_API_KEY --repo o/shop");
+  const actions = page.getByRole("listitem").filter({ hasText: "Actions may run Forge" });
+  await expect(actions).toContainText("Cannot see");
+  await expect(page.locator("input:not([type=checkbox]), textarea")).toHaveCount(0);
 });
