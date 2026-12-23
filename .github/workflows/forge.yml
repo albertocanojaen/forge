@@ -74,10 +74,14 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: read
     outputs:
       # From forge.yml of the base commit, never from the issue.
       agent: ${{ steps.gate.outputs.agent }}
       artifact: ${{ steps.save.outputs.artifact-id }}
+      # The branch that the run works from, and one commit of it for all jobs, also when it moves.
+      base_branch: ${{ steps.gate.outputs.base_branch }}
+      base_sha: ${{ steps.gate.outputs.base_sha }}
       failure: ${{ steps.explain.outputs.artifact-id }}
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -120,9 +124,10 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      # Forge stops when this is not the commit of the work item.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.gate.outputs.base_sha }}
           path: checkout
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -190,6 +195,8 @@ jobs:
       - id: publish
         run: node "$RUNNER_TEMP/forge/dist/cli.js" publish
         env:
+          FORGE_BASE_BRANCH: ${{ needs.gate.outputs.base_branch }}
+          FORGE_BASE_SHA: ${{ needs.gate.outputs.base_sha }}
           GITHUB_TOKEN: ${{ github.token }}
       - id: explain
         if: ${{ failure() }}
@@ -201,7 +208,7 @@ jobs:
   # Runs code that the agent wrote, so it has no secret and no saved token, and the next job does not
   # trust what it leaves.
   verify:
-    needs: [build, publish]
+    needs: [build, gate, publish]
     runs-on: ubuntu-latest
     # Must be longer than the limits in src/report/verify-job.ts together.
     timeout-minutes: 50
@@ -215,10 +222,11 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      # The commands and paths come from here and not from the branch of the agent.
+      # The commands and paths come from here and not from the branch of the agent. `publish` stops the
+      # run when this is not a commit id, so it cannot be empty here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.gate.outputs.base_sha }}
           path: base
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

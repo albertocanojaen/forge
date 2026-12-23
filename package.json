@@ -1,6 +1,6 @@
 {
   "name": "forge",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.3",
   "private": true,
   "description": "Turns a labelled GitHub issue into a draft PR with proof for each acceptance criterion",
   "license": "Apache-2.0",
@@ -13,25 +13,35 @@
     "forge": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    ".github/ISSUE_TEMPLATE/story.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && vite build --logLevel warn",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "lint": "biome check --error-on-warnings",
-    "prepack": "rm -rf dist && pnpm build",
+    "prepack": "rm -rf dist && pnpm build && git describe --always --dirty --abbrev=64 --exclude='*' > dist/commit",
     "test": "vitest run",
+    "test:ui": "vite build --logLevel warn && playwright test",
     "test:demo": "playwright test -c examples/demo-app",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p src/core && tsc -p examples/demo-app"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/core && tsc -p src/ui && tsc -p examples/demo-app"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.4",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }

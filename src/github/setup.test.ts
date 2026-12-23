@@ -1,0 +1,154 @@
+import { expect, it } from "vitest";
+import { parseConfig } from "../core/config.js";
+import { INIT_PATHS } from "../core/init.js";
+import { createApi } from "./api.js";
+import { readChecks } from "./checks.js";
+import { fakeRepo } from "./repo.fake.js";
+import { openSettings, openSetup, readSettings, readSetup } from "./setup.js";
+
+const own = { commit: "c".repeat(64), story: "story\n" };
+const PACKAGE = {
+  "package.json": '{ "scripts": { "test": "vitest run" }, "devDependencies": { "vitest": "5" } }',
+  "package-lock.json": "{}",
+};
+function repo(files: Record<string, string>, answers?: Record<string, unknown>) {
+  const { send, writes, sha } = fakeRepo(files, answers);
+  const api = createApi({ token: async () => "t", fetch: send });
+  return { api, writes, base: { branch: "main", sha } };
+}
+const all = Object.values(INIT_PATHS);
+
+/** Every write goes to a new branch, and the PR to the default one. */
+function expectOnlyNewBranch(writes: { path: string; body: Record<string, unknown> }[]) {
+  expect(writes.map(({ path }) => path)).toEqual(["git/trees", "git/commits", "git/refs", "pulls"]);
+  const ref = String(writes[2]?.body.ref);
+  expect(ref).toMatch(/^refs\/heads\/forge-ui\/(setup|settings)-[0-9a-f]{10}$/);
+  expect(writes[3]?.body).toMatchObject({ head: ref.slice(11), base: "main" });
+}
+
+it("AC1 shows the files of forge init without a write, and adds them after a yes", async () => {
+  const { api, writes, base } = repo(PACKAGE);
+  const { files, found } = await readSetup(api, "o/r", own);
+  expect(files.map(({ path, state }) => [path, state])).toEqual(all.map((path) => [path, "new"]));
+  expect(files[0]?.content).toContain(`forge.yml@${own.commit}`);
+  expect(found.join()).toContain("Vitest");
+  expect(writes).toEqual([]);
+
+  const pull = await openSetup(api, "o/r", own, { base, paths: all });
+  expect(pull).toEqual({ number: 9, url: "https://github.com/o/r/pull/9" });
+  expectOnlyNewBranch(writes);
+  expect(writes[0]?.body).toMatchObject({
+    base_tree: "b".repeat(40),
+    tree: files.map(({ path, content }) => ({ path, content, mode: "100644" })),
+  });
+  expect(writes[1]?.body.parents).toEqual([base.sha]);
+});
+
+it("AC1 shows what would change in a file that exists, and leaves out what nobody chose", async () => {
+  const { api, writes, base } = repo({
+    ...PACKAGE,
+    [INIT_PATHS.config]: "version: 1\r\n",
+    [INIT_PATHS.story]: "story\r\n",
+  });
+  const { files } = await readSetup(api, "o/r", own);
+  expect(files.map(({ state }) => state)).toEqual(["new", "different", "same"]);
+  expect(files[1]?.diff).toContain("+app:");
+  const paths = [INIT_PATHS.workflow, INIT_PATHS.story, "package.json"];
+  await openSetup(api, "o/r", own, { base, paths });
+  expect(writes[0]?.body.tree).toMatchObject([{ path: INIT_PATHS.workflow }]);
+  await expect(openSetup(api, "o/r", own, { base, paths: [] })).rejects.toThrow("at least one");
+});
+
+it.each([
+  ["no package.json", {}, own, "has no package.json"],
+  ["a .github that is a file", { ...PACKAGE, ".github": "x" }, own, "not a folder"],
+  ["a Forge without a commit", PACKAGE, { ...own, commit: "" }, "Install a release"],
+])("AC1 says what to do for %s", async (_name, files, forge, text) => {
+  await expect(readSetup(repo(files).api, "o/r", forge)).rejects.toThrow(text);
+});
+
+it("AC2 opens a PR with the new settings, and shows the change in it", async () => {
+  const { api, writes } = repo({ [INIT_PATHS.config]: "# ours\nagent:\n  max_usd: 2\n" });
+  const { base, values, exists } = await readSettings(api, "o/r");
+  expect([exists, values.agent]).toEqual([true, expect.objectContaining({ max_usd: 2 })]);
+  await expect(openSettings(api, "o/r", { base, values })).rejects.toThrow("Change one first");
+  const bad = { ...values, agent: { ...values.agent, max_usd: -1 } };
+  await expect(openSettings(api, "o/r", { base, values: bad })).rejects.toThrow("agent.max_usd");
+  expect(writes).toEqual([]);
+
+  const good = { agent: { ...values.agent, max_usd: 4 }, app: { ...values.app, test: "a ``` b" } };
+  await openSettings(api, "o/r", { base, values: good });
+  expectOnlyNewBranch(writes);
+  const [file] = (writes[0]?.body.tree ?? []) as { content: string }[];
+  expect(file?.content).toContain("# ours\nagent:\n  max_usd: 4\n");
+  expect(parseConfig(file?.content)).toMatchObject(good);
+  expect(writes[3]?.body.body).toContain("````diff\n-  max_usd: 2\n+  max_usd: 4\n");
+});
+
+it("AC2 says it when the login may not write, and where the change is when the PR fails", async () => {
+  const yes = { paths: all };
+  const locked = repo(PACKAGE, { "POST git/refs": 404 });
+  await expect(openSetup(locked.api, "o/r", own, { ...yes, base: locked.base })).rejects.toThrow(
+    "gh auth refresh -s repo,workflow",
+  );
+  const late = repo(PACKAGE, { "POST pulls": 422 });
+  await expect(openSetup(late.api, "o/r", own, { ...yes, base: late.base })).rejects.toThrow(
+    /is on the branch `forge-ui\/setup-/,
+  );
+});
+
+const USES = "jobs:\n  forge:\n    uses: x/forge/.github/workflows/forge.yml@abc\n";
+const ready = {
+  "actions/secrets": { secrets: [{ name: "ANTHROPIC_API_KEY", value: "sk-secret" }] },
+  "actions/permissions/workflow": { can_approve_pull_request_reviews: true },
+  "actions/permissions": { enabled: true, allowed_actions: "all" },
+  "labels/forge:ready": { name: "forge:ready" },
+  "labels/forge:blocked": { name: "forge:blocked" },
+};
+const states = async (files: Record<string, string>, answers: Record<string, unknown>) => {
+  const { api, writes } = repo(files, answers);
+  const checks = await readChecks(api, "o/r");
+  expect(writes).toEqual([]);
+  // Also when GitHub would send one.
+  expect(JSON.stringify(checks)).not.toContain("sk-secret");
+  return checks.map(({ state }) => state);
+};
+
+it("AC3 says what is there, what is missing and what it may not see", async () => {
+  const workflow = { ".github/workflows/any.yml": USES };
+  const ok = Array(6).fill("ok");
+  expect(await states(workflow, ready)).toEqual(ok);
+  const nothing = {
+    "actions/secrets": { secrets: [{ name: "OTHER" }] },
+    "actions/permissions/workflow": { can_approve_pull_request_reviews: false },
+    "actions/permissions": { enabled: false },
+  };
+  expect(await states({ "a.txt": "x" }, nothing)).toEqual(Array(6).fill("missing"));
+  // The key of the other agent does not count.
+  const copilot = { ...workflow, "forge.yml": "agent: { runtime: copilot }\n" };
+  expect(await states(copilot, ready)).toEqual(["ok", "missing", ...Array(4).fill("ok")]);
+  const hidden = {
+    ...ready,
+    "actions/secrets": 403,
+    "actions/permissions/workflow": 403,
+    "actions/permissions": 404,
+  };
+  expect(await states(workflow, hidden)).toEqual(["ok", ...Array(3).fill("unknown"), "ok", "ok"]);
+});
+
+it("AC3 looks at the secrets of the organization, and at the actions that may run", async () => {
+  const workflow = { ".github/workflows/any.yml": USES };
+  const organization = {
+    ...ready,
+    "": { default_branch: "main", owner: { type: "Organization" } },
+    "actions/secrets": { secrets: [] },
+    "actions/organization-secrets": ready["actions/secrets"],
+    "actions/permissions": { enabled: true, allowed_actions: "selected" },
+  };
+  const selected = (...patterns_allowed: string[]) => ({
+    ...organization,
+    "actions/permissions/selected-actions": { github_owned_allowed: true, patterns_allowed },
+  });
+  expect(await states(workflow, selected("albertocanojaen/forge/*"))).toEqual(Array(6).fill("ok"));
+  expect((await states(workflow, selected("other/*")))[3]).toBe("missing");
+});

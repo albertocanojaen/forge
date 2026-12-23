@@ -105,7 +105,11 @@ function readClaudeExit(exit: AgentExit): Omit<AgentRun, "durationMs"> {
 }
 
 // 10^9 of these are 1 AI credit.
-const usageSchema = z.object({ totalNanoAiu: z.number().positive() });
+const usageSchema = z.object({
+  totalNanoAiu: z.number().positive(),
+  /** Anything but "complete" means that the number is only a part of what was used. */
+  aiCreditsStatus: z.string().default("complete"),
+});
 
 /** Copilot CLI reports credits and no money, so the cost stays unknown. */
 function readCopilotExit(exit: AgentExit, maxCredits: number): Omit<AgentRun, "durationMs"> {
@@ -130,10 +134,10 @@ function readCopilotExit(exit: AgentExit, maxCredits: number): Omit<AgentRun, "d
       `The agent stopped with an error (exit code ${exit.exitCode ?? "none"}). Check the token in COPILOT_GITHUB_TOKEN and the model name, and run again.\n\n${details}`.trim(),
     );
   }
-  if (!usage) {
+  if (usage?.aiCreditsStatus !== "complete") {
     return end(
       "failed",
-      "Copilot did not say how many AI credits it used, so Forge cannot know if agent.max_credits stopped it, and its changes are not used. Check that your Copilot plan counts AI credits and not premium requests.",
+      "Copilot did not say how many AI credits it used, or not for the whole run, so Forge cannot know if agent.max_credits stopped it, and its changes are not used. Check that your Copilot plan counts AI credits and not premium requests.",
     );
   }
   return end("ok", answer);
