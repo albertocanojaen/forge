@@ -33,7 +33,7 @@ export function parseWorkItem({ issue, title, body, baseSha }: IssueInput): Work
   if (!visibleTitle) {
     throw new WorkItemError("The issue title is empty. Write a title and run again.");
   }
-  const lines = removeHidden(body ?? "").split(/\r\n?|[\n\u2028\u2029]/);
+  const lines = removeDefinitions(removeHidden(body ?? "")).split(/\r\n?|[\n\u2028\u2029]/);
   const headings = findHeadings(lines);
   const story = section(lines, headings, /^(user )?story$/i) ?? lines.slice(0, headings[0]?.line);
   const textOf = (name: RegExp) => (section(lines, headings, name) ?? []).join("\n").trim();
@@ -76,6 +76,55 @@ function removeHidden(source: string): string {
   }
   return kept.join("");
 }
+
+/** What GitHub drops, or gives to the browser as something that it does not show. */
+const NOT_SHOWN = [
+  [/<[a-z][^<>]*\shidden(?=[\s=/>])/i, 'an HTML element with "hidden"'],
+  [/<(?:video|audio|rp|input)(?=[\s/>])/i, "a <video>, <audio>, <rp> or <input> element"],
+  [/<\?|<![a-z[]/i, 'HTML that starts with "<?" or "<!"'],
+  [/^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[\^[^\][]+\]:/m, "a footnote"],
+] as const;
+
+/**
+ * Removes the definitions of links, such as "[//]: # (text)", which GitHub never shows. It also
+ * does so inside code, because a code block that ends earlier on GitHub could hide one.
+ */
+function removeDefinitions(text: string): string {
+  for (const [pattern, what] of NOT_SHOWN) {
+    if (pattern.test(text)) {
+      throw new WorkItemError(
+        `The issue has ${what}, and GitHub can hide the text in it. Write the text without it, also in code, and run again.`,
+      );
+    }
+  }
+  const kept: string[] = [];
+  let at = 0;
+  for (const { index } of text.matchAll(/^/gm)) {
+    if (index < at) continue;
+    DEFINITION.lastIndex = index;
+    const [found, before = ""] = DEFINITION.exec(text) ?? [];
+    // A definition ends at an empty line, so this one is normal text.
+    if (found === undefined || /\n[ \t>]*\n/.test(found.trimEnd())) continue;
+    // An empty list item keeps the text after it apart from the item before. An empty quote is nothing.
+    kept.push(text.slice(at, index), before.replaceAll(">", ""));
+    at = index + found.length;
+  }
+  return kept.join("") + text.slice(at);
+}
+
+/** The marks of lists and quotes before it, its label, its address and maybe a title. */
+const DEFINITION = new RegExp(
+  [
+    /((?:[ \t]|>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))*)/,
+    /\[(?:[^\][\\]|\\.){1,999}\]:[\s>]*?/,
+    /(?:<[^<>\n]*>|[^\s<]\S*)/,
+    /(?:[\s>]+(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\)))?/,
+    /[ \t]*(?=[\r\n]|$)/,
+  ]
+    .map(({ source }) => source)
+    .join(""),
+  "y",
+);
 
 type Heading = { line: number; level: number; name: string };
 
@@ -143,13 +192,32 @@ function parseCriteria(lines: string[]): WorkItem["criteria"] {
   });
 }
 
-/** One string per list item or line with an id. Without any of those, one per paragraph. */
+/**
+ * One string per list item, line with an id or heading with an id. Without any of those, one per
+ * paragraph.
+ */
 function splitItems(section: string[]): string[] {
-  const lines = section.filter((line) => !/^ {0,3}#{1,6}\s/.test(line));
+  const lines: string[] = [];
   const items: string[][] = [];
   let indent: number | undefined;
-  for (const line of lines) {
+  // All text under a heading such as "### AC1: ..." belongs to it, also a list.
+  let underId = false;
+  for (const line of section) {
+    const heading = /^ {0,3}#{1,6}\s+(.*)$/.exec(line)?.[1]?.replace(/\s#+\s*$/, "");
+    if (heading !== undefined) {
+      const only = /^\**(AC\d+)[\s*]*$/i.exec(heading)?.[1];
+      const title = only ? `${only}:` : heading;
+      underId = WITH_ID.test(title);
+      if (underId) items.push([title]);
+      continue;
+    }
+    lines.push(line);
     const [, space = "", text] = LIST_ITEM.exec(line) ?? [];
+    if (underId && !WITH_ID.test(text ?? line)) {
+      items.at(-1)?.push(line);
+      continue;
+    }
+    underId = false;
     if (text !== undefined && space.length <= (indent ?? space.length)) {
       indent ??= space.length;
       items.push([text]);

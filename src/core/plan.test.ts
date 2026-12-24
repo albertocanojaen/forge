@@ -91,8 +91,12 @@ it("AC1 of #123 asks for the architecture before the stories, with an example th
   const manifest = {
     name: "Product",
     description: "A whole product",
+    restrictions: [],
+    mcp: [],
     commands: ["x"],
-    parts: { web: { description: "A page", needs: ["api"], insert: [] } },
+    parts: {
+      web: { description: "A page", needs: ["api"], restrictions: [], mcp: [], insert: [] },
+    },
   };
   const prompt = newProjectPrompt([{ id: "product", manifest }]);
   const example = prompt.split("in this format:\n\n")[1]?.split("\nRules:")[0] ?? "";
@@ -102,6 +106,12 @@ it("AC1 of #123 asks for the architecture before the stories, with an example th
   expect(prompt).toContain("- web: A page (adds api)");
   expect(prompt.indexOf("- shape: ")).toBeLessThan(prompt.indexOf("Write the stories"));
   expect(PLAN_PROMPT).not.toContain("project:");
+
+  expect(prompt).toContain("3. Choose a template and its parts. Forge");
+  const start = { template: "product", parts: ["web"] };
+  const told = newProjectPrompt([{ id: "product", manifest }], start);
+  expect(told).toContain("I chose the template product with these parts: web. Use it.");
+  expect(told).not.toContain("Choose a template and its parts.");
 });
 
 it("AC2 of #123 says which topic is not decided, only for a new project", () => {
@@ -153,4 +163,15 @@ it("AC3 of #127 needs a template for each repo, and a repo for each story", () =
   expect(() => read({ product: twice }, "shop-api")).toThrow('the name "shop-api"');
   const odd = { name: "shop", repos: [product.repos[0], { name: "x", template: "../../etc" }] };
   expect(() => read({ product: odd }, "shop-api")).toThrow("write a name from the list");
+});
+
+it("AC1 of #146 teaches both agents the process, with what a person decides", () => {
+  for (const prompt of [PLAN_PROMPT, newProjectPrompt([])]) {
+    const steps = [...prompt.matchAll(/^### (\d)\. (.+)$/gm)].map(([, , name]) => name);
+    expect(steps).toEqual([
+      ...["Product", "Architecture", "Data and hosting", "Restrictions", "Sprint", "Build"],
+      ...["Review and merge", "End of the sprint"],
+    ]);
+    expect(prompt).toContain("- A **person** decides: ");
+  }
 });

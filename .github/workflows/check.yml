@@ -1,0 +1,38 @@
+name: Restrictions
+
+# Called by a small workflow of a project. Fails when a pull request breaks a restriction of its
+# forge.yml. It only reads the files, so nothing of the pull request runs.
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Restrictions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # Forge itself, at the commit that the project names.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: forge
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable pnpm && pnpm install --frozen-lockfile --ignore-scripts && pnpm exec tsc -p tsconfig.build.json
+        working-directory: forge
+      # The pull request as it will be after the merge. Its first parent is the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: project
+          fetch-depth: 2
+          persist-credentials: false
+      - run: node ../forge/dist/cli.js check --base HEAD^1
+        working-directory: project

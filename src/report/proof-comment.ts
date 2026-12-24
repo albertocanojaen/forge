@@ -1,5 +1,7 @@
 import type { AgentRun } from "../core/agent-run.js";
+import { addCosts, costOf, costText, type RunCost, writeCosts } from "../core/cost.js";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
+import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
 import { type Screenshots, SKIP_REASONS } from "../core/screenshots.js";
 import { TEST_PROBLEMS, type TestResults } from "../core/test-report.js";
 import type { WorkItem } from "../core/work-item.js";
@@ -15,7 +17,11 @@ export type Proof = {
   /** `undefined` when the list is missing or broken. That is not the same as no screenshots. */
   screenshots: Screenshots | undefined;
   /** `undefined` when `run.json` is missing or broken. */
-  run: Pick<AgentRun, "costUsd" | "durationMs"> | undefined;
+  run: Pick<AgentRun, "costUsd" | "costIncomplete" | "durationMs"> | undefined;
+  /** `undefined` when the repo did not ask for one. */
+  review?: Review | undefined;
+  /** Of all runs of this story, with this one. */
+  costs?: RunCost[];
   /** The commit that was tested. */
   commit: string;
   runUrl: string;
@@ -56,13 +62,14 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
   // must not have an empty line, which would end the HTML.
   const table = [
     "<table>",
-    "<tr><th>Criterion</th><th>Status</th><th>Tests</th><th>Screenshots</th></tr>",
+    `<tr><th>Criterion</th><th>Status</th><th>Tests</th><th>Screenshots</th>${proof.review ? "<th>Review</th>" : ""}</tr>`,
     ...rows.slice(0, limit.rows).map((row) => {
       const cells = [
         `${plain(row.id, 20)} ${plain(row.text, limit.characters)}`,
         STATUS[row.status],
         testNames(row, proof.results, limit) || "none",
         names(row.screenshots, limit) || noScreenshot,
+        ...(proof.review ? [verdictOf(row.id, proof.review, limit)] : []),
       ];
       return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
     }),
@@ -82,9 +89,12 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     "**Proven** means that a test with this id passed. It does not mean that a person checked it, or that the test is a good one.",
     aboutTests(proof.results),
     aboutScreenshots(proof, limit),
+    aboutReview(proof.review),
     aboutRun(proof.run),
+    aboutStory(proof.costs),
     `Tested commit: ${commit}`,
     links.join(" · "),
+    proof.costs && writeCosts(proof.costs),
     PROOF_MARKER,
   ]
     .filter(Boolean)
@@ -124,16 +134,36 @@ function aboutScreenshots({ screenshots, screenshotsUrl }: Proof, limit: Limit):
   return lines.join("\n\n");
 }
 
+/** What the second agent says, which never changes the status that the tests give. */
+function verdictOf(id: string, { result }: Review, limit: Limit): string {
+  const found = "verdicts" in result && result.verdicts.find((verdict) => verdict.id === id);
+  if (!found) return "👤 needs a person";
+  const mark = found.verdict === "accepted" ? "✅ accepted" : "❌ not accepted";
+  return `${mark}<br>${plain(found.reason, limit.characters)}`;
+}
+
+function aboutReview(review: Proof["review"]): string | undefined {
+  if (!review) return undefined;
+  const { result } = review;
+  const about =
+    "problem" in result
+      ? `It needs a person. ${REVIEW_PROBLEMS[result.problem]}`
+      : "A second agent read the changes, the tests and the screenshots, and not what the first one said. It can be wrong too.";
+  return `**Review:** ${about} **Estimated cost:** ${costText(costOf(review))}.`;
+}
+
+/** What all runs of the story cost, when there was more than this one. */
+function aboutStory(costs: RunCost[] = []): string | undefined {
+  if (costs.length < 2) return undefined;
+  return `**This story so far:** ${costText(addCosts(costs))} in ${costs.length} runs, with the reviews.`;
+}
+
 function aboutRun(run: Proof["run"]): string {
-  // Never $0: a run always costs something, so 0 only means that the agent did not know.
-  const cost = !run?.costUsd
-    ? "unknown"
-    : run.costUsd < 0.01
-      ? "less than $0.01"
-      : `about $${run.costUsd.toFixed(2)}`;
   const seconds = Math.round((run?.durationMs ?? 0) / 1_000);
+  // A run that gives a proof always costs something, so 0 only means that nobody knows it.
+  const cost = run?.costUsd ? costOf(run) : costOf(undefined);
   const duration = run ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : "unknown";
-  return `**Time of the agent:** ${duration}. **Estimated cost:** ${cost}.`;
+  return `**Time of the agent:** ${duration}. **Estimated cost:** ${costText(cost)}.`;
 }
 
 /** The tests of a criterion, first the ones that failed, with a mark that no name can fake. */

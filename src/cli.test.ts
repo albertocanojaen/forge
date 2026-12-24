@@ -16,7 +16,20 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "..");
 const tsc = join(root, "node_modules/typescript/bin/tsc");
-const commands = ["init", "ui", "daemon", "gate", "implement", "publish", "verify", "report"];
+const commands = [
+  "init",
+  "harness",
+  "ui",
+  "daemon",
+  "check",
+  "gate",
+  "implement",
+  "publish",
+  "verify",
+  "review",
+  "report",
+  "board",
+];
 
 describe("the built CLI", () => {
   let outDir: string;
@@ -74,7 +87,7 @@ describe("the built CLI", () => {
           });
         });
         const body = JSON.stringify({ agent: "codex", cols: 80, rows: 24 });
-        const start = await fetch(`${url}api/repos/o/r/agent/start`, { method: "POST", body });
+        const start = await fetch(`${url}api/plans/o/r/1/agent/start`, { method: "POST", body });
         expect(start.status).toBe(200);
         const file = join(folder, "pid");
         await expect.poll(() => existsSync(file) && readFileSync(file, "utf8")).toMatch(/\d+\n/);
@@ -133,12 +146,14 @@ describe("the built CLI", () => {
     const workItem = () => join(outDir, "work-item.json");
 
     /** Runs the gate against a fake GitHub on this machine. */
-    async function gate(permission: string) {
+    async function gate(permission: string, token = "secret-token", read = true) {
       const requests: string[] = [];
       const server = createServer((request, response) => {
         requests.push(`${request.method} ${request.url}`);
         if (request.url?.endsWith("/permission")) {
           response.end(JSON.stringify({ permission, user: { id: 7 } }));
+        } else if (read && request.url?.includes("/contents/?ref=")) {
+          response.end("[]");
         } else if (request.url?.includes("/pulls?")) {
           response.end("[]");
         } else {
@@ -163,7 +178,7 @@ describe("the built CLI", () => {
         GITHUB_REF_NAME: "main",
         GITHUB_REPOSITORY: "o/r",
         GITHUB_SHA: sha,
-        GITHUB_TOKEN: "secret-token",
+        GITHUB_TOKEN: token,
       };
       const args = [join(outDir, "cli.js"), "gate"];
       const result = await new Promise<{ code: unknown; stderr: string }>((resolve) => {
@@ -176,6 +191,19 @@ describe("the built CLI", () => {
       return { ...result, requests };
     }
 
+    it("AC2 of #49 stops for a token with a line break, and does not show it", async () => {
+      const { code, stderr, requests } = await gate("write", "half-one\nhalf-two");
+      expect([code, requests]).toEqual([1, []]);
+      expect(stderr).toContain("GITHUB_TOKEN");
+      expect(stderr).not.toContain("half");
+    });
+
+    it("AC3 of #49 does not start when the job cannot read the repo", async () => {
+      const { code, stderr } = await gate("write", "secret-token", false);
+      expect(code).toBe(1);
+      expect(stderr).toContain("could not read `forge.yml`");
+    });
+
     it("AC1 writes work-item.json with the base commit for a person with write access", async () => {
       const { code, requests } = await gate("write");
       expect(code).toBe(0);
@@ -185,11 +213,12 @@ describe("the built CLI", () => {
         baseSha: sha,
       });
       expect(readFileSync(join(outDir, "output"), "utf8")).toBe(
-        `base_sha=${sha}\nbase_branch=main\nagent=claude-code\n`,
+        `base_sha=${sha}\nbase_branch=main\nagent=claude-code\nreview=false\n`,
       );
       expect(requests).toEqual([
         "GET /repos/o/r/collaborators/ana/permission",
         `GET /repos/o/r/contents/forge.yml?ref=${sha}`,
+        `GET /repos/o/r/contents/?ref=${sha}`,
         "GET /repos/o/r/pulls?state=open&head=o%3Aforge%2Fissue-6",
       ]);
     });

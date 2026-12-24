@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
+import { addCosts, costOf, mergeCosts, type RunCost, readCosts, type Spent } from "../core/cost.js";
 import {
   BLOCKED_LABEL,
   cleanReason,
@@ -10,12 +11,13 @@ import {
   failureComment,
   failureSchema,
 } from "../core/failure.js";
+import { REVIEW_FILE, type Review, reviewSchema } from "../core/review.js";
 import { SCREENSHOTS_FILE, screenshotsSchema } from "../core/screenshots.js";
 import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
 import { workItemSchema } from "../core/work-item.js";
 import { PROOF_MARKER, proofComment } from "../report/proof-comment.js";
 import { readUntrustedFile } from "../report/untrusted-file.js";
-import { createGitHubClient, type ReportGitHub } from "./client.js";
+import { createGitHubClient, type ReportGitHub, tokenSchema } from "./client.js";
 
 // More than the largest list that the schema of the screenshots allows.
 const MAX_LIST_BYTES = 2_000_000;
@@ -25,6 +27,11 @@ const FORGE_AUTHOR = "github-actions[bot]";
 const envSchema = z.object({
   /** The jobs in the order they run, such as "build=success gate=failure". */
   FORGE_JOBS: z.string().regex(/^[a-z]+=[a-z]+( [a-z]+=[a-z]+)*$/),
+  /** How `review` ended. Not one of the jobs above, because the proof is useful without it. */
+  FORGE_REVIEW: z
+    .string()
+    .regex(/^[a-z]*$/)
+    .optional(),
   /** From `publish`, so empty when the run stopped before its end. */
   FORGE_COMMIT: z.string().regex(/^([0-9a-f]{40}([0-9a-f]{24})?)?$/),
   FORGE_PULL: z.string().regex(/^([1-9]\d*)?$/),
@@ -37,7 +44,7 @@ const envSchema = z.object({
   GITHUB_RUN_ATTEMPT: z.string().regex(/^\d+$/),
   GITHUB_RUN_ID: z.string().regex(/^\d+$/),
   GITHUB_SERVER_URL: z.url(),
-  GITHUB_TOKEN: z.string().min(1),
+  GITHUB_TOKEN: tokenSchema,
 });
 type Environment = z.infer<typeof envSchema>;
 const eventSchema = z.object({ issue: z.object({ number: z.int().positive() }) });
@@ -46,7 +53,8 @@ export type ReportOptions = {
   environment: NodeJS.ProcessEnv;
   /**
    * Where `work-item.json`, `run.json` and the `failure.json` of a job that failed are, if they
-   * exist. What `verify` left is in the folder `verify`, so that it cannot replace those.
+   * exist. What `verify` and `review` left is in folders with those names, so that it cannot replace
+   * them.
    */
   folder: string;
   log: (line: string) => void;
@@ -89,9 +97,10 @@ export async function reportJob(options: ReportOptions): Promise<number> {
       .find(([, result]) => result !== "success") ?? [];
   const runUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
   let reason = job && readReason(folder, job, environment);
+  const cost = costOfRun(env, folder);
   if (!job) {
     try {
-      await postProof(github, env, folder, issue, runUrl);
+      await postProof(github, env, folder, issue, runUrl, cost);
     } catch (error) {
       // Without the proof the run did not do its work, so the issue has to say that.
       log(`Error: ${messageOf(error)}`);
@@ -108,6 +117,7 @@ export async function reportJob(options: ReportOptions): Promise<number> {
             cancelled: result === "cancelled",
             reason,
             runUrl,
+            cost,
           }),
         ),
         github.addLabel(issue, BLOCKED_LABEL),
@@ -132,6 +142,7 @@ async function postProof(
   folder: string,
   issue: number,
   runUrl: string,
+  cost: RunCost,
 ) {
   const { FORGE_COMMIT: commit, FORGE_PULL: pull, FORGE_RESULTS, FORGE_SCREENSHOTS } = env;
   const workItem = readFile(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
@@ -142,7 +153,26 @@ async function postProof(
   const screenshots = join("verify", SCREENSHOTS_FILE);
   const artifact = (id: string | undefined) =>
     id && `${runUrl.replace(/\/attempts\/\d+$/, "")}/artifacts/${id}`;
+  // "skipped" means that the repo did not turn the review on.
+  const review: Review | undefined = /^(skipped)?$/.test(env.FORGE_REVIEW ?? "")
+    ? undefined
+    : (readFile(folder, join("review", REVIEW_FILE), MAX_RESULTS_BYTES, reviewSchema) ?? {
+        result: { problem: "no_review" },
+        costUsd: null,
+      });
+  // Anybody can write the marker, and other workflows write with the same name.
+  const [onPull, onIssue] = await Promise.all(
+    [Number(pull), issue].map(async (number) =>
+      (await github.listComments(number)).filter(({ author }) => author === FORGE_AUTHOR),
+    ),
+  );
+  const old = onPull?.find(({ body }) => body.trimEnd().endsWith(PROOF_MARKER));
+  const earlier = [...(onIssue ?? []), ...(old ? [old] : [])].flatMap(({ body }) =>
+    readCosts(body),
+  );
   const body = proofComment({
+    review,
+    costs: mergeCosts([...earlier, cost]),
     criteria: workItem.criteria,
     // Code of the agent ran in `verify`, so a file that is not exactly right does not count.
     results: readFile(folder, results, MAX_RESULTS_BYTES, testResultsSchema) ?? {
@@ -155,11 +185,22 @@ async function postProof(
     resultsUrl: artifact(FORGE_RESULTS),
     screenshotsUrl: artifact(FORGE_SCREENSHOTS),
   });
-  // Anybody can write the marker, and other workflows write with the same name.
-  const old = (await github.listComments(Number(pull))).find(
-    ({ author, body }) => author === FORGE_AUTHOR && body.trimEnd().endsWith(PROOF_MARKER),
-  );
   await (old ? github.updateComment(old.id, body) : github.comment(Number(pull), body));
+}
+
+/** What this attempt cost. A job that did not start cost nothing. */
+function costOfRun(env: Environment, folder: string): RunCost {
+  const attempt = Number(env.GITHUB_RUN_ATTEMPT);
+  const paid = (file: (Spent & { attempt?: number | undefined }) | undefined) =>
+    // "Re-run failed jobs" uses the files of jobs that ended well in an earlier attempt again.
+    file?.attempt !== undefined && file.attempt !== attempt ? [] : [costOf(file)];
+  const work = /(^| )implement=skipped( |$)/.test(env.FORGE_JOBS)
+    ? []
+    : paid(readFile(folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema));
+  const review = /^(skipped)?$/.test(env.FORGE_REVIEW ?? "")
+    ? []
+    : paid(readFile(folder, join("review", REVIEW_FILE), MAX_RESULTS_BYTES, reviewSchema));
+  return { run: Number(env.GITHUB_RUN_ID), attempt, ...addCosts([...work, ...review]) };
 }
 
 function readFile<T>(folder: string, path: string, maxBytes: number, schema: z.ZodType<T>) {

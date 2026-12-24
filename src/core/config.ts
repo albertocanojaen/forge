@@ -1,6 +1,7 @@
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
 import { junitPathProblem } from "./junit-paths.js";
+import { restrictionsSchema } from "./restrictions.js";
 
 /** Paths the agent may never change. A config file can add to this list, never remove from it. */
 export const BUILT_IN_PROTECTED_PATHS = [
@@ -10,6 +11,11 @@ export const BUILT_IN_PROTECTED_PATHS = [
   ".claude/**",
   ".codex/**",
   ".mcp.json",
+  ".opencode/**",
+  "opencode.json",
+  "opencode.jsonc",
+  ".vscode/mcp.json",
+  ".forge/**",
   "forge.yml",
 ] as const;
 
@@ -61,9 +67,20 @@ const agentSchema = z.discriminatedUnion(
       max_credits: z.int().min(30).default(500),
       timeout_minutes: timeout,
     }),
+    z.strictObject({
+      runtime: z.literal("opencode"),
+      model: text
+        .regex(/^[\w.-]+\/[^\s{}]+$/, {
+          error: 'write the provider and the model, such as "anthropic/claude-sonnet-5-6"',
+        })
+        .default("anthropic/claude-sonnet-5-6"),
+      max_steps: z.int().positive().default(60),
+      timeout_minutes: timeout,
+    }),
   ],
   {
-    error: ({ code }) => (code === "invalid_union" ? 'use "claude-code" or "copilot"' : undefined),
+    error: ({ code }) =>
+      code === "invalid_union" ? 'use "claude-code", "copilot" or "opencode"' : undefined,
   },
 );
 
@@ -88,17 +105,26 @@ const configSchema = z.strictObject({
         .transform((added) => [...new Set([...BUILT_IN_PROTECTED_PATHS, ...added])]),
     })
     .prefault({}),
+  /** A second agent run that judges each criterion. Off by default, because it costs money too. */
+  review: z.boolean().default(false),
+  /** What always holds in this project. A change that breaks one is not published. */
+  restrictions: restrictionsSchema.default([]),
 });
 
 export type Config = z.infer<typeof configSchema>;
 export type Runtime = Config["agent"]["runtime"];
-export const RUNTIMES: Runtime[] = ["claude-code", "copilot"];
+export const RUNTIMES: Runtime[] = ["claude-code", "copilot", "opencode"];
 
-/** Limits that only the other agent has, and what to do about it. */
+/** Limits that only another agent has, and what to do about it. */
 const OTHER_LIMITS = new Map([
   ["copilot max_turns", "Copilot CLI has no limit on turns. Use max_credits and timeout_minutes"],
   ["copilot max_usd", "Copilot CLI has no limit in dollars. Use max_credits; 1 credit is $0.01"],
+  ["copilot max_steps", 'only for "runtime: opencode". Use max_credits'],
   ["claude-code max_credits", 'only for "runtime: copilot". Use max_usd and max_turns'],
+  ["claude-code max_steps", 'only for "runtime: opencode". Use max_usd and max_turns'],
+  ["opencode max_turns", "OpenCode counts steps. Use max_steps"],
+  ["opencode max_usd", "OpenCode has no limit in dollars. Use max_steps and timeout_minutes"],
+  ["opencode max_credits", 'only for "runtime: copilot". Use max_steps'],
 ]);
 
 export class ConfigError extends Error {
@@ -112,11 +138,18 @@ export function parseConfig(source: string | undefined): Config {
   if (result.success) return result.data;
 
   const agent = isRecord(file) && isRecord(file.agent) ? file.agent : {};
-  const runtime = agent.runtime === "copilot" ? "copilot" : "claude-code";
+  const runtime = RUNTIMES.find((name) => name === agent.runtime) ?? "claude-code";
   // Without `base_branch`, because a person who copies the example would send the PRs elsewhere.
   const example = {
     ...configSchema.parse({ agent: { runtime } }),
     guardrails: { protected_paths: ["infra/**"] },
+    restrictions: [
+      {
+        id: "web-without-database",
+        rule: "The page gets its data from the API, never from the database.",
+        checks: [{ kind: "imports", in: ["apps/web/**"], never: ["@app/db"] }],
+      },
+    ],
   };
   const problems = result.error.issues.flatMap((issue) =>
     issue.code === "unrecognized_keys"

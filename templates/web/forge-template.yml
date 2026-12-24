@@ -4,3 +4,17 @@ commands:
   - npm install --ignore-scripts --no-audit --no-fund
   - npm run lint
   - npm run build
+restrictions:
+  - id: no-secrets-in-the-page
+    rule: The page has no secret, because everybody who opens it can read all of it.
+    checks:
+      - { kind: files, never: [.env, .env.*, "*.pem", "*.key"], except: [.env.example] }
+  - id: one-package-manager
+    rule: Packages come from npm only.
+    checks:
+      - { kind: files, never: [pnpm-lock.yaml, yarn.lock, bun.lock, bun.lockb] }
+mcp:
+  - { id: context7, description: The current documentation of packages, url: "https://mcp.context7.com/mcp" }
+  - { id: github, description: "Issues, pull requests and runs of GitHub", url: "https://api.githubcopilot.com/mcp/", token: GITHUB_PERSONAL_ACCESS_TOKEN }
+  - { id: notion, description: The pages of a team in Notion. Asks you to log in, url: "https://mcp.notion.com/mcp" }
+  - { id: playwright, description: "A browser, to look at the page", command: npx --yes @playwright/mcp@0.0.88 }

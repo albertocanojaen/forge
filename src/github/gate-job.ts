@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { FAILURE_FILE } from "../core/failure.js";
 import { runGate } from "../core/gate.js";
-import { createGitHubClient } from "./client.js";
+import { createGitHubClient, tokenSchema } from "./client.js";
 
 const envSchema = z.object({
   GITHUB_API_URL: z.url(),
@@ -12,7 +12,7 @@ const envSchema = z.object({
   GITHUB_REF_NAME: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SHA: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
-  GITHUB_TOKEN: z.string().min(1),
+  GITHUB_TOKEN: tokenSchema,
 });
 
 /**
@@ -60,10 +60,10 @@ export async function gateJob(
   writeFileSync(outFile, `${JSON.stringify(result.workItem, null, 2)}\n`);
   // The other jobs use this commit and not the one of the event or the newest one of the branch. The
   // workflow installs this agent and gives it its key. It is one of the names that Forge knows.
-  const { baseBranch, runtime, workItem } = result;
+  const { baseBranch, runtime, review, workItem } = result;
   appendFileSync(
     data.GITHUB_OUTPUT,
-    `base_sha=${workItem.baseSha}\nbase_branch=${baseBranch}\nagent=${runtime}\n`,
+    `base_sha=${workItem.baseSha}\nbase_branch=${baseBranch}\nagent=${runtime}\nreview=${review}\n`,
   );
   log(`Issue #${result.workItem.issue} may start. Wrote ${outFile}.`);
   return 0;

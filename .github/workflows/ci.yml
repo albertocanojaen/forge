@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [develop, main]
 
 permissions:
   contents: read
@@ -95,3 +95,6 @@ jobs:
       # The real images, a release, a broken release and a backup. This computer is the server.
       - if: matrix.choice == 'product web worker storage login mobile'
         run: scripts/try-deploy.sh "$RUNNER_TEMP/try/try-it" "$RUNNER_TEMP/server"
+      # Then it becomes a real one, with both environments and a login over SSH.
+      - if: matrix.choice == 'product web worker storage login mobile'
+        run: scripts/try-server.sh "$RUNNER_TEMP/try/try-it"

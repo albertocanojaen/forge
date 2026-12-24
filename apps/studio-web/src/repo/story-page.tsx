@@ -1,0 +1,264 @@
+import { type ReactNode, useState } from "react";
+import type { CriterionResult } from "../../../../src/core/criteria.js";
+import type { Story, StoryState } from "../../../../src/core/stories.js";
+import { call, messageOf } from "../api.js";
+import { Button } from "../components/button.js";
+import { Icon } from "../components/icon.js";
+import {
+  Done,
+  Loading,
+  Out,
+  Page,
+  PageHeader,
+  Plain,
+  Problem,
+  Section,
+  Text,
+} from "../components/parts.js";
+import { Signal } from "../components/sidebar.js";
+import { repoLink } from "../links.js";
+import { BUTTONS, useMergeActions, useMerges } from "../merge/merges.js";
+import { needsYou, STATES, useStories } from "./state.js";
+import { provenOf } from "./stories-view.js";
+
+/** One story: what it had to do, what proves it, and what the person can do now. */
+export function StoryPage({ repo, number }: { repo: string; number: number }) {
+  const { data, error, reload } = useStories(repo, true);
+  const story = data?.stories.find((one) => one.number === number);
+  if (!story) {
+    return (
+      <Page>
+        <PageHeader
+          title={`Story #${number}`}
+          {...(data && {
+            intro: "It is not one of the newest stories of this repo. GitHub still has it.",
+          })}
+        >
+          <Button asChild>
+            <a href={repoLink(repo)}>See the stories</a>
+          </Button>
+        </PageHeader>
+        {error && <Problem text={error} retry={reload} />}
+        {!data && !error && <Loading>Reading the story</Loading>}
+      </Page>
+    );
+  }
+  const { title, state, pull, reason, proof } = story;
+  return (
+    <div className="flex flex-1 @max-lg:flex-col">
+      <Page className="min-w-0 @max-lg:flex-none">
+        <p className="mb-1.5 flex flex-wrap items-center gap-2">
+          {needsYou(story) && <Signal />}
+          <span className="font-semibold">{STATES[state]}</span>
+          <span className="text-quiet">
+            Issue #{number}
+            {pull && `, pull request #${pull.number}`}
+          </span>
+        </p>
+        <PageHeader title={title} intro={introOf(story)} />
+        {error && <Problem text={error} retry={reload} />}
+        {reason && (
+          <Section title="Why it stopped">
+            <Plain>{reason}</Plain>
+          </Section>
+        )}
+        {proof && proof.criteria.length > 0 && <Criteria criteria={proof.criteria} />}
+      </Page>
+      <Decision repo={repo} story={story} onStop={reload} />
+    </div>
+  );
+}
+
+const NOTHING: Partial<Record<StoryState, string>> = {
+  waiting:
+    "No run is known for this issue. If this stays, remove the label `forge:ready` on GitHub and start it again from the backlog.",
+  running: "The proof comes when the run ends.",
+  stopped: "The run ended without a reason. Open the run to see its log.",
+  closed: "This was closed without a proof.",
+};
+
+function introOf(story: Story): ReactNode {
+  const { state, proof, reason } = story;
+  if (proof) {
+    const all = proof.criteria.length;
+    if (all > 0 && provenOf(story) === all) return "Every criterion has a test that proves it.";
+    return `${provenOf(story)} of ${all} criteria have a test that proves them.`;
+  }
+  if (reason) return undefined;
+  return <Text>{NOTHING[state] ?? "There is no proof on the pull request."}</Text>;
+}
+
+const RESULTS = {
+  proven: { icon: "check", word: "Proven", color: "" },
+  failed: { icon: "close", word: "Failed", color: "text-bad" },
+  no_proof: { icon: "warning", word: "No proof", color: "" },
+} as const;
+
+const HEAD = "h-10 border-b border-ink pr-4 text-left text-[13px] font-normal text-quiet";
+const CELL = "border-b border-line py-3 pr-4 text-left align-middle font-normal wrap-anywhere";
+
+const Criteria = ({ criteria }: { criteria: CriterionResult[] }) => (
+  <table aria-label="Criteria" className="mt-6 w-full border-separate border-spacing-0">
+    <thead className="@max-md:hidden">
+      <tr>
+        <th className={`${HEAD} w-[46%]`}>Criterion</th>
+        <th className={`${HEAD} w-[24%]`}>Test</th>
+        <th className={`${HEAD} w-[14%]`}>Picture</th>
+        <th className={`${HEAD} w-[16%] pr-0`}>Result</th>
+      </tr>
+    </thead>
+    <tbody>
+      {criteria.map(({ id, text, status, tests, screenshots }) => {
+        const { icon, word, color } = RESULTS[status];
+        return (
+          <tr
+            key={id}
+            className="h-16 @max-md:grid @max-md:h-auto @max-md:border-b @max-md:border-line @max-md:py-3 @max-md:*:border-0 @max-md:*:py-0.5"
+          >
+            <th scope="row" className={CELL}>
+              <span className="font-semibold">{id}</span> {text}
+            </th>
+            <td className={CELL}>
+              {tests.length > 0 ? (
+                <span className="type-code">{tests.join(", ")}</span>
+              ) : (
+                <span className="text-quiet">
+                  {status === "no_proof" ? "No test has this id" : "Named in the pull request"}
+                </span>
+              )}
+            </td>
+            <td className={`${CELL} type-code`}>{screenshots.join(", ")}</td>
+            <td className={`${CELL} pr-0`}>
+              <span className={`flex items-center gap-2 ${color}`}>
+                <Icon name={icon} size={16} />
+                {word}
+              </span>
+            </td>
+          </tr>
+        );
+      })}
+    </tbody>
+  </table>
+);
+
+type DecisionProps = { repo: string; story: Story; onStop: () => void };
+
+/** The column with what a person can do. */
+function Decision({ repo, story, onStop }: DecisionProps) {
+  const { number, url, state, pull, run, proof } = story;
+  const { data } = useMerges(repo, pull?.state === "OPEN");
+  const { busy, done, problem, merge } = useMergeActions(repo);
+  const open = data?.pulls.find((one) => one.number === pull?.number);
+  const method = open && "method" in open.route ? open.route.method : undefined;
+  return (
+    <aside
+      aria-label="Decision"
+      className="flex w-[340px] flex-none flex-col border-l border-line px-8 pt-8 pb-6 @max-lg:w-auto @max-lg:border-t @max-lg:border-l-0 @max-lg:px-10 @max-md:px-5"
+    >
+      {done && <Done>{done}</Done>}
+      {problem && <Problem text={problem} />}
+      <div className="mb-6 grid gap-2 *:h-11 *:justify-center @max-lg:flex @max-lg:flex-wrap">
+        {open && method && !open.blocker && (
+          <Button
+            variant={state === "review" ? "main" : "plain"}
+            disabled={busy !== undefined}
+            onClick={() => merge(open)}
+          >
+            {busy === undefined ? `${BUTTONS[method]} into ${open.base}` : "Merging"}
+          </Button>
+        )}
+        {pull && (
+          <Button asChild variant={state === "review" && !method ? "main" : "plain"}>
+            <Out href={pull.url} className="no-underline">
+              {state === "review" ? "Review pull request" : "Pull request"} #{pull.number}
+            </Out>
+          </Button>
+        )}
+        {run && (
+          <Button asChild>
+            <Out href={run.url} className="no-underline">
+              Open the run and its log
+            </Out>
+          </Button>
+        )}
+        <Button asChild>
+          <Out href={url} className="no-underline">
+            Issue #{number}
+          </Out>
+        </Button>
+      </div>
+      {open?.blocker && <Fact title="Not ready to merge">{open.blocker}</Fact>}
+      {state === "running" && (
+        <Fact title="Stop">
+          <StopRun path={`repos/${repo}/stories/${number}/stop`} onStop={onStop} />
+        </Fact>
+      )}
+      {proof && (
+        <>
+          <Fact title="Tests">{proof.tests}</Fact>
+          <Fact title="Run">
+            <dl className="grid grid-cols-[1fr_auto] gap-y-1">
+              <dt>Time of the agent</dt>
+              <dd>{proof.duration}</dd>
+              <dt>Estimated cost</dt>
+              <dd>{proof.cost}</dd>
+              {proof.reviewCost && (
+                <>
+                  <dt>Cost of the review</dt>
+                  <dd>{proof.reviewCost}</dd>
+                </>
+              )}
+            </dl>
+          </Fact>
+        </>
+      )}
+      <p className="mt-auto pt-4 text-quiet">Forge never merges on its own.</p>
+    </aside>
+  );
+}
+
+const Fact = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="border-t border-line py-4">
+    <h2 className="mb-1.5 text-[15px] font-[650]">{title}</h2>
+    <div className="text-quiet">{children}</div>
+  </section>
+);
+
+/** Asks once more, because what the run did until now is lost. */
+function StopRun({ path, onStop }: { path: string; onStop: () => void }) {
+  const [step, setStep] = useState<"start" | "ask" | "busy" | "done">("start");
+  const [problem, setProblem] = useState<string>();
+  async function stop() {
+    setStep("busy");
+    setProblem(undefined);
+    try {
+      await call(path, "POST");
+      setStep("done");
+    } catch (error) {
+      setProblem(messageOf(error));
+      setStep("start");
+    }
+    onStop();
+  }
+  if (step === "done") return "GitHub is stopping the run.";
+  return (
+    <>
+      <p className="mb-3">Its work is lost, but it still costs what it used.</p>
+      {problem && <Problem text={problem} />}
+      <div className="flex gap-2 text-ink">
+        {step === "start" ? (
+          <Button onClick={() => setStep("ask")}>Stop this run</Button>
+        ) : (
+          <>
+            <Button variant="main" disabled={step === "busy"} onClick={stop}>
+              {step === "busy" ? "Stopping" : "Stop it"}
+            </Button>
+            <Button disabled={step === "busy"} onClick={() => setStep("start")}>
+              Keep it
+            </Button>
+          </>
+        )}
+      </div>
+    </>
+  );
+}

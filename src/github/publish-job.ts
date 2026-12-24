@@ -7,8 +7,9 @@ import { parseConfig } from "../core/config.js";
 import { ExplainedError, FAILURE_FILE } from "../core/failure.js";
 import { openPullsProblem, workBranch } from "../core/open-pulls.js";
 import { findBadNames, findProblems, type Problem, quote } from "../core/protected-paths.js";
+import { brokenText, findBroken } from "../core/restrictions.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
-import { createGitHubClient, type PublishGitHub } from "./client.js";
+import { createGitHubClient, type PublishGitHub, tokenSchema } from "./client.js";
 import { createGit } from "./git.js";
 
 const envSchema = z.object({
@@ -23,7 +24,7 @@ const envSchema = z.object({
   GITHUB_OUTPUT: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SERVER_URL: z.url(),
-  GITHUB_TOKEN: z.string().min(1),
+  GITHUB_TOKEN: tokenSchema,
 });
 const eventSchema = z.object({ issue: z.object({ number: z.int().positive() }) });
 
@@ -130,7 +131,23 @@ function pushPatch(
 ): string {
   const tip = git.remoteTip(branch);
   git.fetch(tip ? [baseSha, tip, base.tip] : [baseSha], { history: tip !== undefined });
-  const patterns = parseConfig(git.readFile(baseSha, "forge.yml")).guardrails.protected_paths;
+  const { guardrails, restrictions } = parseConfig(git.readFile(baseSha, "forge.yml"));
+  const patterns = guardrails.protected_paths;
+  const refuseBroken = (tree: string, changed: { path: string }[]) => {
+    if (restrictions.length === 0) return;
+    const broken = findBroken(
+      restrictions,
+      changed.map(({ path }) => ({
+        path,
+        before: git.text(baseSha, path),
+        after: git.text(tree, path),
+      })),
+    );
+    if (broken.length === 0) return;
+    throw new ExplainedError(
+      `The changes break a restriction of this project, so nothing was pushed. Change the issue so that it can be done without that, and run again. If the restriction is wrong, change it in \`forge.yml\` first.\n\n${brokenText(broken)}`,
+    );
+  };
 
   // Git gives no clear reason when it refuses a path, so look at the names first.
   const before = git.files(baseSha);
@@ -142,6 +159,7 @@ function pushPatch(
     refuseProblems(findProblems({ changes: all, links, files: paths, patterns }));
   check(before);
   check(git.files(tree));
+  refuseBroken(tree, changes);
 
   const message = (text: string) => `${text} #${issue}\n\nForge-Issue: ${issue}`;
   const work = git.commit(tree, [baseSha], message("Implement issue"));
@@ -187,6 +205,7 @@ function pushPatch(
   const known = new Set([...changes, ...git.changes(oldWork, tip)].map(({ path }) => path));
   const shown = git.changes(baseSha, merged.tree).filter(({ path }) => !known.has(path));
   check(git.files(merged.tree), [...changes, ...shown]);
+  refuseBroken(merged.tree, changes);
   const update = git.commit(merged.tree, [tip, work], message("Update the work on issue"));
   git.push(update, branch);
   return update;
@@ -206,9 +225,13 @@ function pullBody(issue: number, base: string, defaultBranch: string): string {
   return `For #${issue}\n\n${about}\n\n**Close the issue by hand:** this pull request goes to \`${base}\`, and GitHub closes issues only from pull requests to the default branch.`;
 }
 
+/** GitHub refuses a longer one. */
+const MAX_TITLE = 256;
+
 /** Splits mentions and issue links with an invisible character, so GitHub does not act on them. */
 function plainTitle(title: string): string {
-  return title.slice(0, 200).replace(/[@#]|GH-|\/(?=\d)/gi, "$&\u200b");
+  const text = title.slice(0, 200).replace(/[@#]|GH-|\/(?=\d)/gi, "$&\u200b");
+  return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text;
 }
 
 /** Untrusted text goes in code spans, so it cannot mention people or close issues. */

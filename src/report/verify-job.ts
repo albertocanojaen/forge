@@ -39,6 +39,8 @@ export type VerifyOptions = {
   /** Where the results go. Must be outside the checkout. */
   folder: string;
   log: (line: string) => void;
+  /** For the lines that the runner must read as commands. */
+  toRunner?: (line: string) => void;
   limits?: { installMs: number; testMs: number };
 };
 
@@ -48,7 +50,7 @@ export type VerifyOptions = {
  * results are results too, so they give exit code 0.
  */
 export async function verifyJob(options: VerifyOptions): Promise<number> {
-  const { environment, folder, log } = options;
+  const { environment, folder, log, toRunner = log } = options;
   // Together less than the time limit of the job in forge.yml.
   const limits = options.limits ?? { installMs: 10 * MINUTE, testMs: 30 * MINUTE };
   const env = envSchema.safeParse(environment);
@@ -79,9 +81,11 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   const run = async (command: string, timeoutMs: number) => {
     // GitHub Actions must not read the output of the command as commands for the runner.
     const pause = randomUUID();
-    log(`Running: ${command}\n::stop-commands::${pause}`);
+    log(`Running: ${command}`);
+    toRunner(`::stop-commands::${pause}`);
     const ended = await runCommand(command, checkout, commandEnvironment(environment), timeoutMs);
-    log(`\n::${pause}::\nThe command ${ended.ok ? "went well" : ended.reason}.`);
+    toRunner(`\n::${pause}::`);
+    log(`The command ${ended.ok ? "went well" : ended.reason}.`);
     return ended.ok;
   };
   const collect = (testsOk: boolean, since: number, expected: string[]): TestResults => {

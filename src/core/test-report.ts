@@ -27,14 +27,17 @@ export const testReportSchema = z
 export type TestReport = z.infer<typeof testReportSchema>;
 type Status = TestReport["tests"][number]["status"];
 type Totals = Record<Status, number>;
+/** One test can have several, such as one for each subtest that failed. */
+type Marks = Record<"failed" | "skipped", number>;
 
 const STATUSES = ["passed", "failed", "skipped"] as const;
 
 type OpenTag = {
   tag: string;
   attributes: Map<string, string>;
-  /** The totals of the file when this tag started. */
+  /** The totals and the marks of the file when this tag started. */
   before: Totals;
+  marksBefore: Marks;
   status: Status;
 };
 
@@ -51,6 +54,7 @@ const END_TAG = new RegExp(`</(${NAME})\\s*>`, "y");
 export function parseJUnit(xml: string): TestReport {
   const tests: TestReport["tests"] = [];
   const totals: Totals = { passed: 0, failed: 0, skipped: 0 };
+  const marks: Marks = { failed: 0, skipped: 0 };
   const open: OpenTag[] = [];
   let hasRoot = false;
   let at = xml.startsWith("\uFEFF") ? 1 : 0;
@@ -74,7 +78,7 @@ export function parseJUnit(xml: string): TestReport {
       tests.push({ name, status: element.status, criteria: criteriaIn(name) });
       totals[element.status]++;
     } else if (isSuite(element.tag)) {
-      checkCounts(element, totals);
+      checkCounts(element, totals, marks);
     }
   };
 
@@ -110,8 +114,13 @@ export function parseJUnit(xml: string): TestReport {
         throw new Error("A test or suite is in a place where it does not belong.");
       }
       if (parent?.tag === "testcase") {
-        if (tag === "failure" || tag === "error") parent.status = "failed";
-        if (tag === "skipped" && parent.status === "passed") parent.status = "skipped";
+        if (tag === "failure" || tag === "error") {
+          parent.status = "failed";
+          marks.failed++;
+        } else if (tag === "skipped") {
+          if (parent.status === "passed") parent.status = "skipped";
+          marks.skipped++;
+        }
       }
       const attributes = readAttributes(source);
       // GoogleTest marks a test that did not run only with an attribute.
@@ -119,7 +128,8 @@ export function parseJUnit(xml: string): TestReport {
         /^(notrun|skipped|suppressed|disabled)$/i.test(attributes.get(name) ?? ""),
       );
       const status = ran ? "passed" : "skipped";
-      const element: OpenTag = { tag, attributes, before: { ...totals }, status };
+      const before = { before: { ...totals }, marksBefore: { ...marks } };
+      const element: OpenTag = { tag, attributes, ...before, status };
       if (selfClosing) close(element);
       else open.push(element);
     }
@@ -142,18 +152,26 @@ function isSuite(tag: string): boolean {
   return tag === "testsuites" || tag === "testsuite";
 }
 
-/** A suite that names more tests or problems than it lists is not complete. */
-function checkCounts({ attributes, before }: OpenTag, totals: Totals) {
+/**
+ * A suite that names more tests or problems than it lists is not complete. Only pytest counts each
+ * subtest as a test and lists it as a part of its test: one that passed not at all, and the others
+ * as a mark. So there the marks must be complete, and a problem can never be missing.
+ */
+function checkCounts({ attributes, before, marksBefore }: OpenTag, totals: Totals, marks: Marks) {
   const declared = (name: string) => {
     const value = attributes.get(name) ?? "0";
     if (!/^\d+$/.test(value)) throw new Error("A suite has a count that is not a number.");
     return Number(value);
   };
   const listed = (status: Status) => totals[status] - before[status];
+  const isPytest = attributes.get("name") === "pytest";
+  const problems = (status: keyof Marks) =>
+    isPytest ? marks[status] - marksBefore[status] : listed(status);
+  const all = listed("passed") + listed("failed") + listed("skipped");
   if (
-    declared("tests") > listed("passed") + listed("failed") + listed("skipped") ||
-    declared("failures") + declared("errors") > listed("failed") ||
-    declared("skipped") > listed("skipped")
+    (declared("tests") > all && !(isPytest && all > 0)) ||
+    declared("failures") + declared("errors") > problems("failed") ||
+    declared("skipped") > problems("skipped")
   ) {
     throw new Error("The counts of a suite do not match the tests in it.");
   }

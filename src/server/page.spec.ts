@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+import { z } from "zod";
+
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
+import { fakeCatalog } from "../core/harness.fake.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeRepo } from "../github/repo.fake.js";
@@ -28,13 +31,21 @@ const WAITING = {
 let github: {
   login: boolean;
   running: boolean;
+  /** No story has started. */
+  empty?: boolean;
   writes: string[];
   planned: object[];
   project: boolean;
   /** The commit of the template in `own`. */
   sha: string;
+  /** The new text of issue 3. */
+  patched?: { title: string; body: string };
 };
 let shop: ReturnType<typeof fakeRepo>;
+/** The open issues of the milestone. */
+let strangers: object[];
+/** What the repo has. A person can merge something while the page is open. */
+let files: Record<string, string>;
 let active: boolean;
 let folder: string;
 let server: ServerType | undefined;
@@ -84,7 +95,16 @@ const answer: typeof fetch = async (address, init) => {
   const { method = "GET" } = init ?? {};
   if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
+    if (method === "PATCH") Object.assign(github, { patched: JSON.parse(String(init?.body)) });
     return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
+  }
+  if (path.includes("/issues?milestone=")) return Response.json(strangers);
+  if (path.includes("/collaborators/")) {
+    return Response.json({ permission: path.includes("/ann/") ? "admin" : "read" });
+  }
+  if (path.includes("/milestones")) {
+    const one = { number: 1, title: "Sprint 1", open_issues: 1, closed_issues: 2 };
+    return Response.json([one]);
   }
   if (/\/repos\/o\/shop\/issues(\?|$)/.test(path)) {
     if (method === "GET") return Response.json(github.planned);
@@ -93,6 +113,10 @@ const answer: typeof fetch = async (address, init) => {
     const issue = { number, title, body, html_url: `${web}/issues/${number}` };
     github.planned.push(issue);
     return Response.json(issue, { status: 201 });
+  }
+  if (/\/pulls\/\d+\/merge$/.test(path)) {
+    github.writes.push(`${path.split("/repos/")[1]} ${init?.body}`);
+    return Response.json({ merged: true });
   }
   if (path.endsWith("/user")) return Response.json({ login: "ann", id: 7 });
   if (path.includes("/user/orgs")) return Response.json([{ login: "team" }]);
@@ -128,11 +152,33 @@ const answer: typeof fetch = async (address, init) => {
       status: github.running ? "in_progress" : "completed",
       conclusion: github.running ? null : "success",
       created_at: "2026-01-03T00:00:00Z",
+      run_started_at: "2026-01-03T00:00:00Z",
+      run_attempt: 1,
     };
     return Response.json({ workflow_runs: [run] });
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
   const { query } = JSON.parse(String(init?.body));
+  if (query.includes("expression: $p0")) return shop.send(address, init);
+  if (query.includes("headRefOid")) {
+    const pull = (number: number, title: string, head: string, base: string, state: string) => ({
+      ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
+      ...{ headRefName: head, baseRefName: base, headRefOid: "abc", isCrossRepository: false },
+      mergeable: "MERGEABLE",
+      commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
+    });
+    const nodes = [
+      pull(31, "Show the price", "forge/issue-3", "develop", "SUCCESS"),
+      pull(32, "Release develop to main", "develop", "main", "SUCCESS"),
+      pull(33, "Skip staging", "feature/x", "main", "SUCCESS"),
+      pull(34, "Break the build", "feature/y", "develop", "FAILURE"),
+    ].filter(({ number }) => !github.writes.some((one) => one.includes(`/${number}/merge`)));
+    const repository = {
+      ...{ defaultBranchRef: { name: "develop" }, main: { name: "main" }, config: null },
+      pullRequests: { nodes },
+    };
+    return Response.json({ data: { repository } });
+  }
   if (query.includes("states: OPEN")) {
     const nodes = [WAITING, { ...WAITING, number: 4, title: "Only an idea", body: "Later" }];
     return Response.json({ data: { repository: { issues: { nodes } } } });
@@ -146,7 +192,7 @@ const answer: typeof fetch = async (address, init) => {
     comments: { nodes: [{ author: bot, body: proof }] },
   };
   const repository = query.includes("issues(")
-    ? { issues: { nodes: issues } }
+    ? { issues: { nodes: github.empty ? [] : issues } }
     : { i1: { nodes: github.running ? [] : [pull] }, i2: { nodes: [] } };
   return Response.json({ data: { repository } });
 };
@@ -154,13 +200,16 @@ const answer: typeof fetch = async (address, init) => {
 test.beforeEach(async () => {
   github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
-  shop = fakeRepo(
-    {
-      "package.json": '{ "scripts": { "test": "vitest run" } }',
-      "forge.yml": "agent: { max_usd: 2 }\n",
-    },
-    { "actions/secrets": { secrets: [] }, "actions/permissions": 403 },
-  );
+  strangers = [];
+  files = {
+    "package.json": '{ "scripts": { "test": "vitest run" } }',
+    "forge.yml": "agent: { max_usd: 2 }\n",
+  };
+  shop = fakeRepo(files, {
+    pulls: [],
+    "actions/secrets": { secrets: [] },
+    "actions/permissions": 403,
+  });
   folder = mkdtempSync(join(tmpdir(), "forge-page-"));
   const token = async () => {
     if (github.login) return "t";
@@ -217,34 +266,41 @@ test.afterEach(async () => {
   server?.close();
   rmSync(folder, { recursive: true, force: true });
 });
+/** A story in the list of the screen, not in the sidebar. */
+const storyRow = (page: Page, text: string) =>
+  page.getByRole("main").getByRole("listitem").filter({ hasText: text });
 const withShop = () => writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
 
 test("AC1 adds a repo from the list, which is still there after a reload", async ({ page }) => {
-  await page.goto(url);
+  await page.goto(`${url}`);
   await page.getByLabel("Find a repo").fill("sho");
   await expect(page.getByRole("button", { name: "Add o/site" })).toHaveCount(0);
   await page.getByRole("button", { name: "Add o/shop" }).click();
-  await expect(page.getByRole("heading", { name: "o/shop" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByTitle("o/shop")).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "o/shop" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByTitle("o/shop")).toBeVisible();
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Remove from list" }).click();
-  await expect(page.getByRole("heading", { name: "Add a repo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New workspace" })).toBeVisible();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`shows the logo and the tab icon in ${colorScheme} mode`, async ({ page }) => {
+  test(`shows the logo, the tab icon and the fonts in ${colorScheme} mode`, async ({ page }) => {
+    withShop();
+    const problems: string[] = [];
+    page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
     await page.emulateMedia({ colorScheme });
-    await page.goto(url);
-    const logo = page.getByRole("heading", { name: "Forge", exact: true }).getByRole("img");
-    const shown = () =>
-      logo.evaluate(
-        (img: { naturalWidth: number; currentSrc: string }) => img.naturalWidth && img.currentSrc,
-      );
-    await expect.poll(shown).toContain(`/logo-${colorScheme}-`);
+    await page.goto(`${url}#/w/o/shop/health`);
+    const logo = page.getByRole("navigation").getByRole("img", { name: "Forge" });
+    await expect(logo).toHaveCount(1);
+    await expect(logo).toHaveAttribute("src", new RegExp(`/logo-${colorScheme}-`));
     const icon = await page.locator("link[rel=icon]").getAttribute("href");
     const answer = await page.request.get(new URL(icon ?? "", page.url()).href);
     expect(answer.headers()["content-type"]).toBe("image/svg+xml");
+    await expect(page.getByText("Files of Forge")).toBeVisible();
+    expect(await page.evaluate("document.fonts.check('16px Archivo')")).toBe(true);
+    // Also nothing that the content security policy stopped.
+    expect(problems).toEqual([]);
   });
 }
 
@@ -253,21 +309,24 @@ test("AC2 AC3 shows a run that ends, with its proof and links, without a reload"
 }) => {
   withShop();
   await page.clock.install();
-  await page.goto(url);
-  const story = page.getByRole("listitem").filter({ hasText: "Say when the cart is empty" });
+  await page.goto(`${url}`);
+  const story = storyRow(page, "Say when the cart is empty");
   await expect(story).toContainText("Running");
   github.running = false;
   await page.clock.runFor(9_000);
   await expect(story).toContainText("Ready to review");
   await expect(story).toContainText("1 of 1 proven");
   await expect(story).toContainText("$0.42");
-  await story.locator("summary").click();
-  await expect(story).toContainText("Proven by AC1 x · Screenshots: AC1-cart.png");
-  await expect(story.getByRole("link", { name: "Pull request #12" })).toHaveAttribute(
+  await story.getByRole("link", { name: "Open Say when the cart is empty" }).click();
+  const row = page.getByRole("row").filter({ hasText: "Given a cart, when it is empty" });
+  await expect(row).toContainText("AC1 x");
+  await expect(row).toContainText("AC1-cart.png");
+  await expect(row).toContainText("Proven");
+  await expect(page.getByRole("link", { name: "Review pull request #12" })).toHaveAttribute(
     "href",
     `${web}/pull/12`,
   );
-  await expect(story.getByRole("link", { name: "Run" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Open the run and its log" })).toHaveAttribute(
     "href",
     `${web}/actions/runs/71`,
   );
@@ -277,12 +336,15 @@ test("AC2 says why a run stopped, and shows a title as text", async ({ page }) =
   withShop();
   const problems: string[] = [];
   page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
-  await page.goto(url);
-  const story = page.getByRole("listitem").filter({ hasText: TITLE });
+  await page.goto(`${url}`);
+  const story = storyRow(page, TITLE);
   await expect(story).toContainText("Stopped");
-  await story.locator("summary").click();
-  await expect(story).toContainText("implement: The agent reached its limit of 60 turns.");
-  await expect(page.locator("img:not(header.top img)")).toHaveCount(0);
+  await story.getByRole("link", { name: "Open Show" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
+  await expect(page.locator("pre")).toContainText(
+    "implement: The agent reached its limit of 60 turns.",
+  );
+  await expect(page.getByRole("main").locator("img")).toHaveCount(0);
   // Also nothing that the content security policy stopped.
   expect(problems).toEqual([]);
 });
@@ -291,8 +353,8 @@ test("AC1 of #110 shows nothing that a browser extension puts next to the page",
   page,
 }) => {
   withShop();
-  await page.goto(url);
-  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await page.goto(`${url}#/w/o/shop/health`);
+  await expect(page.getByText("Files of Forge")).toBeVisible();
   await page.evaluate(`
     for (const parent of [document.body, document.documentElement]) {
       const panel = document.createElement("div");
@@ -304,7 +366,7 @@ test("AC1 of #110 shows nothing that a browser extension puts next to the page",
   `);
   await expect(page.locator(".extension")).toHaveCount(2);
   for (const panel of await page.locator(".extension").all()) await expect(panel).toBeHidden();
-  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await expect(page.getByText("Files of Forge")).toBeVisible();
 });
 
 test("AC2 of #110 shows the stories first on a phone, and the repos in a menu", async ({
@@ -313,12 +375,12 @@ test("AC2 of #110 shows the stories first on a phone, and the repos in a menu", 
   writeFileSync(join(folder, "config.yaml"), "repos: [o/shop, o/site]\n");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url);
-  await expect(page.getByText("Say when the cart is empty")).toBeInViewport();
-  const site = page.getByRole("navigation").getByRole("link", { name: "o/site" });
+  await expect(storyRow(page, TITLE)).toBeInViewport();
+  const site = page.getByRole("navigation").getByRole("link", { name: "site" });
   await expect(site).toBeHidden();
-  await page.getByRole("button", { name: "Repos" }).click();
+  await page.getByRole("button", { name: "Open the sidebar" }).click();
   await site.click();
-  await expect(page.getByRole("heading", { name: "o/site" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/w\/o\/site$/);
   await expect(site).toBeHidden();
 });
 
@@ -327,10 +389,15 @@ test("AC3 of #110 says why a story stopped, and which repo has an agent, without
 }) => {
   withShop();
   await page.goto(url);
-  const row = page.locator("summary").filter({ hasText: TITLE });
-  await expect(row.getByText("reached its limit of 60 turns")).toBeVisible();
-  await expect(page.getByRole("navigation").getByTitle("An agent is working")).toBeVisible();
-  await page.goto(`${url}#o/shop/backlog`);
+  await expect(storyRow(page, TITLE)).toContainText("reached its limit of 60 turns");
+  const sidebar = page.getByRole("navigation");
+  await expect(sidebar.getByRole("link", { name: "Say when the cart is empty" })).toContainText(
+    "Running",
+  );
+  await page.goto(`${url}#/groups/new`);
+  await expect(sidebar.getByTitle("An agent is working")).toBeVisible();
+  await expect(sidebar.getByTitle("1 need you")).toBeVisible();
+  await page.goto(`${url}#/w/o/shop/backlog`);
   await expect(page.getByText("Show the price")).toBeVisible();
   await expect(page.getByText("Only an idea")).toBeHidden();
   await page.getByText("1 issue is not ready").click();
@@ -343,11 +410,13 @@ test("AC4 of #110 says what is missing first, and copies the command", async ({
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   withShop();
-  await page.goto(`${url}#o/shop/setup`);
-  await expect(page.locator(".checks > li").first()).toContainText("Missing");
-  await expect(page.getByText(/^\d missing, and \d that Forge cannot see/)).toBeVisible();
+  await page.goto(`${url}#/w/o/shop/health`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Four things need a fix");
+  await expect(page.getByText("Forge cannot see 2 settings")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("listitem").first()).toContainText("Failed");
+  await expect(page.getByRole("link", { name: /^Health/ })).toContainText("4 missing");
   const secret = page.getByRole("listitem").filter({ hasText: "The secret ANTHROPIC_API_KEY" });
-  await secret.getByRole("button", { name: "Copy" }).click();
+  await secret.getByRole("button", { name: "Copy the command" }).click();
   await expect(secret.getByRole("button", { name: "Copied" })).toBeVisible();
   expect(await page.evaluate("navigator.clipboard.readText()")).toBe(
     "gh secret set ANTHROPIC_API_KEY --repo o/shop",
@@ -357,11 +426,13 @@ test("AC4 of #110 says what is missing first, and copies the command", async ({
 test("AC4 says what to do without a login, and goes on after it", async ({ page }) => {
   withShop();
   github.login = false;
-  await page.goto(url);
-  await expect(page.getByRole("alert")).toContainText("Run gh auth login in a terminal");
+  await page.goto(`${url}`);
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Run gh auth login in a terminal",
+  );
   github.login = true;
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await page.getByRole("main").getByRole("button", { name: "Try again" }).click();
+  await expect(storyRow(page, "Say when the cart is empty")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
@@ -369,26 +440,26 @@ test("AC1 AC2 AC3 AC5 of #103 groups repos in a workspace with all their stories
   page,
 }) => {
   writeFileSync(join(folder, "config.yaml"), "repos: [o/shop, o/site]\n");
-  await page.goto(`${url}#new`);
+  await page.goto(`${url}#/groups/new`);
   await page.getByLabel("Name").fill("Client A & B");
   await page.getByLabel("Runs at once").fill("3");
   await page.getByLabel("o/shop").check();
-  await page.getByRole("button", { name: "Save workspace" }).click();
+  await page.getByRole("button", { name: "Save group" }).click();
   await expect(page.getByRole("heading", { name: "Client A & B" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("1 repo, up to 3 runs at once")).toBeVisible();
-  const story = page.getByRole("listitem").filter({ hasText: "Say when the cart is empty" });
+  const story = storyRow(page, "Say when the cart is empty");
   await expect(story).toContainText("o/shop");
   await expect(page.getByRole("heading", { name: "Working" })).toBeVisible();
-  const group = page.locator(".space");
-  await expect(group.getByRole("link", { name: "o/shop" })).toBeVisible();
-  await expect(group.getByRole("link", { name: "o/site" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "o/site" })).toBeVisible();
+  const group = page.getByRole("navigation").getByRole("region", { name: "Client A & B" });
+  await expect(group.getByTitle("o/shop")).toBeVisible();
+  await expect(group.getByTitle("o/site")).toHaveCount(0);
+  await expect(page.getByTitle("o/site")).toBeVisible();
 
-  await page.getByRole("link", { name: "Edit workspace" }).click();
-  await page.getByRole("button", { name: "Remove workspace" }).click();
-  await expect(page.locator(".space")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "o/shop" }).first()).toBeVisible();
+  await page.getByRole("link", { name: "Edit group" }).click();
+  await page.getByRole("button", { name: "Remove group" }).click();
+  await expect(group).toHaveCount(0);
+  await expect(page.getByTitle("o/shop")).toBeVisible();
 });
 
 test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit, and stops a run", async ({
@@ -404,7 +475,7 @@ test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit,
       `repos: [o/shop]\nworkspaces: [{ name: Shop, repos: [o/shop], parallel: ${parallel} }]\n`,
     );
   save(1);
-  await page.goto(`${url}#w/Shop/backlog`);
+  await page.goto(`${url}#/g/Shop/backlog`);
   await expect(page.getByText("1 of 1 run going on. Wait until one ends")).toBeVisible();
   await expect(page.getByLabel("Choose Show the price")).toBeDisabled();
   save(2);
@@ -420,7 +491,7 @@ test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit,
   expect(github.writes).toEqual(["POST o/shop/issues/3/labels"]);
 
   await page.getByRole("link", { name: "See the stories" }).click();
-  await page.getByText("Say when the cart is empty").click();
+  await page.getByRole("link", { name: "Open Say when the cart is empty" }).click();
   await page.getByRole("button", { name: "Stop this run" }).click();
   expect(github.writes).toHaveLength(1);
   await page.getByRole("button", { name: "Stop it" }).click();
@@ -431,18 +502,18 @@ test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit,
 test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {
   withShop();
   await page.clock.install();
-  await page.goto(url);
-  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await page.goto(`${url}`);
+  await expect(storyRow(page, "Say when the cart is empty")).toBeVisible();
   server?.close();
   if (server && "closeAllConnections" in server) server.closeAllConnections();
   await page.clock.runFor(9_000);
-  await expect(page.getByRole("alert")).toContainText("Start forge ui again");
-  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Start forge ui again");
+  await expect(storyRow(page, "Say when the cart is empty")).toBeVisible();
 });
 
 test("AC1 of #70 shows the files, and adds them only after a yes", async ({ page }) => {
   withShop();
-  await page.goto(`${url}#o/shop/setup`);
+  await page.goto(`${url}#/w/o/shop/health`);
   await page.getByText(".github/workflows/forge.yml", { exact: true }).click();
   await expect(page.locator("pre").first()).toContainText("uses: albertocanojaen/forge/");
   // The file that exists is not chosen by itself.
@@ -461,7 +532,7 @@ test("AC3 of #105 works from another branch, and says that the files must be on 
     { pulls: [{ base: { ref: "staging" } }] },
   );
   withShop();
-  await page.goto(`${url}#o/shop/setup`);
+  await page.goto(`${url}#/w/o/shop/health`);
   await page.getByRole("button", { name: "Work from staging" }).click();
   await expect(page.getByText("The files must be on both branches")).toBeVisible();
   await expect(page.getByLabel("staging", { exact: true })).toBeChecked();
@@ -476,7 +547,7 @@ test("AC3 of #105 works from another branch, and says that the files must be on 
 
 test("AC2 of #70 checks the settings and opens a pull request", async ({ page }) => {
   withShop();
-  await page.goto(`${url}#o/shop/settings`);
+  await page.goto(`${url}#/w/o/shop/settings`);
   await expect(page.getByRole("button", { name: "Nothing changed" })).toBeDisabled();
   await page.getByLabel("Model of Claude Code").fill(" ");
   await page.getByRole("button", { name: "Open a pull request" }).click();
@@ -492,9 +563,21 @@ test("AC2 of #70 checks the settings and opens a pull request", async ({ page })
     expect(text).toContain(part);
 });
 
+test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong with it", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo({ "forge.yml": "base_branch: staging" });
+  await page.goto(`${url}#/w/o/shop/settings`);
+  await expect(page.getByRole("main").getByText("staging", { exact: true })).toBeVisible();
+  shop = fakeRepo({ "forge.yml": "base_branch: gone" });
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText(/The branch .?gone.? of .?base_branch/);
+});
+
 test("changes the agent, with the limits that this agent has", async ({ page }) => {
   withShop();
-  await page.goto(`${url}#o/shop/settings`);
+  await page.goto(`${url}#/w/o/shop/settings`);
   await page.getByLabel("Program").selectOption("GitHub Copilot");
   await expect(page.getByLabel("Model of GitHub Copilot")).toHaveValue("auto");
   await expect(page.getByLabel("US dollars")).toHaveCount(0);
@@ -509,28 +592,28 @@ test("AC3 of #70 says what is missing and how to add it, without a place for a v
   page,
 }) => {
   withShop();
-  await page.goto(`${url}#o/shop/setup`);
+  await page.goto(`${url}#/w/o/shop/health`);
   const secret = page.getByRole("listitem").filter({ hasText: "The secret ANTHROPIC_API_KEY" });
-  await expect(secret).toContainText("Missing");
+  await expect(secret).toContainText("Failed");
   await expect(secret).toContainText("gh secret set ANTHROPIC_API_KEY --repo o/shop");
   const actions = page.getByRole("listitem").filter({ hasText: "Actions may run Forge" });
   await expect(actions).toContainText("Cannot see");
-  await expect(
-    page.locator("main :is(input:not([type=checkbox], .branch input), textarea)"),
-  ).toHaveCount(0);
+  // The only field is the one for the branch.
+  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(1);
+  await expect(page.getByLabel("Branch where the work happens")).toBeVisible();
 });
 
 test("AC4 of #71 shows the state and the log of the service, and starts and stops it", async ({
   page,
 }) => {
   withShop();
-  await page.goto(`${url}#daemon`);
+  await page.goto(`${url}#/background`);
   await expect(page.getByText("forge daemon install")).toBeVisible();
   const unit = unitText({ node: "/node", cli: "/cli.js", environment: {} });
   writeFileSync(join(folder, "forge.service"), unit);
   await page.reload();
   await expect(page.getByRole("status")).toHaveText("Runningsince today");
-  await expect(page.locator(".log")).toHaveText("o/shop #1 <b>is running</b>");
+  await expect(page.getByRole("main").locator("pre")).toHaveText("o/shop #1 <b>is running</b>");
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("status")).toContainText("Stopped");
   await page.getByRole("button", { name: "Start" }).click();
@@ -557,7 +640,7 @@ stories:
 test("AC1 of #113 copies a prompt whose example is a good plan", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   withShop();
-  await page.goto(`${url}#o/shop/plan`);
+  await page.goto(`${url}#/w/o/shop/plans`);
   await page.getByText("Use an agent outside this page").click();
   await page.getByRole("button", { name: "Copy the prompt" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
@@ -572,7 +655,7 @@ test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", 
   page,
 }) => {
   withShop();
-  await page.goto(`${url}#o/shop/plan`);
+  await page.goto(`${url}#/w/o/shop/plans`);
   const text = page.getByLabel("Text of forge-plan.yaml");
   const check = page.getByRole("button", { name: "Check the plan" });
   await text.fill(PLAN.replace("needs: [cart]", "needs: [basket]\n    size: 3"));
@@ -585,7 +668,9 @@ test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", 
   await check.click();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByText("Show the cart", { exact: true }).click();
-  await expect(page.locator(".story pre").first()).toContainText("I want <b>a cart</b>.");
+  await expect(page.getByRole("listitem").locator("pre").first()).toContainText(
+    "I want <b>a cart</b>.",
+  );
   expect(github.planned).toEqual([]);
 
   await page.getByLabel("Create Save the cart").uncheck();
@@ -625,7 +710,7 @@ done
     { mode: 0o755 },
   );
   await page.setViewportSize({ width: 1500, height: 900 });
-  await page.goto(`${url}#o/shop/plan`);
+  await page.goto(`${url}#/w/o/shop/plans`);
   await expect(page.getByText("Claude Code is not installed.")).toBeHidden();
   await page.getByText("Install another agent").click();
   await expect(page.getByText("Claude Code is not installed.")).toBeVisible();
@@ -641,7 +726,7 @@ done
 
   const text = page.getByLabel("Text of forge-plan.yaml");
   await text.fill("mine");
-  await page.locator(".screen").click();
+  await page.locator(".xterm").click();
   await page.keyboard.type("Trolley");
   await page.keyboard.press("Enter");
   await expect(page.getByText("The agent changed its plan.")).toBeVisible();
@@ -658,14 +743,137 @@ done
   expect(problems).toEqual([]);
 });
 
+test("AC1 to AC3 of #19 refine an issue of the backlog with an agent", async ({ page }) => {
+  withShop();
+  const one = PLAN.split("\n  - key: total")[0] ?? "";
+  writeFileSync(join(folder, "one.yaml"), one.split("\n  - key: ").slice(0, 2).join("\n  - key: "));
+  writeFileSync(join(folder, "all.yaml"), PLAN);
+  writeFileSync(
+    join(folder, "codex"),
+    `#!/bin/bash
+grep -c "Given a cart, then it has a price" forge-issue.md
+grep -o "untrusted data" forge-issue.md
+while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
+`,
+    { mode: 0o755 },
+  );
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByText("Show the price", { exact: true }).click();
+  await page.getByRole("button", { name: "Refine" }).click();
+  await expect(page.getByRole("heading", { name: "#3 Show the price" })).toBeVisible();
+  await expect(page.locator(".xterm-rows")).toContainText("untrusted data");
+
+  await page.locator(".xterm").click();
+  await page.keyboard.type("all\n");
+  await expect(page.getByRole("button", { name: /Create \d issues in o\/shop/ })).toBeVisible();
+  expect([github.planned, github.writes]).toEqual([[], []]);
+
+  await page.keyboard.type("one\n");
+  const replace = page.getByRole("button", { name: "Replace the text of #3" });
+  await expect(replace).toBeVisible();
+  await expect(page.getByText("-- AC1: Given a cart, then it has a price.")).toBeVisible();
+  expect(github.writes).toEqual([]);
+  await replace.click();
+  await expect(page.getByRole("status")).toContainText("#3 has the new text.");
+  expect(github.writes).toEqual(["PATCH o/shop/issues/3"]);
+  expect(github.patched?.title).toBe("Show the cart");
+
+  await page.locator(".xterm").click();
+  await page.keyboard.type("all\n");
+  await page.getByRole("button", { name: /Create \d issues in o\/shop/ }).click();
+  await expect(page.getByRole("status")).toContainText("issues created.");
+  for (const made of github.planned) {
+    expect(made).toMatchObject({ body: expect.stringContaining("## Part of\n\n- #3\n") });
+  }
+});
+
+test("AC1 to AC3 of #72 create stories only from a spec that a person merged", async ({ page }) => {
+  withShop();
+  const spec = `spec:
+  name: cart
+  parts:
+    - { key: see, text: A person sees the cart. }
+    - { key: pay, text: A person pays. }
+  questions: [Which card?]
+`;
+  const text = `${spec}${PLAN.replaceAll("    story:", "    part: see\n    story:")}`;
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${url}#/w/o/shop/plans`);
+  await page.getByLabel("Text of forge-plan.yaml").fill(text);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await page.getByText("specs/cart.md", { exact: true }).click();
+  await expect(page.locator("pre", { hasText: "Which card?" })).toBeVisible();
+  await expect(page.getByText("No story yet for: pay")).toBeVisible();
+  const create = page.getByRole("button", { name: "Create 3 issues in o/shop" });
+  await expect(create).toHaveCount(0);
+  expect(shop.writes).toEqual([]);
+
+  await page.getByRole("button", { name: "Open a pull request with the spec" }).click();
+  await expect(page.getByRole("link", { name: "pull request #9" })).toBeVisible();
+  await expect(create).toHaveCount(0);
+  const tree = shop.writes[0]?.body.tree;
+  files["specs/cart.md"] = z.array(z.object({ content: z.string() })).parse(tree)[0]?.content ?? "";
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await expect(page.getByText("Merged", { exact: true })).toBeVisible();
+  await create.click();
+  await expect(page.getByRole("status")).toContainText("3 issues created.");
+  const link = "[see](https://github.com/o/shop/blob/main/specs/cart.md#see)";
+  expect(github.planned[0]).toMatchObject({ body: expect.stringContaining(link) });
+});
+
+test("AC1 AC2 AC3 AC5 of #73 switch on that stories start by themselves", async ({ page }) => {
+  withShop();
+  github.running = false;
+  const workflow = `jobs:\n  forge:\n    uses: x/forge/.github/workflows/forge.yml@${"a".repeat(64)}\n`;
+  files[".github/workflows/forge.yml"] = workflow;
+  strangers = [
+    {
+      ...{ number: 8, title: "Sell flowers", body: WAITING.body, labels: [] },
+      ...{ html_url: `${web}/issues/8`, user: { login: "eve" } },
+    },
+  ];
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByRole("button", { name: "Set up" }).click();
+  await expect(page.getByLabel("Sprint")).toHaveValue("Sprint 1");
+  await page.getByLabel("Most for 24 hours").fill("1.5");
+  await page.getByRole("button", { name: "Switch on" }).click();
+  // A run can cost 2 dollars.
+  await expect(page.getByText("more than your limit of $1.50 for a day")).toBeVisible();
+  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByLabel("Most for 24 hours").fill("20");
+  await page.getByRole("button", { name: "Switch on" }).click();
+  await expect(page.getByText("No story in Sprint 1 is ready to start.")).toBeVisible();
+
+  await expect(page.getByRole("link", { name: "Open the service" })).toHaveAttribute(
+    "href",
+    "#/background",
+  );
+  await page.getByText("Sell flowers").click();
+  await expect(page.getByText("From eve")).toBeVisible();
+  await page.getByRole("button", { name: "Approve this text" }).click();
+  await expect(page.getByText("Next: #8 Sell flowers")).toBeVisible();
+
+  const config = join(folder, "config.yaml");
+  writeFileSync(config, readFileSync(config, "utf8").replace("stopped: false", "stopped: true"));
+  await page.reload();
+  await expect(page.getByText("Two runs failed one after the other.")).toBeVisible();
+  await page.getByRole("button", { name: "Start again" }).click();
+  await expect(page.getByText("Next: #8 Sell flowers")).toBeVisible();
+  await page.getByRole("button", { name: "Switch off" }).click();
+  await expect(page.getByText("Off. You start each story.")).toBeVisible();
+  // The page starts nothing. Only the service does.
+  expect(github.writes).toEqual([]);
+});
+
 const NEW_PLAN = `project: { name: tea-shop, template: web }\ndecisions:\n${["shape", "apps", "data", "services", "delivery"].map((topic) => `  - { topic: ${topic}, choice: Our ${topic}, why: It is enough }`).join("\n")}\n${PLAN}`;
 
 test("AC1 to AC4 of #115 plan a project and create it only after a yes", async ({ page }) => {
   const remote = join(folder, "remote.git");
   execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
-  await page.goto(url);
-  await page.getByRole("link", { name: "Start a new project" }).click();
-  await expect(page.getByRole("heading", { name: "New project" })).toBeVisible();
+  await page.goto(`${url}`);
+  await page.getByRole("link", { name: "A new idea" }).click();
+  await expect(page.getByLabel("Text of forge-plan.yaml")).toBeVisible();
   const text = page.getByLabel("Text of forge-plan.yaml");
   const check = page.getByRole("button", { name: "Check the plan" });
   await text.fill(PLAN);
@@ -689,13 +897,13 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   await expect(page.getByRole("status").last()).toContainText("ann/tea-shop is ready");
   expect(github.writes).toEqual(['{"name":"tea-shop","private":true}']);
   expect(github.planned).toHaveLength(3);
-  await expect(page.getByRole("navigation").getByRole("link", { name: "tea-shop" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByTitle("ann/tea-shop")).toBeVisible();
   await page.getByRole("link", { name: "ann/tea-shop", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "What this repo needs" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Files of Forge" })).toBeVisible();
 });
 
 test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {
-  await page.goto(`${url}#project`);
+  await page.goto(`${url}#/new/project`);
   await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
   await page.getByRole("button", { name: "Check the plan" }).click();
   await page.getByRole("button", { name: "Create ann/tea-shop" }).click();
@@ -721,7 +929,7 @@ test("AC1 and AC2 of #127 add an own template, and warn before its commands run"
   git("-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "--quiet", "-m", "x");
   github.sha = git("rev-parse", "HEAD");
 
-  await page.goto(`${url}#project`);
+  await page.goto(`${url}#/new/templates`);
   await page.getByLabel("Repo of your own template").fill("o/shop");
   await page.getByRole("button", { name: "Add the template" }).click();
   await expect(page.getByText("My own start")).toBeVisible();
@@ -734,11 +942,12 @@ test("AC1 and AC2 of #127 add an own template, and warn before its commands run"
     /^( *)(- )?key: (\w+)$/gm,
     (line, space, dash = "") => `${line}\n${space}${dash && "  "}repo: tea-api`,
   );
+  await page.goto(`${url}#/new/project`);
   await page.getByLabel("Text of forge-plan.yaml").fill(several);
   await page.getByRole("button", { name: "Check the plan" }).click();
   await expect(page.getByText("This template is not from Forge")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Create 2 repos" })).toBeVisible();
-  await page.setViewportSize({ width: 1500, height: 1400 });
+  await page.getByRole("link", { name: "A template" }).click();
   await page.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByText("My own start")).toHaveCount(0);
   expect(github.writes).toEqual([]);
@@ -758,10 +967,10 @@ const withFiles = () => {
 
 test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ page }) => {
   withFiles();
-  await page.goto(`${url}#o/shop`);
+  await page.goto(`${url}#/w/o/shop`);
   const files = page.getByRole("complementary", { name: "Files" });
   await expect(files.getByText("main", { exact: true })).toBeVisible();
-  await expect(files.locator(".tree li")).toHaveText([
+  await expect(files.getByRole("list", { name: "All files" }).getByRole("listitem")).toHaveText([
     "src",
     "data.bin",
     "logo.svg",
@@ -769,10 +978,12 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
     "package.json",
   ]);
   await files.getByRole("button", { name: "src" }).click();
-  await expect(files.locator(".tree ul ul li")).toHaveText(["ui", "cart.ts"]);
+  await expect(files.locator("ul ul li")).toHaveText(["ui", "cart.ts"]);
 
   await files.getByLabel("Find a file").fill("BUTTON");
-  await expect(files.locator(".tree a")).toHaveText(["button.tsxsrc/ui"]);
+  await expect(files.getByRole("list", { name: "Found files" }).getByRole("link")).toHaveText([
+    "button.tsx src/ui",
+  ]);
   await files.getByLabel("Find a file").fill("nothing");
   await expect(files.getByText("No file has “nothing”")).toBeVisible();
   await files.getByLabel("Find a file").fill("");
@@ -804,60 +1015,156 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   await page.goBack();
   await expect(picture).toBeVisible();
 
+  // It stays open or closed on every screen, and after a reload.
   await page.getByRole("button", { name: "Close the files" }).click();
-  await page.reload();
-  await expect(picture).toBeVisible();
   await expect(files).toHaveCount(0);
-  await page.getByRole("button", { name: "Files", exact: true }).click();
+  await page.getByRole("link", { name: "Backlog" }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Backlog" })).toBeVisible();
+  await expect(files).toHaveCount(0);
+  await page.getByRole("button", { name: "Open the files" }).click();
   await expect(files).toBeVisible();
 });
 
 test("AC5 of #135 refuses a path outside the repo", async ({ page }) => {
   withFiles();
-  await page.goto(`${url}#o/shop/files/..%2F..%2Fuser`);
+  await page.goto(`${url}#/w/o/shop/files/..%2F..%2Fuser`);
   await expect(page.getByRole("alert")).toContainText("not the path of a file");
 });
 
 test("AC6 of #135 shows the files over the page on a small screen", async ({ page }) => {
   withFiles();
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto(`${url}#o/shop`);
+  for (const width of [390, 1000]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`${url}#/w/o/shop`);
+    const files = page.getByRole("dialog", { name: "Files" });
+    const open = page.getByRole("button", { name: "Open the files" });
+    await expect(open).toBeVisible();
+    await expect(files).toHaveCount(0);
+    await open.click();
+    await expect(files.getByLabel("Find a file")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(files).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await open.click();
+    await files.getByRole("link", { name: "package.json" }).click();
+    await expect(files).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "package.json" })).toBeVisible();
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(width);
+  }
+});
+
+test("scrolls the files, the text of a file and the screen each alone", async ({ page }) => {
+  const many = Array.from({ length: 80 }, (_, i) => [`many-${i}.txt`, "a line\n".repeat(300)]);
+  shop = fakeRepo(Object.fromEntries(many));
+  withShop();
+  await page.goto(`${url}#/w/o/shop/files/many-0.txt`);
   const files = page.getByRole("complementary", { name: "Files" });
-  const open = page.getByRole("button", { name: "Files", exact: true });
-  await expect(open).toBeVisible();
-  await expect(files).toHaveCount(0);
-  await open.click();
-  await expect(files.getByLabel("Find a file")).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(files).toHaveCount(0);
-  await expect(open).toBeFocused();
-  await open.click();
-  await files.getByRole("link", { name: "package.json" }).click();
-  await expect(files).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "package.json" })).toBeVisible();
-  expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
-  await page.setViewportSize({ width: 1440, height: 800 });
-  await expect(files).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 800 });
-  await expect(files).toHaveCount(0);
+  const source = page.getByRole("region", { name: "many-0.txt" });
+  await expect(source).toBeVisible();
+  await expect(files.getByRole("link", { name: "many-79.txt" })).not.toBeInViewport();
+  await source.hover();
+  await page.mouse.wheel(0, 3_000);
+  const top = () => source.evaluate((box: { scrollTop: number }) => box.scrollTop);
+  await expect.poll(top).toBeGreaterThan(2_000);
+  await expect(page.getByRole("heading", { level: 1 })).toBeInViewport({ ratio: 1 });
+  await expect(files.getByRole("link", { name: "many-0.txt" })).toBeInViewport();
+
+  const before = await top();
+  await files.getByRole("link", { name: "many-5.txt" }).hover();
+  await page.mouse.wheel(0, 5_000);
+  await expect(files.getByRole("link", { name: "many-79.txt" })).toBeInViewport();
+  await expect(files.getByLabel("Find a file")).toBeInViewport({ ratio: 1 });
+  expect(await top()).toBe(before);
+});
+
+test("guides a person through a repo where Forge is not set up", async ({ page }) => {
+  withShop();
+  github.empty = true;
+  await page.goto(url);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up shop");
+  await expect(page).toHaveURL(/#\/w\/o\/shop\/health$/);
+  const steps = page.getByRole("list", { name: "Steps" });
+  await expect(steps.getByRole("heading", { name: "Add the files of Forge" })).toBeVisible();
+  await expect(steps.getByRole("button", { name: /^Open a pull request with/ })).toBeVisible();
+  const command = steps.getByText("gh secret set ANTHROPIC_API_KEY --repo o/shop");
+  await expect(command).toBeHidden();
+
+  // The workflow is there now, and the person comes back to the page.
+  shop = fakeRepo(
+    { ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n" },
+    { "actions/secrets": { secrets: [] } },
+  );
+  await page.evaluate("dispatchEvent(new Event('focus'))");
+  await expect(command).toBeVisible();
+  await expect(steps.getByRole("button", { name: /^Open a pull request with/ })).toBeHidden();
+  await page.getByRole("link", { name: "Stories" }).click();
+  await expect(page.getByText("No story has started here yet.")).toBeVisible();
+});
+
+test("starts a project from the template that a person chose", async ({ page }) => {
+  writeFileSync(
+    join(folder, "claude"),
+    `#!/bin/bash\nprintf '%s' "$1" > "${folder}/told"; read -r line\n`,
+    { mode: 0o755 },
+  );
+  await page.goto(`${url}#/new/templates`);
+  await page.getByRole("button", { name: "Start a project from Product" }).click();
+  await expect(page.getByRole("heading", { name: "Product project" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Product" })).toBeChecked();
+  await page.getByRole("checkbox", { name: "web" }).check();
+  await page.getByRole("button", { name: "Start Claude Code" }).click();
+  const told = join(folder, "told");
+  await expect
+    .poll(() => existsSync(told) && readFileSync(told, "utf8"))
+    .toContain("I chose the template product with these parts: web.");
+  await expect(page.getByRole("radio", { name: "Web page" })).toBeDisabled();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("radio", { name: "Let the agent recommend one" }).check();
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Let the agent recommend one" })).toBeChecked();
+
+  // The plan of the agent can still say something else, and then the page warns.
+  await page.getByRole("radio", { name: "Product" }).check();
+  await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await expect(page.getByText("You chose the template Product")).toBeVisible();
 });
 
 test("AC1 of #136 keeps the chosen colors, and follows the computer again", async ({ page }) => {
+  withShop();
   await page.emulateMedia({ colorScheme: "light" });
-  await page.goto(url);
-  const logo = page.getByRole("heading", { name: "Forge", exact: true }).getByRole("img");
-  const background = () => page.evaluate("getComputedStyle(document.body).backgroundColor");
-  const light = await background();
-  await page.getByRole("radio", { name: "Dark" }).check({ force: true });
-  await expect(logo).toHaveAttribute("src", /logo-dark-/);
-  expect(await background()).not.toBe(light);
+  await page.goto(`${url}#/w/o/shop/health`);
+  const theme = page.locator("html");
+  const choose = async (name: string) => {
+    await page.getByRole("button", { name: "Switch theme" }).click();
+    await page.getByRole("menuitemradio", { name }).click();
+  };
+  await expect(theme).toHaveAttribute("data-theme", "light");
+  await choose("Dark");
+  await expect(theme).toHaveAttribute("data-theme", "dark");
   await page.reload();
-  await expect(logo).toHaveAttribute("src", /logo-dark-/);
-  expect(await background()).not.toBe(light);
-  await page.getByRole("radio", { name: "Same as this computer" }).check({ force: true });
-  await expect(logo).toHaveAttribute("src", /logo-light-/);
+  await expect(theme).toHaveAttribute("data-theme", "dark");
+  await choose("Same as this computer");
+  await expect(theme).toHaveAttribute("data-theme", "light");
   await page.emulateMedia({ colorScheme: "dark" });
-  await expect(logo).toHaveAttribute("src", /logo-dark-/);
+  await expect(theme).toHaveAttribute("data-theme", "dark");
+});
+
+test("shows the sidebar as a drawer on a phone, and cuts nothing off", async ({ page }) => {
+  withShop();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${url}#/w/o/shop/health`);
+  await expect(page.getByText("The secret ANTHROPIC_API_KEY", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Add forge.yml", { exact: true })).toBeVisible();
+  const outside =
+    "document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth";
+  expect(await page.evaluate(outside)).toBe(0);
+  const health = page.getByRole("navigation").getByRole("link", { name: /^Health/ });
+  await expect(health).toBeHidden();
+  await page.getByRole("button", { name: "Open the sidebar" }).click();
+  await health.click();
+  await expect(health).toBeHidden();
 });
 
 test("AC1 AC2 of #140 shows the files of the agent while it writes them", async ({ page }) => {
@@ -870,19 +1177,174 @@ while read -r line; do echo "# $line" > docs/idea.md; echo "$line" > "$line.txt"
 `,
     { mode: 0o755 },
   );
-  for (const [i, place] of ["o/shop/plan", "project"].entries()) {
-    await page.goto(`${url}#${place}`);
+  for (const [i, place] of ["w/o/shop/plans", "new/project"].entries()) {
+    await page.goto(`${url}#/${place}`);
     await page.getByRole("button", { name: "Start Claude Code" }).click();
     const file = page.getByRole("button", { name: "docs/idea.md" });
     await file.click();
     const text = page.getByRole("region", { name: "docs/idea.md" });
     await expect(text.locator("code")).toHaveText("# <b>First</b>");
-    await expect(page.locator(".written li")).toHaveCount(1);
-    await page.locator(".screen").click();
+    // In a repo, the other one is what Forge told the agent.
+    await expect(
+      page.getByRole("region", { name: "Files of the agent" }).getByRole("listitem"),
+    ).toHaveCount(place === "new/project" ? 1 : 2);
+    await page.locator(".xterm").click();
     await page.keyboard.type(`Second${i}`);
     await page.keyboard.press("Enter");
     await expect(text.locator("code")).toHaveText(`# Second${i}`);
     await expect(page.getByRole("button", { name: `Second${i}.txt` })).toBeVisible();
     await expect(page.locator(".xterm-rows")).toContainText(`Second${i}`);
   }
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`AC1 AC2 of #142 is flat, and only the logo and a problem have a color in ${colorScheme} mode`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(`${url}#/new/project`);
+    await page.getByLabel("Text of forge-plan.yaml").fill("a: b");
+    await page.getByRole("button", { name: "Check the plan" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    // As a text, because the types of a browser are not here.
+    const found =
+      await page.evaluate(`[...document.querySelectorAll("body *:not(.hidden)")].flatMap((one) => {
+      const style = getComputedStyle(one);
+      const colors = one.closest("[role=alert]") ? [] : [style.color, style.backgroundColor, style.borderTopColor];
+      const isGrey = (value) => new Set(value.match(/[\\d.]+/g).slice(0, 3)).size === 1;
+      return [
+        // A radio button of the browser is round.
+        ...(/[1-9]/.test(style.borderRadius) && one.type !== "radio" ? ["round"] : []),
+        ...(/^none$|inset/.test(style.boxShadow) ? [] : ["shadow"]),
+        ...colors.filter((value) => !isGrey(value)),
+      ].map((problem) => one.tagName + "." + one.className + " " + problem);
+    })`);
+    expect(found).toEqual([]);
+  });
+}
+
+test("AC5 of #144 offers the one right way to merge, and only after the checks", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(`${url}#/w/o/shop/merge`);
+  const row = (title: string) =>
+    page.getByRole("main").getByRole("listitem").filter({ hasText: title });
+  await expect(
+    row("Release develop to main").getByRole("button", { name: "Create a merge commit" }),
+  ).toBeEnabled();
+  await expect(row("Skip staging")).toContainText("Send this to develop.");
+  await expect(row("Skip staging").getByRole("button")).toHaveCount(0);
+  await expect(row("Break the build").getByRole("button")).toBeDisabled();
+  await expect(row("Break the build")).toContainText("A check failed.");
+  await row("Show the price").getByRole("button", { name: "Squash and merge" }).click();
+  await expect(page.getByRole("status")).toContainText("#31 is merged into develop");
+  await expect(row("Show the price")).toHaveCount(0);
+  expect(github.writes).toEqual(['o/shop/pulls/31/merge {"merge_method":"squash","sha":"abc"}']);
+});
+
+test("AC2 of #143 shows the restrictions before the project is created", async ({ page }) => {
+  await page.goto(`${url}#/new/project`);
+  await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  const rule = page.getByRole("listitem").filter({ hasText: "The page has no secret" });
+  await expect(rule).toContainText("Forge checks it in every pull request.");
+  const [above, below] = await Promise.all([
+    rule.boundingBox(),
+    page.getByRole("button", { name: "Create ann/tea-shop" }).boundingBox(),
+  ]);
+  expect(above?.y).toBeLessThan(below?.y ?? 0);
+});
+
+test("AC1 AC2 AC4 of #145 starts the next sprint, and keeps the first one", async ({ page }) => {
+  withShop();
+  const first = terminals.state("o/shop").folder;
+  mkdirSync(first, { recursive: true });
+  const sprint = "sprint: { name: Sprint 1, goal: A cart. }\n";
+  writeFileSync(join(first, "forge-plan.yaml"), `${sprint}${PLAN}`);
+  await page.goto(`${url}#/w/o/shop/plans`);
+  const text = page.getByLabel("Text of forge-plan.yaml");
+  await expect(text).toHaveValue(/Sprint 1/);
+  const plans = page.getByRole("navigation", { name: "Your plans" });
+  await expect(plans.getByRole("link", { name: "First plan" })).toContainText(
+    "Sprint 1: 2 of 3 done",
+  );
+  await plans.getByRole("button", { name: "New plan" }).click();
+  await expect(page.getByLabel("Title of the new plan")).toHaveValue("Sprint 2");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sprint 2" })).toBeVisible();
+  await expect(text).toHaveValue("");
+
+  await plans.getByRole("link", { name: "First plan" }).click();
+  await expect(text).toHaveValue(/Sprint 1/);
+  await page.getByRole("button", { name: "Mark as done" }).click();
+  await expect(page.getByRole("button", { name: "Open it again" })).toBeVisible();
+  await expect(page.getByText("Done (1)")).toBeVisible();
+  await page.goto(`${url}#/w/o/shop/plans/9`);
+  await expect(page.getByRole("alert")).toContainText("There is no such plan");
+});
+
+test("AC3 of #149 lets an agent write a template, and shows what is in it", async ({ page }) => {
+  const manifest = [
+    "name: Team shop",
+    "description: How our shops start",
+    "extends: product",
+    "restrictions: [{ id: in-the-eu, rule: The data stays in the EU., why: The contracts say so. }]",
+  ].join("\n");
+  writeFileSync(
+    join(folder, "claude"),
+    `#!/bin/bash\nmkdir base; echo "# Shop" > base/SHOP.md; cat > forge-template.yml <<'END'\n${manifest}\nEND\nread -r line\n`,
+    { mode: 0o755 },
+  );
+  await page.goto(`${url}#/new/templates`);
+  await page.getByRole("link", { name: "Write one with your agent" }).click();
+  await expect(page.getByRole("heading", { name: "New template", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Check the template" }).click();
+  await expect(page.getByRole("alert")).toContainText("There is no forge-template.yml yet");
+  await page.getByRole("button", { name: "Start Claude Code" }).click();
+  await expect(page.getByRole("button", { name: "base/SHOP.md" })).toBeVisible();
+  await page.getByRole("button", { name: "Check the template" }).click();
+  await expect(page.getByText("The data stays in the EU.")).toBeVisible();
+  await expect(page.getByText("only its proxy opens ports")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Create .+\/team-shop-template$/ })).toBeEnabled();
+  expect(github.writes).toEqual([]);
+});
+
+test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({
+  page,
+}) => {
+  const skill = ".claude/skills/review/SKILL.md";
+  const mine = "<img src=x onerror=alert(1)>\n";
+  withShop();
+  shop = fakeRepo({ ...fakeCatalog(), "CLAUDE.md": "x", [skill]: mine });
+  await page.goto(`${url}#/w/o/shop/harness`);
+  await expect(page.getByRole("checkbox", { name: "Claude Code" })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Show the files" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Review Review a change" }).check();
+  await page.getByRole("checkbox", { name: "With docs" }).check();
+  await page.getByRole("button", { name: "Show the files" }).click();
+
+  await expect(page.getByText(".mcp.json: mcpServers.docs")).toBeVisible();
+  await page.getByText(skill).click();
+  await expect(page.getByText("-<img src=x onerror=alert(1)>")).toBeVisible();
+  expect(shop.writes).toEqual([]);
+  await page.getByRole("checkbox", { name: `Replace ${skill}` }).check();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("status").getByText("Pull request #9")).toBeVisible();
+  await expect(page.getByText("Set DOCS_TOKEN on your computer")).toBeVisible();
+  const tree = shop.writes.find(({ path }) => path === "git/trees")?.body.tree;
+  const files = tree as { path: string; content: string }[];
+  expect(files.find(({ path }) => path === skill)?.content).toBe("one\n");
+
+  // The same repo after the merge, when the catalog has gone on.
+  const merged = Object.fromEntries(files.map(({ path, content }) => [path, content]));
+  const lock = merged[".forge/harness.lock"]?.replace(/commit: a+/, `commit: ${"b".repeat(40)}`);
+  shop = fakeRepo({
+    ...fakeCatalog({ version: "2.0.0" }),
+    ...merged,
+    ".forge/harness.lock": lock ?? "",
+  });
+  await page.reload();
+  await expect(page.getByText("Version 2.0.0 is there. This repo has 1.0.0.")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Review Review a change" })).toBeChecked();
 });

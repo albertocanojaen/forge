@@ -19,6 +19,15 @@ export function fakeRepo(files: Record<string, string>, answers: Record<string, 
   const send: typeof fetch = async (address, init) => {
     const url = new URL(String(address));
     const path = decodeURIComponent(url.pathname.replace(/^\/repos\/[^/]+\/[^/]+\/?/, ""));
+    if (path === "graphql" || url.pathname === "/graphql") {
+      const { variables } = JSON.parse(String(init?.body)) as { variables: Record<string, string> };
+      const repository = Object.entries(variables).flatMap(([key, place]) => {
+        if (!/^p\d+$/.test(key)) return [];
+        const text = files[place.slice(place.indexOf(":") + 1)];
+        return [[`f${key.slice(1)}`, text === undefined ? null : { text, isTruncated: false }]];
+      });
+      return Response.json({ data: { repository: Object.fromEntries(repository) } });
+    }
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       writes.push({ path, body });
@@ -29,7 +38,8 @@ export function fakeRepo(files: Record<string, string>, answers: Record<string, 
       }
       return Response.json({ sha: hash(JSON.stringify(body)) }, { status: 201 });
     }
-    const own = answers[path];
+    // With the query, for a file that is different in another branch.
+    const own = answers[path + url.search] ?? answers[path];
     if (typeof own === "number") return new Response("{}", { status: own });
     if (own !== undefined) return Response.json(own);
     if (path === "") return Response.json({ default_branch: "main", owner: { type: "User" } });

@@ -30,25 +30,33 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
 | Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
 | New project | From the plan, the local page creates a repo from a template and its parts, with passing tests, the decisions about the architecture, and the issues. It can have several repos, and a person can add own templates | No |
+| Restrictions | Agreed when the project is created, kept in `forge.yml`, and checked in every change | No |
+| Develop and main | Squash into `develop`, a merge commit into `main` and back. A check names the right button, and the local page uses it | No |
+| Plans one after the other | Each repo has several plans. A plan can be a sprint, which is a milestone on GitHub | No |
+| The process | `docs/PROCESS.md` in each new project, and the same text for the agent that makes the plan | No |
+| A server | One script prepares a VPS for staging and production, with Docker, Postgres and backups | No |
+| MCP servers | A template offers them, a plan chooses, and people get them in Claude Code, Codex and OpenCode. A run in CI uses none | No |
+| Own templates | A template can extend another one, and add files, parts, restrictions and MCP servers. A person writes it with their own agent on the local page | No |
 | Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
-| Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | Yes |
-| Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |
+| Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | No |
+| Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures. It is off until a person switches it on for a repo | No |
 
-The last two make many runs without a person, so they wait until Gate A shows that people merge the PRs. The agent that works on a story always runs in CI, never in the daemon.
+The last one makes many runs without a person, so leave it off until Gate A shows that people merge the PRs. The agent that works on a story always runs in CI, never in the daemon.
 
 There is one exception to "in CI": on the local page, a person can talk to their own agent to make a plan. It starts only when that person asks for it, with their own login and its own questions for permission, in a folder with only the plan. Forge gives it no token, and creates issues from its plan only after the person has read them. It ends with `forge ui`.
 
 ## Flow
 
-One workflow with five jobs. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
+One workflow with five jobs, and a sixth that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
-| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue, writes `work-item.json` | Read contents and pull requests, write issues | None |
+| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue, writes `work-item.json` | Read contents and pull requests, write issues | The project token, only in its last step |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
-| `report` | Combines the files into one PR comment | Write pull requests and issues | None |
+| `review` | Only with `review: true`. A second agent judges each criterion from the changes, the tests and the screenshots, writes `review.json` | Read contents | Only the key of the chosen agent |
+| `report` | Combines the files into one PR comment | Write pull requests and issues | The project token, only in the step after the comment |
 
 The jobs are in `.github/workflows/forge.yml`, which every repo calls from a small workflow, this one from `forge-ready.yml`. The caller gives the sum of these permissions and the key of its agent, and each job takes only its part. A job `build` with read access and no secret comes first: it packs Forge from the commit of the Forge repo that the caller names.
 
@@ -59,7 +67,7 @@ Any failure stops the run, adds the label `forge:blocked` and leaves a comment t
 ### Facts about GitHub that shape this
 
 - A PR opened with the built-in `GITHUB_TOKEN` starts the repo's normal CI only after a person approves the run. Forge therefore runs the tests in its own `verify` job.
-- `GITHUB_TOKEN` cannot read or change Projects. Updating the board needs a separate token, so it is optional and comes in M3.
+- `GITHUB_TOKEN` cannot read or change Projects. Updating the board needs a separate token, `FORGE_PROJECT_TOKEN`, so it is optional. A step on its own moves the card to "In Progress", "In Review" or "Blocked", and an error there never stops the run.
 - The repo setting "Allow GitHub Actions to create and approve pull requests" must be on.
 
 ## Contracts
@@ -117,7 +125,22 @@ type CriterionResult = {
 - A screenshot belongs to a criterion when its file name starts with the id: `AC1-cart.png`.
 - Only PNG, JPEG, GIF and WebP files of up to 5 MB that the tests wrote in this run count, at most 50 files and 50 MB. Others are skipped and named with the reason.
 - `proven` needs at least one passing test and no failing test with that id. Without a test the result is `no_proof`, never `proven`.
-- This shows that a test exists and passes, not that the test is a good one. A person checks that, and from M3 the AI reviewer does too.
+- This shows that a test exists and passes, not that the test is a good one. A person checks that, and with `review: true` a second agent too.
+
+### What a run costs
+
+- The cost is what the agent reports, at list prices. It is not the bill: a discount or a new price can make a difference.
+- "about" is the whole cost. "at least" means that the agent was stopped in an answer, so it used more than it could say. "unknown" means that it said nothing, or guessed the price of a model that it does not know.
+- `max_usd` can be passed by one answer, because Claude Code checks it after each one. The cost that Forge shows and counts has that answer in it.
+- Each comment of Forge about a run ends with a line that people do not see, with the amounts without rounding. The proof also shows the sum of all runs of the story. An attempt counts once, also after "Re-run failed jobs".
+
+### The review
+
+With `review: true` in `forge.yml`, a second run of the same agent says for each criterion if it accepts it, and why.
+
+- It gets the changes, the criteria, the test results and the screenshots, and never what the first agent said. It can only read those files.
+- It has two tries with half of the limits of `agent` each, so a review costs at most as much as the work. After that the proof says "needs a person".
+- It does not change the status that the tests give, and it does not stop the run. Its answer is in the column "Review" of the proof.
 
 ## Configuration
 
@@ -138,6 +161,8 @@ app:
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
   protected_paths: []             # added to the built-in list
+review: false                     # true: a second agent judges each criterion; costs money too
+restrictions: []                  # what always holds; see "Restrictions"
 ```
 
 To use GitHub Copilot, set the runtime. It has its own limits, and the ones of Claude Code are an error:
@@ -151,7 +176,21 @@ agent:
 ```
 
 - Copilot has no limit on turns or in dollars. `max_credits` is a soft limit: one answer can go over it, and from 90% on Copilot stops working, so Forge does not use the changes.
-- Copilot reports credits and no money, so the proof says that the cost is unknown.
+- Copilot reports credits. GitHub documents that 1 credit is $0.01, so the proof shows dollars, also for credits that your plan includes.
+
+OpenCode works with many providers. `model` has the name of the provider first:
+
+```yaml
+agent:
+  runtime: opencode               # needs the secret OPENCODE_API_KEY, the key of this provider
+  model: anthropic/claude-sonnet-5-6
+  max_steps: 60                   # one step is one answer of the model
+  timeout_minutes: 30
+```
+
+- OpenCode has no limit in dollars, so set one at the provider. For a model without a known price, the proof says that the cost is unknown.
+- It gets only the tools to read, search and edit files. The settings, plugins, agents, skills and MCP servers of the repo are off.
+- It has no switch for the `AGENTS.md` files in subfolders. Forge takes them out of the checkout for the run and puts them back after it, so OpenCode cannot follow or change them.
 
 ### Another base branch
 
@@ -182,16 +221,99 @@ Someone who can push to the base branch but not to the default one cannot change
 
 When each package of a repo writes its own JUnit file, `junit` can be a list or a pattern, such as `"{apps,packages}/*/junit.xml"`. All files count as one report, and if one of them cannot be used, nothing is proven. Listing the path of each file is the safest: a missing one that is on the list is always noticed, so add each new package to it. With a `*`, Forge cannot notice a missing file while the test command succeeds, or a folder that is missing before the tests start. When the command fails, nothing is proven unless every folder found for the `*` has its file, and a pattern that finds no folder proves nothing either. Use one test command in each package, or a file for each command: a second one writes over the file of the first and can hide a failure. A `*` in the file name proves nothing after a failure. A `*` stands for one name, but not for a hidden one or `node_modules`. Give the tests a full run without a cache, because old files are removed first.
 
-The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `forge.yml`.
+The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `.opencode/**`, `opencode.json`, `opencode.jsonc`, `.vscode/mcp.json`, `.forge/**`, `forge.yml`.
+
+### Plans and sprints
+
+- Each repo has a list of plans, and so have the projects without a repo. A new plan leaves the others as they are. An open one can go on at any time, also with another agent.
+- The plans are in `~/.local/share/forge/plans/OWNER/NAME` (the first one) and `~/.local/share/forge/plans-more/OWNER/NAME/NUMBER`, only on this computer.
+- Before an agent starts, Forge writes `forge-context.md` in the folder of the plan: the architecture, the restrictions, the instructions of the repo, and the newest stories with their state. Issues of people without write access are left out, because anybody can write in a public repo.
+- `spec` in a plan has a name, the parts of the goal, decisions and open questions. The page opens a draft PR that adds them with the brief as `specs/NAME.md` to the branch where the work happens. Until a person merges it, Forge creates no story of that plan. The file in the repo counts, not the plan: each story links to one of its parts, and the page lists the parts that no story and no issue covers. Work without `spec` needs no such PR.
+- "Refine" on an issue of the backlog makes a plan for only that issue and starts the agent of the person, with the text of the issue in `forge-issue.md`, marked as untrusted. Up to six stories become issues that say "Part of" the first one. One story can take the place of the old text, after the person saw the difference and only if nobody changed the issue since.
+- `sprint` in a plan has a name and a goal. Its issues go in a GitHub milestone with that name, and the list shows how many are done.
+
+### Work through the backlog
+
+In the backlog of a repo, a person chooses a sprint, the most for 24 hours and the most open PRs of Forge. The service then looks every five minutes and adds `forge:ready` to at most one story, with the login of that person. The settings are under `autopilot` in `~/.config/forge/config.yaml`.
+
+- It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by". A blocker is done when its issue is closed or its PR is merged.
+- Nothing starts while a run is going on in the repo, or while the workspace has no free run.
+- Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. Each attempt of a run counts with its exact cost, also when it failed; see "What a run costs". One whose whole cost is unknown, or that has not ended, counts with its full limit from `forge.yml`. With `review: true` that limit is twice as high. With OpenCode nothing starts by itself, because it has no limit in dollars.
+- Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again.
+- A story of somebody without write access waits until a person with write access has read and approved it on the page. The approval is for that text: after a change, it waits again.
+- The page says why nothing starts, and the log of the service too. It never merges.
+
+### Own templates
+
+- `extends` names a template of Forge or an own one. The new one has all of it. It can add restrictions, and cannot remove or change one, also not in a part.
+- On the local page, an agent writes the files in its own folder. Forge copies them, puts them together with each part and with all, checks the restrictions, and shows what is in them. It runs nothing. Only the files that the person saw go into the new repo.
+- Files that look like a secret stop it. Links are left out.
+- The first project from a template runs its commands and tests on the computer of the person, before anything is created on GitHub.
+
+### MCP servers of a new project
+
+- A template says in `mcp` which MCP servers it has prepared, and a plan chooses some. Each has a `url` with maybe the name of a `token`, or a `command` with an exact version and maybe names in `env`.
+- Forge writes them for Claude Code (`.mcp.json`), Codex (`.codex/config.toml`) and OpenCode (`opencode.json`). These files have names of variables, never a secret.
+- OpenCode loads them in the background. Its first `opencode mcp list` can say "No MCP servers configured" (seen in 2.6.7), and always does with `--standalone`. Run it again after some seconds.
+- They are for the agents of people. Runs in CI have none, because a server gets what the agent reads, and gives it text that nobody checked.
+
+### The server of a new project
+
+- `deploy/server.sh` of the product template prepares a new Ubuntu or Debian: Docker, the firewall, updates, logins with a key only, a user for the deployment, and the secrets of each environment. Forge does not log in to a server or buy one; a person runs the script.
+- Staging and production run on one server or on two. Each has its own database, secrets and domain. One proxy for the whole server has the ports 80 and 443, and nothing else opens a port.
+- CI turns a runner into such a server and deploys to both environments over SSH.
+
+### Branches of a new project
+
+| Pull request | Method | Why |
+| --- | --- | --- |
+| A change, or a branch of Forge, into `develop` | Squash and merge | One change is one commit |
+| `develop` into `main`: a release | Create a merge commit | `main` keeps the commits of `develop`. After a squash, the next release has conflicts |
+| `hotfix/…` into `main` | Create a merge commit | It goes back to `develop` with the same commits |
+| `main` into `develop`: a sync, after a hotfix | Create a merge commit | Both have the same commits again |
+
+- `develop` is the default branch, so a merged story closes its issue. Staging has `develop`, and production has `main`.
+- The check "Merge" of each pull request has the name of the button to use, and fails when a branch may not go to `main`. `sync.yml` opens the pull request that brings a hotfix back.
+- Forge gives both branches rules on GitHub that allow only these methods. GitHub has them for public repos, and for private ones with a paid plan. In `develop` both methods are allowed, because GitHub cannot look at the other branch.
+- The tab "Merge" of the local page has one button for each pull request, with the right method, and only after the checks passed.
+- In another repo, `base_branch` in `forge.yml` takes the place of `develop`, and the default branch the place of `main`.
+
+### Restrictions
+
+A restriction is a rule that always holds in a project. It is agreed when the project is created: first those of the template and its parts, then those that the plan adds. A plan cannot remove or change one of its template. They are in `forge.yml`, which no run can change, and people read them in `docs/RESTRICTIONS.md` and `AGENTS.md`.
+
+```yaml
+restrictions:
+  - id: web-uses-the-api
+    rule: The page gets its data from the API, never from the database.
+    why: The API checks who may see what, and only there.
+    checks:                       # without this, a person checks it in the review
+      - { kind: imports, in: [apps/web/**], never: ["@app/db", packages/db] }
+```
+
+| Check | Holds when |
+| --- | --- |
+| `imports`: `in`, `never`, `except` | These files import none of those packages or paths of the repo (JavaScript, TypeScript, Python, Java, Kotlin, Scala, C#, PHP, Go) |
+| `packages`: `never` | No `package.json` asks for them |
+| `text`: `in`, `never` | These files do not have those texts |
+| `files`: `never`, `except` | There are no such files |
+| `frozen`: `files` | Such a file is never changed or deleted after it was added |
+| `ports`: `in`, `only` | In these Docker Compose files, only those services open a port that is not for the server itself |
+
+- The checks read text and run nothing of the repo. An import in a comment counts too.
+- Only what a change makes wrong counts, so an old repo can start with a restriction that it breaks today.
+- They are checked in three places: `publish` pushes no change of an agent that breaks one, the workflow `restrictions.yml` fails for pull requests of people, and `forge check --base BRANCH` does the same in a terminal.
+- Each uses the `forge.yml` of the base branch. To change a restriction, a person changes it in a pull request of its own, before the code that needs it.
 
 ## Rules that do not bend
 
 1. A run starts only when the person who added the label has write access to the repo.
 2. The agent of a run never sees a token that can write. The agent on the local page has what its person has.
 3. A patch that touches a protected path is not published.
-4. Forge never merges and never approves a PR.
+4. No job of Forge merges or approves a PR. On the local page, a person can merge one with their own login, and only after the checks passed.
 5. Every run has a limit on time and on money or credits, and on turns when the agent can count them.
-6. Config and instructions come from one base commit, fixed by the gate, not from the agent's changes.
+6. A change that breaks a restriction with a check is not published. The agent gets all restrictions with its task.
+7. Config and instructions come from one base commit, fixed by the gate, not from the agent's changes.
 
 **Known gap in the MVP:** the `implement` job has open network access, so a manipulated agent could leak the key of the agent. Use a separate key with a low spending limit, or a Copilot token that can do nothing else, and run Forge only on repos where you trust everyone who can edit issues.
 

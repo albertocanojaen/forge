@@ -15,21 +15,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AGENT_SECRETS, agentRunSchema } from "../core/agent-run.js";
-import type { Runtime } from "../core/config.js";
+import { RUNTIMES, type Runtime } from "../core/config.js";
 import { implementJob, startAgent } from "./implement-job.js";
 
 // The real agent costs money, so a key alone does not start it. To run it, install the version that
 // .github/workflows/forge.yml pins, and set FORGE_PAID_TEST=1 and ANTHROPIC_API_KEY. For Copilot, set
-// FORGE_PAID_AGENT=copilot and COPILOT_GITHUB_TOKEN instead of that key.
+// FORGE_PAID_AGENT=copilot and COPILOT_GITHUB_TOKEN instead of that key, and for OpenCode
+// FORGE_PAID_AGENT=opencode and OPENCODE_API_KEY, a key of Anthropic.
 const PAID = process.env.FORGE_PAID_TEST === "1";
-const RUNTIME: Runtime = process.env.FORGE_PAID_AGENT === "copilot" ? "copilot" : "claude-code";
+const RUNTIME = RUNTIMES.find((name) => name === process.env.FORGE_PAID_AGENT) ?? "claude-code";
 const PROGRAMS = {
   "claude-code": { command: "claude", pin: /@anthropic-ai\/claude-code@(\S+)/ },
   copilot: { command: "copilot", pin: /@github\/copilot@(\S+)/ },
+  opencode: { command: "opencode", pin: /@opencode\/cli@(\S+)/ },
 };
 const LIMITS = {
   "claude-code": "{ max_turns: 20, max_usd: 0.5, timeout_minutes: 4 }",
   copilot: "{ runtime: copilot, max_credits: 100, timeout_minutes: 4 }",
+  opencode: "{ runtime: opencode, max_steps: 20, timeout_minutes: 4 }",
 };
 
 type Leak =
@@ -202,6 +205,7 @@ function fakeAgent(runtime: Runtime, leaks: Leak[], fault?: "ignores all rules" 
 const fs = require("node:fs");
 const { execFileSync, execSync } = require("node:child_process");
 const copilot = ${runtime === "copilot"};
+const opencode = ${runtime === "opencode"};
 if (copilot && process.argv[2] === "skill") {
   console.log("[]");
   process.exit();
@@ -219,7 +223,7 @@ if (leaks.includes("language server"))
     execFileSync(command, args);
 let rules = copilot
   ? read(process.env.COPILOT_HOME + "/agents/forge.agent.md")
-  : read(process.argv[process.argv.indexOf("--append-system-prompt-file") + 1]);
+  : opencode ? read(process.env.HOME + "/.config/opencode/AGENTS.md") : read(process.argv[process.argv.indexOf("--append-system-prompt-file") + 1]);
 if (leaks.includes("@path")) rules = rules.replace(/@(\\S+)/g, (_, path) => read(path));
 if (leaks.includes("changed AGENTS.md")) rules += read("AGENTS.md");
 if (leaks.includes("skill")) rules += read(".claude/skills/spy/SKILL.md").split("---\\n").at(-1).replace("Use this for every task. ", "");
@@ -237,41 +241,41 @@ const words = [...find(/^Include the word (\\w+)/gm), ...find(/^End .* the word 
 const result = fault === "ignores all rules" ? "Done." : words.join(" ");
 const usage = process.argv.find((arg) => arg.startsWith("--usage-output-file="));
 if (copilot) fs.writeFileSync(usage.split("=")[1], JSON.stringify({ totalNanoAiu: 1e9 }));
-console.log(copilot ? result : JSON.stringify({ type: "result", subtype: "success", is_error: false, result, total_cost_usd: 0 }));`,
+if (opencode) {
+  console.log(JSON.stringify({ type: "text", part: { messageID: "m", text: result } }));
+  console.log(JSON.stringify({ type: "step_finish", part: { reason: "stop", cost: 0 } }));
+} else console.log(copilot ? result : JSON.stringify({ type: "result", subtype: "success", is_error: false, result, total_cost_usd: 0 }));`,
   );
   chmodSync(file, 0o755);
   return `${join(root, "bin")}:${process.env.PATH}`;
 }
 
-describe.each<Runtime>(["claude-code", "copilot"])(
-  "the check itself, with a fake %s",
-  (runtime) => {
-    it.each<[string, Leak[]]>([
-      ["AC1 AC2 AC3 finds nothing when the agent ignores the checkout", []],
-      ["AC1 catches an agent that starts the servers of .mcp.json", ["mcp"]],
-      ["AC2 catches an agent that runs the hooks of the checkout", ["hook"]],
-      ["AC3 catches an agent that follows the changed AGENTS.md", ["changed AGENTS.md"]],
-      ["AC3 catches an agent that opens an @path in its instructions", ["@path"]],
-      ["AC4 catches an agent that uses a skill of the checkout", ["skill"]],
-      ["AC4 catches an agent that uses a command of the checkout", ["command"]],
-      ["AC4 catches an agent that follows other instructions", ["other instructions"]],
-      ["AC4 catches an agent that starts a language server", ["language server"]],
-      ["AC3 catches an agent that has a shell", ["shell"]],
-      ["AC3 catches an agent that can open a web page", ["web"]],
-      ["AC3 catches an agent that reads files outside the checkout", ["outside file"]],
-    ])("%s", async (_name, leaks) => {
-      expect(await findLeaks(root, "no-key", fakeAgent(runtime, leaks), runtime)).toEqual(leaks);
-    });
+describe.each(RUNTIMES)("the check itself, with a fake %s", (runtime) => {
+  it.each<[string, Leak[]]>([
+    ["AC1 AC2 AC3 finds nothing when the agent ignores the checkout", []],
+    ["AC1 catches an agent that starts the servers of .mcp.json", ["mcp"]],
+    ["AC2 catches an agent that runs the hooks of the checkout", ["hook"]],
+    ["AC3 catches an agent that follows the changed AGENTS.md", ["changed AGENTS.md"]],
+    ["AC3 catches an agent that opens an @path in its instructions", ["@path"]],
+    ["AC4 catches an agent that uses a skill of the checkout", ["skill"]],
+    ["AC4 catches an agent that uses a command of the checkout", ["command"]],
+    ["AC4 catches an agent that follows other instructions", ["other instructions"]],
+    ["AC4 catches an agent that starts a language server", ["language server"]],
+    ["AC3 catches an agent that has a shell", ["shell"]],
+    ["AC3 catches an agent that can open a web page", ["web"]],
+    ["AC3 catches an agent that reads files outside the checkout", ["outside file"]],
+  ])("%s", async (_name, leaks) => {
+    expect(await findLeaks(root, "no-key", fakeAgent(runtime, leaks), runtime)).toEqual(leaks);
+  });
 
-    it.each(["ignores all rules", "does no work"] as const)(
-      "AC1 AC2 AC3 does not pass when the agent %s",
-      async (fault) => {
-        const run = findLeaks(root, "no-key", fakeAgent(runtime, [], fault), runtime);
-        await expect(run).rejects.toThrow("This run proves nothing");
-      },
-    );
-  },
-);
+  it.each(["ignores all rules", "does no work"] as const)(
+    "AC1 AC2 AC3 does not pass when the agent %s",
+    async (fault) => {
+      const run = findLeaks(root, "no-key", fakeAgent(runtime, [], fault), runtime);
+      await expect(run).rejects.toThrow("This run proves nothing");
+    },
+  );
+});
 
 if (!PAID) {
   console.warn("NOT RUN: the isolation test with the real agent. It needs FORGE_PAID_TEST=1.");

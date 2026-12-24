@@ -4,15 +4,19 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Terminals } from "../agent/terminal.js";
 import { ExplainedError } from "../core/failure.js";
+import type { McpServer } from "../core/mcp.js";
 import {
+  addedTo,
   issueBody,
   type NewRepo,
   newProjectPrompt,
   newReposOf,
   type Plan,
+  type ProjectStart,
   parsePlan,
 } from "../core/plan.js";
-import { withNeeds } from "../core/template.js";
+import type { Restriction } from "../core/restrictions.js";
+import { mcpOf, restrictionsOf, withNeeds } from "../core/template.js";
 import type { Api } from "../github/api.js";
 import {
   createLabels,
@@ -20,6 +24,7 @@ import {
   firstCommit,
   firstPush,
   type Person,
+  protectBranches,
   readOwners,
   readPerson,
   repoId,
@@ -51,6 +56,10 @@ export type ReviewedRepo = {
   parts: { id: string; description: string }[];
   /** They run on this computer. */
   commands: string[];
+  /** Those of the template first. They hold as long as the project is there. */
+  restrictions: Restriction[];
+  /** Those that the plan chose. */
+  mcp: McpServer[];
 };
 export type ProjectReview = {
   /** Of the repo, or of the workspace when there are several. */
@@ -70,7 +79,16 @@ export type ProjectJob = {
   steps: string[];
   error?: string;
 };
-export type ProjectRequest = { text: string; owner: string; private: boolean };
+export type ProjectRequest = {
+  text: string;
+  owner: string;
+  private: boolean;
+  /** The draft that it is from. */
+  plan?: number;
+};
+
+const NO_RULES =
+  "GitHub keeps no rules for the branches of this repo, because a private repo needs a paid plan for that. The checks of each pull request still say what is wrong and which button to use";
 
 /** A plan that says which repos it starts. */
 type Checked = { plan: Plan; name: string; all: NewRepo[] };
@@ -107,7 +125,11 @@ export function createProjects(options: ProjectOptions) {
       );
     }
     // Says what is wrong with a template before anything starts.
-    for (const { template, parts } of all) withNeeds(templates.choice(template).manifest, parts);
+    for (const { name, template, parts, mcp } of all) {
+      const { manifest } = templates.choice(template);
+      restrictionsOf(manifest, parts, addedTo(plan, name));
+      mcpOf(manifest, parts, mcp);
+    }
     return { plan, name, all };
   }
 
@@ -119,7 +141,17 @@ export function createProjects(options: ProjectOptions) {
     const file = join(folder, "state.json");
     const { from } = templates.choice(project.template);
     const source = createHash("sha256")
-      .update(JSON.stringify([project, from, plan.brief, plan.decisions, plan.product, own]))
+      .update(
+        JSON.stringify([
+          project,
+          from,
+          plan.brief,
+          plan.decisions,
+          plan.restrictions,
+          plan.product,
+          own,
+        ]),
+      )
       .digest("hex");
     let saved: Saved = savedSchema.parse(
       existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {},
@@ -158,6 +190,12 @@ export function createProjects(options: ProjectOptions) {
         onStep(`Pushing ${repo}`);
         const commit = saved.commit ?? "";
         await firstPush(app, { commit, url: urlOf(repo), token: await token() });
+        onStep(`Setting up the branches of ${repo}`);
+        const { manifest } = templates.choice(project.template);
+        const all = restrictionsOf(manifest, project.parts, addedTo(plan, project.name));
+        if (!(await protectBranches(api, repo, all.length > 0))) {
+          onStep(NO_RULES);
+        }
         save({ pushed: true });
       },
       clean: () => rmSync(app, { recursive: true, force: true }),
@@ -172,7 +210,11 @@ export function createProjects(options: ProjectOptions) {
     repos.save({ ...old, repos: [...rest, ...made] }, old.name);
   }
 
-  async function create(job: ProjectJob, { plan, name, all }: Checked, hidden: boolean) {
+  async function create(
+    job: ProjectJob,
+    { plan, name, all }: Checked,
+    { private: hidden, plan: draft }: ProjectRequest,
+  ) {
     const onStep = (step: string) => void job.steps.push(step);
     const works = all.map((project) => workOn(job.owner, plan, project));
 
@@ -195,7 +237,7 @@ export function createProjects(options: ProjectOptions) {
       repo ? `${job.owner}/${repo}` : first;
     const { error } = await createStories(api, repoOf, plan, keys);
     if (error) throw new ExplainedError(error);
-    await terminals.moveDraft(first);
+    await terminals.moveDraft(first, draft);
     for (const work of works) work.clean();
   }
 
@@ -203,7 +245,12 @@ export function createProjects(options: ProjectOptions) {
     templates,
 
     /** For any agent. */
-    prompt: () => newProjectPrompt(templates.list()),
+    prompt: (start?: ProjectStart) => newProjectPrompt(templates.list(), start),
+
+    /** Says what is wrong with a choice before an agent gets it. */
+    checkStart({ template, parts }: ProjectStart): void {
+      withNeeds(templates.choice(template).manifest, parts);
+    },
 
     /** What would be created. Only reads. */
     async review(text: string): Promise<ProjectReview> {
@@ -223,6 +270,8 @@ export function createProjects(options: ProjectOptions) {
               description: manifest.parts[id]?.description ?? "",
             })),
             commands: manifest.commands,
+            restrictions: restrictionsOf(manifest, project.parts, addedTo(plan, project.name)),
+            mcp: mcpOf(manifest, project.parts, project.mcp),
           };
         }),
         decisions: plan.decisions,
@@ -237,7 +286,8 @@ export function createProjects(options: ProjectOptions) {
     },
 
     /** Starts the work and does not wait for it. */
-    async start({ text, owner, private: hidden }: ProjectRequest): Promise<ProjectJob> {
+    async start(request: ProjectRequest): Promise<ProjectJob> {
+      const { text, owner } = request;
       const checked = read(text);
       if (!(await readOwners(api)).includes(owner)) {
         throw new ExplainedError(`Your login has no account or organization ${owner}.`);
@@ -255,7 +305,7 @@ export function createProjects(options: ProjectOptions) {
         steps: [],
       };
       job = now;
-      create(now, checked, hidden).then(
+      create(now, checked, request).then(
         () => {
           now.state = "done";
         },

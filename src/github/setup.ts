@@ -160,12 +160,40 @@ export type Settings = {
   agents: Config["agent"][];
 };
 
+/** The settings that a run takes: those of `base_branch`, when the default branch names one. */
 export async function readSettings(api: Api, repo: string): Promise<Settings> {
-  const base = await readBase(api, repo);
-  const source = await readText(api, repo, base.sha, INIT_PATHS.config);
+  const main = await readBase(api, repo);
+  const first = await readText(api, repo, main.sha, INIT_PATHS.config);
+  const work = parseConfig(first).base_branch;
+  const other = work && work !== main.branch ? work : undefined;
+  const base = other ? await readWork(api, repo, other, main.branch) : main;
+  const source = other ? await readText(api, repo, base.sha, INIT_PATHS.config) : first;
+  if (other && source === undefined) {
+    throw new ExplainedError(
+      `The branch \`${other}\` has no \`forge.yml\`, and a run takes its settings from there. Bring the file from \`${main.branch}\` to \`${other}\` and try again.`,
+    );
+  }
   const { agent, app }: Config = parseConfig(source);
   const agents = RUNTIMES.map((runtime) => parseConfig(`agent: { runtime: ${runtime} }`).agent);
   return { base, exists: source !== undefined, values: { agent, app }, agents };
+}
+
+/** The branch that runs work from: `base_branch` of the default branch, or that one itself. */
+export async function readWorkBase(api: Api, repo: string): Promise<Base> {
+  const main = await readBase(api, repo);
+  const work = parseConfig(await readText(api, repo, main.sha, INIT_PATHS.config)).base_branch;
+  return work && work !== main.branch ? readWork(api, repo, work, main.branch) : main;
+}
+
+async function readWork(api: Api, repo: string, branch: string, main: string): Promise<Base> {
+  try {
+    return await readBase(api, repo, branch);
+  } catch (error) {
+    if (!(error instanceof NoAccessError) || error.status !== 404) throw error;
+    throw new ExplainedError(
+      `The branch \`${branch}\` of \`base_branch\` in \`forge.yml\` does not exist. Create it, or correct the name in \`${main}\`, and try again.`,
+    );
+  }
 }
 
 /** Opens a PR with the new values, which are checked like in a run. */

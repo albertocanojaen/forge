@@ -353,14 +353,32 @@ jobs:
     secrets:
       ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
       COPILOT_GITHUB_TOKEN: \${{ secrets.COPILOT_GITHUB_TOKEN }}
+      OPENCODE_API_KEY: \${{ secrets.OPENCODE_API_KEY }}
+      FORGE_PROJECT_TOKEN: \${{ secrets.FORGE_PROJECT_TOKEN }}
 `;
 }
+
+/** For a project with restrictions, so that they hold for the pull requests of people too. */
+export const restrictionsWorkflow = (commit: string) => ({
+  path: ".github/workflows/restrictions.yml",
+  content: `# Fails when a pull request breaks a restriction of forge.yml.
+name: Restrictions
+on:
+  pull_request:
+permissions: {}
+jobs:
+  restrictions:
+    permissions:
+      contents: read
+    uses: ${FORGE_REPO}/.github/workflows/check.yml@${commit}
+`,
+});
 
 const STEPS = [
   "Commit these files and merge them to the default branch. GitHub starts Forge only from there.",
   'On GitHub, in Settings > Actions > General, turn on "Allow GitHub Actions to create and approve pull requests". If that page limits which actions can run, allow ' +
     `${FORGE_REPO} and actions/*.`,
-  'In Settings > Secrets and variables > Actions, add the secret ANTHROPIC_API_KEY, or COPILOT_GITHUB_TOKEN when forge.yml has "runtime: copilot". Use a separate key with a low spending limit, or a token that can only use Copilot. Forge never asks for it here.',
+  'In Settings > Secrets and variables > Actions, add the secret ANTHROPIC_API_KEY, or COPILOT_GITHUB_TOKEN when forge.yml has "runtime: copilot", or OPENCODE_API_KEY when it has "runtime: opencode". Use a separate key with a low spending limit, or a token that can only use Copilot. Forge never asks for it here.',
   `Create the labels ${READY_LABEL} (starts a run) and ${BLOCKED_LABEL} (Forge sets it when a run stops).`,
   "Use Forge only where you trust everyone who can edit issues, and read an issue before you label it. Its text goes to the agent, and a manipulated agent could leak the model key.",
   "A private repo needs GitHub Team or Enterprise. GitHub Free has no draft pull requests for private repos.",

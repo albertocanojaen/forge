@@ -15,18 +15,26 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 Run `forge init` in the root of your repo (see [how to get the package](#make-a-trial-version)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
 
-Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). It is light or dark, as you choose. There you group your repos in workspaces, read the files of a repo, set up Forge in a repo and change its settings, which opens a pull request. You also choose issues from the backlog, read them, and start several runs at once, up to the limit of the workspace. In the tab "Plan" you talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, read its plan, and create its stories as issues. What is connected to your agent, such as Notion, works there too. Without a repo, choose "New project": you first decide the architecture with your agent, and then the stories. Forge then creates the repo from a [template](templates) with tests that pass, your decisions in `docs/ARCHITECTURE.md`, the files of Forge and your stories as issues. A project can also get several repos, which then share a workspace. Only this computer can reach it, and only with the address that the command prints.
+Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). Only this computer can reach it, and only with the address that the command prints. There you can:
 
-In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes; it starts no runs. For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
+- **Plan.** Talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, and create its stories as issues. The agent knows the process, the architecture, the restrictions and the stories so far. Each repo has several plans, one for each sprint, and you can go on with an older one at any time.
+- **Start a project.** Without a repo, you decide the architecture and the restrictions with your agent first, and then the stories. Choose a [template](#templates-for-new-projects) first, or let the agent recommend one. Forge creates the repo from it, with tests that pass and your stories as issues. A project can also get several repos.
+- **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of their group.
+- **Merge.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button works after the checks passed.
+- **Set up.** Group your repos, read the files of a repo, set up Forge in it, and change its settings with a pull request.
+
+In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes. It starts runs only where you switch on "Start stories automatically" in the backlog of a repo, within [your limits](docs/MVP.md#work-through-the-backlog). For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
 
 Or do it by hand:
 
 1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a full commit id from the `main` branch of this repo, so that the version cannot change by itself.
 2. In the settings of your repo, under Actions > General, turn on "Allow GitHub Actions to create and approve pull requests".
-3. There, under Secrets and variables > Actions, add the secret of your agent. The other one can stay away.
+3. There, under Secrets and variables > Actions, add the secret of your agent. The others can stay away.
    - Claude Code, the default: `ANTHROPIC_API_KEY`. Use a separate key with a low spending limit.
    - GitHub Copilot: `COPILOT_GITHUB_TOKEN`, a fine-grained token of a person with a Copilot plan. Give it only the account permission "Copilot Requests", and put `agent: { runtime: copilot }` in [`forge.yml`](docs/MVP.md#configuration).
-4. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
+   - OpenCode: `OPENCODE_API_KEY`, the key of the provider that you choose, and `agent: { runtime: opencode, model: provider/model }` in `forge.yml`.
+4. If you want Forge to move the card of the issue on a project board, add the secret `FORGE_PROJECT_TOKEN`: a classic token with the scope `project`, and `repo` for a private repo. The field "Status" needs the options "In Progress", "In Review" and "Blocked".
+5. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
 
 ```yaml
 name: Forge
@@ -44,6 +52,8 @@ jobs:
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      FORGE_PROJECT_TOKEN: ${{ secrets.FORGE_PROJECT_TOKEN }}
 ```
 
 Before the first run, check that:
@@ -55,21 +65,68 @@ Before the first run, check that:
 The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. To work from a branch such as `staging`, set [`base_branch`](docs/MVP.md#another-base-branch) there. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
 
+### Skills and rules for your agents
+
+`forge harness` gives the agents that you use yourself, such as Claude Code, Copilot or OpenCode, what they need for one step of the work: skills, agents, rules, prompts and MCP servers. They come in bundles from [forge-harness](https://github.com/albertocanojaen/forge-harness), or from a catalog of your own with `--from OWNER/NAME`.
+
+```sh
+forge harness                                # choose step by step
+forge harness add review --for claude-code   # or say it in one line
+forge harness update                         # take the newest version
+forge harness check                          # for CI: says if a file is missing or was changed
+```
+
+On the local page, the screen Harness of a repo does the same and opens a pull request.
+
+Your choice is in `.forge/harness.yml`, which you can also edit; `forge harness sync` then makes the files. Commit them all. Forge never replaces a file that you changed without asking you. The agent that Forge starts in CI does not read these files.
+
 ### Templates for new projects
 
-- `product`: one repo with an API (NestJS), Postgres (Prisma), CI, and the deployment to staging and production with Docker. Parts to add: `web` (Next.js), `mobile` (Expo), `worker`, `storage` and `login`.
+- `product`: one repo with an API (NestJS), Postgres (Prisma) and CI. Staging and production run with Docker on one server or two, which a script prepares. Parts to add: `web` (Next.js), `mobile` (Expo), `worker`, `storage` and `login`.
 - `web`: only a page with React.
-- Your own: add a file `forge-template.yml` to any GitHub repo that has a `package.json`, and add the repo on the page "New project". Forge uses the commit that you saw until you take a newer one. Its commands run on your computer, so add only repos that you trust.
+- Your own: write one with your agent on the page "New project", or by hand as below. Its commands run on your computer, so add only repos that you trust. Forge uses the commit that you saw until you take a newer one.
+
+A template also brings its **restrictions**: what always holds in its projects. Forge writes them in `forge.yml`, tells every agent, and checks them in each pull request. A plan can add some, and remove none.
+
+#### Write your own
+
+Put a `forge-template.yml` in a GitHub repo, and add the repo on the page "New project". The shortest way is to extend another template:
+
+```yaml
+name: Team shop
+description: What it is good for. Your agent reads this to choose a template.
+extends: product # or the "owner/name" of an own template that you added
+restrictions:
+  - id: data-in-the-eu
+    rule: Data of customers stays on servers in the EU.
+    why: Our contracts say so. # without "checks", a person looks at it in the review
+  - id: no-jquery
+    rule: The page uses no jQuery.
+    checks: # the kinds are in docs/MVP.md
+      - { kind: packages, never: [jquery] }
+mcp: # tools for the agents of people, never for a run in CI
+  - { id: wiki, description: The wiki of the team, url: "https://wiki.example.com/mcp", token: WIKI_TOKEN }
+parts:
+  search:
+    description: Search with its own index
+```
+
+- `base/` has the files that every project gets, and `parts/NAME/` those of a part. JSON and YAML are merged with the file of the other template, and Markdown is added to it. Any other file replaces the other one.
+- What the other template restricts stays. A template that says the same restriction in another way is refused.
+- `token` and `env` have names of variables. A template never has a secret.
+- `__NAME__` in a file becomes the name of the project, and `_gitignore` becomes `.gitignore`.
+
+For another stack, leave out `extends`, and write `commands`, which run in the new project one after another and without a shell:
 
 ```yaml
 name: My start
-description: What it is good for. Your agent reads this to choose a template.
-commands: # run in the new project, one after another and without a shell
+description: What it is good for.
+commands:
   - pnpm install
   - pnpm build
 ```
 
-`__NAME__` in a file becomes the name of the project. To offer parts, put the files of all projects in `base/` and those of each part in `parts/NAME/`, like [the template `product`](templates/product).
+Without `extends` and `base/`, all files of the repo are the template. It needs a `package.json` with tests that pass without a network, Docker or a secret. [The template `product`](templates/product) is a full example.
 
 ## Make a trial version
 
@@ -78,7 +135,7 @@ Forge is not on npm yet. To make a GitHub pre-release with the package:
 1. Set `version` in `package.json`, for example `0.1.0-alpha.1`, and merge that to `main`.
 2. Push a tag with the same version: `git fetch origin && git tag v0.1.0-alpha.1 origin/main && git push origin v0.1.0-alpha.1`
 
-The pre-release shows the command that installs it.
+The pre-release shows the command that installs it. After an update, run `forge daemon install` again if you use the service, because it goes on with the old version until then.
 
 ## Set up the project (once)
 

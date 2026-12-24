@@ -1,21 +1,37 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { AGENT_IDS, type Terminals } from "../agent/terminal.js";
+import type { PlanEntry } from "../agent/plans.js";
+import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
+import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
-import { PLAN_PROMPT, parsePlan } from "../core/plan.js";
+import { choiceSchema } from "../core/harness.js";
+import {
+  issueForAgent,
+  PLAN_PROMPT,
+  parsePlan,
+  startSchema as projectStart,
+  refinePrompt,
+} from "../core/plan.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
+import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readChecks } from "../github/checks.js";
+import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
-import { createStories, reviewPlan } from "../github/plan.js";
+import { openHarness, previewHarness, readHarness } from "../github/harness.js";
+import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
+import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
+import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
-import { createStarter, type Group } from "../github/starter.js";
+import { openSpec } from "../github/spec.js";
+import { createStarter } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
+import type { TemplateMaker } from "./template-maker.js";
 
 /** The files of the built page, by their path, such as "assets/index.js". */
 export type PageFiles = ReadonlyMap<string, { type: string; body: Uint8Array<ArrayBuffer> }>;
@@ -35,6 +51,7 @@ export type AppOptions = {
   /** The agents that a person talks to on the page. */
   terminals: Terminals;
   projects: Projects;
+  maker: TemplateMaker;
   log: (line: string) => void;
 };
 
@@ -69,6 +86,12 @@ const settingsSchema = z.strictObject({
         max_credits: z.number(),
         timeout_minutes: z.number(),
       }),
+      z.strictObject({
+        runtime: z.literal("opencode"),
+        model: z.string(),
+        max_steps: z.number(),
+        timeout_minutes: z.number(),
+      }),
     ]),
     app: z.strictObject({
       install: z.string(),
@@ -79,31 +102,77 @@ const settingsSchema = z.strictObject({
   }),
 });
 
+const wishSchema = z.strictObject({
+  base: baseSchema,
+  commit: baseSchema.shape.sha,
+  // Only a repo, because the page must not read a folder of this computer.
+  choice: choiceSchema.extend({ source: repoName }),
+});
+const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
+
 const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
+export type ListedPlan = PlanEntry & { progress?: Progress | undefined };
+export type AutopilotState = Partial<Decision> & {
+  settings?: Autopilot | undefined;
+  /** The open milestones to choose from. */
+  goals: string[];
+  /** Without the service, nothing starts. */
+  service: boolean;
+  /** Why Forge cannot say more. */
+  error?: string;
+};
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
+/** Of the text that a person read. */
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const startSchema = z.strictObject({
   stories: z
     .array(
       z.strictObject({
         repo: repoName,
         number: z.int().positive(),
-        digest: z.string().regex(/^[0-9a-f]{64}$/),
+        digest,
       }),
     )
     .min(1)
     .max(20),
 });
 
+const autopilotChoice = autopilotSchema.pick({
+  goal: true,
+  max_per_day: true,
+  max_open_pulls: true,
+});
+const approveSchema = z.strictObject({ number: z.int().positive(), digest });
+const goalsSchema = z.array(z.object({ title: z.string() }));
 const planSchema = z.strictObject({ text: z.string() });
 const createSchema = z.strictObject({ text: z.string(), keys: z.array(z.string()).min(1) });
+const replaceSchema = z.strictObject({ text: z.string(), digest });
 
 const projectSchema = z.strictObject({
   text: z.string(),
   owner: z.string(),
   private: z.boolean(),
+  /** Which of the drafts it is from. */
+  plan: z.int().positive().default(1),
+});
+const templateSchema = z.strictObject({
+  id: z.string().regex(/^[0-9a-f]{64}$/),
+  plan: z.int().positive(),
+  owner: z.string(),
+  name: z
+    .string()
+    .max(100)
+    .regex(/^(?!\.{1,2}$)[\w.-]+$/, 'Use letters, digits, ".", "_" and "-" in the name.'),
+  private: z.boolean(),
+});
+const titleSchema = z.strictObject({ title: z.string() });
+const planChange = z.strictObject({
+  title: z.string().optional(),
+  done: z.boolean().optional(),
+  start: projectStart.nullable().optional(),
 });
 const side = z.int().min(2).max(1000);
 const sizeSchema = z.strictObject({ cols: side, rows: side });
@@ -114,7 +183,7 @@ const HEADERS = {
   // The terminal writes its own styles into the page. Scripts can only be files of Forge.
   "cache-control": "no-store",
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "cross-origin-resource-policy": "same-origin",
   // The token is in the address.
   "referrer-policy": "no-referrer",
@@ -127,6 +196,8 @@ const same = (a: string, b: string) => {
   return timingSafeEqual(hash(a), hash(b));
 };
 
+const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** The app of `forge ui`. Nothing is answered before the three checks at the top. */
 export function createApp({
   token,
@@ -138,6 +209,7 @@ export function createApp({
   service,
   terminals,
   projects,
+  maker,
   log,
 }: AppOptions) {
   const app = new Hono();
@@ -218,24 +290,16 @@ export function createApp({
     return c.json({ repos: await Promise.all(workspace.repos.map(read)) });
   });
 
-  /** The repos that share a limit with this one. A repo without a workspace has its own. */
-  const groupOf = (repo: string): Group => {
-    const same = (other: string) => other.toLowerCase() === repo.toLowerCase();
-    if (!repos.read().some(same)) {
-      throw new ExplainedError(`${repo} is not in your list. Add it first.`);
-    }
-    return repos.workspaces().find((one) => one.repos.some(same)) ?? { repos: [repo], parallel: 2 };
-  };
   app.get("/:token/api/backlog", async (c) => c.json(await starter.backlog(spaceOf(c))));
   app.get("/:token/api/repos/:owner/:name/backlog", async (c) => {
     const repo = repoOf(c);
-    const { repos: found, ...counts } = await starter.backlog(groupOf(repo));
+    const { repos: found, ...counts } = await starter.backlog(repos.groupOf(repo));
     const same = (one: { repo: string }) => one.repo.toLowerCase() === repo.toLowerCase();
     return c.json({ repos: found.filter(same), ...counts });
   });
   app.post("/:token/api/start", async (c) => {
     const { stories } = await bodyOf(c, startSchema);
-    return c.json({ results: await starter.start(stories, groupOf) });
+    return c.json({ results: await starter.start(stories, repos.groupOf) });
   });
   app.post("/:token/api/repos/:owner/:name/stories/:number/stop", async (c) => {
     const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
@@ -279,19 +343,108 @@ export function createApp({
   app.get(`${repoPath}/file`, async (c) =>
     c.json(await readFile(api, repoOf(c), c.req.query("path") ?? "")),
   );
+  app.get(`${repoPath}/merges`, async (c) => {
+    const { pulls, ...rest } = await readMerges(api, repoOf(c));
+    return c.json({ ...rest, pulls: pulls.map((one) => ({ ...one, blocker: blockerOf(one) })) });
+  });
+  app.post(`${repoPath}/merges/:number`, async (c) => {
+    const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
+    if (!number.success) return c.notFound();
+    const { sha } = await bodyOf(c, z.strictObject({ sha: z.string() }));
+    return c.json({ text: await mergePull(api, repoOf(c), { number: number.data, sha }) });
+  });
+  app.post(`${repoPath}/release`, async (c) => {
+    const { number } = await openRelease(api, repoOf(c));
+    return c.json({ text: `The release is open as #${number}.` });
+  });
   app.get(`${repoPath}/settings`, async (c) => c.json(await readSettings(api, repoOf(c))));
   app.post(`${repoPath}/settings`, async (c) =>
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );
+  // The service starts the stories. The page only says what it may do, and shows what it would do.
+  app.get(`${repoPath}/autopilot`, async (c) => {
+    const repo = repoOf(c);
+    const settings = repos.autopilots().find((one) => isSame(one.repo, repo));
+    const [{ state }, goals] = await Promise.all([
+      service.state(),
+      api.get(`repos/${repo}/milestones?state=open&per_page=100`, goalsSchema),
+    ]);
+    const known = {
+      settings,
+      goals: goals.map(({ title }) => title),
+      service: state === "running",
+    };
+    if (!settings) return c.json(known satisfies AutopilotState);
+    try {
+      const decision = await decide(api, settings, Date.now());
+      return c.json({ ...known, ...decision } satisfies AutopilotState);
+    } catch (error) {
+      if (!(error instanceof ExplainedError || error instanceof ConfigError)) throw error;
+      return c.json({ ...known, error: error.message } satisfies AutopilotState);
+    }
+  });
+  app.put(`${repoPath}/autopilot`, async (c) => {
+    const repo = repoOf(c);
+    repos.groupOf(repo);
+    const choice = await bodyOf(c, autopilotChoice);
+    const since = new Date().toISOString();
+    repos.setAutopilot(repo, (old) => ({
+      ...{ repo, ...choice, since, stopped: false, approved: old?.approved ?? [] },
+    }));
+    return c.json({});
+  });
+  app.delete(`${repoPath}/autopilot`, (c) => {
+    repos.setAutopilot(repoOf(c), () => undefined);
+    return c.json({});
+  });
+  app.post(`${repoPath}/autopilot/approve`, async (c) => {
+    const repo = repoOf(c);
+    const yes = await bodyOf(c, approveSchema);
+    const { login } = await api.get("user", z.object({ login: z.string() }));
+    if (!(await canWrite(api, repo, login))) {
+      throw new ExplainedError(`Only a person with write access to ${repo} can approve a story.`);
+    }
+    repos.setAutopilot(repo, (old) => {
+      if (!old) throw new ExplainedError("It is switched off for this repo. Switch it on first.");
+      const others = old.approved.filter(({ number }) => number !== yes.number);
+      return { ...old, approved: [...others, yes] };
+    });
+    return c.json({});
+  });
+  app.get(`${repoPath}/harness`, async (c) => {
+    const from = c.req.query("from");
+    const source = from === undefined ? undefined : repoName.safeParse(from);
+    if (source && !source.success) {
+      throw new ExplainedError('A catalog is a repo, such as "owner/name". Correct it.');
+    }
+    return c.json(await readHarness(api, repoOf(c), source?.data));
+  });
+  app.post(`${repoPath}/harness/check`, async (c) =>
+    c.json(await previewHarness(api, repoOf(c), await bodyOf(c, wishSchema))),
+  );
+  app.post(`${repoPath}/harness`, async (c) =>
+    c.json(await openHarness(api, repoOf(c), await bodyOf(c, harnessSchema))),
+  );
   app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
-  app.get("/:token/api/new-prompt", (c) => c.json({ prompt: projects.prompt() }));
+  app.get("/:token/api/new-prompt", (c) => {
+    const plan = Number(c.req.query("plan") ?? 1);
+    return c.json({ prompt: projects.prompt(terminals.plans.startOf(DRAFT, plan)) });
+  });
   const templatesNow = () => ({
-    templates: projects.templates
-      .list()
-      .map(({ id, manifest: { name, description, commands }, from }) => ({
-        ...{ id, name, description, commands },
-        sha: from?.sha,
+    templates: [
+      ...projects.templates
+        .list()
+        .map(({ id, manifest: { name, description, commands, parts, extends: parent }, from }) => ({
+          ...{ id, name, description, commands, parent },
+          parts: Object.entries(parts).map(([id, { description, needs }]) => ({
+            ...{ id, description, needs },
+          })),
+          sha: from?.sha,
+        })),
+      ...projects.templates.broken().map(({ id, from, problem }) => ({
+        ...{ id, name: id, description: "", commands: [], parts: [], problem, sha: from?.sha },
       })),
+    ],
   });
   app.get("/:token/api/new/templates", (c) => c.json(templatesNow()));
   app.put("/:token/api/new/templates/:owner/:name", async (c) => {
@@ -302,6 +455,13 @@ export function createApp({
     projects.templates.remove(repoOf(c));
     return c.json(templatesNow());
   });
+  app.post("/:token/api/new/template/check", async (c) => {
+    const { plan } = await bodyOf(c, z.strictObject({ plan: z.int().positive() }));
+    return c.json(await maker.review(plan));
+  });
+  app.post("/:token/api/new/template/create", async (c) =>
+    c.json({ repo: await maker.create(await bodyOf(c, templateSchema)) }),
+  );
   app.get("/:token/api/new", (c) => c.json({ job: projects.job() }));
   app.post("/:token/api/new/check", async (c) =>
     c.json(await projects.review((await bodyOf(c, planSchema)).text)),
@@ -319,31 +479,117 @@ export function createApp({
     return c.json(await createStories(api, repoOf(c), parsePlan(text), keys));
   });
 
+  app.post(`${repoPath}/plan/spec`, async (c) => {
+    const { text } = await bodyOf(c, planSchema);
+    return c.json(await openSpec(api, repoOf(c), parsePlan(text)));
+  });
+  const issueIn = (c: Context) => {
+    const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
+    if (number.success) return number.data;
+    throw new ExplainedError("This is not the number of an issue.");
+  };
+  const refinePath = `${repoPath}/issues/:number/refine`;
+  /** Makes the plan on this computer. On GitHub, nothing changes. */
+  app.post(refinePath, async (c) => {
+    const repo = repoOf(c);
+    const { number, title } = await readIssue(api, repo, issueIn(c));
+    return c.json({ id: terminals.plans.refine(repo, number, title) });
+  });
+  app.get(`${refinePath}/prompt`, async (c) => {
+    const issue = await readIssue(api, repoOf(c), issueIn(c));
+    const prompt = `${refinePrompt(issue.number)}\n${issueForAgent(issue, randomUUID())}`;
+    return c.json({ prompt });
+  });
+  app.post(`${refinePath}/check`, async (c) => {
+    const { text } = await bodyOf(c, planSchema);
+    return c.json(await reviewRefined(api, repoOf(c), parsePlan(text), issueIn(c)));
+  });
+  app.post(`${refinePath}/create`, async (c) => {
+    const { text, keys } = await bodyOf(c, createSchema);
+    return c.json(await createRefined(api, repoOf(c), parsePlan(text), keys, issueIn(c)));
+  });
+  app.post(`${refinePath}/replace`, async (c) => {
+    const { text, digest } = await bodyOf(c, replaceSchema);
+    await replaceIssue(api, repoOf(c), parsePlan(text), { number: issueIn(c), digest });
+    return c.json({});
+  });
+
+  // The plans of a repo, or of the projects that have none yet, one after the other.
+  const listOf = async (repo: string): Promise<{ plans: ListedPlan[] }> => {
+    const plans = terminals.plans.list(repo);
+    if (repo === DRAFT || repo === TEMPLATE || !plans.some(({ sprint }) => sprint))
+      return { plans };
+    try {
+      const progress = await readProgress(api, repo);
+      const of = (sprint?: string) => (sprint ? progress.get(sprint.toLowerCase()) : undefined);
+      return { plans: plans.map((one) => ({ ...one, progress: of(one.sprint) })) };
+    } catch (error) {
+      // The plans are on this computer, so they are there without GitHub too.
+      if (error instanceof ExplainedError) return { plans };
+      throw error;
+    }
+  };
+  const plansPath = "/:token/api/plans/:owner/:name";
+  const planPath = `${plansPath}/:plan{[1-9][0-9]{0,5}}`;
+  const placeOf = (c: Context) => {
+    const [repo, plan] = [repoOf(c), Number(c.req.param("plan"))];
+    if (!terminals.plans.has(repo, plan)) {
+      throw new ExplainedError("There is no such plan any more. Reload the page.");
+    }
+    return plan === 1 ? repo : `${repo}/${plan}`;
+  };
+  app.get(plansPath, async (c) => c.json(await listOf(repoOf(c))));
+  app.post(plansPath, async (c) => {
+    const { title } = await bodyOf(c, titleSchema);
+    return c.json({ id: terminals.plans.add(repoOf(c), title) });
+  });
+  app.post(planPath, async (c) => {
+    const repo = repoOf(c);
+    const change = await bodyOf(c, planChange);
+    if (change.start) {
+      if (repo !== DRAFT) throw new ExplainedError("Only a new project starts from a template.");
+      projects.checkStart(change.start);
+    }
+    terminals.plans.change(repo, Number(c.req.param("plan")), change);
+    return c.json({});
+  });
+
   // A program starts here, but only after the three checks at the top, like everything else.
   app.get("/:token/api/agents", (c) => c.json({ agents: terminals.agents() }));
-  app.get(`${repoPath}/agent`, (c) => c.json(terminals.state(repoOf(c))));
-  app.get(`${repoPath}/agent/file`, (c) => {
+  app.get(`${planPath}/agent`, (c) => c.json(terminals.state(placeOf(c))));
+  app.get(`${planPath}/agent/file`, (c) => {
     const path = c.req.query("path") ?? "";
-    return c.json(contentOf(path, terminals.file(repoOf(c), path)));
+    return c.json(contentOf(path, terminals.file(placeOf(c), path)));
   });
-  app.get(`${repoPath}/agent/output`, (c) =>
-    c.body(terminals.output(repoOf(c)), 200, { "content-type": "application/octet-stream" }),
+  app.get(`${planPath}/agent/output`, (c) =>
+    c.body(terminals.output(placeOf(c)), 200, { "content-type": "application/octet-stream" }),
   );
-  app.post(`${repoPath}/agent/start`, async (c) => {
+  app.post(`${planPath}/agent/start`, async (c) => {
     const { agent, ...size } = await bodyOf(c, agentSchema);
-    await terminals.start(repoOf(c), agent, size);
+    const repo = repoOf(c);
+    // Without it, the agent can still ask the person.
+    const context =
+      repo === DRAFT || repo === TEMPLATE
+        ? undefined
+        : await readContext(api, repo).catch((error) => {
+            if (error instanceof ExplainedError) return undefined;
+            throw error;
+          });
+    const refined = terminals.plans.issueOf(repo, Number(c.req.param("plan")));
+    const issue = refined === undefined ? undefined : await readIssue(api, repo, refined);
+    await terminals.start(placeOf(c), agent, size, context, issue);
     return c.json({});
   });
-  app.post(`${repoPath}/agent/keys`, async (c) => {
-    terminals.write(repoOf(c), (await bodyOf(c, keysSchema)).data);
+  app.post(`${planPath}/agent/keys`, async (c) => {
+    terminals.write(placeOf(c), (await bodyOf(c, keysSchema)).data);
     return c.json({});
   });
-  app.post(`${repoPath}/agent/size`, async (c) => {
-    terminals.resize(repoOf(c), await bodyOf(c, sizeSchema));
+  app.post(`${planPath}/agent/size`, async (c) => {
+    terminals.resize(placeOf(c), await bodyOf(c, sizeSchema));
     return c.json({});
   });
-  app.post(`${repoPath}/agent/stop`, async (c) => {
-    await terminals.stop(repoOf(c));
+  app.post(`${planPath}/agent/stop`, async (c) => {
+    await terminals.stop(placeOf(c));
     return c.json({});
   });
 

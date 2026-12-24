@@ -10,8 +10,8 @@ import { hasWorkflow } from "./checks.js";
 import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
 
-/** The most that one run may use. */
-export type RunLimit = { usd: number } | { credits: number };
+/** The most that one run may use, together with its AI review when that is on. */
+export type RunLimit = { usd: number } | { credits: number } | { steps: number };
 
 export type BacklogIssue = {
   number: number;
@@ -208,13 +208,14 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
 }
 export type Starter = ReturnType<typeof createStarter>;
 
-const digestOf = (title: string, body: string) =>
+/** Says if an issue still has the text that a person read. */
+export const digestOf = (title: string, body: string) =>
   createHash("sha256")
     .update(JSON.stringify([title, body]))
     .digest("hex");
 
 /** Says with the rules of the gate if a run can start from this text. */
-function judge(title: string, body: string): Pick<BacklogIssue, "criteria" | "problem"> {
+export function judge(title: string, body: string): Pick<BacklogIssue, "criteria" | "problem"> {
   try {
     const { criteria } = parseWorkItem({ issue: 1, title, body, baseSha: "0".repeat(40) });
     return { criteria };
@@ -231,14 +232,14 @@ function explain(error: unknown): string {
 }
 
 /** The limit in the `forge.yml` that a run would use. Rejects when a run could not start. */
-async function readLimit(api: Api, repo: string): Promise<RunLimit> {
+export async function readLimit(api: Api, repo: string): Promise<RunLimit> {
   const base = await readBase(api, repo);
   const [ready, source] = await Promise.all([
     hasWorkflow(api, repo, base.branch),
     readText(api, repo, base.sha, INIT_PATHS.config),
   ]);
   if (!ready) {
-    throw new ExplainedError("Forge is not set up in this repo yet. Open its Setup page first.");
+    throw new ExplainedError("Forge is not set up in this repo yet. Open its Health page first.");
   }
   let config: Config = parseConfig(source);
   const branch = config.base_branch;
@@ -251,6 +252,16 @@ async function readLimit(api: Api, repo: string): Promise<RunLimit> {
     }
     config = parseConfig(other);
   }
-  const { agent } = config;
-  return agent.runtime === "copilot" ? { credits: agent.max_credits } : { usd: agent.max_usd };
+  const { agent, review } = config;
+  // The review has two tries with half of the limits each.
+  const tries = review ? 2 : 0;
+  const half = (value: number, least = 1) => Math.max(least, Math.floor(value / 2));
+  switch (agent.runtime) {
+    case "claude-code":
+      return { usd: agent.max_usd + (tries * agent.max_usd) / 2 };
+    case "copilot":
+      return { credits: agent.max_credits + tries * half(agent.max_credits, 30) };
+    case "opencode":
+      return { steps: agent.max_steps + tries * half(agent.max_steps) };
+  }
 }

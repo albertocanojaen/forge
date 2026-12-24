@@ -3,7 +3,9 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
+import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import { ExplainedError } from "../core/failure.js";
+import type { Group } from "../github/starter.js";
 
 export const repoName = z
   .string()
@@ -27,6 +29,8 @@ export type Workspace = z.infer<typeof workspaceSchema>;
 const schema = z.looseObject({
   repos: z.array(repoName).default([]),
   workspaces: z.array(workspaceSchema).optional(),
+  /** The repos where a person let the service start stories by itself. */
+  autopilot: z.array(autopilotSchema).optional(),
   /** Repos to make new projects from, at the commit that the person saw. */
   templates: z
     .array(z.object({ repo: repoName, sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/) }))
@@ -90,12 +94,34 @@ export function createRepoList(file: string) {
     add: (repo: string) =>
       change(({ repos }) => ({ repos: [...without(repos, [repo]), repo] })).repos,
     remove: (repo: string) =>
-      change(({ repos, workspaces }) => ({
+      change(({ repos, workspaces, autopilot }) => ({
         repos: without(repos, [repo]),
+        ...(autopilot && { autopilot: autopilot.filter((one) => !isSame(one.repo, repo)) }),
         ...(workspaces && {
           workspaces: workspaces.map((one) => ({ ...one, repos: without(one.repos, [repo]) })),
         }),
       })).repos,
+    /** Only of repos that are in the list. */
+    autopilots: () => {
+      const { repos, autopilot = [] } = read();
+      return autopilot.filter((one) => repos.some((repo) => isSame(repo, one.repo)));
+    },
+    /** `edit` gets what is there now. Without an answer, it is off for this repo. */
+    setAutopilot: (repo: string, edit: (old: Autopilot | undefined) => Autopilot | undefined) =>
+      change(({ autopilot = [] }) => {
+        const next = edit(autopilot.find((one) => isSame(one.repo, repo)));
+        const others = autopilot.filter((one) => !isSame(one.repo, repo));
+        return { autopilot: next ? [...others, next] : others };
+      }),
+    /** The repos that share a limit with this one. A repo without a workspace has its own. */
+    groupOf(repo: string): Group {
+      const { repos, workspaces = [] } = read();
+      if (!repos.some((other) => isSame(other, repo))) {
+        throw new ExplainedError(`${repo} is not in your list. Add it first.`);
+      }
+      const group = workspaces.find((one) => one.repos.some((other) => isSame(other, repo)));
+      return group ?? { repos: [repo], parallel: 2 };
+    },
     templates: () => read().templates ?? [],
     /** Adds a template, or its new commit. Without a commit it is removed. */
     setTemplate: (repo: string, sha?: string) =>

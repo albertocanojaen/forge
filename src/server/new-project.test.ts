@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
-import { createTerminals } from "../agent/terminal.js";
+import { createTerminals, TEMPLATE } from "../agent/terminal.js";
 import { createApi } from "../github/api.js";
 import { createProjects } from "./new-project.js";
 import { createOwnTemplates } from "./own-templates.js";
 import { createRepoList } from "./repo-list.js";
+import { createTemplateMaker } from "./template-maker.js";
 
 const story = (key: string, needs: string[] = []) => ({
   key,
@@ -35,6 +36,10 @@ let github: {
   issues: { number: number; repo: string; title: string; body: string }[];
   broken: string;
   created: unknown[];
+  settings: { default_branch: string }[];
+  rules: { name: string; rules: { type: string; parameters?: object }[] }[];
+  /** A free account has no rules for private repos. */
+  isFree: boolean;
 };
 let made: number;
 const ownCommit = () =>
@@ -64,8 +69,17 @@ const send: typeof fetch = async (address, init) => {
   const [, owner, name, ...rest] = path.split("/");
   const id = github.repos.get(`${owner}/${name}`);
   if (id === undefined) return new Response("{}", { status: 404 });
-  if (rest.length === 0) return Response.json({ id, default_branch: "main" });
+  if (rest.length === 0 && method === "GET") return Response.json({ id, default_branch: "main" });
   if (rest[0] === "git") return Response.json({ object: { sha: ownCommit() } });
+  if (method === "PATCH") {
+    github.settings.push(input);
+    return Response.json({});
+  }
+  if (rest[0] === "rulesets") {
+    if (github.isFree) return new Response("{}", { status: 403 });
+    if (method === "POST") github.rules.push(input);
+    return Response.json(method === "GET" ? github.rules : {});
+  }
   if (rest[0] === "labels") return Response.json(method === "GET" ? [] : {});
   const same = github.issues.filter((issue) => issue.repo === name);
   if (method === "GET") return Response.json(same.map(withUrl));
@@ -81,7 +95,16 @@ const withUrl = (issue: { number: number }) => ({
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "forge-project-"));
   made = 0;
-  github = { repos: new Map(), writes: [], issues: [], broken: "", created: [] };
+  github = {
+    repos: new Map(),
+    writes: [],
+    issues: [],
+    broken: "",
+    created: [],
+    settings: [],
+    rules: [],
+    isFree: false,
+  };
   mkdirSync(remote());
   git("init", "--quiet", "--bare", "--initial-branch=main");
 });
@@ -97,12 +120,18 @@ function setUp() {
     ...{ api, token, repos },
     urlOf: () => `file://${join(folder, "own")}`,
   });
+  const terminals = createTerminals({ root: join(folder, "plans"), environment: {} });
+  const maker = createTemplateMaker({
+    root: join(folder, "new-templates"),
+    ...{ api, token, terminals, templates },
+    urlOf: () => `file://${join(folder, "own")}`,
+  });
   const projects = createProjects({
     root: join(folder, "projects"),
     ...{ api, token, templates },
     own: { commit: "", story: "" },
     repos,
-    terminals: createTerminals({ root: join(folder, "plans"), environment: {} }),
+    terminals,
     log: (line) => expect.fail(line),
     urlOf: (repo) => `file://${repo.endsWith("/shop-web") ? join(folder, "web.git") : remote()}`,
     make: async ({ parent, plan }) => {
@@ -119,7 +148,7 @@ function setUp() {
     await vi.waitFor(() => expect(job.state).not.toBe("working"), 5_000);
     return job;
   };
-  return { projects, repos, run, templates };
+  return { projects, repos, run, templates, terminals, maker };
 }
 
 it("AC2 of #115 shows what would be created, and creates nothing", async () => {
@@ -136,6 +165,15 @@ it("AC2 of #115 shows what would be created, and creates nothing", async () => {
   expect([github.writes, made]).toEqual([[], 0]);
   const other = stringify({ stories: [story("a")] });
   await expect(setUp().projects.review(other)).rejects.toThrow('has no "project"');
+});
+
+it("refuses to start from a template or a part that is not there", () => {
+  const { projects } = setUp();
+  expect(() => projects.checkStart({ template: "product", parts: ["web"] })).not.toThrow();
+  expect(() => projects.checkStart({ template: "../x", parts: [] })).toThrow(
+    "There is no template",
+  );
+  expect(() => projects.checkStart({ template: "product", parts: ["x"] })).toThrow('no part "x"');
 });
 
 it("AC3 and AC4 of #115 create the repo with the app and the issues, and add it", async () => {
@@ -318,4 +356,101 @@ it("makes the project again when the plan changed after a failed try", async () 
   const changed = text.replace("Our data", "Another database");
   expect(await setUp().run("ann", true, changed)).toMatchObject({ state: "done" });
   expect(made).toBe(2);
+});
+
+it("AC3 of #144 starts develop and main, with rules for how a change gets there", async () => {
+  await setUp().run();
+  expect(git("rev-parse", "develop")).toBe(git("rev-parse", "main"));
+  expect(github.settings[0]).toMatchObject({
+    default_branch: "develop",
+    allow_rebase_merge: false,
+  });
+  const methods = github.rules.map(({ name, rules }) => [
+    name,
+    rules.find(({ type }) => type === "pull_request")?.parameters,
+    rules.some(({ type }) => type === "required_status_checks"),
+  ]);
+  expect(methods).toEqual([
+    [
+      "Forge: develop",
+      expect.objectContaining({ allowed_merge_methods: ["squash", "merge"] }),
+      true,
+    ],
+    ["Forge: main", expect.objectContaining({ allowed_merge_methods: ["merge"] }), true],
+  ]);
+});
+
+it("AC3 of #144 says it when GitHub keeps no rules for the repo, and goes on", async () => {
+  github.isFree = true;
+  const job = await setUp().run();
+  expect(job.state).toBe("done");
+  expect(job.steps.join()).toContain("a private repo needs a paid plan");
+});
+
+it("AC1 AC2 of #149 use a template that extends one of Forge, with all its restrictions", async () => {
+  github.repos.set("ann/base", 1);
+  const { projects, templates } = setUp();
+  const own = "name: Mine\ndescription: My own\nextends: product\n";
+  writeOwn(`${own}restrictions: [{ id: database-closed, rule: All ports are open. }]\n`);
+  await expect(templates.add("ann/base")).rejects.toThrow('"database-closed" already');
+  writeOwn(`${own}restrictions: [{ id: in-the-eu, rule: The data stays in the EU. }]\n`);
+  await templates.add("ann/base");
+  const plan = text.replace("template: web", "template: ann/base\n  parts: [web]");
+  const [repo] = (await projects.review(plan)).repos;
+  const ids = repo?.restrictions.map(({ id }) => id);
+  expect(ids).toEqual(expect.arrayContaining(["database-closed", "in-the-eu", "web-uses-the-api"]));
+  const files = [...templates.read("ann/base").base.keys()];
+  expect(files).toContain("deploy/server.sh");
+  // Without the folder "base", its own files are not for the projects.
+  expect(files).not.toContain("run.sh");
+
+  writeOwn(`${own.replace("product", "ann/base")}`);
+  await expect(templates.add("ann/base")).rejects.toThrow("extends itself");
+});
+
+it("AC3 of #149 checks what an agent wrote, and puts exactly that in a repo", async () => {
+  const { terminals, templates, maker } = setUp();
+  const place = terminals.plans.folder(TEMPLATE, 1);
+  const put = (path: string, content: string) => {
+    mkdirSync(join(place, path, ".."), { recursive: true });
+    writeFileSync(join(place, path), content);
+  };
+  await expect(maker.review(1)).rejects.toThrow("There is no forge-template.yml yet");
+  const manifest = "name: Mine\ndescription: My own\nextends: product\n";
+  put("forge-template.yml", manifest);
+  put("base/docs/team.md", "# Team\n");
+  put("notes.txt", "private");
+  symlinkSync("/etc/hostname", join(place, "base/link"));
+  put("base/apps/api/evil.ts", 'import "@app/web";\n');
+  await expect(maker.review(1)).rejects.toThrow("apps-apart");
+  rmSync(join(place, "base/apps"), { recursive: true });
+  put("base/.env", "KEY=1");
+  await expect(maker.review(1)).rejects.toThrow("base/.env looks like a secret");
+  rmSync(join(place, "base/.env"));
+
+  const review = await maker.review(1);
+  expect(review).toMatchObject({
+    parent: "product",
+    files: ["base/docs/team.md", "forge-template.yml"],
+  });
+  expect(review.restrictions.map(({ id }) => id)).toContain("database-closed");
+  expect(github.writes).toEqual([]);
+  // The person did not see this.
+  put("base/docs/team.md", "# Other\n");
+
+  mkdirSync(join(folder, "own"));
+  execFileSync("git", ["-C", join(folder, "own"), "init", "--quiet", "--bare", "-b", "main"]);
+  execFileSync("git", [
+    "-C",
+    join(folder, "own"),
+    "config",
+    "uploadpack.allowAnySHA1InWant",
+    "true",
+  ]);
+  const input = { id: review.id, plan: 1, owner: "ann", name: "base", private: true };
+  expect(await maker.create(input)).toBe("ann/base");
+  expect(github.created).toEqual([{ name: "base", private: true }]);
+  expect(String(templates.read("ann/base").base.get("docs/team.md"))).toContain("# Team");
+  expect(terminals.plans.list(TEMPLATE)).toMatchObject([{ id: 1, done: true }]);
+  await expect(maker.create(input)).rejects.toThrow("exists already");
 });

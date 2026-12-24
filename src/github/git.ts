@@ -109,6 +109,14 @@ export function createGit(folder: string, url: string, token: string) {
       }
       return git("cat-file", "blob", entry.id);
     },
+    /** The text of a file, "" when it is a link or not a text, or `undefined` when it is not there. */
+    text(commit: string, path: string): string | undefined {
+      const entry = entries(commit, path).find((one) => one.path === path);
+      if (!entry) return undefined;
+      if (!entry.mode.startsWith("100")) return "";
+      const text = git("cat-file", "blob", entry.id);
+      return text.includes("\0") ? "" : text;
+    },
     /** The paths that a patch names, also those that git refuses to apply. */
     patchPaths(file: string): string[] {
       const names = parts(git("apply", "--numstat", "-z", file)).map((line) =>

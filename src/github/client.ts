@@ -30,6 +30,9 @@ export type ReportGitHub = {
   removeLabel(issue: number, label: string): Promise<void>;
 };
 
+/** Other characters cannot be in a header, and the error of `fetch` would show the whole token. */
+export const tokenSchema = z.string().regex(/^[\x21-\x7e]+$/);
+
 export type ClientOptions = {
   apiUrl: string;
   /** "owner/name" */
@@ -119,7 +122,12 @@ export function createGitHubClient(
         `contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`,
         "application/vnd.github.raw+json",
       );
-      if (status === 404) return undefined;
+      if (status === 404) {
+        // GitHub says the same when the job may not read the repo. Then this is a 404 too.
+        const root = await request(`contents/?ref=${encodeURIComponent(ref)}`, JSON_TYPE);
+        expectStatus(root.status, 200, "read the files of the repo");
+        return undefined;
+      }
       expectStatus(status, 200, `read ${path}`);
       return text;
     },

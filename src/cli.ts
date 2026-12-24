@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 import { implementJob } from "./agent/implement-job.js";
+import { reviewJob } from "./agent/review-job.js";
+import { check } from "./check.js";
 import { COMMANDS } from "./core/commands.js";
+import { withoutCommands } from "./core/failure.js";
 import { daemon } from "./daemon/daemon.js";
+import { createApi } from "./github/api.js";
+import { boardJob } from "./github/board-job.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
+import { harness } from "./harness.js";
 import { askInTerminal, init } from "./init.js";
 import { verifyJob } from "./report/verify-job.js";
+import { ghToken } from "./server/login.js";
 import { startUi } from "./server/ui.js";
 
 const HELP = `Usage: forge <command>
@@ -28,7 +35,10 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
 });
 const print = (line: string) => process.stdout.write(`${line}\n`);
 const ask = process.stdin.isTTY && process.stdout.isTTY ? askInTerminal : undefined;
-const log = (line: string) => process.stderr.write(`${line}\n`);
+/** Only for the commands that Forge itself gives to the runner. */
+const raw = (line: string) => process.stderr.write(`${line}\n`);
+/** The jobs log text of issues, agents and repos. */
+const log = (line: string) => raw(withoutCommands(line));
 
 if (command === "--help" || command === "-h") {
   process.stdout.write(HELP);
@@ -39,12 +49,21 @@ if (command === "--help" || command === "-h") {
     log: print,
     ask,
   });
+} else if (command === "harness") {
+  const api = createApi({ token: ghToken });
+  process.exitCode = await harness({ args, folder: process.cwd(), log: print, ask, api });
 } else if (command === "ui") {
   // The server keeps the process alive.
   const server = await startUi({ args, log: print });
   if (!server) process.exitCode = 1;
 } else if (command === "daemon") {
   process.exitCode = await daemon({ args, environment: process.env, log: print, ask });
+} else if (command === "check") {
+  process.exitCode = check({
+    args,
+    folder: process.cwd(),
+    log: (line) => print(withoutCommands(line)),
+  });
 } else if (command === "gate") {
   process.exitCode = await gateJob(process.env, log);
 } else if (command === "implement") {
@@ -52,9 +71,18 @@ if (command === "--help" || command === "-h") {
 } else if (command === "publish") {
   process.exitCode = await publishJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "verify") {
-  process.exitCode = await verifyJob({ environment: process.env, folder: process.cwd(), log });
+  process.exitCode = await verifyJob({
+    environment: process.env,
+    folder: process.cwd(),
+    log,
+    toRunner: raw,
+  });
+} else if (command === "review") {
+  process.exitCode = await reviewJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "report") {
   process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "board") {
+  await boardJob({ environment: process.env, log });
 } else {
   if (command === undefined) {
     process.stderr.write(`Error: no command given.\n\n${HELP}`);

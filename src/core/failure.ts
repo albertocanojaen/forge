@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { costText, type RunCost, writeCosts } from "./cost.js";
 import { READY_LABEL } from "./gate.js";
 
 export const BLOCKED_LABEL = "forge:blocked";
@@ -6,6 +7,13 @@ export const BLOCKED_LABEL = "forge:blocked";
 /** Where `gate` and `publish` leave the reason for the `report` job. */
 export const FAILURE_FILE = "failure.json";
 export const failureSchema = z.strictObject({ reason: z.string() });
+
+/**
+ * Text that the runner of GitHub Actions does not read as a command. It looks for "::" at the start
+ * of a line and for "##[" anywhere, and a lone "\r" also ends a line.
+ */
+export const withoutCommands = (text: string): string =>
+  text.replace(/(^|[\r\n])([^\S\r\n]*):(?=:)/g, "$1$2: ").replaceAll("##[", "# #[");
 
 /** An error whose message is written for people, without values that Forge did not choose. */
 export class ExplainedError extends Error {}
@@ -16,8 +24,9 @@ export function failureComment(input: {
   cancelled: boolean;
   reason: string | undefined;
   runUrl: string;
+  cost?: RunCost | undefined;
 }): string {
-  const { job, cancelled, runUrl } = input;
+  const { job, cancelled, runUrl, cost } = input;
   const again = `remove the label \`${READY_LABEL}\` from this issue and add it again`;
   const reason = cancelled ? undefined : input.reason;
   const why = cancelled
@@ -28,8 +37,8 @@ export function failureComment(input: {
 **Reason:**${reason ? `\n\n${codeBlock(reason)}` : ` ${why}`}
 
 **Next step:** ${reason ? "Solve this" : `Read the log of \`${job}\` in the run`}, then ${again}.
-
-[Open the run](${runUrl})`;
+${cost ? `\n**Estimated cost:** ${costText(cost)}.\n` : ""}
+[Open the run](${runUrl})${cost ? `\n\n${writeCosts([cost])}` : ""}`;
 }
 
 // A line of a stack trace of Node, Java or Python, also when it is inside a JSON string.

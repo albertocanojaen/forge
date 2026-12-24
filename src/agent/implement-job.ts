@@ -14,6 +14,7 @@ import { parseConfig, type Runtime } from "../core/config.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
 import { runCopilot } from "./copilot.js";
+import { runOpenCode } from "./opencode.js";
 import type { AgentOptions } from "./program.js";
 import { takeSnapshot } from "./snapshot.js";
 
@@ -35,9 +36,14 @@ export type ImplementOptions = {
 /** Runs the agent that `forge.yml` of the base commit chooses. */
 export function startAgent(options: AgentOptions): Promise<AgentExit> {
   const { limits } = options;
-  return limits.runtime === "copilot"
-    ? runCopilot({ ...options, limits })
-    : runClaude({ ...options, limits });
+  switch (limits.runtime) {
+    case "claude-code":
+      return runClaude({ ...options, limits });
+    case "copilot":
+      return runCopilot({ ...options, limits });
+    case "opencode":
+      return runOpenCode({ ...options, limits });
+  }
 }
 
 /**
@@ -57,7 +63,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     return 1;
   }
   // A child can read the environment of its parent, so leaving the token out of its own is not enough.
-  const token = ["GITHUB_TOKEN", "GH_TOKEN"].find((name) => environment[name]);
+  const token = writeTokenIn(environment);
   if (token) {
     log(`Error: ${token} is set, and the agent must not get it. Remove it from this job.`);
     return 1;
@@ -86,6 +92,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   const temp = mkdtempSync(join(tmpdir(), "forge-implement-"));
   let run: Omit<AgentRun, "durationMs">;
   let patch: Buffer | undefined;
+  let started = false;
   try {
     const snapshot = takeSnapshot(checkout, join(temp, "base.git"), workItem.baseSha);
     if (snapshot.diff().length > 0) {
@@ -98,12 +105,13 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     const home = join(temp, "home");
     mkdirSync(home);
 
+    started = true;
     run = readAgentExit(
       await runAgent({
         checkout,
         home,
         instructionsFile,
-        prompt: buildPrompt(workItem, config.app),
+        prompt: buildPrompt(workItem, config),
         limits: config.agent,
         modelKey,
         path,
@@ -125,7 +133,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
       }
     }
   } catch (error) {
-    run = { status: "failed", summary: messageOf(error), costUsd: null };
+    run = { status: "failed", summary: messageOf(error), costUsd: started ? null : 0 };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -136,6 +144,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   const result = agentRunSchema.parse({
     ...run,
     summary,
+    attempt: attemptOf(environment),
     durationMs: Math.max(0, Math.round(now() - start)),
   });
   if (result.status === "ok" && patch) writeFileSync(patchFile, patch);
@@ -145,8 +154,16 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   return result.status === "ok" ? 0 : 1;
 }
 
+/** Which attempt of the workflow run this is, or `undefined` outside GitHub Actions. */
+export const attemptOf = ({ GITHUB_RUN_ATTEMPT: attempt = "" }: NodeJS.ProcessEnv) =>
+  /^[1-9]\d{0,5}$/.test(attempt) ? Number(attempt) : undefined;
+
+/** The name of a token that no job with an agent may have. */
+export const writeTokenIn = (environment: NodeJS.ProcessEnv) =>
+  ["GITHUB_TOKEN", "GH_TOKEN"].find((name) => environment[name]);
+
 /** The key of the chosen agent. The key of another one must not be here, because a child can read it. */
-function keyFor(runtime: Runtime, environment: NodeJS.ProcessEnv): string {
+export function keyFor(runtime: Runtime, environment: NodeJS.ProcessEnv): string {
   const name = AGENT_SECRETS[runtime];
   const other = Object.values(AGENT_SECRETS).find((key) => key !== name && environment[key]);
   if (other) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGitHubClient } from "./client.js";
+import { createGitHubClient, tokenSchema } from "./client.js";
 
 function client(send: typeof fetch) {
   return createGitHubClient({
@@ -43,9 +43,25 @@ describe("permissionOf", () => {
 describe("readFile", () => {
   it("AC1 gives undefined only when the file does not exist", async () => {
     expect(await answer(200, "version: 1").readFile("forge.yml", "abc")).toBe("version: 1");
-    expect(await answer(404, "{}").readFile("forge.yml", "abc")).toBeUndefined();
+    const without = client(async (url) =>
+      String(url).endsWith("/contents/?ref=abc")
+        ? new Response("[]")
+        : new Response("{}", { status: 404 }),
+    );
+    expect(await without.readFile("forge.yml", "abc")).toBeUndefined();
     await expect(answer(500, "").readFile("forge.yml", "abc")).rejects.toThrow("answered 500");
   });
+});
+
+it("AC3 of #49 does not take a repo that it cannot read for one without the file", async () => {
+  await expect(answer(404, "{}").readFile("forge.yml", "abc")).rejects.toThrow("answered 404");
+});
+
+it("AC2 of #49 refuses a token that cannot be in a header", () => {
+  expect(tokenSchema.safeParse("ghs_Ab1.-_~+/=").success).toBe(true);
+  for (const token of ["", "a\nb", "a b", "a\u0000", "é", "a\r"]) {
+    expect(tokenSchema.safeParse(token).success).toBe(false);
+  }
 });
 
 describe("branchTip", () => {

@@ -1,17 +1,67 @@
 name: Product
 description: >-
   One repo for a whole product: an API with NestJS, a Postgres database with Prisma, shared
-  packages, CI, and the deployment with Docker to a server for staging and one for production, with
-  backups and a way back. Tests need no Docker and no secret.
+  packages, CI, and staging and production with Docker on one server or on two, with backups, a way
+  back, and a script that prepares the server. Tests need no Docker and no secret.
 commands:
   - pnpm install
   - pnpm format
   - pnpm lint
   - pnpm typecheck
   - pnpm build
+restrictions:
+  - id: apps-apart
+    rule: An app never imports from another app, except the test API in its tests. What two apps share is a package.
+    why: Each app is built, deployed and changed alone.
+    checks:
+      - { kind: imports, in: [apps/**, packages/**], never: ["@app/api", "@app/web", "@app/worker", "@app/mobile"], except: ["@app/api/testing"] }
+      - { kind: imports, in: [apps/api/**], never: [apps/web, apps/worker, apps/mobile] }
+      - { kind: imports, in: [packages/**], never: [apps] }
+  - id: data-in-postgres
+    rule: The data is in Postgres, and only Prisma in `packages/db` talks to it.
+    why: One place has the schema, the migrations and the backups.
+    checks:
+      - { kind: packages, never: [mongoose, mongodb, mysql2, typeorm, sequelize, knex, drizzle-orm, better-sqlite3] }
+      - { kind: imports, in: [packages/contracts/**], never: ["@app/db", "@prisma/client", packages/db] }
+  - id: old-migrations-stay
+    rule: A migration never changes after it was added. A correction is a new migration.
+    why: Staging and production ran it already.
+    checks:
+      - { kind: frozen, files: [packages/db/prisma/migrations/*/migration.sql] }
+  - id: old-version-works
+    rule: The old version of the apps still works after a migration.
+    why: Both versions run during a deployment, and a way back needs it.
+  - id: database-closed
+    rule: On a server, only its proxy opens ports. No service here does, so nobody reaches Postgres from outside.
+    why: Docker opens a port also when the firewall of the server closes it.
+    checks:
+      - { kind: ports, in: [deploy/compose.yaml], only: [] }
+  - id: no-secrets-in-git
+    rule: Secrets are only on the server and in the settings of GitHub, never in the repo.
+    why: The history of a repo keeps everything, for everybody who can read it.
+    checks:
+      - { kind: files, never: [.env, .env.*, "*.pem", "*.key", "*.p12", id_rsa, id_ed25519], except: [.env.example] }
+  - id: one-package-manager
+    rule: Packages come from pnpm only.
+    checks:
+      - { kind: files, never: [package-lock.json, yarn.lock, bun.lock, bun.lockb] }
+  - id: input-is-checked
+    rule: Everything that comes from outside is checked with a schema of `packages/contracts` before it is used.
+mcp:
+  - { id: context7, description: The current documentation of packages, url: "https://mcp.context7.com/mcp" }
+  - { id: github, description: "Issues, pull requests and runs of GitHub", url: "https://api.githubcopilot.com/mcp/", token: GITHUB_PERSONAL_ACCESS_TOKEN }
+  - { id: notion, description: The pages of a team in Notion. Asks you to log in, url: "https://mcp.notion.com/mcp" }
 parts:
   web:
     description: A page with Next.js that uses the API
+    mcp:
+      - { id: playwright, description: "A browser, to look at the page", command: npx --yes @playwright/mcp@0.0.88 }
+    restrictions:
+      - id: web-uses-the-api
+        rule: The page gets its data from the API, never from the database.
+        why: The API checks who may see what, and only there.
+        checks:
+          - { kind: imports, in: [apps/web/**], never: ["@app/db", "@prisma/client", packages/db, apps/api, apps/worker, apps/mobile] }
     insert:
       - file: AGENTS.md
         at: apps
@@ -31,6 +81,10 @@ parts:
         text: "- A test of a component starts with `import \"./testing.ts\"`, before all other imports."
   worker:
     description: A worker that does slow work after the answer, from a queue in Postgres, and tries again after a failure
+    restrictions:
+      - id: jobs-can-repeat
+        rule: A job can run twice and does no harm then.
+        why: A job that failed or stopped halfway starts again.
     insert:
       - { file: apps/api/src/notes/notes.service.ts, at: imports, text: 'import { addJob } from "@app/jobs";' }
       - { file: apps/api/src/notes/notes.service.ts, at: added, text: '      await addJob(tx, "note.added", { noteId: note.id });' }
@@ -45,6 +99,11 @@ parts:
         text: "- Add a job in the transaction of the change that it belongs to. It can run twice, and must do no harm then. No job takes longer than 10 minutes."
   storage:
     description: Uploads of files, kept in S3 or a service like it, or in a folder
+    restrictions:
+      - id: storage-through-its-package
+        rule: Only `packages/storage` knows where the files are.
+        checks:
+          - { kind: imports, in: [apps/**], never: ["@aws-sdk/*"] }
     insert:
       - { file: apps/api/src/app.module.ts, at: imports, text: "import type { Storage } from \"@app/storage\";\nimport { filesModule } from \"./files/files.module.ts\";" }
       - { file: apps/api/src/app.module.ts, at: services, text: "  storage: Storage;" }
@@ -61,6 +120,10 @@ parts:
         text: "- `packages/storage/`: keeps files in S3 or in a folder. Ask for it with `Storage`, never for S3."
   login:
     description: Accounts with email and password, sessions, and routes that need them (better-auth). Sends no email yet
+    restrictions:
+      - id: own-data-only
+        rule: Each query for data of a person has that person in it, and a test tries it with a second person.
+        why: A check after the query is forgotten one day, and then others see the data.
     insert:
       - { file: apps/api/src/app.module.ts, at: imports, text: "import type { Auth } from \"./login/auth.ts\";\nimport { loginModule } from \"./login/login.module.ts\";" }
       - { file: apps/api/src/app.module.ts, at: services, text: "  auth: Auth;" }
@@ -102,6 +165,12 @@ parts:
           - A route that is not for everybody has `@UseGuards(SessionGuard)`, and gets the person with `@CurrentUser()`. Check in each query that the data belongs to that person, and test it with a second one: `testPerson()` gives you one.
   mobile:
     description: An app for iPhone and Android with Expo, that uses the API. Without the publishing in the stores
+    restrictions:
+      - id: mobile-uses-the-api
+        rule: The mobile app gets its data from the API, which goes on to work for old versions of the app.
+        why: People update late, or never.
+        checks:
+          - { kind: imports, in: [apps/mobile/**], never: ["@app/db", "@prisma/client", packages/db, apps/api, apps/worker, apps/web] }
     insert:
       - file: AGENTS.md
         at: apps

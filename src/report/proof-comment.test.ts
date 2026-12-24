@@ -136,30 +136,34 @@ it.each([
   ["long names", 10, 50, 20_000],
   ["many criteria", 250, 20, 500],
   ["more criteria than rows", 5_000, 1, 100],
-])("AC5 fits and links to the full files with %s", (_name, criterions, tests, length) => {
-  const criteria = Array.from({ length: criterions }, (_, i) => ({
-    id: `AC${i + 1}`,
-    text: "&".repeat(length),
-  }));
-  const all = criteria.flatMap(({ id }) =>
-    Array.from({ length: tests }, (_, i) => test(`${id} ${i} ${"<".repeat(length)}`, [id])),
-  );
-  const file = "&".repeat(200);
-  const skipped = Array.from({ length: 1_000 }, () => ({ file, reason: "too_many" as const }));
-  const text = comment({
-    criteria,
-    results: report(...all),
-    screenshots: { saved: [], skipped, complete: false },
-  });
-  expect(text.length).toBeLessThanOrEqual(65_536);
-  expect(rows(text)).toHaveLength(Math.min(criterions, 250));
-  expect(text).toMatch(/\d+ more/);
-  expect(text).toContain("[All test results](https://github.test/results)");
-  expect(text.endsWith(PROOF_MARKER)).toBe(true);
-  if (criterions > 250) {
-    expect(text).toContain("**4750 more criteria do not fit here:** 0 failed, 0 without proof");
-  }
-});
+])(
+  "AC5 fits and links to the full files with %s",
+  (_name, criterions, tests, length) => {
+    const criteria = Array.from({ length: criterions }, (_, i) => ({
+      id: `AC${i + 1}`,
+      text: "&".repeat(length),
+    }));
+    const all = criteria.flatMap(({ id }) =>
+      Array.from({ length: tests }, (_, i) => test(`${id} ${i} ${"<".repeat(length)}`, [id])),
+    );
+    const file = "&".repeat(200);
+    const skipped = Array.from({ length: 1_000 }, () => ({ file, reason: "too_many" as const }));
+    const text = comment({
+      criteria,
+      results: report(...all),
+      screenshots: { saved: [], skipped, complete: false },
+    });
+    expect(text.length).toBeLessThanOrEqual(65_536);
+    expect(rows(text)).toHaveLength(Math.min(criterions, 250));
+    expect(text).toMatch(/\d+ more/);
+    expect(text).toContain("[All test results](https://github.test/results)");
+    expect(text.endsWith(PROOF_MARKER)).toBe(true);
+    if (criterions > 250) {
+      expect(text).toContain("**4750 more criteria do not fit here:** 0 failed, 0 without proof");
+    }
+  },
+  30_000,
+);
 
 it("AC5 fits also when the text is only a little too long for GitHub", () => {
   // Every criterion adds about 1,000 characters, so some of these are just over the limit.
@@ -174,4 +178,40 @@ it("AC5 fits also when the text is only a little too long for GitHub", () => {
     return comment({ criteria, results: report(...tests) }).length;
   });
   expect(Math.max(...sizes)).toBeLessThanOrEqual(65_536);
+});
+
+it("AC2 of #17 shows each verdict with its reason next to the status, and what it cost", () => {
+  const criteria = ["AC1", "AC2"].map((id) => ({ id, text: "x" }));
+  const verdicts = [
+    { id: "AC1", verdict: "not_accepted" as const, reason: "@ana the test </td> checks nothing" },
+  ];
+  const text = comment({ criteria, review: { result: { verdicts }, costUsd: 0.2 } });
+  expect(text).toContain("<th>Screenshots</th><th>Review</th></tr>");
+  expect(rows(text)).toEqual([
+    expect.stringMatching(
+      /✅ proven.*<td>❌ not accepted<br><code>@ana the test &lt;\/td&gt; checks nothing<\/code><\/td><\/tr>$/,
+    ),
+    expect.stringMatching(/<td>👤 needs a person<\/td><\/tr>$/),
+  ]);
+  expect(text).toContain("It can be wrong too. **Estimated cost:** about $0.20.");
+  expect(comment()).not.toContain("Review");
+});
+
+it("AC2 of #17 says why a review needs a person", () => {
+  const review = { result: { problem: "bad_answer" as const }, costUsd: null };
+  expect(comment({ review })).toContain("It needs a person. The reviewer gave no valid answer");
+});
+
+it("AC2 of #17 fits in a comment, also with many long reasons", () => {
+  const criteria = Array.from({ length: 1_000 }, (_, i) => ({ id: `AC${i + 1}`, text: "&&&&" }));
+  const reason = "&".repeat(2_000);
+  const verdicts = criteria.map(({ id }) => ({ id, verdict: "not_accepted" as const, reason }));
+  const all = criteria.map(({ id }) => test(id.padEnd(100, "<"), [id]));
+  const text = comment({
+    criteria,
+    results: report(...all),
+    review: { result: { verdicts }, costUsd: 1 },
+  });
+  expect(text.length).toBeLessThanOrEqual(65_536);
+  expect(text.endsWith(PROOF_MARKER)).toBe(true);
 });

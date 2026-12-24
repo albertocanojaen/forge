@@ -1,0 +1,203 @@
+import {
+  createHashHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Navigate,
+  Outlet,
+  useLocation,
+  useParams,
+} from "@tanstack/react-router";
+import { AppSidebar } from "./app-sidebar.js";
+import { BackgroundPage } from "./background-page.js";
+import { BacklogPage } from "./backlog/backlog-page.js";
+import { BacklogView } from "./backlog/backlog-view.js";
+import { Button } from "./components/button.js";
+import { Page, PageHeader } from "./components/parts.js";
+import { Shell } from "./components/shell.js";
+import { FilePage } from "./files/file-page.js";
+import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
+import { GroupFormPage } from "./groups/group-form.js";
+import { GroupPage, GroupStories } from "./groups/group-page.js";
+import { HarnessPage } from "./harness/harness-page.js";
+import { HealthPage } from "./health/health-page.js";
+import { ADD_REPO, groupLink, repoLink } from "./links.js";
+import { has, useGroups, useRepos } from "./lists.js";
+import { MergePage } from "./merge/merge-page.js";
+import { AddRepoPage } from "./new/add-repo-page.js";
+import { ProjectPage } from "./new/project-page.js";
+import { TemplatePage } from "./new/template-page.js";
+import { TemplatesPage } from "./new/templates-page.js";
+import { PlansPage } from "./plans/plans-page.js";
+import { StoriesPage } from "./repo/stories-page.js";
+import { StoryPage } from "./repo/story-page.js";
+import { SettingsPage } from "./settings/settings-page.js";
+
+const root = createRootRoute({
+  component: function Root() {
+    const path = useLocation({ select: ({ pathname }) => pathname });
+    const { owner, name, _splat: file } = useParams({ strict: false });
+    const { data } = useRepos();
+    const repo = owner && name ? `${owner}/${name}` : undefined;
+    const files = repo && has(data?.repos ?? [], repo) ? { repo, current: file } : undefined;
+    return (
+      <Shell
+        sidebar={<AppSidebar path={path} repo={repo} />}
+        side={files && <FilesPanel key={repo} {...files} />}
+        sideButton={files && <FilesDrawer key={repo} {...files} />}
+      >
+        <Outlet />
+      </Shell>
+    );
+  },
+  notFoundComponent: () => (
+    <Page>
+      <PageHeader title="There is nothing at this address" />
+    </Page>
+  ),
+});
+
+const repoRoute = createRoute({
+  getParentRoute: () => root,
+  path: "/w/$owner/$name",
+  component: function Repo() {
+    const repo = useRepo();
+    const { data } = useRepos();
+    if (!data || has(data.repos, repo)) return <Outlet />;
+    return (
+      <Page>
+        <PageHeader title={repo} intro="This repo is not in your list.">
+          <Button asChild variant="main">
+            <a href={ADD_REPO}>Add a repo</a>
+          </Button>
+        </PageHeader>
+      </Page>
+    );
+  },
+});
+
+function useRepo() {
+  const { owner, name } = useParams({ from: "/w/$owner/$name" });
+  return `${owner}/${name}`;
+}
+
+/** A screen of one repo. Another repo starts it from the beginning. */
+const screen = <Path extends string>(
+  path: Path,
+  View: (props: { repo: string }) => React.ReactNode,
+) =>
+  createRoute({
+    getParentRoute: () => repoRoute,
+    path,
+    component: function Screen() {
+      const repo = useRepo();
+      return <View key={repo} repo={repo} />;
+    },
+  });
+
+/** A screen of a repo that has one thing in the address: a story, a plan or a file. */
+const partScreen = <Path extends string>(
+  path: Path,
+  View: (props: { repo: string; part: string }) => React.ReactNode,
+) =>
+  createRoute({
+    getParentRoute: () => repoRoute,
+    path,
+    component: function PartScreen() {
+      const repo = useRepo();
+      const { part, _splat } = useParams({ strict: false });
+      return <View key={repo} repo={repo} part={part ?? _splat ?? ""} />;
+    },
+  });
+
+/** A screen without a repo. Some have the number of a draft. */
+const plainScreen = <Path extends string>(
+  path: Path,
+  View: (props: { plan: string | undefined }) => React.ReactNode,
+) =>
+  createRoute({
+    getParentRoute: () => root,
+    path,
+    component: function PlainScreen() {
+      const { plan } = useParams({ strict: false });
+      return <View plan={plan} />;
+    },
+  });
+
+/** The first thing in the list, or what a person does first. */
+const home = createRoute({
+  getParentRoute: () => root,
+  path: "/",
+  component: function Home() {
+    const repos = useRepos().data?.repos;
+    const groups = useGroups().data?.workspaces;
+    if (!repos || !groups) return null;
+    const [group] = groups;
+    const [repo] = repos;
+    if (group) return <Navigate to={groupLink(group.name).slice(1)} replace />;
+    if (repo) return <Navigate to={repoLink(repo).slice(1)} replace />;
+    return <Navigate to={ADD_REPO.slice(1)} replace />;
+  },
+});
+
+/** A screen of a group. */
+const groupScreen = <Path extends string>(
+  path: Path,
+  View: (props: { name: string }) => React.ReactNode,
+) =>
+  createRoute({
+    getParentRoute: () => root,
+    path,
+    component: function GroupScreen() {
+      const { group = "" } = useParams({ strict: false });
+      return <View key={group} name={group} />;
+    },
+  });
+
+const routeTree = root.addChildren([
+  home,
+  plainScreen("/new", AddRepoPage),
+  plainScreen("/new/project", ProjectPage),
+  plainScreen("/new/project/$plan", ProjectPage),
+  plainScreen("/new/templates", TemplatesPage),
+  plainScreen("/new/template", TemplatePage),
+  plainScreen("/new/template/$plan", TemplatePage),
+  plainScreen("/background", BackgroundPage),
+  plainScreen("/groups/new", () => <GroupFormPage />),
+  groupScreen("/g/$group", ({ name }) => (
+    <GroupPage name={name} view="">
+      <GroupStories name={name} />
+    </GroupPage>
+  )),
+  groupScreen("/g/$group/backlog", ({ name }) => (
+    <GroupPage name={name} view="backlog">
+      <BacklogView
+        path={`backlog?workspace=${encodeURIComponent(name)}`}
+        stories={groupLink(name)}
+      />
+    </GroupPage>
+  )),
+  groupScreen("/g/$group/edit", GroupFormPage),
+  repoRoute.addChildren([
+    screen("/", StoriesPage),
+    partScreen("s/$part", ({ repo, part }) => (
+      <StoryPage key={part} repo={repo} number={Number(part)} />
+    )),
+    screen("backlog", BacklogPage),
+    screen("merge", MergePage),
+    screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
+    partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
+    partScreen("files/$", ({ repo, part }) => <FilePage key={part} repo={repo} path={part} />),
+    screen("harness", HarnessPage),
+    screen("health", HealthPage),
+    screen("settings", SettingsPage),
+  ]),
+]);
+
+export const router = createRouter({ routeTree, history: createHashHistory() });
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}
