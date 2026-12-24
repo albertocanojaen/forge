@@ -242,6 +242,7 @@ function Review({ repo, path, review, text }: ReviewProps) {
   const [made, setMade] = useState(0);
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const { spec, uncovered = [] } = review;
   const create = async () => {
     setBusy(true);
     setProblem(undefined);
@@ -262,50 +263,115 @@ function Review({ repo, path, review, text }: ReviewProps) {
   const choose = (key: string, on: boolean) =>
     setKeys((old) => (on ? [...old, key] : old.filter((other) => other !== key)));
   return (
+    <>
+      {spec && <Spec {...{ path, text, spec }} />}
+      <section>
+        <h3>{spec ? "4" : "3"}. Create the issues</h3>
+        <div className="form plan">
+          {review.brief && <p className="brief">{review.brief}</p>}
+          <p className="quiet">
+            Read each story. An agent will work from this text, but only after you start it.
+          </p>
+          <ul className="stories">
+            {stories.map((story) => (
+              <li key={story.key} className="story file">
+                <input
+                  type="checkbox"
+                  aria-label={`Create ${story.title}`}
+                  checked={keys.includes(story.key)}
+                  disabled={busy || !!story.issue}
+                  onChange={({ target }) => choose(story.key, target.checked)}
+                />
+                <StoryRow story={story} />
+              </li>
+            ))}
+          </ul>
+          {uncovered.length > 0 && (
+            <p className="note" role="note">
+              No story yet for: {uncovered.join(", ")}
+            </p>
+          )}
+          {problem && <Problem text={problem} />}
+          {made > 0 && (
+            <p className="done" role="status">
+              <Icon name="review" />
+              <span>
+                {issues(made)} created. <a href={`#${repo}/backlog`}>See the backlog</a>
+              </span>
+            </p>
+          )}
+          {spec && spec.state !== "merged" ? (
+            <p className="quiet">You can create them after the spec is merged.</p>
+          ) : (
+            stories.some(({ issue }) => !issue) && (
+              <button
+                type="button"
+                className="main"
+                disabled={busy || keys.length === 0}
+                onClick={create}
+              >
+                {busy
+                  ? "Creating…"
+                  : keys.length === 0
+                    ? "Choose a story"
+                    : `Create ${issues(keys.length)} in ${repo}`}
+              </button>
+            )
+          )}
+        </div>
+      </section>
+    </>
+  );
+}
+
+type SpecProps = { path: string; text: string; spec: NonNullable<PlanReview["spec"]> };
+
+/** The goal goes in the repo first, and only a person can approve it. */
+function Spec({ path, text, spec }: SpecProps) {
+  const [pull, setPull] = useState(spec.pull);
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const open = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      setPull(await call<NonNullable<typeof pull>>(`${path}/spec`, "POST", { text }));
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
     <section>
-      <h3>3. Create the issues</h3>
+      <h3>3. Approve the spec</h3>
       <div className="form plan">
-        {review.brief && <p className="brief">{review.brief}</p>}
-        <p className="quiet">
-          Read each story. An agent will work from this text, but only after you start it.
-        </p>
         <ul className="stories">
-          {stories.map((story) => (
-            <li key={story.key} className="story file">
-              <input
-                type="checkbox"
-                aria-label={`Create ${story.title}`}
-                checked={keys.includes(story.key)}
-                disabled={busy || !!story.issue}
-                onChange={({ target }) => choose(story.key, target.checked)}
-              />
-              <StoryRow story={story} />
-            </li>
-          ))}
+          <li className="story file">
+            <details>
+              <summary>
+                <span className="title">{spec.path}</span>
+                <span className={pull ? "check" : "quiet"}>
+                  {spec.state === "merged" ? "Merged" : pull ? "Waits for you" : "New"}
+                </span>
+                <Icon name="open" />
+              </summary>
+              <pre>{spec.text}</pre>
+            </details>
+          </li>
         </ul>
         {problem && <Problem text={problem} />}
-        {made > 0 && (
-          <p className="done" role="status">
-            <Icon name="review" />
-            <span>
-              {issues(made)} created. <a href={`#${repo}/backlog`}>See the backlog</a>
-            </span>
-          </p>
-        )}
-        {stories.some(({ issue }) => !issue) && (
-          <button
-            type="button"
-            className="main"
-            disabled={busy || keys.length === 0}
-            onClick={create}
-          >
-            {busy
-              ? "Creating…"
-              : keys.length === 0
-                ? "Choose a story"
-                : `Create ${issues(keys.length)} in ${repo}`}
-          </button>
-        )}
+        {spec.state !== "merged" &&
+          (pull ? (
+            <p role="status">
+              Read and merge <Out href={pull.url}>pull request #{pull.number}</Out>. Then check the
+              plan again.
+            </p>
+          ) : (
+            <button type="button" className="main" disabled={busy} onClick={open}>
+              {busy ? "Opening…" : "Open a pull request with the spec"}
+            </button>
+          ))}
       </div>
     </section>
   );

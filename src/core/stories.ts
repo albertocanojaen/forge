@@ -21,6 +21,8 @@ export type StoryProof = {
   tests: string;
   /** As Forge wrote them, such as "about $0.42", because an unknown cost is not 0. */
   cost: string;
+  /** The same for the AI review, when there was one. */
+  reviewCost?: string | undefined;
   duration: string;
 };
 
@@ -40,6 +42,8 @@ export type Story = {
   pull?: StoryPull | undefined;
   run?: { url: string } | undefined;
   proof?: StoryProof | undefined;
+  /** The run that the proof is from. A later one can have none. */
+  proofRun?: string | undefined;
   /** Why the last run stopped. */
   reason?: string | undefined;
 };

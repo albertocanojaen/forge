@@ -126,7 +126,8 @@ function StoryRow({ story, showRepo, onStop }: { story: Listed } & Shown) {
               </ul>
               <p className="quiet">
                 Tests: {proof.tests}. Time of the agent: {proof.duration}. Estimated cost:{" "}
-                {proof.cost}.
+                {proof.cost}
+                {proof.reviewCost && `, and ${proof.reviewCost} for the review`}.
               </p>
             </>
           )}

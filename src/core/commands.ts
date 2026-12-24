@@ -9,6 +9,7 @@ export const COMMANDS = {
   implement: "Run the coding agent and save its patch",
   publish: "Push the patch and open a draft PR",
   verify: "Run the project's checks and collect test results",
+  review: "Let a second agent judge each criterion",
   report: "Post the proof on the PR, or say on the issue why a run stopped",
   board: "Move the card of the issue on the project board",
 } as const;

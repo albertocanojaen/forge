@@ -26,6 +26,7 @@ const commands = [
   "implement",
   "publish",
   "verify",
+  "review",
   "report",
   "board",
 ];
@@ -212,7 +213,7 @@ describe("the built CLI", () => {
         baseSha: sha,
       });
       expect(readFileSync(join(outDir, "output"), "utf8")).toBe(
-        `base_sha=${sha}\nbase_branch=main\nagent=claude-code\n`,
+        `base_sha=${sha}\nbase_branch=main\nagent=claude-code\nreview=false\n`,
       );
       expect(requests).toEqual([
         "GET /repos/o/r/collaborators/ana/permission",

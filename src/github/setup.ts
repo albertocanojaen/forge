@@ -178,6 +178,13 @@ export async function readSettings(api: Api, repo: string): Promise<Settings> {
   return { base, exists: source !== undefined, values: { agent, app }, agents };
 }
 
+/** The branch that runs work from: `base_branch` of the default branch, or that one itself. */
+export async function readWorkBase(api: Api, repo: string): Promise<Base> {
+  const main = await readBase(api, repo);
+  const work = parseConfig(await readText(api, repo, main.sha, INIT_PATHS.config)).base_branch;
+  return work && work !== main.branch ? readWork(api, repo, work, main.branch) : main;
+}
+
 async function readWork(api: Api, repo: string, branch: string, main: string): Promise<Base> {
   try {
     return await readBase(api, repo, branch);

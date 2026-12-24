@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ExplainedError } from "./failure.js";
 import { PROCESS } from "./process.js";
 import { type Restriction, restrictionSchema, restrictionsSchema } from "./restrictions.js";
+import { partsIn, specText } from "./spec.js";
 import { type Manifest, templateId } from "./template.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
@@ -44,6 +45,21 @@ const planSchema = z.strictObject({
   brief: z.string().trim().default(""),
   /** The issues go in a milestone with this name. Several plans can add to one sprint. */
   sprint: z.strictObject({ name: line.max(60), goal: line }).optional(),
+  /** What the repo keeps of the goal, with "brief". The stories wait until a person merges it. */
+  spec: z
+    .strictObject({
+      name: key,
+      parts: z
+        .array(z.strictObject({ key, text: line }))
+        .min(1, "write at least one part")
+        .max(MAX_STORIES),
+      decisions: z
+        .array(z.strictObject({ choice: line, why: line }))
+        .max(40)
+        .default([]),
+      questions: z.array(line).max(40).default([]),
+    })
+    .optional(),
   /** Only for a project that has no repo yet. */
   project: newRepoSchema.optional(),
   /** The same for a project that gets several repos. */
@@ -74,6 +90,8 @@ const planSchema = z.strictObject({
         read_first: z.array(line).default([]),
         out_of_scope: z.array(line).default([]),
         needs: z.array(key).default([]),
+        /** Which part of `spec` it covers. */
+        part: key.optional(),
         /** Which repo of `product` it is for. */
         repo: key.optional(),
       }),
@@ -131,6 +149,25 @@ export const CHECKS = `  - { kind: imports, in: [paths], never: [packages or pat
   - { kind: frozen, files: [paths] }: such a file never changes after it was added
   - { kind: ports, in: [Docker Compose files], only: [services] }: only these services open a port`;
 
+const EXAMPLE_SPEC: Pick<z.input<typeof planSchema>, "spec"> = {
+  spec: {
+    name: "cart",
+    parts: [
+      { key: "see-cart", text: "A person sees what is in the cart and what it costs." },
+      { key: "change-cart", text: "A person can remove a product or change how many." },
+    ],
+    decisions: [{ choice: "The cart is kept in the browser", why: "People have no account." }],
+    questions: ["How long does a cart stay?"],
+  },
+};
+const SPEC_RULES = `A new goal gets a spec before its stories. A person approves it in a pull request, and it stays in the repo as specs/NAME.md. Add it to the plan next to "brief", which is its goal:
+
+${stringify(EXAMPLE_SPEC, { lineWidth: 0 })}
+- Each story then says in "part" the key of the one part that it covers, such as "part: see-cart". Tell me which parts have no story yet, and why.
+- Write a question that nobody has answered in "questions", and do not guess the answer.
+- When the project has the spec already, keep its name and its parts as they are there.
+- Leave out "spec" and "part" for corrections and other small work.`;
+
 /** What a person gives to any agent, so that it writes a plan that `parsePlan` accepts. */
 export const PLAN_PROMPT = `You are the agent that plans. Help me plan the next work on this project as small stories. ${INTRO}
 
@@ -146,6 +183,8 @@ ${stringify(EXAMPLE, { lineWidth: 0 })}
 Rules:
 ${RULES}
 - Do not create issues. I do that with Forge after I have read the plan.
+
+${SPEC_RULES}
 `;
 
 /** One issue is not a sprint, so it gives only a few stories. */
@@ -318,6 +357,28 @@ function wrongRestrictions({ project, product, restrictions }: Plan): string[] {
   ];
 }
 
+function wrongSpec({ brief, spec, project, product, stories }: Plan): string[] {
+  if (!spec) {
+    return stories.flatMap(({ key, part }) =>
+      part ? [`${key}, part: the plan has no "spec". Add it, or leave out "part"`] : [],
+    );
+  }
+  if (project || product) {
+    return ["spec: leave it out. A new project keeps its decisions in docs/ARCHITECTURE.md"];
+  }
+  if (!brief) return ['brief: write the goal, because "spec" needs it'];
+  const names = spec.parts.map(({ key }) => key);
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  if (twice) return [`spec: two parts have the key "${twice}"`];
+  // The parts are read from the file later, so other text must not look like one.
+  if (JSON.stringify(partsIn(specText({ brief, spec }))) !== JSON.stringify(spec.parts)) {
+    return ["brief: remove its headings"];
+  }
+  return stories.flatMap(({ key, part }) =>
+    part ? [] : [`${key}, part: say which part of "spec" it covers`],
+  );
+}
+
 function wrongRepos({ project, product, stories }: Plan): string[] {
   if (project && product) return ['product: leave out "project" when you have several repos'];
   const names = product?.repos.map(({ name }) => name) ?? [];
@@ -375,7 +436,7 @@ export function parsePlan(source: string): Plan {
     before.add(story.key);
     return [...found, ...unreadable(story)];
   });
-  problems.push(...wrongRepos(plan), ...wrongRestrictions(plan));
+  problems.push(...wrongRepos(plan), ...wrongRestrictions(plan), ...wrongSpec(plan));
   if (plan.project || plan.product) {
     for (const [topic, text] of Object.entries(TOPICS)) {
       if (!plan.decisions.some((one) => one.topic === topic)) {
@@ -391,11 +452,26 @@ const HIDDEN_KEY = /<!-- forge-story:([a-z0-9-]+) -->\s*$/;
 /** The key of the story that an issue was made from. */
 export const keyIn = (body: string) => HIDDEN_KEY.exec(body)?.[1];
 
+/** What the section "Blocked by" of an issue names, such as "#4" or "owner/repo#4". */
+export function blockersIn(body: string): string[] {
+  const [, section = ""] =
+    /^## Blocked by[ \t]*\r?\n([\s\S]*?)(?=^#+ |^<!--|(?![\s\S]))/m.exec(body) ?? [];
+  return [...new Set(section.match(/(?:[\w.-]+\/[\w.-]+)?#\d+/g))];
+}
+
 /** The text of the issue. `numbers` has the issues of the stories that must be done first. */
 export function issueBody(
   story: PlanStory,
   links: ReadonlyMap<string, string>,
-  partOf?: number,
+  {
+    partOf,
+    specUrl,
+  }: {
+    /** The issue that the story is made from. */
+    partOf?: number | undefined;
+    /** The file of the spec in the repo. */
+    specUrl?: string | undefined;
+  } = {},
 ): string {
   const list = (items: string[]) => items.map((item) => `- ${item}`).join("\n");
   const blockers = story.needs.map((need) => links.get(need) ?? need);
@@ -406,6 +482,7 @@ export function issueBody(
     ["Out of scope", list(story.out_of_scope)],
     ["Blocked by", list(blockers)],
     ["Part of", partOf ? `- #${partOf}` : ""],
+    ["Spec", specUrl && story.part ? `- [${story.part}](${specUrl}#${story.part})` : ""],
   ].filter(([, text]) => text);
   const text = sections.map(([name, content]) => `## ${name}\n\n${content}`).join("\n\n");
   return `${text}\n\n<!-- forge-story:${story.key} -->\n`;

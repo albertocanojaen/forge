@@ -63,6 +63,13 @@ it("AC2 never shows an unknown cost as 0, and says when there are no results", (
   });
 });
 
+it("AC2 of #73 reads what the review cost, also when nobody knows it", () => {
+  const reviewCost = (costUsd: number | null) =>
+    readProof(proofComment(proof({ review: { result: { problem: "bad_answer" }, costUsd } })))
+      ?.reviewCost;
+  expect([reviewCost(0.3), reviewCost(null)]).toEqual(["about $0.30", "unknown"]);
+});
+
 it("AC2 counts the criteria that did not fit in the comment", () => {
   const criteria = Array.from({ length: 900 }, (_, i) => ({ id: `AC${i + 1}`, text: "x" }));
   const last = readProof(proofComment(proof({ criteria })))?.criteria.at(-1);
