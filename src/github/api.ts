@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
+import { refusesDrafts } from "../core/open-pulls.js";
 
 const API = "https://api.github.com";
 
@@ -56,6 +57,7 @@ export function createApi({ token, fetch: send = fetch, timeoutMs = 15_000 }: Ap
       );
     }
     if (status === 404 || status === 403) throw new NoAccessError(status);
+    if (refusesDrafts(status, text)) throw new NoDraftsError();
     if (status < 200 || status > 299) {
       throw new ExplainedError(`GitHub answered ${status}. Try again in a minute.`);
     }
@@ -77,6 +79,13 @@ export function createApi({ token, fetch: send = fetch, timeoutMs = 15_000 }: Ap
     query: <T>(query: string, variables: Record<string, unknown>, schema: z.ZodType<T>) =>
       request("graphql", schema, { query, variables }),
   };
+}
+
+/** For a private repo of a free account. */
+export class NoDraftsError extends ExplainedError {
+  constructor() {
+    super("This repo has no draft pull requests.");
+  }
 }
 
 /** GitHub says "not found" too when the login may not see something. */

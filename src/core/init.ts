@@ -381,7 +381,7 @@ const STEPS = [
   'In Settings > Secrets and variables > Actions, add the secret ANTHROPIC_API_KEY, or COPILOT_GITHUB_TOKEN when forge.yml has "runtime: copilot", or OPENCODE_API_KEY when it has "runtime: opencode". Use a separate key with a low spending limit, or a token that can only use Copilot. Forge never asks for it here.',
   `Create the labels ${READY_LABEL} (starts a run) and ${BLOCKED_LABEL} (Forge sets it when a run stops).`,
   "Use Forge only where you trust everyone who can edit issues, and read an issue before you label it. Its text goes to the agent, and a manipulated agent could leak the model key.",
-  "A private repo needs GitHub Team or Enterprise. GitHub Free has no draft pull requests for private repos.",
+  "GitHub Free has no draft pull requests for private repos. Forge opens normal ones there, so nothing holds back a merge before your review.",
   "Check that your tests run on Node 24, which Forge uses.",
 ];
 

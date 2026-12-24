@@ -20,3 +20,11 @@ export function openPullsProblem(
   if (!open || open.base === base) return undefined;
   return `Pull request #${open.number} of \`${branch}\` goes to \`${open.base}\`, but this run works from \`${base}\`. Nothing was pushed. Close that pull request, rename or delete its branch, and run again.`;
 }
+
+/** What GitHub says for a private repo of a free account. */
+export const refusesDrafts = (status: number, text: string): boolean =>
+  status === 422 && /draft pull requests are not supported/i.test(text);
+
+/** The text of a normal pull request in such a repo, where nothing else holds back a merge. */
+export const withoutDraft = (body: string): string =>
+  `**Review this before you merge it.** This repo has no draft pull requests, so GitHub does not hold it back.\n\n${body}`;
