@@ -74,6 +74,8 @@ forge harness update                         # take the newest version
 forge harness check                          # for CI: says if a file is missing or was changed
 ```
 
+On the local page, the tab Harness of a repo does the same and opens a pull request.
+
 Your choice is in `.forge/harness.yml`, which you can also edit; `forge harness sync` then makes the files. Commit them all. Forge never replaces a file that you changed without asking you. The agent that Forge starts in CI does not read these files.
 
 ### Templates for new projects

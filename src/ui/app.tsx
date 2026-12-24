@@ -3,6 +3,7 @@ import { call, messageOf, useLoad } from "./api.js";
 import { BackgroundView } from "./background.js";
 import { BacklogView } from "./backlog.js";
 import { FilePanel, FileView } from "./files.js";
+import { HarnessView } from "./harness.js";
 import { MergesView } from "./merges.js";
 import { NewProject } from "./new-project.js";
 import { Icon, Out, Problem, Skeleton, Tabs } from "./parts.js";
@@ -202,6 +203,7 @@ const VIEWS = [
   ["backlog", "Backlog"],
   ["merge", "Merge"],
   ["plan", "Plan"],
+  ["harness", "Harness"],
   ["setup", "Setup"],
   ["settings", "Settings"],
 ] as const;
@@ -273,6 +275,8 @@ function Repo({ repo, view, path, onRemove }: RepoProps) {
           <FileView key={file} repo={repo} path={file} />
         ) : view === "setup" ? (
           <SetupView repo={repo} />
+        ) : view === "harness" ? (
+          <HarnessView repo={repo} />
         ) : view === "settings" ? (
           <>
             <SettingsView repo={repo} />
