@@ -19,9 +19,9 @@ Run `forge ui` to open the local page of Forge in your browser. It uses the logi
 
 - **Plan.** Talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, and create its stories as issues. The agent knows the process, the architecture, the restrictions and the stories so far. Each repo has several plans, one for each sprint, and you can go on with an older one at any time.
 - **Start a project.** Without a repo, you decide the architecture and the restrictions with your agent first, and then the stories. Forge creates the repo from a [template](#templates-for-new-projects), with tests that pass and your stories as issues. A project can also get several repos.
-- **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of the workspace.
+- **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of their group.
 - **Merge.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button works after the checks passed.
-- **Set up.** Group your repos in workspaces, read the files of a repo, set up Forge in it, and change its settings with a pull request.
+- **Set up.** Group your repos, read the files of a repo, set up Forge in it, and change its settings with a pull request.
 
 In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes; it starts no runs. For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
 
