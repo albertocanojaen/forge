@@ -110,6 +110,8 @@ const wishSchema = z.strictObject({
 });
 const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
 
+/** `unchecked` when the person said yes to a merge without checks. */
+const mergeSchema = z.strictObject({ sha: z.string(), unchecked: z.boolean().optional() });
 const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
@@ -350,8 +352,8 @@ export function createApp({
   app.post(`${repoPath}/merges/:number`, async (c) => {
     const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
     if (!number.success) return c.notFound();
-    const { sha } = await bodyOf(c, z.strictObject({ sha: z.string() }));
-    return c.json({ text: await mergePull(api, repoOf(c), { number: number.data, sha }) });
+    const seen = await bodyOf(c, mergeSchema);
+    return c.json({ text: await mergePull(api, repoOf(c), { number: number.data, ...seen }) });
   });
   app.post(`${repoPath}/release`, async (c) => {
     const { number } = await openRelease(api, repoOf(c));

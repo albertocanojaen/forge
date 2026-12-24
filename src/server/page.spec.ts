@@ -161,17 +161,18 @@ const answer: typeof fetch = async (address, init) => {
   const { query } = JSON.parse(String(init?.body));
   if (query.includes("expression: $p0")) return shop.send(address, init);
   if (query.includes("headRefOid")) {
-    const pull = (number: number, title: string, head: string, base: string, state: string) => ({
+    const pull = (number: number, title: string, head: string, base: string, state?: string) => ({
       ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
       ...{ headRefName: head, baseRefName: base, headRefOid: "abc", isCrossRepository: false },
       mergeable: "MERGEABLE",
-      commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
+      commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
     });
     const nodes = [
       pull(31, "Show the price", "forge/issue-3", "develop", "SUCCESS"),
       pull(32, "Release develop to main", "develop", "main", "SUCCESS"),
       pull(33, "Skip staging", "feature/x", "main", "SUCCESS"),
       pull(34, "Break the build", "feature/y", "develop", "FAILURE"),
+      pull(35, "Test nothing", "feature/z", "develop"),
     ].filter(({ number }) => !github.writes.some((one) => one.includes(`/${number}/merge`)));
     const repository = {
       ...{ defaultBranchRef: { name: "develop" }, main: { name: "main" }, config: null },
@@ -1227,7 +1228,7 @@ test("AC5 of #144 offers the one right way to merge, and only after the checks",
   page,
 }) => {
   withShop();
-  await page.goto(`${url}#/w/o/shop/merge`);
+  await page.goto(`${url}#/w/o/shop/pulls`);
   const row = (title: string) =>
     page.getByRole("main").getByRole("listitem").filter({ hasText: title });
   await expect(
@@ -1235,12 +1236,32 @@ test("AC5 of #144 offers the one right way to merge, and only after the checks",
   ).toBeEnabled();
   await expect(row("Skip staging")).toContainText("Send this to develop.");
   await expect(row("Skip staging").getByRole("button")).toHaveCount(0);
-  await expect(row("Break the build").getByRole("button")).toBeDisabled();
+  await expect(row("Break the build").getByRole("button")).toHaveCount(0);
+  await expect(
+    row("Break the build").getByRole("link", { name: "See the checks" }),
+  ).toHaveAttribute("href", /\/pull\/34\/checks$/);
   await expect(row("Break the build")).toContainText("A check failed.");
   await row("Show the price").getByRole("button", { name: "Squash and merge" }).click();
   await expect(page.getByRole("status")).toContainText("#31 is merged into develop");
   await expect(row("Show the price")).toHaveCount(0);
   expect(github.writes).toEqual(['o/shop/pulls/31/merge {"merge_method":"squash","sha":"abc"}']);
+});
+
+test("merges without checks after a second question, and refreshes the list", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#/w/o/shop/pulls`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Test nothing" });
+  await expect(row).toContainText("No checks");
+  await row.getByRole("button", { name: "Merge without checks" }).click();
+  expect(github.writes).toEqual([]);
+  await row.getByRole("button", { name: "Cancel" }).click();
+  await row.getByRole("button", { name: "Merge without checks" }).click();
+  await row.getByRole("button", { name: "Squash and merge" }).click();
+  await expect(page.getByRole("status")).toContainText("#35 is merged into develop");
+  // Somebody merges another one on GitHub.
+  github.writes.push("o/shop/pulls/31/merge");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("main")).not.toContainText("Show the price");
 });
 
 test("AC2 of #143 shows the restrictions before the project is created", async ({ page }) => {
