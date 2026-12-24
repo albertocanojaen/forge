@@ -153,6 +153,30 @@ describe("criteria without ids", () => {
   });
 });
 
+describe("criteria as headings", () => {
+  it("AC1 of #50 reads each heading with an id, and the text under it, as one criterion", () => {
+    const section =
+      "### AC1: Empty cart\n\nGiven an empty cart,\nwhen I open it:\n\n- it says so\n- it has a link\n\n### **AC2** ###\nTwo\n#### AC3 - Three\n### Notes\n- AC4: four";
+    expect(criteriaOf(section)).toEqual([
+      {
+        id: "AC1",
+        text: "Empty cart Given an empty cart, when I open it: - it says so - it has a link",
+      },
+      { id: "AC2", text: "Two" },
+      { id: "AC3", text: "Three" },
+      { id: "AC4", text: "four" },
+    ]);
+  });
+
+  it("AC1 of #50 does not lose a criterion with its own id under such a heading", () => {
+    expect(criteriaOf("### AC1: one\n- AC2: two\n- AC3: three")).toEqual([
+      { id: "AC1", text: "one" },
+      { id: "AC2", text: "two" },
+      { id: "AC3", text: "three" },
+    ]);
+  });
+});
+
 describe("no criteria", () => {
   it.each([
     ["no body", null],
@@ -218,6 +242,50 @@ describe("hidden text", () => {
   });
 });
 
+describe("Markdown that GitHub does not show", () => {
+  it.each([
+    ["a comment", "[//]: # (secret)"],
+    ["other quotes", "[a b]: <#> 'secret'\n[c]: http://x \"secret\""],
+    ["several lines", "[//]: # (secret\nsecret)"],
+    ["an address on the next line", "[x]:\n  /secret\n  'secret'"],
+    ["a list and a quote", "- [//]: # (secret)\n> [//]: # (secret\n> secret)"],
+    ["marks with a backslash", "[a\\]b]: # (secret \\) secret)"],
+    ["Windows line ends", "[//]: # (secret)\r\n[//]: # (secret)"],
+  ])("AC2 of #50 removes %s", (_name, hidden) => {
+    const item = parse(
+      `Before\n\n${hidden}\n\nAfter\n\n## Acceptance criteria\n\n- one\n\n${hidden}`,
+    );
+    expect(JSON.stringify(item)).not.toContain("secret");
+    expect(item.story).toMatch(/^Before[\s\->]*After$/);
+    expect(item.criteria.map(({ id }) => id)).toEqual(["AC1"]);
+  });
+
+  it("AC2 of #50 keeps text that only looks like it", () => {
+    const text =
+      "[Note]: this is important\n\n[ ] open\n\nsee [docs](http://x) and [a][b]\n\n[x]: # (not\n\nclosed)";
+    expect(parse(`${text}\n\n## Acceptance criteria\n- one`).story).toBe(text);
+  });
+
+  it.each([
+    "<span hidden>x</span>",
+    "<div class='a'\nHIDDEN=''>x</div>",
+    "<video>x</video>",
+    "a <?php x ?> b",
+    "a <!X x> b",
+    "a <![CDATA[x]]> b",
+    "[^1]: x",
+    "> - [^note]: x",
+  ])("AC3 of #50 refuses %j with a clear reason", (html) => {
+    expect(errorFor(`${html}\n\n## Acceptance criteria\n- one`)).toMatch(/GitHub can hide/);
+  });
+
+  it("AC3 of #50 accepts HTML that GitHub shows", () => {
+    const text =
+      "<details><summary>More</summary>a <b>b</b></details> Map<string> a < b <!-- c -->";
+    expect(parse(`${text}\n\n## Acceptance criteria\n- one`).story).toContain("Map<string>");
+  });
+});
+
 describe("crafted text of the largest size GitHub accepts", () => {
   const SIZE = 65_536;
   const start = "## Acceptance criteria\n- a";
@@ -236,6 +304,18 @@ describe("crafted text of the largest size GitHub accepts", () => {
     ["a list item with a line separator", `${start}\n- ${fill(" ")}x\u2028y`],
     ["many blank lines", `## Acceptance criteria\na${fill("\n ")}x`],
     ["many list items", `${start}${fill("\n- b")}`],
+    [
+      "definitions that never end",
+      `${fill('[a]: b "\n', third)}${fill("[a]: b (\n", third)}\n${start}`,
+    ],
+    ["one label that never ends", `[${fill("a\n")}\n${start}`],
+    ["many labels that never end", `${fill("[a\n")}\n${start}`],
+    ["an address that never comes", `${fill("[a]:\n>")}\n${start}`],
+    ["spaces after a label", `[a]:${fill(" ")}\n${start}`],
+    ["marks of lists before nothing", `${fill("- ")}\n${fill("> ", 100)}\n${start}`],
+    ["elements that never end", `${fill("<a ")}\n${start}`],
+    ["backslashes in a title", `[a]: b "${fill("\\")}\n${start}`],
+    ["headings with ids", `${start}${fill("\n### AC1: a")}`],
     ["a long id", `${start}\n- AC${fill("1")}x`],
   ])("AC4 parses %s in linear time", (_name, body) => {
     const before = performance.now();
