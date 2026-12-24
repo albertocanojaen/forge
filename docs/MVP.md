@@ -47,7 +47,7 @@ There is one exception to "in CI": on the local page, a person can talk to their
 
 ## Flow
 
-One workflow with five jobs. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
+One workflow with five jobs, and a sixth that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
@@ -55,6 +55,7 @@ One workflow with five jobs. Each job is one CLI command, and passes a JSON file
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
+| `review` | Only with `review: true`. A second agent judges each criterion from the changes, the tests and the screenshots, writes `review.json` | Read contents | Only the key of the chosen agent |
 | `report` | Combines the files into one PR comment | Write pull requests and issues | The project token, only in the step after the comment |
 
 The jobs are in `.github/workflows/forge.yml`, which every repo calls from a small workflow, this one from `forge-ready.yml`. The caller gives the sum of these permissions and the key of its agent, and each job takes only its part. A job `build` with read access and no secret comes first: it packs Forge from the commit of the Forge repo that the caller names.
@@ -124,7 +125,15 @@ type CriterionResult = {
 - A screenshot belongs to a criterion when its file name starts with the id: `AC1-cart.png`.
 - Only PNG, JPEG, GIF and WebP files of up to 5 MB that the tests wrote in this run count, at most 50 files and 50 MB. Others are skipped and named with the reason.
 - `proven` needs at least one passing test and no failing test with that id. Without a test the result is `no_proof`, never `proven`.
-- This shows that a test exists and passes, not that the test is a good one. A person checks that, and from M3 the AI reviewer does too.
+- This shows that a test exists and passes, not that the test is a good one. A person checks that, and with `review: true` a second agent too.
+
+### The review
+
+With `review: true` in `forge.yml`, a second run of the same agent says for each criterion if it accepts it, and why.
+
+- It gets the changes, the criteria, the test results and the screenshots, and never what the first agent said. It can only read those files.
+- It has two tries with half of the limits of `agent` each, so a review costs at most as much as the work. After that the proof says "needs a person".
+- It does not change the status that the tests give, and it does not stop the run. Its answer is in the column "Review" of the proof.
 
 ## Configuration
 
@@ -145,6 +154,7 @@ app:
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
   protected_paths: []             # added to the built-in list
+review: false                     # true: a second agent judges each criterion; costs money too
 restrictions: []                  # what always holds; see "Restrictions"
 ```
 

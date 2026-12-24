@@ -63,7 +63,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     return 1;
   }
   // A child can read the environment of its parent, so leaving the token out of its own is not enough.
-  const token = ["GITHUB_TOKEN", "GH_TOKEN"].find((name) => environment[name]);
+  const token = writeTokenIn(environment);
   if (token) {
     log(`Error: ${token} is set, and the agent must not get it. Remove it from this job.`);
     return 1;
@@ -151,8 +151,12 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   return result.status === "ok" ? 0 : 1;
 }
 
+/** The name of a token that no job with an agent may have. */
+export const writeTokenIn = (environment: NodeJS.ProcessEnv) =>
+  ["GITHUB_TOKEN", "GH_TOKEN"].find((name) => environment[name]);
+
 /** The key of the chosen agent. The key of another one must not be here, because a child can read it. */
-function keyFor(runtime: Runtime, environment: NodeJS.ProcessEnv): string {
+export function keyFor(runtime: Runtime, environment: NodeJS.ProcessEnv): string {
   const name = AGENT_SECRETS[runtime];
   const other = Object.values(AGENT_SECRETS).find((key) => key !== name && environment[key]);
   if (other) {

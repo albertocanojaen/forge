@@ -14,6 +14,8 @@ export type AgentOptions<Limits = Config["agent"]> = {
   modelKey: string;
   path: string;
   timeoutMs: number;
+  /** For a review: the agent gets no tool that changes a file. */
+  readOnly?: boolean;
   /** How long the agent gets to stop by itself before it is killed. */
   graceMs?: number;
 };

@@ -13,7 +13,7 @@ export function runClaude(options: AgentOptions<Limits>): Promise<AgentExit> {
     // No settings files, and file tools that stay inside the checkout.
     "--restricted",
     // No shell and no web, so the agent cannot run code, read the model key or send it away.
-    ...["--tools", "Read,Edit,Write,Glob,Grep"],
+    ...["--tools", options.readOnly ? "Read,Glob,Grep" : "Read,Edit,Write,Glob,Grep"],
     ...["--permission-mode", "acceptEdits", "--permission-prompts", "none"],
     ...["--append-system-prompt-file", options.instructionsFile],
     ...["--model", limits.model],

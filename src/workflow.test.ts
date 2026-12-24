@@ -82,10 +82,11 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["implement", undefined, ["build", "gate"]],
     ["publish", undefined, ["build", "gate", "implement"]],
     ["verify", undefined, ["build", "gate", "publish"]],
+    ["review", "needs.gate.outputs.review == 'true'", ["build", "gate", "publish", "verify"]],
     [
       "report",
       expression("always() && github.event.label.name == 'forge:ready'"),
-      ["build", "gate", "implement", "publish", "verify"],
+      ["build", "gate", "implement", "publish", "verify", "review"],
     ],
   ]);
   // Only the uploads that explain a failure and the last way to say it go on after a failure.
@@ -106,11 +107,16 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
     ["implement", "save", "agent-run", expression("!cancelled()")],
     ["publish", "explain", "publish-failure", expression("failure()")],
+    ["review", download, undefined, "needs.verify.outputs.screenshots"],
+    ["review", undefined, undefined, CLAUDE],
+    ["review", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
+    ["review", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
     ["report", download, undefined, expression("needs.gate.outputs.failure")],
     ["report", download, undefined, expression("needs.implement.outputs.artifact")],
     ["report", download, undefined, expression("needs.gate.outputs.artifact")],
     ["report", download, undefined, expression("needs.publish.outputs.failure")],
     ["report", download, undefined, expression("needs.verify.outputs.artifact")],
+    ["report", download, undefined, expression("needs.review.outputs.artifact")],
     ["report", download, undefined, forge],
     ["report", undefined, undefined, forge],
     ["report", "report", undefined, forge],
@@ -242,6 +248,7 @@ it("AC2 every job works from the commit that the gate fixed, and none from the c
     base_branch: expression("steps.gate.outputs.base_branch"),
     base_sha: expression("steps.gate.outputs.base_sha"),
     failure: expression("steps.explain.outputs.artifact-id"),
+    review: expression("steps.gate.outputs.review"),
   });
   const refs = jobs.flatMap(([name, job]) =>
     job.steps.flatMap(({ uses, with: { ref } }) =>
@@ -253,6 +260,8 @@ it("AC2 every job works from the commit that the gate fixed, and none from the c
     ["implement", expression("needs.gate.outputs.base_sha")],
     ["verify", expression("needs.gate.outputs.base_sha")],
     ["verify", expression("needs.publish.outputs.commit")],
+    ["review", expression("needs.gate.outputs.base_sha")],
+    ["review", expression("needs.publish.outputs.commit")],
   ]);
   expect(source).not.toMatch(/github\.(sha|ref)|GITHUB_(SHA|REF)/);
 });
@@ -277,6 +286,7 @@ it("AC4 report keeps the files of verify and of the agent away from the files of
     { "artifact-ids": expression("needs.gate.outputs.artifact") },
     { "artifact-ids": expression("needs.publish.outputs.failure") },
     { "artifact-ids": expression("needs.verify.outputs.artifact"), path: "verify" },
+    { "artifact-ids": expression("needs.review.outputs.artifact"), path: "review" },
     {
       "artifact-ids": expression("needs.build.outputs.artifact"),
       path: `${expression("runner.temp")}/forge`,
@@ -292,6 +302,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     implement: { contents: "read" },
     publish: { contents: "write", "pull-requests": "write" },
     verify: { contents: "read" },
+    review: { contents: "read" },
     // Seen in a real run: without pull-requests, the proof on the pull request gets a 403.
     report: { issues: "write", "pull-requests": "write" },
   });
@@ -323,6 +334,15 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     FORGE_CHECKOUT: "checkout",
     FORGE_COMMIT: expression("needs.publish.outputs.commit"),
   };
+  const keyOf = (agent: string, name: string) =>
+    expression(`needs.gate.outputs.agent == '${agent}' && secrets.${name} || ''`);
+  const reviewer = {
+    ANTHROPIC_API_KEY: keyOf("claude-code", "ANTHROPIC_API_KEY"),
+    COPILOT_GITHUB_TOKEN: keyOf("copilot", "COPILOT_GITHUB_TOKEN"),
+    OPENCODE_API_KEY: keyOf("opencode", "OPENCODE_API_KEY"),
+    FORGE_BASE: "base",
+    FORGE_CHECKOUT: "checkout",
+  };
   const base = {
     FORGE_BASE_BRANCH: expression("needs.gate.outputs.base_branch"),
     FORGE_BASE_SHA: expression("needs.gate.outputs.base_sha"),
@@ -330,6 +350,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
   const proof = {
     FORGE_COMMIT: expression("needs.publish.outputs.commit"),
     FORGE_PULL: expression("needs.publish.outputs.pull"),
+    FORGE_REVIEW: expression("needs.review.result"),
     FORGE_RESULTS: expression("needs.verify.outputs.artifact"),
     FORGE_SCREENSHOTS: expression("needs.verify.outputs.screenshots"),
   };
@@ -349,6 +370,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["implement", cli("implement"), opencode],
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
+    ["review", cli("review"), reviewer],
     ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
     [
       "report",
@@ -368,6 +390,9 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
       "secrets",
       "secrets",
       "github.token",
+      "secrets",
+      "secrets",
+      "secrets",
       "github.token",
       "secrets",
       "github.token",
@@ -390,7 +415,7 @@ it("AC2 pins every action by commit and saves no token in a checkout", () => {
   const checkouts = jobs.flatMap(([, job]) =>
     job.steps.filter(({ uses }) => uses?.startsWith("actions/checkout@")),
   );
-  expect(checkouts.map((step) => step.with["persist-credentials"])).toEqual(Array(4).fill("false"));
+  expect(checkouts.map((step) => step.with["persist-credentials"])).toEqual(Array(6).fill("false"));
 });
 
 const LAST_WAY = [
@@ -464,6 +489,28 @@ it("AC5 installs only the chosen agent, at one exact version", () => {
     ],
   ]);
   expect(workflow.jobs.gate?.outputs?.agent).toBe(expression("steps.gate.outputs.agent"));
+});
+
+it("AC1 AC4 of #17 the review gets nothing of the first agent, and its install steps are the same", () => {
+  const steps = workflow.jobs.review?.steps ?? [];
+  const downloads = steps.filter(({ uses }) => uses?.startsWith("actions/download-artifact@"));
+  expect(downloads.map((step) => step.with)).toEqual([
+    { "artifact-ids": expression("needs.gate.outputs.artifact") },
+    { "artifact-ids": expression("needs.verify.outputs.artifact"), path: "verify" },
+    { "artifact-ids": expression("needs.verify.outputs.screenshots"), path: "screenshots" },
+    {
+      "artifact-ids": expression("needs.build.outputs.artifact"),
+      path: `${expression("runner.temp")}/forge`,
+    },
+  ]);
+  const installs = (name: string) =>
+    workflow.jobs[name]?.steps.filter(({ run }) => run?.startsWith("npm "));
+  expect(installs("review")).toHaveLength(3);
+  expect(installs("review")).toEqual(installs("implement"));
+  expect(steps.flatMap(({ run }) => (run?.startsWith("npm ") ? [] : (run ?? [])))).toEqual([
+    'tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"',
+    'node "$RUNNER_TEMP/forge/dist/cli.js" review',
+  ]);
 });
 
 type Scenario = {
@@ -770,7 +817,10 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       agentsFile: pushed && staging ? show("forge/issue-9~2:AGENTS.md") : undefined,
       uploaded: { results: artifact("test-results"), screenshots: artifact("screenshots") },
       inReport: existsSync(reportFolder) ? readdirSync(reportFolder).sort() : undefined,
-      results: Object.values(needs).map(({ result }) => result),
+      // Without the review when the repo did not ask for one.
+      results: Object.entries(needs).flatMap(([name, { result }]) =>
+        name === "review" && result === "skipped" ? [] : result,
+      ),
       writes: writes.map(({ url }) => url),
       bodies: writes.map(({ body }): unknown => (body ? JSON.parse(body) : undefined)),
       text: pushed ? git("--git-dir", "o/r.git", "show", "forge/issue-9~1:a.txt") : undefined,
@@ -814,6 +864,35 @@ console.log("Done.");`;
   expect(text).toBe("new");
   expect(writes).toContain("POST /repos/o/r/pulls");
   expect(JSON.stringify(bodies)).toContain("**Estimated cost:** unknown.");
+}, 60_000);
+
+it("AC1 AC2 of #17 puts the verdict of the second agent in the proof, and goes on without one", async () => {
+  // The first run changes a file. The second one has no checkout, and gives verdicts if it sees all.
+  const script = (review: string) => `const fs = require("node:fs");
+let result = "SAID-BY-THE-FIRST-AGENT";
+if (fs.existsSync("a.txt")) fs.writeFileSync("a.txt", "new\\n");
+else ${review}
+const end = { type: "result", subtype: "success", is_error: false, total_cost_usd: 0.1 };
+console.log(JSON.stringify({ ...end, result }));`;
+  const good = `if (fs.readFileSync("changes.diff", "utf8").includes("+new") && fs.readdirSync("screenshots")[0] === "AC1-1.png")
+  result = JSON.stringify({ verdicts: [{ id: "AC1", verdict: "not_accepted", reason: "It checks <b>nothing</b>" }] });`;
+  const run = (claude: string) =>
+    runWorkflow({
+      config: "review: true\n",
+      programs: { claude },
+      screenshots: { "AC1.png": PNG },
+    });
+  const [done, bad] = await Promise.all([run(script(good)), run(script("process.exit(1);"))]);
+  for (const { errors, writes } of [done, bad]) {
+    expect(errors).toEqual([]);
+    expect(writes).toContain("DELETE /repos/o/r/issues/9/labels/forge%3Ablocked");
+  }
+  const proof = JSON.stringify(done.bodies);
+  expect(proof).toContain(
+    "❌ not accepted<br><code>It checks &lt;b&gt;nothing&lt;/b&gt;</code></td>",
+  );
+  expect(proof).not.toContain("SAID-BY");
+  expect(JSON.stringify(bad.bodies)).toContain("👤 needs a person");
 }, 60_000);
 
 it("AC1 AC2 a run from another branch uses one commit of it in every job, also when it moves", async () => {

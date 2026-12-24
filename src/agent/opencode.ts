@@ -7,7 +7,8 @@ import { type AgentOptions, runProgram } from "./program.js";
 type Limits = Extract<Config["agent"], { runtime: "opencode" }>;
 
 const KEY = "OPENCODE_API_KEY";
-const TOOLS = ["read", "edit", "write", "patch", "glob", "grep"];
+const READ = ["read", "glob", "grep"];
+const CHANGE = ["edit", "write", "patch"];
 const allow = (action: string) => ({ action, resource: "*", effect: "allow" });
 const deny = (action: string) => ({ action, resource: "*", effect: "deny" });
 
@@ -16,13 +17,14 @@ export async function runOpenCode(options: AgentOptions<Limits>): Promise<AgentE
   const { limits, checkout, home } = options;
   const config = join(home, ".config/opencode");
   mkdirSync(config, { recursive: true });
+  const tools = options.readOnly ? READ : [...READ, ...CHANGE];
   const [provider = ""] = limits.model.split("/");
   const settings = {
     // Its other tools can change sessions and worktrees, also when every permission is denied.
     plugins: [
       "-opencode.tools",
       "-opencode.tool.*",
-      ...TOOLS.map((name) => `opencode.tool.${name}`),
+      ...tools.map((name) => `opencode.tool.${name}`),
     ],
     providers: { [provider]: { settings: { apiKey: `{env:${KEY}}` } } },
     agents: {
@@ -33,7 +35,7 @@ export async function runOpenCode(options: AgentOptions<Limits>): Promise<AgentE
         steps: limits.max_steps + 1,
         // The last rule that matches counts. "edit" is also for "write" and "patch". Files outside the
         // checkout need another action, "external_directory", so they stay denied.
-        permissions: [deny("*"), ...["read", "edit", "glob", "grep"].map(allow)],
+        permissions: [deny("*"), ...(options.readOnly ? READ : [...READ, "edit"]).map(allow)],
       },
     },
     formatter: false,

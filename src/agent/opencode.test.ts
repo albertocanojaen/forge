@@ -120,7 +120,7 @@ it("AC1 AC2 of #67 starts OpenCode with file tools, limits and nothing of the ch
   const rule = (action: string, effect: string) => ({ action, resource: "*", effect });
   expect(permissions).toEqual([
     rule("*", "deny"),
-    ...["read", "edit", "glob", "grep"].map((action) => rule(action, "allow")),
+    ...["read", "glob", "grep", "edit"].map((action) => rule(action, "allow")),
   ]);
 });
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { implementJob } from "./agent/implement-job.js";
+import { reviewJob } from "./agent/review-job.js";
 import { check } from "./check.js";
 import { COMMANDS } from "./core/commands.js";
 import { withoutCommands } from "./core/failure.js";
@@ -70,6 +71,8 @@ if (command === "--help" || command === "-h") {
     log,
     toRunner: raw,
   });
+} else if (command === "review") {
+  process.exitCode = await reviewJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "report") {
   process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "board") {

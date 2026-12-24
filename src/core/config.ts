@@ -103,6 +103,8 @@ const configSchema = z.strictObject({
         .transform((added) => [...new Set([...BUILT_IN_PROTECTED_PATHS, ...added])]),
     })
     .prefault({}),
+  /** A second agent run that judges each criterion. Off by default, because it costs money too. */
+  review: z.boolean().default(false),
   /** What always holds in this project. A change that breaks one is not published. */
   restrictions: restrictionsSchema.default([]),
 });

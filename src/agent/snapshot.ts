@@ -5,15 +5,23 @@ import { join, relative } from "node:path";
 export type Snapshot = {
   /** The text of a file in the base commit, or `undefined` when it has no such file. */
   readFile(path: string): string | undefined;
-  /** Every difference between the base commit and the checkout, as a binary-safe patch. */
-  diff(): Buffer;
+  /**
+   * Every difference between the base commit and the checkout, as a binary-safe patch. Without
+   * `binary` it only says that such a file is different, which is enough to read.
+   */
+  diff(options?: { binary: boolean }): Buffer;
 };
 
 /**
- * Copies the base commit to `gitDir`, a new folder outside the checkout. Later git calls use only
+ * Copies the base commit from `source` to `gitDir`, a new folder outside the checkout. Later git calls use only
  * that copy, so config, hooks and filters that the agent leaves in the checkout never run.
  */
-export function takeSnapshot(checkout: string, gitDir: string, baseSha: string): Snapshot {
+export function takeSnapshot(
+  checkout: string,
+  gitDir: string,
+  baseSha: string,
+  source = checkout,
+): Snapshot {
   const git = (...args: string[]) =>
     execFileSync("git", [`--git-dir=${gitDir}`, `--work-tree=${checkout}`, ...args], {
       cwd: checkout,
@@ -37,7 +45,7 @@ export function takeSnapshot(checkout: string, gitDir: string, baseSha: string):
   const format = baseSha.length === 64 ? "sha256" : "sha1";
   const init = ["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, gitDir];
   execFileSync("git", init);
-  git("fetch", "--quiet", "--no-tags", "--depth=1", checkout, baseSha);
+  git("fetch", "--quiet", "--no-tags", "--depth=1", source, baseSha);
 
   return {
     readFile(path) {
@@ -48,7 +56,7 @@ export function takeSnapshot(checkout: string, gitDir: string, baseSha: string):
       }
       return git("cat-file", "blob", `${baseSha}:${path}`).toString();
     },
-    diff() {
+    diff({ binary } = { binary: true }) {
       // Git reads the config of a nested repo, and leaves its files out of the patch.
       const nested = findNestedRepo(checkout);
       if (nested) {
@@ -66,7 +74,7 @@ export function takeSnapshot(checkout: string, gitDir: string, baseSha: string):
       }
       git("add", "--all");
       return git(
-        ...["diff", "--cached", "--binary", "--full-index", "--no-renames"],
+        ...["diff", "--cached", ...(binary ? ["--binary"] : []), "--full-index", "--no-renames"],
         ...["--no-ext-diff", "--no-textconv", baseSha],
       );
     },
