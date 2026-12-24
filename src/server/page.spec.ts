@@ -588,17 +588,41 @@ test("AC2 of #70 checks the settings and opens a pull request", async ({ page })
   withShop();
   await page.goto(`${url}#/w/o/shop/config/agent`);
   await expect(page.getByRole("button", { name: "Nothing changed" })).toBeDisabled();
-  await page.getByLabel("Model of Claude Code").fill(" ");
+  await page.getByLabel("Model of Claude Code").selectOption("Another model");
+  await page.getByLabel("Name of the model").fill(" ");
   await page.getByRole("button", { name: "Open a pull request" }).click();
   await expect(page.getByRole("alert")).toContainText("agent.model");
   expect(shop.writes).toEqual([]);
-  await page.getByLabel("Model of Claude Code").fill("claude-opus-5-6");
-  await page.getByLabel("US dollars").fill("3.5");
+  await page.getByLabel("Model of Claude Code").selectOption("Claude Opus 5.6");
+  await page.getByRole("spinbutton", { name: "US dollars" }).fill("3.5");
+  await page.getByText("Advanced: commands and files").click();
   await page.getByLabel("JUnit files").fill("a.xml\nb.xml");
   await page.getByRole("button", { name: "Open a pull request" }).click();
   await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
   const text = JSON.stringify(shop.writes[0]?.body.tree);
   for (const part of ["max_usd: 3.5", "model: claude-opus-5-6", "a.xml", "b.xml"])
+    expect(text).toContain(part);
+});
+
+test("starts from a preset, and moves a slider from there", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  // The repo has the defaults, with another limit.
+  await expect(page.getByText("These are your own values.")).toBeVisible();
+  await page.getByRole("radio", { name: "Thorough" }).check();
+  await expect(page.getByLabel("Model of Claude Code")).toHaveValue("claude-opus-5-6");
+  const dollars = page.getByRole("spinbutton", { name: "US dollars" });
+  await expect(dollars).toHaveValue("15");
+  await page.getByRole("slider", { name: "US dollars" }).press("ArrowRight");
+  await expect(dollars).toHaveValue("15.5");
+  await expect(page.getByRole("radio", { name: "Thorough" })).not.toBeChecked();
+  await page.getByText("Advanced: commands and files").click();
+  await page.getByRole("button", { name: "Use these commands" }).click();
+  await expect(page.getByLabel("Test", { exact: true })).toHaveValue(/--reporter=junit/);
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["max_usd: 15.5", "max_turns: 120", "--reporter=junit"])
     expect(text).toContain(part);
 });
 
@@ -620,7 +644,7 @@ test("changes the agent, with the limits that this agent has", async ({ page }) 
   await page.getByLabel("Program").selectOption("GitHub Copilot");
   await expect(page.getByLabel("Model of GitHub Copilot")).toHaveValue("auto");
   await expect(page.getByLabel("US dollars")).toHaveCount(0);
-  await page.getByLabel("AI credits").fill("200");
+  await page.getByRole("spinbutton", { name: "AI credits" }).fill("200");
   await page.getByRole("button", { name: "Open a pull request" }).click();
   await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
   const text = JSON.stringify(shop.writes[0]?.body.tree);
