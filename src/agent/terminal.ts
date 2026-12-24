@@ -34,7 +34,7 @@ const AGENTS = {
   },
   opencode: {
     name: "OpenCode",
-    install: "npm install --global opencode-ai",
+    install: "npm install --global @opencode/cli",
     // Without "--standalone", it works in a service that goes on after its terminal ends.
     args: (prompt: string) => ["--standalone", "--prompt", prompt],
   },
