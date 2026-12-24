@@ -210,6 +210,7 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 
 - A template says in `mcp` which MCP servers it has prepared, and a plan chooses some. Each has a `url` with maybe the name of a `token`, or a `command` with an exact version and maybe names in `env`.
 - Forge writes them for Claude Code (`.mcp.json`), Codex (`.codex/config.toml`) and OpenCode (`opencode.json`). These files have names of variables, never a secret.
+- OpenCode loads them in the background. Its first `opencode mcp list` can say "No MCP servers configured" (seen in 2.6.7), and always does with `--standalone`. Run it again after some seconds.
 - They are for the agents of people. Runs in CI have none, because a server gets what the agent reads, and gives it text that nobody checked.
 
 ### The server of a new project
