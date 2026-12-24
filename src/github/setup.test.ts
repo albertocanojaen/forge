@@ -122,6 +122,49 @@ it("AC2 opens a PR with the new settings, and shows the change in it", async () 
   expect(writes[3]?.body.body).toContain("````diff\n-  max_usd: 2\n+  max_usd: 4\n");
 });
 
+const staging = "5".repeat(40);
+const inStaging = (text: string) => ({
+  "git/ref/heads/staging": { object: { sha: staging } },
+  [`git/commits/${staging}`]: { tree: { sha: "b".repeat(40) } },
+  [`contents/forge.yml?ref=${staging}`]: {
+    type: "file",
+    encoding: "base64",
+    content: Buffer.from(text).toString("base64"),
+  },
+});
+
+it("AC1 AC2 of #96 reads and changes the settings of the base branch", async () => {
+  const files = { [INIT_PATHS.config]: "base_branch: staging\nagent: { max_usd: 2 }\n" };
+  const { api, writes } = repo(files, inStaging("agent: { max_usd: 7 }\n"));
+  const { base, values } = await readSettings(api, "o/r");
+  expect(base).toEqual({ branch: "staging", sha: staging });
+  expect(values.agent).toMatchObject({ max_usd: 7 });
+  const more = { ...values, agent: { ...values.agent, max_usd: 8 } };
+  await openSettings(api, "o/r", { base, values: more });
+  expect(writes.at(-1)?.body.base).toBe("staging");
+  expect(JSON.stringify(writes[0]?.body)).toContain("max_usd: 8");
+});
+
+it("AC3 of #96 says what is wrong with the base branch", async () => {
+  const gone = repo({ [INIT_PATHS.config]: "base_branch: gone" });
+  await expect(readSettings(gone.api, "o/r")).rejects.toThrow(
+    "The branch `gone` of `base_branch` in `forge.yml` does not exist. Create it",
+  );
+  const empty = repo(
+    { [INIT_PATHS.config]: "base_branch: staging" },
+    { ...inStaging(""), [`contents/forge.yml?ref=${staging}`]: 404 },
+  );
+  await expect(readSettings(empty.api, "o/r")).rejects.toThrow("has no `forge.yml`");
+});
+
+it("AC4 of #96 stays on the default branch without another base branch", async () => {
+  for (const text of ["agent: { max_usd: 2 }", "base_branch: main"]) {
+    const { api } = repo({ [INIT_PATHS.config]: text }, inStaging("agent: { max_usd: 7 }"));
+    expect((await readSettings(api, "o/r")).base.branch).toBe("main");
+  }
+  expect(await readSettings(repo({}).api, "o/r")).toMatchObject({ exists: false });
+});
+
 it("AC2 says it when the login may not write, and where the change is when the PR fails", async () => {
   const yes = { paths: all };
   const locked = repo(PACKAGE, { "POST git/refs": 404 });

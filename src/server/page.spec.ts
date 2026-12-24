@@ -519,6 +519,18 @@ test("AC2 of #70 checks the settings and opens a pull request", async ({ page })
     expect(text).toContain(part);
 });
 
+test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong with it", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo({ "forge.yml": "base_branch: staging" });
+  await page.goto(`${url}#o/shop/settings`);
+  await expect(page.locator("form").getByText("staging", { exact: true })).toBeVisible();
+  shop = fakeRepo({ "forge.yml": "base_branch: gone" });
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText(/The branch .?gone.? of .?base_branch/);
+});
+
 test("changes the agent, with the limits that this agent has", async ({ page }) => {
   withShop();
   await page.goto(`${url}#o/shop/settings`);
