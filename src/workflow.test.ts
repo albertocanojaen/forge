@@ -505,7 +505,8 @@ async function runWorkflow(scenario: Scenario = {}) {
       } else if (config && request.url?.includes("/contents/forge.yml?ref=")) {
         const ref = request.url.split("=")[1];
         response.end(git("--git-dir", "o/r.git", "show", `${ref}:forge.yml`));
-      } else if (staging && request.url?.endsWith("/git/ref/heads/staging")) {
+      } else if (request.url?.includes("/contents/?ref=")) response.end("[]");
+      else if (staging && request.url?.endsWith("/git/ref/heads/staging")) {
         const sha = git("--git-dir", "o/r.git", "rev-parse", "staging");
         response.end(
           JSON.stringify({ ref: "refs/heads/staging", object: { type: "commit", sha } }),

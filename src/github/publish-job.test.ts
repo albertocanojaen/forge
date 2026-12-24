@@ -354,6 +354,18 @@ it("AC2 names the path when a patch writes through a link of the repo", async ()
   expect(reasons[0]).toContain('"ci/x.yml" is ".github/x.yml"');
 });
 
+it.each(["@", "#", "GH-"])(
+  "AC4 of #49 keeps a title with very many %s short enough",
+  async (mark) => {
+    await publish(
+      patchOf(() => write("a.txt", "x")),
+      { item: { title: mark.repeat(250) } },
+    );
+    expect(pulls[0]?.title.length).toBeLessThanOrEqual(256);
+    expect(pulls[0]?.title).not.toMatch(/@\w|#\d/);
+  },
+);
+
 it("AC1 takes mentions and links to other issues out of the title", async () => {
   const title = "Fixes #1, GH-2 and https://github.com/o/r/issues/3 for @ana";
   await publish(

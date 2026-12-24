@@ -7,6 +7,13 @@ export const BLOCKED_LABEL = "forge:blocked";
 export const FAILURE_FILE = "failure.json";
 export const failureSchema = z.strictObject({ reason: z.string() });
 
+/**
+ * Text that the runner of GitHub Actions does not read as a command. It looks for "::" at the start
+ * of a line and for "##[" anywhere, and a lone "\r" also ends a line.
+ */
+export const withoutCommands = (text: string): string =>
+  text.replace(/(^|[\r\n])([^\S\r\n]*):(?=:)/g, "$1$2: ").replaceAll("##[", "# #[");
+
 /** An error whose message is written for people, without values that Forge did not choose. */
 export class ExplainedError extends Error {}
 

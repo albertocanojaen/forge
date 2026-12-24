@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { FAILURE_FILE } from "../core/failure.js";
 import { runGate } from "../core/gate.js";
-import { createGitHubClient } from "./client.js";
+import { createGitHubClient, tokenSchema } from "./client.js";
 
 const envSchema = z.object({
   GITHUB_API_URL: z.url(),
@@ -12,7 +12,7 @@ const envSchema = z.object({
   GITHUB_REF_NAME: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SHA: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
-  GITHUB_TOKEN: z.string().min(1),
+  GITHUB_TOKEN: tokenSchema,
 });
 
 /**
