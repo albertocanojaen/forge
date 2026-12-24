@@ -1,0 +1,58 @@
+import { createHash } from "node:crypto";
+import { stringify } from "yaml";
+
+type Files = { path: string; content: string; merge?: true }[];
+const mcp = (name: string) => JSON.stringify({ mcpServers: { [name]: { type: "http" } } });
+const OPENCODE = JSON.stringify({ instructions: [".opencode/rules/tests.md"] });
+
+/** The files of a small catalog. `skill` is a text that a new version can change. */
+export function fakeCatalog({ skill = "one\n", version = "1.0.0", extra = [] as Files } = {}) {
+  const files: Record<string, string> = {};
+  const save = (all: Files) =>
+    all.map(({ path, content, merge }) => {
+      const source = `${createHash("sha1")
+        .update(path + content)
+        .digest("hex")}.txt`;
+      files[`built/${source}`] = content;
+      const sha256 = createHash("sha256").update(content).digest("hex");
+      return { path, source, sha256, ...(merge && { merge }) };
+    });
+  const claude = (own: Files) => ({
+    files: save([{ path: ".claude/rules/tests.md", content: "Test it.\n" }, ...own]),
+    optional: [
+      { id: "docs", files: save([{ path: ".mcp.json", content: mcp("docs"), merge: true }]) },
+    ],
+    notes: [],
+  });
+  const opencode = {
+    files: save([
+      { path: ".opencode/rules/tests.md", content: "Test it.\n" },
+      { path: "opencode.json", content: OPENCODE, merge: true },
+    ]),
+    optional: [],
+    notes: ["No such thing."],
+  };
+  const mcps = [{ id: "docs", description: "Documents", variables: ["DOCS_TOKEN"] }];
+  const index = {
+    format: 1,
+    version,
+    bundles: [
+      {
+        ...{ id: "review", step: "Review", description: "Review a change", conflicts: [], mcps },
+        environments: {
+          "claude-code": claude([
+            { path: ".claude/skills/review/SKILL.md", content: skill },
+            ...extra,
+          ]),
+          opencode,
+        },
+      },
+      {
+        ...{ id: "build", step: "Build", description: "Build a story", conflicts: [], mcps },
+        environments: { "claude-code": claude([]), opencode },
+      },
+    ],
+  };
+  files["built/index.yml"] = stringify(index);
+  return files;
+}
