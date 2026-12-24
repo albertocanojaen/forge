@@ -1,6 +1,9 @@
 {
   "files": {
-    "includes": ["src/**", "examples/**", "*.json", "*.ts", "!!templates"]
+    "includes": ["src/**", "apps/**", "examples/**", "*.json", "*.ts", "!!templates"]
+  },
+  "css": {
+    "parser": { "tailwindDirectives": true }
   },
   "formatter": {
     "indentStyle": "space",

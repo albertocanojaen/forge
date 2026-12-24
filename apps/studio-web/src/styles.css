@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+/* Only the colors of the kit exist. The second half gives them the names that shadcn/ui uses. */
+@theme inline {
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --text-*: initial;
+  --breakpoint-*: initial;
+  --breakpoint-md: 860px;
+  --breakpoint-lg: 1200px;
+  --font-sans: Archivo, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+
+  --color-bg: var(--bg);
+  --color-soft: var(--soft);
+  --color-selected: var(--selected);
+  --color-ink: var(--ink);
+  --color-quiet: var(--quiet);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-bad: var(--bad);
+  --color-signal: var(--signal);
+  --color-agreed: var(--agreed);
+  --color-agreed-ink: var(--agreed-ink);
+  --color-agreed-quiet: var(--agreed-quiet);
+  --color-agreed-line: var(--agreed-line);
+
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--bg);
+  --color-secondary: var(--bg);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--soft);
+  --color-muted-foreground: var(--quiet);
+  --color-accent: var(--soft);
+  --color-accent-foreground: var(--ink);
+  --color-popover: var(--bg);
+  --color-popover-foreground: var(--ink);
+  --color-card: var(--bg);
+  --color-card-foreground: var(--ink);
+  --color-destructive: var(--bad);
+  --color-border: var(--line);
+  --color-input: var(--edge);
+  --color-ring: var(--ink);
+}
+
+@layer base {
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 20px;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+}
+
+/* The type scale of DESIGN.md. "ui" is the default of the page. */
+@utility type-title {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 750;
+  font-stretch: 112%;
+  letter-spacing: -0.015em;
+}
+@utility type-section {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+  font-stretch: 112%;
+}
+@utility type-body {
+  font-size: 15px;
+  line-height: 24px;
+}
+@utility type-code {
+  font: 400 13px / 20px var(--font-mono);
+}

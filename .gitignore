@@ -4,6 +4,7 @@ coverage/
 reports/
 evidence/
 test-results/
+design/forge-ui-kit/diff/
 *.log
 .env
 .env.*
