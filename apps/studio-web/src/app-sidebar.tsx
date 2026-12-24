@@ -105,7 +105,7 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
         { name: "Plans", href: link("plans") },
         { name: "Stories", href: link(), note: waiting > 0 ? `${waiting} need you` : undefined },
         { name: "Backlog", href: link("backlog") },
-        { name: "Merge", href: link("merge") },
+        { name: "Pull requests", href: link("pulls") },
         { name: "Harness", href: link("harness") },
         {
           name: "Health",

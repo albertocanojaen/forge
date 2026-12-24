@@ -23,12 +23,12 @@ import { HarnessPage } from "./harness/harness-page.js";
 import { HealthPage } from "./health/health-page.js";
 import { ADD_REPO, groupLink, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
-import { MergePage } from "./merge/merge-page.js";
 import { AddRepoPage } from "./new/add-repo-page.js";
 import { ProjectPage } from "./new/project-page.js";
 import { TemplatePage } from "./new/template-page.js";
 import { TemplatesPage } from "./new/templates-page.js";
 import { PlansPage } from "./plans/plans-page.js";
+import { PullsPage } from "./pulls/pulls-page.js";
 import { StoriesPage } from "./repo/stories-page.js";
 import { StoryPage } from "./repo/story-page.js";
 import { SettingsPage } from "./settings/settings-page.js";
@@ -184,7 +184,7 @@ const routeTree = root.addChildren([
       <StoryPage key={part} repo={repo} number={Number(part)} />
     )),
     screen("backlog", BacklogPage),
-    screen("merge", MergePage),
+    screen("pulls", PullsPage),
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
     partScreen("files/$", ({ repo, part }) => <FilePage key={part} repo={repo} path={part} />),

@@ -17,7 +17,8 @@ import {
 } from "../components/parts.js";
 import { Signal } from "../components/sidebar.js";
 import { repoLink } from "../links.js";
-import { BUTTONS, useMergeActions, useMerges } from "../merge/merges.js";
+import { MergeButton } from "../pulls/merge-button.js";
+import { useMergeActions, useMerges } from "../pulls/merges.js";
 import { needsYou, STATES, useStories } from "./state.js";
 import { provenOf } from "./stories-view.js";
 
@@ -147,7 +148,8 @@ type DecisionProps = { repo: string; story: Story; onStop: () => void };
 function Decision({ repo, story, onStop }: DecisionProps) {
   const { number, url, state, pull, run, proof } = story;
   const { data } = useMerges(repo, pull?.state === "OPEN");
-  const { busy, done, problem, merge } = useMergeActions(repo);
+  const actions = useMergeActions(repo);
+  const { done, problem } = actions;
   const open = data?.pulls.find((one) => one.number === pull?.number);
   const method = open && "method" in open.route ? open.route.method : undefined;
   return (
@@ -157,16 +159,17 @@ function Decision({ repo, story, onStop }: DecisionProps) {
     >
       {done && <Done>{done}</Done>}
       {problem && <Problem text={problem} />}
-      <div className="mb-6 grid gap-2 *:h-11 *:justify-center @max-lg:flex @max-lg:flex-wrap">
-        {open && method && !open.blocker && (
-          <Button
+      {open && (
+        <div className="mb-2 grid *:justify-center empty:hidden">
+          <MergeButton
+            pull={open}
+            actions={actions}
             variant={state === "review" ? "main" : "plain"}
-            disabled={busy !== undefined}
-            onClick={() => merge(open)}
-          >
-            {busy === undefined ? `${BUTTONS[method]} into ${open.base}` : "Merging"}
-          </Button>
-        )}
+            target={` into ${open.base}`}
+          />
+        </div>
+      )}
+      <div className="mb-6 grid gap-2 *:h-11 *:justify-center @max-lg:flex @max-lg:flex-wrap">
         {pull && (
           <Button asChild variant={state === "review" && !method ? "main" : "plain"}>
             <Out href={pull.url} className="no-underline">
