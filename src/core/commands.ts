@@ -1,4 +1,4 @@
-/** The CLI commands: `init`, `ui`, `daemon` and `check` for a person, then one per CI job, in the order the jobs run. */
+/** The CLI commands: `init`, `ui`, `daemon` and `check` for a person, then one per CI job, in the order the jobs run, and `board`, which two of them use. */
 export const COMMANDS = {
   init: "Set up Forge in this repo: workflow, forge.yml and story template",
   ui: "Open the local page of Forge in the browser",
@@ -9,4 +9,5 @@ export const COMMANDS = {
   publish: "Push the patch and open a draft PR",
   verify: "Run the project's checks and collect test results",
   report: "Post the proof on the PR, or say on the issue why a run stopped",
+  board: "Move the card of the issue on the project board",
 } as const;

@@ -51,11 +51,11 @@ One workflow with five jobs. Each job is one CLI command, and passes a JSON file
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
-| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue, writes `work-item.json` | Read contents and pull requests, write issues | None |
+| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue, writes `work-item.json` | Read contents and pull requests, write issues | The project token, only in its last step |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
-| `report` | Combines the files into one PR comment | Write pull requests and issues | None |
+| `report` | Combines the files into one PR comment | Write pull requests and issues | The project token, only in the step after the comment |
 
 The jobs are in `.github/workflows/forge.yml`, which every repo calls from a small workflow, this one from `forge-ready.yml`. The caller gives the sum of these permissions and the key of its agent, and each job takes only its part. A job `build` with read access and no secret comes first: it packs Forge from the commit of the Forge repo that the caller names.
 
@@ -66,7 +66,7 @@ Any failure stops the run, adds the label `forge:blocked` and leaves a comment t
 ### Facts about GitHub that shape this
 
 - A PR opened with the built-in `GITHUB_TOKEN` starts the repo's normal CI only after a person approves the run. Forge therefore runs the tests in its own `verify` job.
-- `GITHUB_TOKEN` cannot read or change Projects. Updating the board needs a separate token, so it is optional and comes in M3.
+- `GITHUB_TOKEN` cannot read or change Projects. Updating the board needs a separate token, `FORGE_PROJECT_TOKEN`, so it is optional. A step on its own moves the card to "In Progress", "In Review" or "Blocked", and an error there never stops the run.
 - The repo setting "Allow GitHub Actions to create and approve pull requests" must be on.
 
 ## Contracts
