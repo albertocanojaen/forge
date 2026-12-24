@@ -3,6 +3,7 @@ import { implementJob } from "./agent/implement-job.js";
 import { check } from "./check.js";
 import { COMMANDS } from "./core/commands.js";
 import { daemon } from "./daemon/daemon.js";
+import { boardJob } from "./github/board-job.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
@@ -58,6 +59,8 @@ if (command === "--help" || command === "-h") {
   process.exitCode = await verifyJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "report") {
   process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "board") {
+  await boardJob({ environment: process.env, log });
 } else {
   if (command === undefined) {
     process.stderr.write(`Error: no command given.\n\n${HELP}`);

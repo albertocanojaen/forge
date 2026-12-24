@@ -11,6 +11,9 @@ on:
       COPILOT_GITHUB_TOKEN:
         description: The token for GitHub Copilot. Only the job that runs the agent gets it.
         required: false
+      FORGE_PROJECT_TOKEN:
+        description: A token that can change projects, to move the card of the issue. Optional.
+        required: false
 
 # Each job asks for what it needs; docs/MVP.md has the table. When the caller gives less, GitHub does
 # not start the run and names the missing permission.
@@ -97,6 +100,10 @@ jobs:
         run: node "$RUNNER_TEMP/forge/dist/cli.js" gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      # On its own, so that no other step gets this token. Without it, or after an error, the run goes on.
+      - run: node "$RUNNER_TEMP/forge/dist/cli.js" board
+        env:
+          FORGE_PROJECT_TOKEN: ${{ secrets.FORGE_PROJECT_TOKEN }}
       - id: save
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -321,6 +328,11 @@ jobs:
           FORGE_RESULTS: ${{ needs.verify.outputs.artifact }}
           FORGE_SCREENSHOTS: ${{ needs.verify.outputs.screenshots }}
           GITHUB_TOKEN: ${{ github.token }}
+      - if: ${{ always() && steps.report.outcome != 'skipped' }}
+        run: node "$RUNNER_TEMP/forge/dist/cli.js" board
+        env:
+          FORGE_JOBS: build=${{ needs.build.result }} gate=${{ needs.gate.result }} implement=${{ needs.implement.result }} publish=${{ needs.publish.result }} verify=${{ needs.verify.result }} report=${{ steps.report.outcome }}
+          FORGE_PROJECT_TOKEN: ${{ secrets.FORGE_PROJECT_TOKEN }}
       # Forge itself is missing, because build failed or a download above did.
       - if: ${{ always() && steps.report.outcome == 'skipped' }}
         run: |

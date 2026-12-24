@@ -69,6 +69,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
       secrets: {
         ANTHROPIC_API_KEY: { description: expect.any(String), required: false },
         COPILOT_GITHUB_TOKEN: { description: expect.any(String), required: false },
+        FORGE_PROJECT_TOKEN: { description: expect.any(String), required: false },
       },
     },
   });
@@ -108,11 +109,12 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["report", download, undefined, forge],
     ["report", undefined, undefined, forge],
     ["report", "report", undefined, forge],
+    ["report", undefined, undefined, expression("always() && steps.report.outcome != 'skipped'")],
     ["report", undefined, undefined, expression("always() && steps.report.outcome == 'skipped'")],
   ]);
 });
 
-it("AC1 AC3 AC4 this repo and the README call the jobs with only the keys of the agents and just enough permissions", () => {
+it("AC1 AC3 AC4 this repo and the README call the jobs with only the secrets of the jobs and just enough permissions", () => {
   const rank = ["none", "read", "write"];
   const most: Record<string, string> = {};
   for (const [name, access] of jobs.flatMap(([, job]) => Object.entries(job.permissions)))
@@ -128,6 +130,7 @@ it("AC1 AC3 AC4 this repo and the README call the jobs with only the keys of the
         secrets: {
           ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY"),
           COPILOT_GITHUB_TOKEN: expression("secrets.COPILOT_GITHUB_TOKEN"),
+          FORGE_PROJECT_TOKEN: expression("secrets.FORGE_PROJECT_TOKEN"),
         },
       },
     },
@@ -295,6 +298,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     FORGE_CHECKOUT: "checkout",
   };
   const token = { GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ github\.token \}\}$/) };
+  const board = { FORGE_PROJECT_TOKEN: expression("secrets.FORGE_PROJECT_TOKEN") };
   const cli = (name: string) => `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`;
   const results = ["build", "gate", "implement", "publish", "verify"]
     .map((name) => `${name}=${expression(`needs.${name}.result`)}`)
@@ -329,11 +333,17 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
   expect(withEnv).toEqual([
     ["build", expect.stringMatching(/^if \[ -z /), own],
     ["gate", cli("gate"), token],
+    ["gate", cli("board"), board],
     ["implement", cli("implement"), key],
     ["implement", cli("implement"), copilot],
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
+    [
+      "report",
+      cli("board"),
+      { FORGE_JOBS: `${results} report=${expression("steps.report.outcome")}`, ...board },
+    ],
     ["report", expect.stringMatching(/^job=report\n/), fallback],
   ]);
   // So there is no other place that gets one, such as an input of an action. The first one is the
@@ -344,8 +354,10 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
       "github.token",
       "secrets",
       "secrets",
+      "secrets",
       "github.token",
       "github.token",
+      "secrets",
       "github.token",
     ],
   ]);
@@ -396,6 +408,7 @@ it("AC2 installs nothing and checks nothing out in a job that can write", () => 
     expect(runs).toEqual([
       'tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"',
       `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`,
+      ...(name === "publish" ? [] : ['node "$RUNNER_TEMP/forge/dist/cli.js" board']),
     ]);
     expect(steps.some(({ uses }) => uses?.includes("checkout"))).toBe(false);
   }
@@ -682,6 +695,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
             env: {
               GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
               GITHUB_EVENT_PATH: at("event.json"),
+              GITHUB_GRAPHQL_URL: "http://127.0.0.1:1/graphql",
               GITHUB_OUTPUT: outputFile,
               GITHUB_REF_NAME: "main",
               GITHUB_REPOSITORY: "o/r",

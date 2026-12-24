@@ -32,7 +32,8 @@ Or do it by hand:
 3. There, under Secrets and variables > Actions, add the secret of your agent. The other one can stay away.
    - Claude Code, the default: `ANTHROPIC_API_KEY`. Use a separate key with a low spending limit.
    - GitHub Copilot: `COPILOT_GITHUB_TOKEN`, a fine-grained token of a person with a Copilot plan. Give it only the account permission "Copilot Requests", and put `agent: { runtime: copilot }` in [`forge.yml`](docs/MVP.md#configuration).
-4. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
+4. If you want Forge to move the card of the issue on a project board, add the secret `FORGE_PROJECT_TOKEN`: a classic token with the scope `project`, and `repo` for a private repo. The field "Status" needs the options "In Progress", "In Review" and "Blocked".
+5. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
 
 ```yaml
 name: Forge
@@ -50,6 +51,7 @@ jobs:
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+      FORGE_PROJECT_TOKEN: ${{ secrets.FORGE_PROJECT_TOKEN }}
 ```
 
 Before the first run, check that:

@@ -26,6 +26,7 @@ const commands = [
   "publish",
   "verify",
   "report",
+  "board",
 ];
 
 describe("the built CLI", () => {
