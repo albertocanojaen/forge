@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { AGENT_GUIDE, type AgentGuide } from "../core/agent-guide.js";
 import { type Config, parseConfig, RUNTIMES } from "../core/config.js";
 import { type EditableConfig, editConfig } from "../core/edit-config.js";
 import { ExplainedError } from "../core/failure.js";
 import { INIT_PATHS, lineDiff, planInit } from "../core/init.js";
-import { findPackages } from "../core/packages.js";
+import { findPackages, type PackageFacts, type PackageReader } from "../core/packages.js";
 import { type Api, NoAccessError } from "./api.js";
 import {
   type Base,
@@ -33,6 +34,8 @@ export type Setup = {
   /** Another branch that most of the newest PRs go to. */
   suggested?: string | undefined;
   found: string[];
+  /** The commands for what was found. */
+  app: Config["app"];
   files: SetupFile[];
   todo: string[];
 };
@@ -81,16 +84,8 @@ export async function readSetup(
     ...Object.values(INIT_PATHS).map(read),
   ]);
   const before = new Map(Object.values(INIT_PATHS).map((path, i) => [path as string, old[i]]));
-  const packages = await findPackages(
-    { packageJson, pnpmWorkspace },
-    {
-      folders: async (folder) =>
-        (await listFolder(api, repo, base.sha, folder)).flatMap(({ path, type }) =>
-          type === "tree" ? [path] : [],
-        ),
-      text: read,
-    },
-  );
+  const reader = readerOf(api, repo, base.sha);
+  const packages = await findPackages({ packageJson, pnpmWorkspace }, reader);
   const baseBranch = work === main ? undefined : work;
   let plan: ReturnType<typeof planInit>;
   try {
@@ -112,7 +107,26 @@ export async function readSetup(
         ...plan.todo,
       ]
     : plan.todo;
-  return { base, defaultBranch: main, work, suggested, found: plan.found, files, todo };
+  const config = plan.files.find(({ path }) => path === INIT_PATHS.config)?.content;
+  const { app } = parseConfig(config);
+  return { base, defaultBranch: main, work, suggested, found: plan.found, app, files, todo };
+}
+
+const readerOf = (api: Api, repo: string, sha: string): PackageReader => ({
+  folders: async (folder) =>
+    (await listFolder(api, repo, sha, folder)).flatMap(({ path, type }) =>
+      type === "tree" ? [path] : [],
+    ),
+  text: (path) => readText(api, repo, sha, path),
+});
+
+/** The packages of a repo at a commit. */
+export async function packagesAt(api: Api, repo: string, sha: string): Promise<PackageFacts[]> {
+  const reader = readerOf(api, repo, sha);
+  const [packageJson = "{}", pnpmWorkspace] = await Promise.all(
+    ["package.json", "pnpm-workspace.yaml"].map(reader.text),
+  );
+  return findPackages({ packageJson, pnpmWorkspace }, reader);
 }
 
 /** The branch that more than half of the newest PRs go to, when that is not the default one. */
@@ -158,6 +172,7 @@ export type Settings = {
   values: EditableConfig;
   /** The defaults of each agent, to start from when a person chooses the other one. */
   agents: Config["agent"][];
+  guide: AgentGuide;
 };
 
 /** The settings that a run takes: those of `base_branch`, when the default branch names one. */
@@ -175,7 +190,7 @@ export async function readSettings(api: Api, repo: string): Promise<Settings> {
   }
   const { agent, app }: Config = parseConfig(source);
   const agents = RUNTIMES.map((runtime) => parseConfig(`agent: { runtime: ${runtime} }`).agent);
-  return { base, exists: source !== undefined, values: { agent, app }, agents };
+  return { base, exists: source !== undefined, values: { agent, app }, agents, guide: AGENT_GUIDE };
 }
 
 /** The branch that runs work from: `base_branch` of the default branch, or that one itself. */

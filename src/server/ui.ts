@@ -33,6 +33,7 @@ const TYPES: Record<string, string> = {
 };
 
 export type UiOptions = {
+  environment?: NodeJS.ProcessEnv;
   args: string[];
   log: (line: string) => void;
   open?: (url: string) => Promise<boolean>;
@@ -100,6 +101,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       maker,
       service: options.service ?? systemService(process.env),
       terminals,
+      environment: options.environment ?? process.env,
       log,
     });
     const server = createAdaptorServer({ fetch: app.fetch });

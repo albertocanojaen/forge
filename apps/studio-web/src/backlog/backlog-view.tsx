@@ -158,7 +158,7 @@ export function BacklogView({ path, stories }: Props) {
             {error && (
               <>
                 <Problem text={error} />
-                <a href={repoLink(repo, "health")} className={`${LINK} mb-6 inline-block`}>
+                <a href={repoLink(repo, "config")} className={`${LINK} mb-6 inline-block`}>
                   See what this repo needs
                 </a>
               </>

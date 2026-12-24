@@ -82,7 +82,7 @@ export function branchesOf(
   try {
     work = parseConfig(config).base_branch;
   } catch (error) {
-    // The Settings page says what is wrong with it.
+    // The tab Agent of the page says what is wrong with it.
     if (!(error instanceof ConfigError)) throw error;
   }
   if (work && work !== standard) return { work, release: standard };
@@ -136,15 +136,12 @@ export async function readMerges(api: Api, repo: string): Promise<Merges> {
   return { branches, pulls: pulls.map(({ id: _, ...pull }) => pull), waiting };
 }
 
-/** Why a person cannot merge it here, if so. */
+/** Why a person cannot merge it here, if so. Without checks they can, when they say yes to that. */
 export function blockerOf({ route, checks, conflicts }: OpenPull): string | undefined {
   if ("problem" in route) return route.problem;
   if (conflicts) return "It has conflicts. Solve them on its branch.";
   if (checks === "failed") return "A check failed. Correct it first.";
   if (checks === "running") return "The checks still run.";
-  if (checks === "none") {
-    return "No check has run. For a pull request of Forge, a person starts them on GitHub.";
-  }
   return undefined;
 }
 
@@ -158,7 +155,7 @@ const readySchema = z.object({ errors: z.array(z.unknown()).max(0).optional() })
 export async function mergePull(
   api: Api,
   repo: string,
-  seen: { number: number; sha: string },
+  seen: { number: number; sha: string; unchecked?: boolean | undefined },
 ): Promise<string> {
   const pull = (await read(api, repo)).pulls.find(({ number }) => number === seen.number);
   if (!pull) throw new ExplainedError(`#${seen.number} is not open any more. Reload the page.`);
@@ -168,6 +165,11 @@ export async function mergePull(
   const blocker = blockerOf(pull);
   const { route } = pull;
   if (blocker || "problem" in route) throw new ExplainedError(blocker ?? "It cannot be merged.");
+  if (pull.checks === "none" && !seen.unchecked) {
+    throw new ExplainedError(
+      `No check has run for #${pull.number}. Start them on GitHub, or choose to merge without checks.`,
+    );
+  }
   if (pull.draft) await api.query(READY, { id: pull.id }, readySchema);
   await api.put(`repos/${repo}/pulls/${pull.number}/merge`, mergedSchema, {
     merge_method: route.method,

@@ -74,6 +74,19 @@ it.each([
   expect(writes).toEqual([]);
 });
 
+it("merges without checks only when the person said yes to that", async () => {
+  const { api, writes } = setUp([node(1, "feature/x", "develop", { isDraft: false, ...rollup() })]);
+  await mergePull(api, "o/r", { number: 1, sha: "sha1", unchecked: true });
+  expect(writes).toEqual([
+    ["PUT", "repos/o/r/pulls/1/merge", { merge_method: "squash", sha: "sha1" }],
+  ]);
+  const failed = setUp([node(1, "feature/x", "develop", rollup("FAILURE"))]);
+  await expect(
+    mergePull(failed.api, "o/r", { number: 1, sha: "sha1", unchecked: true }),
+  ).rejects.toThrow("A check failed");
+  expect(failed.writes).toEqual([]);
+});
+
 it("opens a release only when production misses something", async () => {
   const { api, writes } = setUp([]);
   expect((await readMerges(api, "o/r")).waiting).toBe(3);

@@ -20,8 +20,8 @@ Run `forge ui` to open the local page of Forge in your browser. It uses the logi
 - **Plan.** Talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, and create its stories as issues. The agent knows the process, the architecture, the restrictions and the stories so far. Each repo has several plans, one for each sprint, and you can go on with an older one at any time.
 - **Start a project.** Without a repo, you decide the architecture and the restrictions with your agent first, and then the stories. Choose a [template](#templates-for-new-projects) first, or let the agent recommend one. Forge creates the repo from it, with tests that pass and your stories as issues. A project can also get several repos.
 - **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of their group.
-- **Merge.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button works after the checks passed.
-- **Set up.** Group your repos, read the files of a repo, set up Forge in it, and change its settings with a pull request.
+- **Pull requests.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button is there after the checks passed. When no check has run, it asks you once more.
+- **Configure.** Group your repos and read the files of a repo. Under Configuration, a checklist says what a repo still needs and does some of it after a click, and tabs have its agent, its harness and its keys. Changes of files go into a pull request.
 
 In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes. It starts runs only where you switch on "Start stories automatically" in the backlog of a repo, within [your limits](docs/MVP.md#work-through-the-backlog). For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
 
@@ -58,7 +58,7 @@ jobs:
 
 Before the first run, check that:
 
-- A private repo has GitHub Team or Enterprise. Forge opens draft PRs, which GitHub Free does not have for private repos.
+- You know what a private repo on GitHub Free lacks: draft PRs and branch rules. Forge opens normal PRs there, so nothing holds back a merge before your review.
 - The Actions settings of your repo or organization allow this repo and `actions/*`, if they limit what can run.
 - Your tests run on Node 24.
 
@@ -76,7 +76,7 @@ forge harness update                         # take the newest version
 forge harness check                          # for CI: says if a file is missing or was changed
 ```
 
-On the local page, the screen Harness of a repo does the same and opens a pull request.
+On the local page, the tab Harness under Configuration does the same and opens a pull request.
 
 Your choice is in `.forge/harness.yml`, which you can also edit; `forge harness sync` then makes the files. Commit them all. Forge never replaces a file that you changed without asking you. The agent that Forge starts in CI does not read these files.
 

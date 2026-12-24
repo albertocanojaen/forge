@@ -101,6 +101,27 @@
     flex: none;
     accent-color: var(--ink);
   }
+  /* Each browser has its own names for the parts of a slider. */
+  input[type="range"] {
+    width: 100%;
+    height: 24px;
+    appearance: none;
+    background: linear-gradient(var(--edge), var(--edge)) center / 100% 2px no-repeat;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    width: 16px;
+    height: 24px;
+    appearance: none;
+    background: var(--ink);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 16px;
+    height: 24px;
+    border: 0;
+    border-radius: 0;
+    background: var(--ink);
+  }
   ::placeholder {
     color: var(--quiet);
     opacity: 1;

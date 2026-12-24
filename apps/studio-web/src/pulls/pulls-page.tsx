@@ -1,18 +1,27 @@
 import { Button } from "../components/button.js";
+import { Icon } from "../components/icon.js";
 import { Code, Done, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
-import { BUTTONS, useMergeActions, useMerges } from "./merges.js";
+import { ago } from "../health/headline.js";
+import { BlockerLink, MergeButton } from "./merge-button.js";
+import { type Row, useMergeActions, useMerges } from "./merges.js";
 
 const KINDS = { work: "Change", release: "Release", hotfix: "Hotfix", sync: "Sync" } as const;
+/** The others are in the way, and that has its own text. */
+const CHECKS: Partial<Record<Row["checks"], string>> = {
+  passed: "Checks passed",
+  none: "No checks",
+};
 const commits = (count: number) => (count === 1 ? "1 commit" : `${count} commits`);
 
 /** The open pull requests, each with the one right way to merge it. */
-export function MergePage({ repo }: { repo: string }) {
-  const { data, error, reload } = useMerges(repo);
-  const { busy, done, problem, merge, release: openRelease } = useMergeActions(repo);
+export function PullsPage({ repo }: { repo: string }) {
+  const { data, error, loading, at, reload } = useMerges(repo);
+  const actions = useMergeActions(repo);
+  const { busy, done, problem, release: openRelease } = actions;
   if (!data) {
     return (
       <Page>
-        <PageHeader title="Merge" />
+        <PageHeader title="Pull requests" />
         {error ? (
           <Problem text={error} retry={reload} />
         ) : (
@@ -25,20 +34,26 @@ export function MergePage({ repo }: { repo: string }) {
   return (
     <Page>
       <PageHeader
-        title="Merge"
+        title="Pull requests"
         intro={
           release
             ? `Changes go to ${work} as one commit. A release goes from ${work} to ${release} with a merge commit, so that both keep the same history.`
             : `Every change goes to ${work} as one commit.`
         }
-      />
+      >
+        <span className="self-center text-quiet">Read {ago(at, new Date())}</span>
+        <Button onClick={reload}>
+          <Icon name="again" size={16} className={loading ? "motion-safe:animate-spin" : ""} />
+          Refresh
+        </Button>
+      </PageHeader>
       {done && <Done>{done}</Done>}
       {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
       {data.pulls.length === 0 && <p className="mt-7 border-t border-ink pt-5">Nothing is open.</p>}
       {data.pulls.length > 0 && (
         <ul className="mt-7 border-t border-ink">
           {data.pulls.map((pull) => {
-            const { number, title, url, base, head, draft, route, blocker } = pull;
+            const { number, title, url, base, head, draft, checks, route, blocker } = pull;
             return (
               <li
                 key={number}
@@ -55,17 +70,14 @@ export function MergePage({ repo }: { repo: string }) {
                     {"kind" in route && `${KINDS[route.kind]}: `}
                     <Code>{head}</Code> into <Code>{base}</Code>
                     {draft && ", draft"}
+                    {!blocker && `. ${CHECKS[checks]}`}
                   </p>
                   <p className="text-quiet">{blocker ?? ("why" in route ? route.why : "")}</p>
                 </div>
-                {"method" in route && (
-                  <Button
-                    disabled={blocker !== undefined || busy !== undefined}
-                    onClick={() => merge(pull)}
-                  >
-                    {busy === number ? "Merging" : BUTTONS[route.method]}
-                  </Button>
-                )}
+                <div className="flex-none @max-md:flex-initial">
+                  <MergeButton pull={pull} actions={actions} />
+                  <BlockerLink pull={pull} />
+                </div>
               </li>
             );
           })}

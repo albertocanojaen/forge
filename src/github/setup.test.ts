@@ -191,7 +191,8 @@ const states = async (files: Record<string, string>, answers: Record<string, unk
   expect(writes).toEqual([]);
   // Also when GitHub would send one.
   expect(JSON.stringify(checks)).not.toContain("sk-secret");
-  return checks.map(({ state }) => state);
+  // The others are for a person to read.
+  return checks.slice(0, 6).map(({ state }) => state);
 };
 
 it("AC3 says what is there, what is missing and what it may not see", async () => {

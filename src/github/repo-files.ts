@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
-import { type Api, NoAccessError } from "./api.js";
+import { withoutDraft } from "../core/open-pulls.js";
+import { type Api, NoAccessError, NoDraftsError } from "./api.js";
 
 const shaSchema = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/);
 
@@ -148,11 +149,18 @@ export async function openPull(
     );
   }
   try {
-    const pull = await api.post(
-      `repos/${repo}/pulls`,
-      z.object({ number: z.int().positive(), html_url: z.url() }),
-      { title, body, head: branch, base: base.branch, ...(draft && { draft }) },
-    );
+    const open = (change: object) =>
+      api.post(`repos/${repo}/pulls`, z.object({ number: z.int().positive(), html_url: z.url() }), {
+        title,
+        body,
+        head: branch,
+        base: base.branch,
+        ...change,
+      });
+    const pull = await open(draft ? { draft } : {}).catch((error) => {
+      if (error instanceof NoDraftsError) return open({ body: withoutDraft(body) });
+      throw error;
+    });
     return { number: pull.number, url: pull.html_url };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

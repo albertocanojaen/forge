@@ -1,18 +1,19 @@
 import { type FormEvent, useState } from "react";
-import type { Settings } from "../../../../src/github/setup.js";
+import type { Settings, Setup } from "../../../../src/github/setup.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
-import { Field, Group, Input, Select, TextArea } from "../components/form.js";
-import { Code, Loading, Page, PageHeader, Problem, Section } from "../components/parts.js";
+import { Field, Input, Select, TextArea } from "../components/form.js";
+import { Code, Fold, Loading, Page, PageHeader, Problem, Section } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
 import { type Repos, setRepos } from "../lists.js";
+import { AGENTS, AgentFields, textsOf } from "./agent-fields.js";
 
 export function SettingsPage({ repo }: { repo: string }) {
   const { data, error, reload } = useLoad<Settings>(`repos/${repo}/settings`);
   return (
     <Page>
       <PageHeader
-        title="Settings"
+        title="Agent"
         intro={
           data && (
             <>
@@ -34,31 +35,6 @@ export function SettingsPage({ repo }: { repo: string }) {
 }
 
 type Agent = Settings["values"]["agent"];
-const MINUTES = { key: "timeout_minutes", label: "Minutes", min: "1", step: "1" };
-const AGENTS: Record<Agent["runtime"], { name: string; limits: (typeof MINUTES)[] }> = {
-  "claude-code": {
-    name: "Claude Code",
-    limits: [
-      { key: "max_usd", label: "US dollars", min: "0.01", step: "0.01" },
-      { key: "max_turns", label: "Turns of the agent", min: "1", step: "1" },
-      MINUTES,
-    ],
-  },
-  copilot: {
-    name: "GitHub Copilot",
-    limits: [
-      { key: "max_credits", label: "AI credits, each $0.01", min: "30", step: "1" },
-      MINUTES,
-    ],
-  },
-  opencode: {
-    name: "OpenCode",
-    limits: [{ key: "max_steps", label: "Steps of the agent", min: "1", step: "1" }, MINUTES],
-  },
-};
-/** As text, so that a field can be empty while a person types. */
-const textsOf = (agent: Agent): Record<string, string> =>
-  Object.fromEntries(Object.entries(agent).map(([key, value]) => [key, String(value)]));
 const COMMANDS = [
   ["install", "Install"],
   ["test", "Test"],
@@ -66,7 +42,7 @@ const COMMANDS = [
 ] as const;
 
 function Form({ repo, settings }: { repo: string; settings: Settings }) {
-  const { base, values } = settings;
+  const { base, guide, values } = settings;
   const { agent, app } = values;
   const [runtime, setRuntime] = useState(agent.runtime);
   // One for each agent, so nothing is lost when a person looks at the other one.
@@ -76,15 +52,16 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
     return Object.fromEntries(all.map((one) => [one.runtime, textsOf(one)]));
   });
   const draft = drafts[runtime] ?? {};
-  const change = (key: string, value: string) =>
-    setDrafts({ ...drafts, [runtime]: { ...draft, [key]: value } });
-  const { name, limits } = AGENTS[runtime];
+  const change = (some: Record<string, string>) =>
+    setDrafts({ ...drafts, [runtime]: { ...draft, ...some } });
+  const { limits } = AGENTS[runtime];
   const [commands, setCommands] = useState({
     install: app.install,
     test: app.test,
     screenshots: app.screenshots,
   });
   const [junit, setJunit] = useState([app.junit].flat().join("\n"));
+  const [advanced, setAdvanced] = useState(false);
   const { busy, pull, error, send } = useSend(`repos/${repo}/settings`);
 
   const files = junit.split("\n").flatMap((line) => line.trim() || []);
@@ -110,67 +87,61 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
   };
   return (
     <form className="mt-7 grid max-w-[760px] gap-8" onSubmit={submit}>
-      <Group title="Agent">
-        <div className="grid grid-cols-2 gap-4 @max-md:grid-cols-1">
-          <Field label="Program">
-            <Select
-              value={runtime}
-              onChange={(event) => setRuntime(event.target.value as Agent["runtime"])}
-            >
-              {Object.entries(AGENTS).map(([key, other]) => (
-                <option key={key} value={key}>
-                  {other.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label={`Model of ${name}`}>
-            <Input
-              value={draft.model}
-              onChange={(event) => change("model", event.target.value)}
-              spellCheck={false}
-              required
+      <Field label="Program" className="max-w-[372px]">
+        <Select
+          value={runtime}
+          onChange={(event) => setRuntime(event.target.value as Agent["runtime"])}
+        >
+          {Object.entries(AGENTS).map(([key, other]) => (
+            <option key={key} value={key}>
+              {other.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <AgentFields runtime={runtime} guide={guide[runtime]} draft={draft} onChange={change} />
+      <Fold
+        title={<span className="type-section">Advanced: commands and files</span>}
+        className="border-y border-line"
+        onToggle={(event) => event.currentTarget.open && setAdvanced(true)}
+      >
+        <div className="grid gap-4 pt-2">
+          {advanced && (
+            <Found
+              repo={repo}
+              branch={base.branch}
+              isSame={(found) =>
+                found.install === commands.install &&
+                found.test === commands.test &&
+                [found.junit].flat().join() === files.join()
+              }
+              onUse={(found) => {
+                setCommands({ ...commands, install: found.install, test: found.test });
+                setJunit([found.junit].flat().join("\n"));
+              }}
             />
-          </Field>
-        </div>
-      </Group>
-      <Group title="Limits of one run">
-        <div className="grid grid-cols-3 gap-4 @max-md:grid-cols-1">
-          {limits.map(({ key, label, min, step }) => (
-            <Field key={key} label={label}>
+          )}
+          {COMMANDS.map(([key, name]) => (
+            <Field key={key} label={name}>
               <Input
-                type="number"
-                min={min}
-                step={step}
-                value={draft[key]}
-                onChange={(event) => change(key, event.target.value)}
+                className="font-mono text-[13px]"
+                value={commands[key]}
+                onChange={(event) => setCommands({ ...commands, [key]: event.target.value })}
+                spellCheck={false}
                 required
               />
             </Field>
           ))}
-        </div>
-      </Group>
-      <Group title="Commands and files">
-        {COMMANDS.map(([key, name]) => (
-          <Field key={key} label={name}>
-            <Input
-              className="font-mono text-[13px]"
-              value={commands[key]}
-              onChange={(event) => setCommands({ ...commands, [key]: event.target.value })}
-              spellCheck={false}
+          <Field label="JUnit files, one on each line">
+            <TextArea
+              rows={Math.max(2, files.length)}
+              value={junit}
+              onChange={(event) => setJunit(event.target.value)}
               required
             />
           </Field>
-        ))}
-        <Field label="JUnit files, one on each line">
-          <TextArea
-            rows={Math.max(2, files.length)}
-            value={junit}
-            onChange={(event) => setJunit(event.target.value)}
-            required
-          />
-        </Field>
-      </Group>
+        </div>
+      </Fold>
       <div>
         {error && <Problem text={error} />}
         {pull ? (
@@ -182,6 +153,32 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
         )}
       </div>
     </form>
+  );
+}
+
+type FoundProps = {
+  repo: string;
+  branch: string;
+  isSame: (app: Setup["app"]) => boolean;
+  onUse: (app: Setup["app"]) => void;
+};
+
+/** Offers the commands that Forge finds in the files of the repo. */
+function Found({ repo, branch, isSame, onUse }: FoundProps) {
+  const path = `repos/${repo}/setup?work=${encodeURIComponent(branch)}`;
+  const { data, error } = useLoad<Setup>(path);
+  // Without an answer, a person still writes the commands.
+  if (error) return null;
+  if (!data) return <Loading>Looking for your commands</Loading>;
+  return (
+    <div className="flex items-center justify-between gap-6 bg-soft px-4 py-3 @max-md:flex-col @max-md:items-start">
+      <p className="min-w-0 wrap-anywhere">{data.found.join(". ")}</p>
+      {isSame(data.app) ? (
+        <span className="flex-none text-quiet">You use these</span>
+      ) : (
+        <Button onClick={() => onUse(data.app)}>Use these commands</Button>
+      )}
+    </div>
   );
 }
 

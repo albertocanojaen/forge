@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 import type { GateGitHub } from "../core/gate.js";
-import type { OpenPullRequest } from "../core/open-pulls.js";
+import { type OpenPullRequest, refusesDrafts, withoutDraft } from "../core/open-pulls.js";
 
 /** What `publish` needs from GitHub. */
 export type PublishGitHub = {
   /** The open PRs of a branch in this repo, not in a fork. GitHub allows one for each base. */
   openPullRequests(branch: string): Promise<OpenPullRequest[]>;
+  /** A normal one, which says so, in a repo that has no drafts. */
   createDraftPullRequest(input: {
     title: string;
     head: string;
@@ -191,7 +192,11 @@ export function createGitHubClient(
     },
 
     async createDraftPullRequest(input) {
-      const { status, text } = await request("pulls", JSON_TYPE, { ...input, draft: true });
+      let { status, text } = await request("pulls", JSON_TYPE, { ...input, draft: true });
+      if (refusesDrafts(status, text)) {
+        const body = withoutDraft(input.body);
+        ({ status, text } = await request("pulls", JSON_TYPE, { ...input, body }));
+      }
       expectStatus(
         status,
         201,

@@ -5,33 +5,63 @@ import { BLOCKED_LABEL } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import { INIT_PATHS } from "../core/init.js";
 import { type Api, NoAccessError } from "./api.js";
+import { readMoreChecks } from "./more-checks.js";
 import { listFolder, readText } from "./repo-files.js";
 
 const FORGE_REPO = "albertocanojaen/forge";
 
 export type Check = {
   /** One word, such as "Secrets". */
-  area: "Workflow" | "Secrets" | "Actions" | "Labels";
+  area: "Workflow" | "Secrets" | "Actions" | "Labels" | "Tests" | "Access";
   name: string;
-  /** "unknown" when the login may not look at it. */
-  state: "ok" | "missing" | "unknown";
+  /** "unknown" when the login may not look at it. "look" is for a person to read, and stops nothing. */
+  state: "ok" | "missing" | "unknown" | "look";
   /** What to do when it is not there. */
   help: string;
   /** Something to run in a terminal, or to open. */
   command?: string;
   url?: string;
+  /** Forge can do this itself, after a click. */
+  fix?: { id: "labels" | "actions" | "junit"; label: string };
 };
 
 // Only the names. GitHub never gives the value of a secret, and Forge never asks for it.
 const namesSchema = z.object({ secrets: z.array(z.object({ name: z.string() })) });
 
+/** The names of the secrets that a workflow of the repo can use. */
+export async function readSecretNames(api: Api, repo: string, type?: string): Promise<string[]> {
+  const at = `repos/${repo}`;
+  const read = async (place: string) =>
+    (await api.get(`${at}/actions/${place}?per_page=100`, namesSchema)).secrets.map(
+      ({ name }) => name,
+    );
+  const own = await read("secrets");
+  const schema = z.object({ owner: z.object({ type: z.string() }) });
+  const kind = type ?? (await api.get(at, schema)).owner.type;
+  if (kind !== "Organization") return own;
+  const shared = await read("organization-secrets").catch((error) => {
+    // Those of the repo are known, so what is missing there is still worth a look.
+    if (error instanceof NoAccessError && own.length > 0) return [];
+    throw error;
+  });
+  return [...own, ...shared];
+}
+
 /** What a repo needs besides its files. Looks only, and changes nothing. */
 export async function readChecks(api: Api, repo: string): Promise<Check[]> {
   const at = `repos/${repo}`;
   const settings = `https://github.com/${repo}/settings`;
-  const { owner, default_branch: branch } = await api.get(
+  const {
+    owner,
+    default_branch: branch,
+    private: hidden,
+  } = await api.get(
     at,
-    z.object({ owner: z.object({ type: z.string() }), default_branch: z.string() }),
+    z.object({
+      owner: z.object({ type: z.string(), login: z.string().optional() }),
+      default_branch: z.string(),
+      private: z.boolean().default(false),
+    }),
   );
   const state = async (look: () => Promise<boolean>): Promise<Check["state"]> => {
     try {
@@ -41,11 +71,8 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
       throw error;
     }
   };
+  const workflows = readWorkflows(api, repo, branch);
   const key = AGENT_SECRETS[await agentOf(api, repo, branch)];
-  const hasKey = async (place: string) =>
-    (await api.get(`${at}/actions/${place}?per_page=100`, namesSchema)).secrets.some(
-      ({ name }) => name === key,
-    );
   const label = (name: string) => () =>
     api.get(`${at}/labels/${encodeURIComponent(name)}`, z.object({ name: z.string() })).then(
       () => true,
@@ -62,7 +89,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
         name: "The workflow of Forge is on the default branch",
         help: "Set up Forge here and merge the pull request.",
       },
-      () => hasWorkflow(api, repo, branch),
+      async () => callsForge(await workflows),
     ],
     [
       {
@@ -72,9 +99,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
         command: `gh secret set ${key} --repo ${repo}`,
         url: `${settings}/secrets/actions`,
       },
-      async () =>
-        (await hasKey("secrets")) ||
-        (owner.type === "Organization" && (await hasKey("organization-secrets"))),
+      async () => (await readSecretNames(api, repo, owner.type)).includes(key),
     ],
     [
       {
@@ -82,6 +107,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
         name: "GitHub Actions may open pull requests",
         help: 'Turn on "Allow GitHub Actions to create and approve pull requests".',
         url: `${settings}/actions`,
+        fix: { id: "actions", label: "Turn it on" },
       },
       async () =>
         (
@@ -105,13 +131,17 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
         area: "Labels",
         name: `The label ${name}`,
         help: name === READY_LABEL ? "It starts a run." : "Forge sets it when a run stops.",
-        command: `gh label create ${name} --repo ${repo}`,
         url: `https://github.com/${repo}/labels`,
+        fix: { id: "labels", label: "Create the labels" },
       },
       label(name),
     ]),
   ];
-  return Promise.all(looks.map(async ([check, look]) => ({ ...check, state: await state(look) })));
+  const [own, more] = await Promise.all([
+    Promise.all(looks.map(async ([check, look]) => ({ ...check, state: await state(look) }))),
+    readMoreChecks(api, { name: repo, owner, hidden }, await workflows),
+  ]);
+  return [...own, ...more];
 }
 
 async function tipOf(api: Api, repo: string, branch: string): Promise<string> {
@@ -128,26 +158,34 @@ async function agentOf(api: Api, repo: string, branch: string): Promise<Runtime>
     const sha = await tipOf(api, repo, branch);
     return parseConfig(await readText(api, repo, sha, INIT_PATHS.config)).agent.runtime;
   } catch (error) {
-    // The Settings page says what is wrong with the file.
+    // The tab Agent of the page says what is wrong with the file.
     if (error instanceof NoAccessError || error instanceof ConfigError) return "claude-code";
     throw error;
   }
 }
 
-export async function hasWorkflow(api: Api, repo: string, branch: string): Promise<boolean> {
+export const hasWorkflow = async (api: Api, repo: string, branch: string): Promise<boolean> =>
+  callsForge(await readWorkflows(api, repo, branch));
+
+async function readWorkflows(api: Api, repo: string, branch: string) {
   const folder = ".github/workflows";
   const sha = await tipOf(api, repo, branch);
   const files = (await listFolder(api, repo, sha, folder)).filter(
     ({ path, mode }) => /\.ya?ml$/.test(path) && mode.startsWith("100"),
   );
-  const texts = await Promise.all(
-    files.map(({ path }) => readText(api, repo, sha, `${folder}/${path}`)),
-  );
-  // The repo of Forge calls the file in its own folder.
-  return texts.some((text = "") =>
-    /^\s*uses:\s*["']?(\.|[\w.-]+\/[\w.-]+)\/\.github\/workflows\/forge\.yml/m.test(text),
+  return Promise.all(
+    files.map(async ({ path: name }) => {
+      const path = `${folder}/${name}`;
+      return { path, text: (await readText(api, repo, sha, path)) ?? "" };
+    }),
   );
 }
+
+/** The repo of Forge calls the file in its own folder. */
+const callsForge = (workflows: { text: string }[]) =>
+  workflows.some(({ text }) =>
+    /^\s*uses:\s*["']?(\.|[\w.-]+\/[\w.-]+)\/\.github\/workflows\/forge\.yml/m.test(text),
+  );
 
 async function mayRun(api: Api, at: string): Promise<boolean> {
   const { enabled, allowed_actions: allowed } = await api.get(

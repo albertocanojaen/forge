@@ -55,6 +55,24 @@ it("AC1 of #72 opens a draft PR with the goal, the decisions and the open questi
   expect(writes.at(-1)).toMatchObject({ path: "pulls", body: { draft: true, base: "staging" } });
 });
 
+it("opens a normal PR for the spec where GitHub has no drafts", async () => {
+  const { send, writes } = fakeRepo(
+    { "forge.yml": "base_branch: staging\n" },
+    { "issues?state=all&per_page=100&page=1": [], pulls: [] },
+  );
+  const fetch: typeof send = async (address, init) => {
+    const answer = await send(address, init);
+    if (init?.method !== "POST" || !JSON.parse(String(init.body)).draft) return answer;
+    const message = "Draft pull requests are not supported in this repository.";
+    return Response.json({ message }, { status: 422 });
+  };
+  await openSpec(createApi({ token: async () => "t", fetch }), "o/r", plan);
+  const [first, second] = writes.slice(-2);
+  expect(first?.body.draft).toBe(true);
+  expect(second?.body).not.toHaveProperty("draft");
+  expect(second?.body.body).toContain("Review this before you merge it");
+});
+
 const pull = (ref: string, repo = "o/r") => ({
   ...{ number: 9, html_url: "https://github.com/o/r/pull/9" },
   head: { ref, repo: { full_name: repo } },

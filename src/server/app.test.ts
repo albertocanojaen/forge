@@ -37,6 +37,7 @@ async function call(path: string, method = "GET", { token, github, body: sent }:
     terminals: createTerminals({ root: folder, environment: {} }),
     projects: noProjects,
     maker: noMaker,
+    environment: {},
     log: (line) => logged.push(line),
     api: createApi({
       token: token ?? (async () => "secret"),
@@ -218,6 +219,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     terminals,
     projects: noProjects,
     maker: noMaker,
+    environment: {},
     log: () => {},
   });
   const start = async (token: string, headers: Record<string, string>, agent = "claude") => {
