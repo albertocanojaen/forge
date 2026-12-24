@@ -476,7 +476,7 @@ export function createApp({
 
   app.get("/:token/*", (c) => {
     const path = c.req.path.split("/").slice(2).join("/");
-    const file = page.get(path === "" || path.endsWith("/") ? `${path}index.html` : path);
+    const file = page.get(path || "index.html");
     if (!file) return c.notFound();
     return c.body(file.body, 200, { "content-type": file.type });
   });

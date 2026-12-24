@@ -15,7 +15,7 @@ restrictions:
     rule: "`src/core` imports nothing from the other folders and calls no network."
     why: Its logic can be tested without GitHub, an agent or a clock.
     checks:
-      - { kind: imports, in: [src/core/**], never: [src/github, src/agent, src/report, src/server, src/ui, src/daemon, "node:http", "node:https", "node:net", undici] }
+      - { kind: imports, in: [src/core/**], never: [src/github, src/agent, src/report, src/server, apps/studio-web, src/daemon, "node:http", "node:https", "node:net", undici] }
   - id: one-package
     rule: Forge is one package.
     checks:

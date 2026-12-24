@@ -24,7 +24,6 @@ One package. Do not add a workspace or a second package.
 - `src/agent/`: everything that starts a coding agent.
 - `src/report/`: test results and the PR comment.
 - `src/server/`: the local server of `forge ui`.
-- `src/ui/`: the React page. It is built into `dist/` and imports only types from the other folders.
 - `apps/studio-web/`: the React page of `forge ui`. It is built into `dist/ui`, imports only types from `src/`, and uses the root `package.json`. `design/` in it has the sample data of the kit and is not built.
 - `src/daemon/`: installs and runs the service in WSL2.
 - `src/cli.ts`: one command per CI job, and the commands for people; thin, it only connects the parts above.
