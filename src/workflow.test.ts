@@ -59,16 +59,19 @@ const workflow = z
   .parse(raw);
 const jobs = Object.entries(workflow.jobs);
 const caller: unknown = parse(readFileSync(join(workflows, "forge-ready.yml"), "utf8"));
+/** Also when the gate gave no agent, so that a run never ends well without one. */
+const CLAUDE = "needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode'";
 const expression = (text: string) => `\u0024{{ ${text} }}`;
 
 it("AC1 starts when the label forge:ready is added, and only report runs after a job that fails", () => {
   expect(caller).toMatchObject({ on: { issues: { types: ["labeled"] } } });
   expect(workflow.on).toEqual({
     workflow_call: {
-      // Neither is required, because a repo has only the one of its agent. Forge stops without it.
+      // None is required, because a repo has only the one of its agent. Forge stops without it.
       secrets: {
         ANTHROPIC_API_KEY: { description: expect.any(String), required: false },
         COPILOT_GITHUB_TOKEN: { description: expect.any(String), required: false },
+        OPENCODE_API_KEY: { description: expect.any(String), required: false },
         FORGE_PROJECT_TOKEN: { description: expect.any(String), required: false },
       },
     },
@@ -95,10 +98,12 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
   const forge = expression("needs.build.outputs.artifact");
   expect(conditions).toEqual([
     ["gate", "explain", "gate-failure", expression("failure()")],
-    ["implement", undefined, undefined, "needs.gate.outputs.agent != 'copilot'"],
-    ["implement", undefined, undefined, "needs.gate.outputs.agent != 'copilot'"],
+    ["implement", undefined, undefined, CLAUDE],
+    ["implement", undefined, undefined, CLAUDE],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
     ["implement", "save", "agent-run", expression("!cancelled()")],
     ["publish", "explain", "publish-failure", expression("failure()")],
     ["report", download, undefined, expression("needs.gate.outputs.failure")],
@@ -130,6 +135,7 @@ it("AC1 AC3 AC4 this repo and the README call the jobs with only the secrets of 
         secrets: {
           ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY"),
           COPILOT_GITHUB_TOKEN: expression("secrets.COPILOT_GITHUB_TOKEN"),
+          OPENCODE_API_KEY: expression("secrets.OPENCODE_API_KEY"),
           FORGE_PROJECT_TOKEN: expression("secrets.FORGE_PROJECT_TOKEN"),
         },
       },
@@ -297,6 +303,10 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     COPILOT_GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ secrets\.COPILOT_GITHUB_TOKEN \}\}$/),
     FORGE_CHECKOUT: "checkout",
   };
+  const opencode = {
+    OPENCODE_API_KEY: expression("secrets.OPENCODE_API_KEY"),
+    FORGE_CHECKOUT: "checkout",
+  };
   const token = { GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ github\.token \}\}$/) };
   const board = { FORGE_PROJECT_TOKEN: expression("secrets.FORGE_PROJECT_TOKEN") };
   const cli = (name: string) => `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`;
@@ -336,6 +346,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["gate", cli("board"), board],
     ["implement", cli("implement"), key],
     ["implement", cli("implement"), copilot],
+    ["implement", cli("implement"), opencode],
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
@@ -352,6 +363,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ...[
       "secrets",
       "github.token",
+      "secrets",
       "secrets",
       "secrets",
       "secrets",
@@ -439,12 +451,16 @@ it("AC5 installs only the chosen agent, at one exact version", () => {
   const installs = steps.filter(({ run }) => run?.startsWith("npm "));
   expect(installs.map((step) => [step.if, step.run])).toEqual([
     [
-      "needs.gate.outputs.agent != 'copilot'",
+      CLAUDE,
       expect.stringMatching(/^npm install --global @anthropic-ai\/claude-code@\d+\.\d+\.\d+$/),
     ],
     [
       "needs.gate.outputs.agent == 'copilot'",
       expect.stringMatching(/^npm install --global @github\/copilot@\d+\.\d+\.\d+$/),
+    ],
+    [
+      "needs.gate.outputs.agent == 'opencode'",
+      expect.stringMatching(/^npm install --global @opencode\/cli@\d+\.\d+\.\d+$/),
     ],
   ]);
   expect(workflow.jobs.gate?.outputs?.agent).toBe(expression("steps.gate.outputs.agent"));

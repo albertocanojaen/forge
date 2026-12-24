@@ -8,16 +8,22 @@ type Choice = BacklogIssue & { repo: string; limit?: RunLimit | undefined };
 const keyOf = ({ repo, number }: { repo: string; number: number }) => `${repo}#${number}`;
 const runs = (count: number) => (count === 1 ? "1 run" : `${count} runs`);
 
-/** Agents count in dollars or in credits, and these are never added up. */
+/** Agents count in dollars, credits or steps, and these are never added up. */
 function costOf(chosen: Choice[]) {
   let usd = 0;
   let credits = 0;
+  let steps = 0;
   for (const { limit } of chosen) {
     if (!limit) continue;
     if ("usd" in limit) usd += limit.usd;
-    else credits += limit.credits;
+    else if ("credits" in limit) credits += limit.credits;
+    else steps += limit.steps;
   }
-  const parts = [usd > 0 && `$${usd.toFixed(2)}`, credits > 0 && `${credits} Copilot credits`];
+  const parts = [
+    usd > 0 && `$${usd.toFixed(2)}`,
+    credits > 0 && `${credits} Copilot credits`,
+    steps > 0 && `${steps} steps of OpenCode`,
+  ];
   return parts.filter(Boolean).join(" and ");
 }
 

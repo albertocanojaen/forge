@@ -14,6 +14,7 @@ import { parseConfig, type Runtime } from "../core/config.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
 import { runCopilot } from "./copilot.js";
+import { runOpenCode } from "./opencode.js";
 import type { AgentOptions } from "./program.js";
 import { takeSnapshot } from "./snapshot.js";
 
@@ -35,9 +36,14 @@ export type ImplementOptions = {
 /** Runs the agent that `forge.yml` of the base commit chooses. */
 export function startAgent(options: AgentOptions): Promise<AgentExit> {
   const { limits } = options;
-  return limits.runtime === "copilot"
-    ? runCopilot({ ...options, limits })
-    : runClaude({ ...options, limits });
+  switch (limits.runtime) {
+    case "claude-code":
+      return runClaude({ ...options, limits });
+    case "copilot":
+      return runCopilot({ ...options, limits });
+    case "opencode":
+      return runOpenCode({ ...options, limits });
+  }
 }
 
 /**

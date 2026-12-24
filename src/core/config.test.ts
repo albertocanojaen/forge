@@ -83,7 +83,7 @@ describe("invalid files", () => {
     [
       "an unknown agent",
       "agent: { runtime: codex }",
-      'agent.runtime: use "claude-code" or "copilot"',
+      'agent.runtime: use "claude-code", "copilot" or "opencode"',
       "runtime: claude-code",
     ],
     [
@@ -109,6 +109,18 @@ describe("invalid files", () => {
       "agent: { runtime: copilot, max_credits: 29 }",
       "agent.max_credits: Too small",
       "max_credits: 500",
+    ],
+    [
+      "a limit in dollars for OpenCode",
+      "agent: { runtime: opencode, max_usd: 9 }",
+      "agent.max_usd: OpenCode has no limit in dollars",
+      "max_steps: 60",
+    ],
+    [
+      "a model without its provider",
+      "agent: { runtime: opencode, model: claude-sonnet-5-6 }",
+      "agent.model: write the provider and the model",
+      "model: anthropic/claude-sonnet-5-6",
     ],
     ["another version", "version: 2", "version: Invalid input: expected 1", "version: 1"],
     [

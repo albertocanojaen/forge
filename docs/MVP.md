@@ -161,6 +161,20 @@ agent:
 - Copilot has no limit on turns or in dollars. `max_credits` is a soft limit: one answer can go over it, and from 90% on Copilot stops working, so Forge does not use the changes.
 - Copilot reports credits and no money, so the proof says that the cost is unknown.
 
+OpenCode works with many providers. `model` has the name of the provider first:
+
+```yaml
+agent:
+  runtime: opencode               # needs the secret OPENCODE_API_KEY, the key of this provider
+  model: anthropic/claude-sonnet-5-6
+  max_steps: 60                   # one step is one answer of the model
+  timeout_minutes: 30
+```
+
+- OpenCode has no limit in dollars, so set one at the provider. For a model without a known price, the proof says that the cost is unknown.
+- It gets only the tools to read, search and edit files. The settings, plugins, agents, skills and MCP servers of the repo are off.
+- It has no switch for the `AGENTS.md` files in subfolders. Forge takes them out of the checkout for the run and puts them back after it, so OpenCode cannot follow or change them.
+
 ### Another base branch
 
 Without this, a run works from the default branch. To work from another one, and to send the PR there, name it in the `forge.yml` of the default branch:

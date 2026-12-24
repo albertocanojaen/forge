@@ -74,6 +74,12 @@ const settingsSchema = z.strictObject({
         max_credits: z.number(),
         timeout_minutes: z.number(),
       }),
+      z.strictObject({
+        runtime: z.literal("opencode"),
+        model: z.string(),
+        max_steps: z.number(),
+        timeout_minutes: z.number(),
+      }),
     ]),
     app: z.strictObject({
       install: z.string(),

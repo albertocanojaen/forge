@@ -29,9 +29,10 @@ Or do it by hand:
 
 1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a full commit id from the `main` branch of this repo, so that the version cannot change by itself.
 2. In the settings of your repo, under Actions > General, turn on "Allow GitHub Actions to create and approve pull requests".
-3. There, under Secrets and variables > Actions, add the secret of your agent. The other one can stay away.
+3. There, under Secrets and variables > Actions, add the secret of your agent. The others can stay away.
    - Claude Code, the default: `ANTHROPIC_API_KEY`. Use a separate key with a low spending limit.
    - GitHub Copilot: `COPILOT_GITHUB_TOKEN`, a fine-grained token of a person with a Copilot plan. Give it only the account permission "Copilot Requests", and put `agent: { runtime: copilot }` in [`forge.yml`](docs/MVP.md#configuration).
+   - OpenCode: `OPENCODE_API_KEY`, the key of the provider that you choose, and `agent: { runtime: opencode, model: provider/model }` in `forge.yml`.
 4. If you want Forge to move the card of the issue on a project board, add the secret `FORGE_PROJECT_TOKEN`: a classic token with the scope `project`, and `repo` for a private repo. The field "Status" needs the options "In Progress", "In Review" and "Blocked".
 5. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
 
@@ -51,6 +52,7 @@ jobs:
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
       FORGE_PROJECT_TOKEN: ${{ secrets.FORGE_PROJECT_TOKEN }}
 ```
 
