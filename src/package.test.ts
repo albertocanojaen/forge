@@ -50,7 +50,7 @@ it("AC1 packs only the built code, its commit, the templates, the license, the r
   execFileSync("pnpm", ["pack", "--out", file], { cwd: repo, stdio: "pipe" });
   const packed = execFileSync("tar", ["-tzf", file], { encoding: "utf8" }).trim().split("\n");
   const code = readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
-    .filter((name) => /(?<!\.(test|spec|fake))\.ts$/.test(name) && !name.startsWith("ui/"))
+    .filter((name) => /(?<!\.(test|spec|fake))\.ts$/.test(name))
     .map((name) => `package/dist/${name.replace(/\.ts$/, ".js")}`);
   const templates = readdirSync(join(repo, "templates"), { recursive: true, withFileTypes: true })
     .filter((one) => one.isFile())
@@ -60,12 +60,17 @@ it("AC1 packs only the built code, its commit, the templates, the license, the r
   const rest = [...added, "LICENSE", "README.md", "package.json"].map((name) => `package/${name}`);
   // The page is built, and its files have a hash in their names.
   const page = ["index.html", "assets/index-HASH.js", "assets/index-HASH.css"];
+  const fonts = [
+    "archivo-latin-standard-normal",
+    "ibm-plex-mono-latin-400-normal",
+    "ibm-plex-mono-latin-500-normal",
+  ].map((name) => `assets/${name}-HASH.woff2`);
   const logos = ["logo-dark", "logo-light", "mark-dark"].map((name) => `assets/${name}-HASH.svg`);
   expect(
     packed
       .map((name) =>
         name.replace(
-          /(?<=\/assets\/(?:index|logo-dark|logo-light|mark-dark))-[\w-]{8}(?=\.)/,
+          /(?<=\/assets\/(?:index|logo-dark|logo-light|mark-dark|[\w-]+-normal))-[\w-]{8}(?=\.)/,
           "-HASH",
         ),
       )
@@ -75,7 +80,7 @@ it("AC1 packs only the built code, its commit, the templates, the license, the r
       ...code,
       ...templates,
       ...rest,
-      ...[...page, ...logos].map((name) => `package/dist/ui/${name}`),
+      ...[...page, ...logos, ...fonts].map((name) => `package/dist/ui/${name}`),
     ].sort(),
   );
   const { dependencies } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));

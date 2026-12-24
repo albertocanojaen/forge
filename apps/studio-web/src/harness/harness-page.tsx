@@ -1,0 +1,283 @@
+import { useState } from "react";
+import type { Choice, Environment, HarnessChange } from "../../../../src/core/harness.js";
+import type { HarnessPreview, HarnessState } from "../../../../src/github/harness.js";
+import { call, messageOf, useLoad } from "../api.js";
+import { Button } from "../components/button.js";
+import { Field, Group, Input, Choice as Tick } from "../components/form.js";
+import {
+  Code,
+  Fold,
+  Loading,
+  Page,
+  PageHeader,
+  Plain,
+  Problem,
+  Section,
+  Text,
+} from "../components/parts.js";
+import { PullDone, useSend } from "../components/pull.js";
+
+const PROGRAMS: Record<Environment, string> = {
+  "claude-code": "Claude Code",
+  copilot: "Copilot in an editor",
+  "copilot-cli": "Copilot CLI",
+  opencode: "OpenCode",
+};
+
+/** What the agents of people get in this repo. A run in CI does not read it. */
+export function HarnessPage({ repo }: { repo: string }) {
+  const [from, setFrom] = useState<string>();
+  const query = from === undefined ? "" : `?from=${encodeURIComponent(from)}`;
+  const { data, error, loading, reload } = useLoad<HarnessState>(`repos/${repo}/harness${query}`);
+  return (
+    <Page>
+      <PageHeader
+        title="Harness"
+        intro="Skills, rules, agents and MCP servers for the agents that people use in this repo. A change goes into a pull request."
+      >
+        <Button onClick={reload} disabled={loading}>
+          {loading ? "Loading" : "Load again"}
+        </Button>
+      </PageHeader>
+      {error && <Problem text={error} retry={reload} />}
+      {!data && !error && <Loading>Reading the catalog</Loading>}
+      {data && <Bundles key={`${data.base.sha} ${data.commit}`} repo={repo} state={data} />}
+      {(data || error) && (
+        <Catalog key={data?.source} source={data?.source ?? from ?? ""} onChoose={setFrom} />
+      )}
+    </Page>
+  );
+}
+
+function Catalog({ source, onChoose }: { source: string; onChoose: (source: string) => void }) {
+  const [name, setName] = useState(source);
+  return (
+    <Fold title="Use another catalog" className="mt-8 border-t border-line">
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onChoose(name.trim());
+        }}
+      >
+        <Field label="Repo of the catalog" className="w-80 max-w-full">
+          <Input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="owner/name"
+            required
+            spellCheck={false}
+          />
+        </Field>
+        <Button type="submit" className="h-11" disabled={name.trim() === source}>
+          Use this catalog
+        </Button>
+      </form>
+    </Fold>
+  );
+}
+
+const toggled = <T,>(all: T[], one: T, on: boolean) =>
+  on ? [...all, one] : all.filter((other) => other !== one);
+
+function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
+  const { base, bundles, commit, found, installed, source, version } = state;
+  const [programs, setPrograms] = useState<Environment[]>(
+    installed?.choice.environments ?? (found.length > 0 ? found : ["claude-code"]),
+  );
+  const [chosen, setChosen] = useState<Choice["bundles"]>(installed?.choice.bundles ?? {});
+  const [preview, setPreview] = useState<{ busy?: boolean; data?: HarnessPreview; error?: string }>(
+    {},
+  );
+  const names = Object.keys(chosen);
+  const change = (next: Choice["bundles"]) => {
+    setChosen(next);
+    setPreview({});
+  };
+  const wish = { base, commit, choice: { source, environments: programs, bundles: chosen } };
+  const show = async () => {
+    setPreview({ busy: true });
+    try {
+      const path = `repos/${repo}/harness/check`;
+      setPreview({ data: await call<HarnessPreview>(path, "POST", wish) });
+    } catch (error) {
+      setPreview({ error: messageOf(error) });
+    }
+  };
+  return (
+    <div className="mt-7 grid gap-8">
+      {installed && !installed.newest && (
+        <p role="status" className="border border-line px-5 py-[18px]">
+          Version {version} is there. This repo has {installed.version || "another one"}. Show the
+          files to take it.
+        </p>
+      )}
+      <Group title="Programs that people use here">
+        <div className="flex flex-wrap gap-x-8">
+          {(Object.keys(PROGRAMS) as Environment[]).map((one) => (
+            <Tick
+              key={one}
+              type="checkbox"
+              checked={programs.includes(one)}
+              onChange={(event) => {
+                setPrograms(toggled(programs, one, event.target.checked));
+                setPreview({});
+              }}
+            >
+              {PROGRAMS[one]}
+            </Tick>
+          ))}
+        </div>
+      </Group>
+      <Group title="Steps of the work">
+        <ul className="border-t border-ink">
+          {bundles.map(({ id, step, description, conflicts, mcps }) => {
+            const on = Object.hasOwn(chosen, id);
+            const other = conflicts.find((one) => names.includes(one));
+            const servers = chosen[id]?.mcps ?? [];
+            return (
+              <li key={id} className="border-b border-line py-2.5">
+                <Tick
+                  type="checkbox"
+                  checked={on}
+                  disabled={!on && other !== undefined}
+                  onChange={() => {
+                    const { [id]: _, ...rest } = chosen;
+                    change(on ? rest : { ...rest, [id]: { mcps: [] } });
+                  }}
+                >
+                  <span>
+                    <span className="font-[650]">{step}</span>{" "}
+                    <span className="text-quiet">
+                      {description}
+                      {other && !on && `. Not together with ${other}`}
+                    </span>
+                  </span>
+                </Tick>
+                {on && mcps.length > 0 && (
+                  <div className="pl-[26px]">
+                    {mcps.map((mcp) => (
+                      <Tick
+                        key={mcp.id}
+                        type="checkbox"
+                        checked={servers.includes(mcp.id)}
+                        onChange={(event) =>
+                          change({
+                            ...chosen,
+                            [id]: { mcps: toggled(servers, mcp.id, event.target.checked) },
+                          })
+                        }
+                      >
+                        <span>
+                          With {mcp.id} <span className="text-quiet">{mcp.description}</span>
+                        </span>
+                      </Tick>
+                    ))}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Group>
+      {preview.error && <Problem text={preview.error} />}
+      {preview.data ? (
+        <Changes repo={repo} wish={wish} preview={preview.data} />
+      ) : (
+        <div>
+          <Button
+            variant="main"
+            disabled={preview.busy || programs.length === 0 || (names.length === 0 && !installed)}
+            onClick={show}
+          >
+            {preview.busy ? "Loading" : "Show the files"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const WORDS: Record<HarnessChange["state"], string> = {
+  new: "New",
+  same: "Already right",
+  update: "New version",
+  remove: "Removed",
+  yours: "You changed it",
+  kept: "Yours stays",
+  left: "Yours stays",
+};
+
+type ChangesProps = { repo: string; wish: object; preview: HarnessPreview };
+
+function Changes({ repo, wish, preview: { changes, todo } }: ChangesProps) {
+  // What somebody wrote is only replaced when a person chooses it.
+  const [replace, setReplace] = useState<string[]>([]);
+  const { busy, pull, error, send } = useSend(`repos/${repo}/harness`);
+  const open = changes.filter(({ state }) => state !== "same");
+  const mine = open.some(({ state }) => state === "yours");
+  return (
+    <Section
+      className="mt-0"
+      title={open.length === 0 ? "The repo has all of these files" : "What changes in the repo"}
+    >
+      {mine && (
+        <p className="mb-3 text-quiet">Tick a file that you changed to replace it. Others stay.</p>
+      )}
+      <ul className="border-t border-ink">
+        {open.map(({ name, state, content, diff }) => (
+          <li key={name} className="flex items-start gap-3 border-b border-line">
+            {state === "yours" ? (
+              <input
+                type="checkbox"
+                className="mt-3.5"
+                aria-label={`Replace ${name}`}
+                checked={replace.includes(name)}
+                onChange={(event) => setReplace(toggled(replace, name, event.target.checked))}
+              />
+            ) : (
+              <span className="w-4 flex-none" />
+            )}
+            <Fold
+              className="min-w-0 flex-1"
+              title={
+                <>
+                  <Code>{name}</Code>
+                  <span className={state === "yours" ? "font-semibold" : "text-quiet"}>
+                    {WORDS[state]}
+                  </span>
+                </>
+              }
+            >
+              {(diff ?? content) && <Plain>{diff ?? content}</Plain>}
+            </Fold>
+          </li>
+        ))}
+      </ul>
+      {error && <Problem text={error} />}
+      {pull ? (
+        <>
+          <PullDone pull={pull} />
+          {todo.length > 0 && (
+            <ul className="grid list-disc gap-1 pl-5">
+              {todo.map((step) => (
+                <li key={step}>
+                  <Text>{step}</Text>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : (
+        <Button
+          variant="main"
+          className="mt-4"
+          disabled={busy}
+          onClick={() => send({ ...wish, replace })}
+        >
+          {busy ? "Opening" : "Open a pull request"}
+        </Button>
+      )}
+    </Section>
+  );
+}

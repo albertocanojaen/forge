@@ -1,0 +1,139 @@
+import { useState } from "react";
+import type { Workspace } from "../../../../src/server/repo-list.js";
+import { call, messageOf } from "../api.js";
+import { Button } from "../components/button.js";
+import { Choice, Field, Group, Input } from "../components/form.js";
+import { Loading, Page, PageHeader, Problem } from "../components/parts.js";
+import { groupLink } from "../links.js";
+import { type Groups, has, setGroups, useGroups, useRepos } from "../lists.js";
+
+/** Without a name it makes a new one. */
+export function GroupFormPage({ name }: { name?: string }) {
+  const repos = useRepos();
+  const groups = useGroups();
+  const error = repos.error ?? groups.error;
+  const all = groups.data?.workspaces;
+  const group = all?.find((one) => one.name === name);
+  return (
+    <Page>
+      <PageHeader
+        title={name ? `Edit ${name}` : "New group"}
+        intro="The repos of a group share one limit for runs, and their stories are on one screen."
+      />
+      {!repos.data || !all ? (
+        error ? (
+          <Problem text={error} />
+        ) : (
+          <Loading>Reading your list</Loading>
+        )
+      ) : name && !group ? (
+        <Problem text="There is no such group any more." />
+      ) : (
+        <Form group={group} repos={repos.data.repos} groups={all} />
+      )}
+    </Page>
+  );
+}
+
+type FormProps = { group: Workspace | undefined; repos: string[]; groups: Workspace[] };
+
+function Form({ group, repos, groups }: FormProps) {
+  const [name, setName] = useState(group?.name ?? "");
+  const [chosen, setChosen] = useState(group?.repos ?? []);
+  const [parallel, setParallel] = useState(String(group?.parallel ?? 2));
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  async function send(method: "PUT" | "DELETE", body: unknown, next: string) {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      setGroups(await call<Groups>("workspaces", method, body));
+      location.hash = next;
+    } catch (error) {
+      setProblem(messageOf(error));
+      setBusy(false);
+    }
+  }
+  return (
+    <form
+      className="mt-7 grid max-w-[760px] gap-8"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const saved = { name: name.trim(), repos: chosen, parallel: Number(parallel) };
+        send("PUT", { workspace: saved, was: group?.name }, groupLink(saved.name));
+      }}
+    >
+      <div className="grid grid-cols-[2fr_1fr] gap-4 @max-md:grid-cols-1">
+        <Field label="Name">
+          <Input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            maxLength={60}
+            pattern="[^\/#]+"
+            title='A name without "/" and "#"'
+          />
+        </Field>
+        <Field label="Runs at once">
+          <Input
+            type="number"
+            min={1}
+            max={20}
+            required
+            value={parallel}
+            onChange={(event) => setParallel(event.target.value)}
+          />
+        </Field>
+      </div>
+      <Group title="Repos">
+        {repos.length === 0 && (
+          <p className="text-quiet">There are no repos yet. Save the group, then add a repo.</p>
+        )}
+        <ul className="border-t border-ink">
+          {repos.map((repo) => {
+            const other = groups.find((one) => one.name !== group?.name && has(one.repos, repo));
+            return (
+              <li
+                key={repo}
+                className="flex min-h-11 items-center justify-between gap-4 border-b border-line"
+              >
+                <Choice
+                  type="checkbox"
+                  checked={has(chosen, repo)}
+                  onChange={({ target }) =>
+                    setChosen((old) =>
+                      target.checked
+                        ? [...old, repo]
+                        : old.filter((one) => one.toLowerCase() !== repo.toLowerCase()),
+                    )
+                  }
+                >
+                  {repo}
+                </Choice>
+                {other && <span className="text-quiet">moves from {other.name}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      </Group>
+      <div>
+        {problem && <Problem text={problem} />}
+        <div className="flex gap-2">
+          <Button type="submit" variant="main" disabled={busy}>
+            {busy ? "Saving" : "Save group"}
+          </Button>
+          {group && (
+            <Button
+              disabled={busy}
+              title="Its repos stay in the list, and nothing changes on GitHub"
+              onClick={() => send("DELETE", { name: group.name }, "#/")}
+            >
+              Remove group
+            </Button>
+          )}
+        </div>
+      </div>
+    </form>
+  );
+}

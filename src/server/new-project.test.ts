@@ -167,6 +167,15 @@ it("AC2 of #115 shows what would be created, and creates nothing", async () => {
   await expect(setUp().projects.review(other)).rejects.toThrow('has no "project"');
 });
 
+it("refuses to start from a template or a part that is not there", () => {
+  const { projects } = setUp();
+  expect(() => projects.checkStart({ template: "product", parts: ["web"] })).not.toThrow();
+  expect(() => projects.checkStart({ template: "../x", parts: [] })).toThrow(
+    "There is no template",
+  );
+  expect(() => projects.checkStart({ template: "product", parts: ["x"] })).toThrow('no part "x"');
+});
+
 it("AC3 and AC4 of #115 create the repo with the app and the issues, and add it", async () => {
   const { repos, run } = setUp();
   mkdirSync(join(folder, "plans/-/new"), { recursive: true });

@@ -10,6 +10,7 @@ import {
   newProjectPrompt,
   PLAN_FILE,
   PLAN_PROMPT,
+  type ProjectStart,
   refinePrompt,
 } from "../core/plan.js";
 import { TEMPLATE_FILE } from "../core/template.js";
@@ -86,7 +87,7 @@ type Options = {
   root: string;
   environment: NodeJS.ProcessEnv;
   /** What an agent gets when there is no repo yet. */
-  newPrompt?: () => string;
+  newPrompt?: (start?: ProjectStart) => string;
   /** The same for a template. */
   templatePrompt?: () => string;
   /** How long an agent gets to end by itself. */
@@ -97,7 +98,7 @@ type Options = {
 export function createTerminals({
   root,
   environment,
-  newPrompt = () => newProjectPrompt(createTemplates().list()),
+  newPrompt = (start) => newProjectPrompt(createTemplates().list(), start),
   templatePrompt = () => promptFor(createTemplates().list(), EXAMPLE),
   graceMs = 3_000,
 }: Options) {
@@ -180,7 +181,7 @@ export function createTerminals({
       }
       const folder = folderOf(repo);
       mkdirSync(folder, { recursive: true, mode: 0o700 });
-      const [project] = partsOf(repo);
+      const [project, plan] = partsOf(repo);
       const isDraft = project === DRAFT || project === TEMPLATE;
       const isTemplate = project === TEMPLATE;
       const place = isDraft
@@ -190,7 +191,11 @@ export function createTerminals({
       if (issue) writeFileSync(join(folder, ISSUE_FILE), issueForAgent(issue, randomUUID()));
       const planning = issue ? refinePrompt(issue.number) : PLAN_PROMPT;
       const prompt = [
-        isTemplate ? templatePrompt() : isDraft ? newPrompt() : planning,
+        isTemplate
+          ? templatePrompt()
+          : isDraft
+            ? newPrompt(plans.startOf(project, plan))
+            : planning,
         place,
         ...(issue ? [`${ISSUE_FILE} has the text of the issue.`] : []),
         ...(existsSync(join(folder, CONTEXT_FILE))

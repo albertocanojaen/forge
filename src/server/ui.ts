@@ -29,6 +29,7 @@ const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
 };
 
 export type UiOptions = {
@@ -73,7 +74,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       createTerminals({
         root: join(data, "plans"),
         environment: process.env,
-        newPrompt: () => newProjectPrompt(templates.list()),
+        newPrompt: (start) => newProjectPrompt(templates.list(), start),
         templatePrompt: () => templatePrompt(templates.list(), EXAMPLE),
       });
     const projects = createProjects({

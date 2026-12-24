@@ -239,7 +239,7 @@ export async function readLimit(api: Api, repo: string): Promise<RunLimit> {
     readText(api, repo, base.sha, INIT_PATHS.config),
   ]);
   if (!ready) {
-    throw new ExplainedError("Forge is not set up in this repo yet. Open its Setup page first.");
+    throw new ExplainedError("Forge is not set up in this repo yet. Open its Health page first.");
   }
   let config: Config = parseConfig(source);
   const branch = config.base_branch;

@@ -12,6 +12,7 @@ import {
   newProjectPrompt,
   newReposOf,
   type Plan,
+  type ProjectStart,
   parsePlan,
 } from "../core/plan.js";
 import type { Restriction } from "../core/restrictions.js";
@@ -244,7 +245,12 @@ export function createProjects(options: ProjectOptions) {
     templates,
 
     /** For any agent. */
-    prompt: () => newProjectPrompt(templates.list()),
+    prompt: (start?: ProjectStart) => newProjectPrompt(templates.list(), start),
+
+    /** Says what is wrong with a choice before an agent gets it. */
+    checkStart({ template, parts }: ProjectStart): void {
+      withNeeds(templates.choice(template).manifest, parts);
+    },
 
     /** What would be created. Only reads. */
     async review(text: string): Promise<ProjectReview> {

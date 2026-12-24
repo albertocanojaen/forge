@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
-import { PLAN_FILE } from "../core/plan.js";
+import { PLAN_FILE, type ProjectStart, startSchema } from "../core/plan.js";
 import { readUntrustedFile } from "../report/untrusted-file.js";
 
 /** Stands for a project that has no repo yet. No owner on GitHub can have the name "-". */
@@ -22,6 +22,8 @@ const listSchema = z.array(
     done: z.boolean().default(false),
     /** The number of the issue that this plan refines. */
     issue: z.int().positive().optional(),
+    /** What a new project starts from. Without it, the agent recommends something. */
+    start: startSchema.optional(),
   }),
 );
 type Saved = z.infer<typeof listSchema>[number];
@@ -111,17 +113,24 @@ export function createPlans(root: string) {
     },
     /** The issue that a plan refines, if it does. */
     issueOf: (repo: string, id: number) => read(repo).find((one) => one.id === id)?.issue,
+    startOf: (repo: string, id: number) => read(repo).find((one) => one.id === id)?.start,
     change(
       repo: string,
       id: number,
-      change: { title?: string | undefined; done?: boolean | undefined },
+      change: {
+        title?: string | undefined;
+        done?: boolean | undefined;
+        /** `null` leaves the choice to the agent. */
+        start?: ProjectStart | null | undefined;
+      },
     ) {
       const plans = read(repo);
       if (!plans.some((one) => one.id === id)) throw new ExplainedError("There is no such plan.");
-      const { title, done } = change;
+      const { title, done, start } = change;
       const next = {
         ...(title !== undefined && { title: titleOf(title) }),
         ...(done !== undefined && { done }),
+        ...(start !== undefined && { start: start ?? undefined }),
       };
       write(
         repo,

@@ -106,6 +106,12 @@ it("AC1 of #123 asks for the architecture before the stories, with an example th
   expect(prompt).toContain("- web: A page (adds api)");
   expect(prompt.indexOf("- shape: ")).toBeLessThan(prompt.indexOf("Write the stories"));
   expect(PLAN_PROMPT).not.toContain("project:");
+
+  expect(prompt).toContain("3. Choose a template and its parts. Forge");
+  const start = { template: "product", parts: ["web"] };
+  const told = newProjectPrompt([{ id: "product", manifest }], start);
+  expect(told).toContain("I chose the template product with these parts: web. Use it.");
+  expect(told).not.toContain("Choose a template and its parts.");
 });
 
 it("AC2 of #123 says which topic is not decided, only for a new project", () => {

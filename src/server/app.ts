@@ -7,7 +7,13 @@ import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
-import { issueForAgent, PLAN_PROMPT, parsePlan, refinePrompt } from "../core/plan.js";
+import {
+  issueForAgent,
+  PLAN_PROMPT,
+  parsePlan,
+  startSchema as projectStart,
+  refinePrompt,
+} from "../core/plan.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
@@ -163,7 +169,11 @@ const templateSchema = z.strictObject({
   private: z.boolean(),
 });
 const titleSchema = z.strictObject({ title: z.string() });
-const planChange = z.strictObject({ title: z.string().optional(), done: z.boolean().optional() });
+const planChange = z.strictObject({
+  title: z.string().optional(),
+  done: z.boolean().optional(),
+  start: projectStart.nullable().optional(),
+});
 const side = z.int().min(2).max(1000);
 const sizeSchema = z.strictObject({ cols: side, rows: side });
 const agentSchema = sizeSchema.extend({ agent: z.enum(AGENT_IDS) });
@@ -173,7 +183,7 @@ const HEADERS = {
   // The terminal writes its own styles into the page. Scripts can only be files of Forge.
   "cache-control": "no-store",
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "cross-origin-resource-policy": "same-origin",
   // The token is in the address.
   "referrer-policy": "no-referrer",
@@ -416,17 +426,23 @@ export function createApp({
     c.json(await openHarness(api, repoOf(c), await bodyOf(c, harnessSchema))),
   );
   app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
-  app.get("/:token/api/new-prompt", (c) => c.json({ prompt: projects.prompt() }));
+  app.get("/:token/api/new-prompt", (c) => {
+    const plan = Number(c.req.query("plan") ?? 1);
+    return c.json({ prompt: projects.prompt(terminals.plans.startOf(DRAFT, plan)) });
+  });
   const templatesNow = () => ({
     templates: [
       ...projects.templates
         .list()
-        .map(({ id, manifest: { name, description, commands, extends: parent }, from }) => ({
+        .map(({ id, manifest: { name, description, commands, parts, extends: parent }, from }) => ({
           ...{ id, name, description, commands, parent },
+          parts: Object.entries(parts).map(([id, { description, needs }]) => ({
+            ...{ id, description, needs },
+          })),
           sha: from?.sha,
         })),
       ...projects.templates.broken().map(({ id, from, problem }) => ({
-        ...{ id, name: id, description: "", commands: [], problem, sha: from?.sha },
+        ...{ id, name: id, description: "", commands: [], parts: [], problem, sha: from?.sha },
       })),
     ],
   });
@@ -528,7 +544,13 @@ export function createApp({
     return c.json({ id: terminals.plans.add(repoOf(c), title) });
   });
   app.post(planPath, async (c) => {
-    terminals.plans.change(repoOf(c), Number(c.req.param("plan")), await bodyOf(c, planChange));
+    const repo = repoOf(c);
+    const change = await bodyOf(c, planChange);
+    if (change.start) {
+      if (repo !== DRAFT) throw new ExplainedError("Only a new project starts from a template.");
+      projects.checkStart(change.start);
+    }
+    terminals.plans.change(repo, Number(c.req.param("plan")), change);
     return c.json({});
   });
 

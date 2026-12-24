@@ -12,6 +12,8 @@ The first M0 issue creates these. Until it is merged they do not exist. Keep the
 | `pnpm test <file>` | Run one test file while you work |
 | `pnpm check` | Types, lint and all tests; must pass before you open a PR |
 | `pnpm build` | Build the CLI into `dist/` |
+| `pnpm studio` | Serve the screens of the kit with sample data on `http://127.0.0.1:4317`, for `check.mjs` |
+| `pnpm test:ui` | Try the page of `forge ui` in a real browser |
 
 ## Layout
 
@@ -22,13 +24,15 @@ One package. Do not add a workspace or a second package.
 - `src/agent/`: everything that starts a coding agent.
 - `src/report/`: test results and the PR comment.
 - `src/server/`: the local server of `forge ui`.
-- `src/ui/`: the React page. It is built into `dist/` and imports only types from the other folders.
+- `apps/studio-web/`: the React page of `forge ui`. It is built into `dist/ui`, imports only types from `src/`, and uses the root `package.json`. `design/` in it has the sample data of the kit and is not built.
 - `src/daemon/`: installs and runs the service in WSL2.
 - `src/cli.ts`: one command per CI job, and the commands for people; thin, it only connects the parts above.
 - `templates/`: what `forge ui` makes new projects from. `node scripts/try-template.mjs FOLDER TEMPLATE [PART...]` makes a real one and runs its checks.
 - `examples/demo-app/`: the small app that Forge is tried on.
 
 `src/core/` never imports from the other folders.
+
+Before any UI change in `apps/studio-web/`, read `design/forge-ui-kit/DESIGN.md`.
 
 ## How to work on an issue
 
