@@ -29,7 +29,8 @@ export function fakeRepo(files: Record<string, string>, answers: Record<string, 
       }
       return Response.json({ sha: hash(JSON.stringify(body)) }, { status: 201 });
     }
-    const own = answers[path];
+    // With the query, for a file that is different in another branch.
+    const own = answers[path + url.search] ?? answers[path];
     if (typeof own === "number") return new Response("{}", { status: own });
     if (own !== undefined) return Response.json(own);
     if (path === "") return Response.json({ default_branch: "main", owner: { type: "User" } });
