@@ -197,6 +197,7 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 - Each repo has a list of plans, and so have the projects without a repo. A new plan leaves the others as they are. An open one can go on at any time, also with another agent.
 - The plans are in `~/.local/share/forge/plans/OWNER/NAME` (the first one) and `~/.local/share/forge/plans-more/OWNER/NAME/NUMBER`, only on this computer.
 - Before an agent starts, Forge writes `forge-context.md` in the folder of the plan: the architecture, the restrictions, the instructions of the repo, and the newest stories with their state. Issues of people without write access are left out, because anybody can write in a public repo.
+- "Refine" on an issue of the backlog makes a plan for only that issue and starts the agent of the person, with the text of the issue in `forge-issue.md`, marked as untrusted. Up to six stories become issues that say "Part of" the first one. One story can take the place of the old text, after the person saw the difference and only if nobody changed the issue since.
 - `sprint` in a plan has a name and a goal. Its issues go in a GitHub milestone with that name, and the list shows how many are done.
 
 ### Own templates

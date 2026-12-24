@@ -208,7 +208,8 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
 }
 export type Starter = ReturnType<typeof createStarter>;
 
-const digestOf = (title: string, body: string) =>
+/** Says if an issue still has the text that a person read. */
+export const digestOf = (title: string, body: string) =>
   createHash("sha256")
     .update(JSON.stringify([title, body]))
     .digest("hex");

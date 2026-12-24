@@ -1,7 +1,9 @@
 import { useState } from "react";
+import type { AgentChoice, AgentId } from "../agent/terminal.js";
 import type { Backlog, BacklogIssue, RunLimit, StartResult } from "../github/starter.js";
 import { call, messageOf, useLoad } from "./api.js";
 import { Icon, Out, Problem, Skeleton, Text } from "./parts.js";
+import { startOn } from "./terminal.js";
 
 type Choice = BacklogIssue & { repo: string; limit?: RunLimit | undefined };
 
@@ -135,7 +137,7 @@ export function BacklogView({ path, stories }: { path: string; stories: string }
                     disabled={!!error || !!issue.problem || (!on && picked.length >= free)}
                     onChange={({ target }) => pick(choice, target.checked)}
                   />
-                  <IssueRow issue={issue} />
+                  <IssueRow repo={repo} issue={issue} />
                 </li>
               );
             })}
@@ -185,7 +187,7 @@ export function BacklogView({ path, stories }: { path: string; stories: string }
   );
 }
 
-function IssueRow({ issue }: { issue: BacklogIssue }) {
+function IssueRow({ repo, issue }: { repo: string; issue: BacklogIssue }) {
   const { number, title, url, criteria, problem, stopped } = issue;
   const count = criteria.length === 1 ? "1 criterion" : `${criteria.length} criteria`;
   return (
@@ -208,10 +210,58 @@ function IssueRow({ issue }: { issue: BacklogIssue }) {
             </li>
           ))}
         </ul>
-        <p className="links">
+        <div className="links">
           <Out href={url}>Issue #{number}</Out>
-        </p>
+          <Refine repo={repo} number={number} />
+        </div>
       </div>
     </details>
+  );
+}
+
+/** Opens a plan for one issue, and starts the agent of the person on it. */
+function Refine({ repo, number }: { repo: string; number: number }) {
+  const [agents, setAgents] = useState<AgentChoice[]>();
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      await work();
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const open = async (agent?: AgentId) => {
+    const { id } = await call<{ id: number }>(`repos/${repo}/issues/${number}/refine`, "POST");
+    if (agent) startOn(`${repo}/${id}`, agent);
+    location.hash = `${repo}/plan/${id}`;
+  };
+  const choose = () =>
+    run(async () => {
+      const found = (await call<{ agents: AgentChoice[] }>("agents")).agents;
+      const installed = found.filter((one) => one.installed);
+      // Without an agent, the plan says how to install one.
+      if (installed.length > 1) setAgents(installed);
+      else await open(installed[0]?.id);
+    });
+  return (
+    <>
+      {agents ? (
+        agents.map(({ id, name }) => (
+          <button key={id} type="button" disabled={busy} onClick={() => run(() => open(id))}>
+            Refine with {name}
+          </button>
+        ))
+      ) : (
+        <button type="button" disabled={busy} onClick={choose}>
+          Refine
+        </button>
+      )}
+      {problem && <Problem text={problem} />}
+    </>
   );
 }
