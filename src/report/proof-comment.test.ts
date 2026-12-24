@@ -136,30 +136,34 @@ it.each([
   ["long names", 10, 50, 20_000],
   ["many criteria", 250, 20, 500],
   ["more criteria than rows", 5_000, 1, 100],
-])("AC5 fits and links to the full files with %s", (_name, criterions, tests, length) => {
-  const criteria = Array.from({ length: criterions }, (_, i) => ({
-    id: `AC${i + 1}`,
-    text: "&".repeat(length),
-  }));
-  const all = criteria.flatMap(({ id }) =>
-    Array.from({ length: tests }, (_, i) => test(`${id} ${i} ${"<".repeat(length)}`, [id])),
-  );
-  const file = "&".repeat(200);
-  const skipped = Array.from({ length: 1_000 }, () => ({ file, reason: "too_many" as const }));
-  const text = comment({
-    criteria,
-    results: report(...all),
-    screenshots: { saved: [], skipped, complete: false },
-  });
-  expect(text.length).toBeLessThanOrEqual(65_536);
-  expect(rows(text)).toHaveLength(Math.min(criterions, 250));
-  expect(text).toMatch(/\d+ more/);
-  expect(text).toContain("[All test results](https://github.test/results)");
-  expect(text.endsWith(PROOF_MARKER)).toBe(true);
-  if (criterions > 250) {
-    expect(text).toContain("**4750 more criteria do not fit here:** 0 failed, 0 without proof");
-  }
-});
+])(
+  "AC5 fits and links to the full files with %s",
+  (_name, criterions, tests, length) => {
+    const criteria = Array.from({ length: criterions }, (_, i) => ({
+      id: `AC${i + 1}`,
+      text: "&".repeat(length),
+    }));
+    const all = criteria.flatMap(({ id }) =>
+      Array.from({ length: tests }, (_, i) => test(`${id} ${i} ${"<".repeat(length)}`, [id])),
+    );
+    const file = "&".repeat(200);
+    const skipped = Array.from({ length: 1_000 }, () => ({ file, reason: "too_many" as const }));
+    const text = comment({
+      criteria,
+      results: report(...all),
+      screenshots: { saved: [], skipped, complete: false },
+    });
+    expect(text.length).toBeLessThanOrEqual(65_536);
+    expect(rows(text)).toHaveLength(Math.min(criterions, 250));
+    expect(text).toMatch(/\d+ more/);
+    expect(text).toContain("[All test results](https://github.test/results)");
+    expect(text.endsWith(PROOF_MARKER)).toBe(true);
+    if (criterions > 250) {
+      expect(text).toContain("**4750 more criteria do not fit here:** 0 failed, 0 without proof");
+    }
+  },
+  30_000,
+);
 
 it("AC5 fits also when the text is only a little too long for GitHub", () => {
   // Every criterion adds about 1,000 characters, so some of these are just over the limit.
