@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AGENT_GUIDE, type AgentGuide } from "../core/agent-guide.js";
 import { type Config, parseConfig, RUNTIMES } from "../core/config.js";
 import { type EditableConfig, editConfig } from "../core/edit-config.js";
 import { ExplainedError } from "../core/failure.js";
@@ -33,6 +34,8 @@ export type Setup = {
   /** Another branch that most of the newest PRs go to. */
   suggested?: string | undefined;
   found: string[];
+  /** The commands for what was found. */
+  app: Config["app"];
   files: SetupFile[];
   todo: string[];
 };
@@ -104,7 +107,9 @@ export async function readSetup(
         ...plan.todo,
       ]
     : plan.todo;
-  return { base, defaultBranch: main, work, suggested, found: plan.found, files, todo };
+  const config = plan.files.find(({ path }) => path === INIT_PATHS.config)?.content;
+  const { app } = parseConfig(config);
+  return { base, defaultBranch: main, work, suggested, found: plan.found, app, files, todo };
 }
 
 const readerOf = (api: Api, repo: string, sha: string): PackageReader => ({
@@ -167,6 +172,7 @@ export type Settings = {
   values: EditableConfig;
   /** The defaults of each agent, to start from when a person chooses the other one. */
   agents: Config["agent"][];
+  guide: AgentGuide;
 };
 
 /** The settings that a run takes: those of `base_branch`, when the default branch names one. */
@@ -184,7 +190,7 @@ export async function readSettings(api: Api, repo: string): Promise<Settings> {
   }
   const { agent, app }: Config = parseConfig(source);
   const agents = RUNTIMES.map((runtime) => parseConfig(`agent: { runtime: ${runtime} }`).agent);
-  return { base, exists: source !== undefined, values: { agent, app }, agents };
+  return { base, exists: source !== undefined, values: { agent, app }, agents, guide: AGENT_GUIDE };
 }
 
 /** The branch that runs work from: `base_branch` of the default branch, or that one itself. */
