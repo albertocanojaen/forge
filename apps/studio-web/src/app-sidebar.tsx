@@ -15,6 +15,10 @@ type Props = {
   repo: string | undefined;
 };
 
+/** The path is decoded, and the name can have any letter but "/" and "#". */
+const isIn = (path: string, group: string) =>
+  decodeURIComponent(path).split("/")[2] === group && path.startsWith("/g/");
+
 /** More are on the screen with all stories. */
 const SESSIONS = 6;
 
@@ -51,7 +55,7 @@ export function AppSidebar({ path, repo: current }: Props) {
         <section key={name} aria-label={name} className="mb-3.5 flex flex-col gap-0.5">
           <a
             href={groupLink(name)}
-            aria-current={path.startsWith(groupLink(name).slice(1)) ? "page" : undefined}
+            aria-current={isIn(path, name) ? "page" : undefined}
             className="flex h-7 flex-none items-center px-2 text-[13px] text-quiet hover:underline aria-[current=page]:bg-selected aria-[current=page]:text-ink"
           >
             <span className="truncate">{name}</span>
@@ -61,6 +65,7 @@ export function AppSidebar({ path, repo: current }: Props) {
       ))}
       {free.map(row)}
       <PlusRow href={oldLink("add")}>New workspace</PlusRow>
+      <PlusRow href="#/groups/new">New group</PlusRow>
     </SidebarFrame>
   );
 }

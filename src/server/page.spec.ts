@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { createService, unitText } from "../daemon/service.js";
@@ -247,6 +247,9 @@ test.afterEach(async () => {
   server?.close();
   rmSync(folder, { recursive: true, force: true });
 });
+/** A story in the list of the screen, not in the sidebar. */
+const storyRow = (page: Page, text: string) =>
+  page.getByRole("main").getByRole("listitem").filter({ hasText: text });
 const withShop = () => writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
 
 test("AC1 adds a repo from the list, which is still there after a reload", async ({ page }) => {
@@ -287,21 +290,24 @@ test("AC2 AC3 shows a run that ends, with its proof and links, without a reload"
 }) => {
   withShop();
   await page.clock.install();
-  await page.goto(`${url}old/`);
-  const story = page.getByRole("listitem").filter({ hasText: "Say when the cart is empty" });
+  await page.goto(`${url}`);
+  const story = storyRow(page, "Say when the cart is empty");
   await expect(story).toContainText("Running");
   github.running = false;
   await page.clock.runFor(9_000);
   await expect(story).toContainText("Ready to review");
   await expect(story).toContainText("1 of 1 proven");
   await expect(story).toContainText("$0.42");
-  await story.locator("summary").click();
-  await expect(story).toContainText("Proven by AC1 x · Screenshots: AC1-cart.png");
-  await expect(story.getByRole("link", { name: "Pull request #12" })).toHaveAttribute(
+  await story.getByRole("link", { name: "Open Say when the cart is empty" }).click();
+  const row = page.getByRole("row").filter({ hasText: "Given a cart, when it is empty" });
+  await expect(row).toContainText("AC1 x");
+  await expect(row).toContainText("AC1-cart.png");
+  await expect(row).toContainText("Proven");
+  await expect(page.getByRole("link", { name: "Review pull request #12" })).toHaveAttribute(
     "href",
     `${web}/pull/12`,
   );
-  await expect(story.getByRole("link", { name: "Run" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Open the run and its log" })).toHaveAttribute(
     "href",
     `${web}/actions/runs/71`,
   );
@@ -311,12 +317,15 @@ test("AC2 says why a run stopped, and shows a title as text", async ({ page }) =
   withShop();
   const problems: string[] = [];
   page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
-  await page.goto(`${url}old/`);
-  const story = page.getByRole("listitem").filter({ hasText: TITLE });
+  await page.goto(`${url}`);
+  const story = storyRow(page, TITLE);
   await expect(story).toContainText("Stopped");
-  await story.locator("summary").click();
-  await expect(story).toContainText("implement: The agent reached its limit of 60 turns.");
-  await expect(page.locator("img:not(header.top img)")).toHaveCount(0);
+  await story.getByRole("link", { name: "Open Show" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
+  await expect(page.locator("pre")).toContainText(
+    "implement: The agent reached its limit of 60 turns.",
+  );
+  await expect(page.getByRole("main").locator("img")).toHaveCount(0);
   // Also nothing that the content security policy stopped.
   expect(problems).toEqual([]);
 });
@@ -346,13 +355,13 @@ test("AC2 of #110 shows the stories first on a phone, and the repos in a menu", 
 }) => {
   writeFileSync(join(folder, "config.yaml"), "repos: [o/shop, o/site]\n");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${url}old/`);
-  await expect(page.getByText("Say when the cart is empty")).toBeInViewport();
-  const site = page.getByRole("navigation").getByRole("link", { name: "o/site" });
+  await page.goto(url);
+  await expect(storyRow(page, TITLE)).toBeInViewport();
+  const site = page.getByRole("navigation").getByRole("link", { name: "site" });
   await expect(site).toBeHidden();
-  await page.getByRole("button", { name: "Repos" }).click();
+  await page.getByRole("button", { name: "Open the sidebar" }).click();
   await site.click();
-  await expect(page.getByRole("heading", { name: "o/site" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/w\/o\/site$/);
   await expect(site).toBeHidden();
 });
 
@@ -360,10 +369,15 @@ test("AC3 of #110 says why a story stopped, and which repo has an agent, without
   page,
 }) => {
   withShop();
-  await page.goto(`${url}old/`);
-  const row = page.locator("summary").filter({ hasText: TITLE });
-  await expect(row.getByText("reached its limit of 60 turns")).toBeVisible();
-  await expect(page.getByRole("navigation").getByTitle("An agent is working")).toBeVisible();
+  await page.goto(url);
+  await expect(storyRow(page, TITLE)).toContainText("reached its limit of 60 turns");
+  const sidebar = page.getByRole("navigation");
+  await expect(sidebar.getByRole("link", { name: "Say when the cart is empty" })).toContainText(
+    "Running",
+  );
+  await page.goto(`${url}#/groups/new`);
+  await expect(sidebar.getByTitle("An agent is working")).toBeVisible();
+  await expect(sidebar.getByTitle("1 need you")).toBeVisible();
   await page.goto(`${url}old/#o/shop/backlog`);
   await expect(page.getByText("Show the price")).toBeVisible();
   await expect(page.getByText("Only an idea")).toBeHidden();
@@ -393,11 +407,13 @@ test("AC4 of #110 says what is missing first, and copies the command", async ({
 test("AC4 says what to do without a login, and goes on after it", async ({ page }) => {
   withShop();
   github.login = false;
-  await page.goto(`${url}old/`);
-  await expect(page.getByRole("alert")).toContainText("Run gh auth login in a terminal");
+  await page.goto(`${url}`);
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Run gh auth login in a terminal",
+  );
   github.login = true;
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await expect(storyRow(page, "Say when the cart is empty")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
@@ -405,26 +421,26 @@ test("AC1 AC2 AC3 AC5 of #103 groups repos in a workspace with all their stories
   page,
 }) => {
   writeFileSync(join(folder, "config.yaml"), "repos: [o/shop, o/site]\n");
-  await page.goto(`${url}old/#new`);
+  await page.goto(`${url}#/groups/new`);
   await page.getByLabel("Name").fill("Client A & B");
   await page.getByLabel("Runs at once").fill("3");
   await page.getByLabel("o/shop").check();
-  await page.getByRole("button", { name: "Save workspace" }).click();
+  await page.getByRole("button", { name: "Save group" }).click();
   await expect(page.getByRole("heading", { name: "Client A & B" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("1 repo, up to 3 runs at once")).toBeVisible();
-  const story = page.getByRole("listitem").filter({ hasText: "Say when the cart is empty" });
+  const story = storyRow(page, "Say when the cart is empty");
   await expect(story).toContainText("o/shop");
   await expect(page.getByRole("heading", { name: "Working" })).toBeVisible();
-  const group = page.locator(".space");
-  await expect(group.getByRole("link", { name: "o/shop" })).toBeVisible();
-  await expect(group.getByRole("link", { name: "o/site" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "o/site" })).toBeVisible();
+  const group = page.getByRole("navigation").getByRole("region", { name: "Client A & B" });
+  await expect(group.getByTitle("o/shop")).toBeVisible();
+  await expect(group.getByTitle("o/site")).toHaveCount(0);
+  await expect(page.getByTitle("o/site")).toBeVisible();
 
-  await page.getByRole("link", { name: "Edit workspace" }).click();
-  await page.getByRole("button", { name: "Remove workspace" }).click();
-  await expect(page.locator(".space")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "o/shop" }).first()).toBeVisible();
+  await page.getByRole("link", { name: "Edit group" }).click();
+  await page.getByRole("button", { name: "Remove group" }).click();
+  await expect(group).toHaveCount(0);
+  await expect(page.getByTitle("o/shop")).toBeVisible();
 });
 
 test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit, and stops a run", async ({
@@ -467,13 +483,13 @@ test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit,
 test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {
   withShop();
   await page.clock.install();
-  await page.goto(`${url}old/`);
-  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await page.goto(`${url}`);
+  await expect(storyRow(page, "Say when the cart is empty")).toBeVisible();
   server?.close();
   if (server && "closeAllConnections" in server) server.closeAllConnections();
   await page.clock.runFor(9_000);
-  await expect(page.getByRole("alert")).toContainText("Start forge ui again");
-  await expect(page.getByText("Say when the cart is empty")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Start forge ui again");
+  await expect(storyRow(page, "Say when the cart is empty")).toBeVisible();
 });
 
 test("AC1 of #70 shows the files, and adds them only after a yes", async ({ page }) => {

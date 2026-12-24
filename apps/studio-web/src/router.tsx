@@ -3,6 +3,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Navigate,
   Outlet,
   useLocation,
   useParams,
@@ -11,9 +12,13 @@ import { AppSidebar } from "./app-sidebar.js";
 import { Button } from "./components/button.js";
 import { Page, PageHeader } from "./components/parts.js";
 import { Shell } from "./components/shell.js";
+import { GroupFormPage } from "./groups/group-form.js";
+import { GroupPage, GroupStories } from "./groups/group-page.js";
 import { HealthPage } from "./health/health-page.js";
-import { oldLink } from "./links.js";
-import { has, useRepos } from "./lists.js";
+import { groupLink, oldLink, repoLink } from "./links.js";
+import { has, useGroups, useRepos } from "./lists.js";
+import { StoriesPage } from "./repo/stories-page.js";
+import { StoryPage } from "./repo/story-page.js";
 
 const root = createRootRoute({
   component: function Root() {
@@ -71,7 +76,64 @@ const screen = <Path extends string>(
     },
   });
 
-const routeTree = root.addChildren([repoRoute.addChildren([screen("health", HealthPage)])]);
+const story = createRoute({
+  getParentRoute: () => repoRoute,
+  path: "s/$number",
+  component: function StoryScreen() {
+    const { number } = useParams({ from: "/w/$owner/$name/s/$number" });
+    const repo = useRepo();
+    return <StoryPage key={`${repo} ${number}`} repo={repo} number={Number(number)} />;
+  },
+});
+
+/** The first thing in the list, or what a person does first. */
+const home = createRoute({
+  getParentRoute: () => root,
+  path: "/",
+  component: function Home() {
+    const repos = useRepos().data?.repos;
+    const groups = useGroups().data?.workspaces;
+    if (!repos || !groups) return null;
+    const [group] = groups;
+    const [repo] = repos;
+    if (group) return <Navigate to={groupLink(group.name).slice(1)} replace />;
+    if (repo) return <Navigate to={repoLink(repo).slice(1)} replace />;
+    location.replace(oldLink("add"));
+    return null;
+  },
+});
+
+const newGroup = createRoute({
+  getParentRoute: () => root,
+  path: "/groups/new",
+  component: () => <GroupFormPage />,
+});
+
+/** A screen of a group. */
+const groupScreen = <Path extends string>(
+  path: Path,
+  View: (props: { name: string }) => React.ReactNode,
+) =>
+  createRoute({
+    getParentRoute: () => root,
+    path,
+    component: function GroupScreen() {
+      const { group = "" } = useParams({ strict: false });
+      return <View key={group} name={group} />;
+    },
+  });
+
+const routeTree = root.addChildren([
+  home,
+  newGroup,
+  groupScreen("/g/$group", ({ name }) => (
+    <GroupPage name={name} view="">
+      <GroupStories name={name} />
+    </GroupPage>
+  )),
+  groupScreen("/g/$group/edit", GroupFormPage),
+  repoRoute.addChildren([screen("/", StoriesPage), story, screen("health", HealthPage)]),
+]);
 
 export const router = createRouter({ routeTree, history: createHashHistory() });
 
