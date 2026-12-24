@@ -133,7 +133,7 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
   );
 }
 
-/** Asked only for the open repo, because one look is six questions to GitHub. */
+/** Asked only for the open repo, because one look is many questions to GitHub. */
 function useMissing(repo: string, open: boolean) {
   const { data } = useChecks(repo, open);
   return data?.checks.filter(({ state }) => state === "missing").length ?? 0;

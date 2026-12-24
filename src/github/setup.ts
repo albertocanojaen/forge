@@ -3,7 +3,7 @@ import { type Config, parseConfig, RUNTIMES } from "../core/config.js";
 import { type EditableConfig, editConfig } from "../core/edit-config.js";
 import { ExplainedError } from "../core/failure.js";
 import { INIT_PATHS, lineDiff, planInit } from "../core/init.js";
-import { findPackages } from "../core/packages.js";
+import { findPackages, type PackageFacts, type PackageReader } from "../core/packages.js";
 import { type Api, NoAccessError } from "./api.js";
 import {
   type Base,
@@ -81,16 +81,8 @@ export async function readSetup(
     ...Object.values(INIT_PATHS).map(read),
   ]);
   const before = new Map(Object.values(INIT_PATHS).map((path, i) => [path as string, old[i]]));
-  const packages = await findPackages(
-    { packageJson, pnpmWorkspace },
-    {
-      folders: async (folder) =>
-        (await listFolder(api, repo, base.sha, folder)).flatMap(({ path, type }) =>
-          type === "tree" ? [path] : [],
-        ),
-      text: read,
-    },
-  );
+  const reader = readerOf(api, repo, base.sha);
+  const packages = await findPackages({ packageJson, pnpmWorkspace }, reader);
   const baseBranch = work === main ? undefined : work;
   let plan: ReturnType<typeof planInit>;
   try {
@@ -113,6 +105,23 @@ export async function readSetup(
       ]
     : plan.todo;
   return { base, defaultBranch: main, work, suggested, found: plan.found, files, todo };
+}
+
+const readerOf = (api: Api, repo: string, sha: string): PackageReader => ({
+  folders: async (folder) =>
+    (await listFolder(api, repo, sha, folder)).flatMap(({ path, type }) =>
+      type === "tree" ? [path] : [],
+    ),
+  text: (path) => readText(api, repo, sha, path),
+});
+
+/** The packages of a repo at a commit. */
+export async function packagesAt(api: Api, repo: string, sha: string): Promise<PackageFacts[]> {
+  const reader = readerOf(api, repo, sha);
+  const [packageJson = "{}", pnpmWorkspace] = await Promise.all(
+    ["package.json", "pnpm-workspace.yaml"].map(reader.text),
+  );
+  return findPackages({ packageJson, pnpmWorkspace }, reader);
 }
 
 /** The branch that more than half of the newest PRs go to, when that is not the default one. */
