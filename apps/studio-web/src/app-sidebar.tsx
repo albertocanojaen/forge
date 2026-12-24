@@ -4,7 +4,7 @@ import { Icon } from "./components/icon.js";
 import { Problem } from "./components/parts.js";
 import { Computer, PlusRow, SidebarFrame, Signal, Space } from "./components/sidebar.js";
 import { ThemeMenu } from "./components/theme-menu.js";
-import { groupLink, oldLink, repoLink } from "./links.js";
+import { ADD_REPO, BACKGROUND, groupLink, NEW_GROUP, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
 import { isWorking, needsYou, STATES, useStories } from "./repo/state.js";
 
@@ -18,6 +18,9 @@ type Props = {
 /** The path is decoded, and the name can have any letter but "/" and "#". */
 const isIn = (path: string, group: string) =>
   decodeURIComponent(path).split("/")[2] === group && path.startsWith("/g/");
+
+/** These have screens inside: one plan, or one file. */
+const IN = /\/(plans|files)$/;
 
 /** More are on the screen with all stories. */
 const SESSIONS = 6;
@@ -41,10 +44,10 @@ export function AppSidebar({ path, repo: current }: Props) {
   );
   return (
     <SidebarFrame
-      start={current ? oldLink(`${current}/backlog`) : oldLink("add")}
+      start={current ? repoLink(current, "backlog") : ADD_REPO}
       computer={
         <Computer
-          href={oldLink("daemon")}
+          href={BACKGROUND}
           state={repos.error ? "Forge has stopped" : `Online, port ${location.port}`}
         />
       }
@@ -64,8 +67,8 @@ export function AppSidebar({ path, repo: current }: Props) {
         </section>
       ))}
       {free.map(row)}
-      <PlusRow href={oldLink("add")}>New workspace</PlusRow>
-      <PlusRow href="#/groups/new">New group</PlusRow>
+      <PlusRow href={ADD_REPO}>New workspace</PlusRow>
+      <PlusRow href={NEW_GROUP}>New group</PlusRow>
     </SidebarFrame>
   );
 }
@@ -100,18 +103,18 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
         </span>
       }
       rows={[
-        { name: "Plans", href: oldLink(`${repo}/plan`) },
+        { name: "Plans", href: link("plans") },
         { name: "Stories", href: link(), note: waiting > 0 ? `${waiting} need you` : undefined },
-        { name: "Backlog", href: oldLink(`${repo}/backlog`) },
-        { name: "Merge", href: oldLink(`${repo}/merge`) },
-        { name: "Files", href: oldLink(`${repo}/files`) },
+        { name: "Backlog", href: link("backlog") },
+        { name: "Merge", href: link("merge") },
+        { name: "Files", href: link("files") },
         {
           name: "Health",
           href: link("health"),
           note: missing > 0 ? `${missing} missing` : undefined,
           bad: true,
         },
-        { name: "Settings", href: oldLink(`${repo}/settings`) },
+        { name: "Settings", href: link("settings") },
       ]}
       sessions={stories
         .filter((story) => needsYou(story) || isWorking(story))
@@ -124,7 +127,9 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
             : STATES[story.state],
           needsYou: needsYou(story),
         }))}
-      isCurrent={(href) => href === `#${path}`}
+      isCurrent={(href) =>
+        href === `#${path}` || (IN.test(href) && `#${path}`.startsWith(`${href}/`))
+      }
     />
   );
 }

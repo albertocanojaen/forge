@@ -1,0 +1,232 @@
+import { useState } from "react";
+import type {
+  Backlog,
+  BacklogIssue,
+  RunLimit,
+  StartResult,
+} from "../../../../src/github/starter.js";
+import { call, messageOf, useLoad } from "../api.js";
+import { Button } from "../components/button.js";
+import { Done, Fold, LINK, Loading, Out, Plain, Problem, Section } from "../components/parts.js";
+import { repoLink } from "../links.js";
+import { costOf } from "./cost.js";
+import { Refine } from "./refine.js";
+
+type Choice = BacklogIssue & { repo: string; limit: RunLimit | undefined };
+
+const keyOf = ({ repo, number }: { repo: string; number: number }) => `${repo}#${number}`;
+const runs = (count: number) => (count === 1 ? "1 run" : `${count} runs`);
+const costOfAll = (chosen: Choice[]) => costOf(chosen.map(({ limit }) => limit));
+
+type Props = {
+  /** A repo or a workspace of the server. */
+  path: string;
+  /** The address of the stories that started. */
+  stories: string;
+};
+
+/** The issues that no run has taken yet. */
+export function BacklogView({ path, stories }: Props) {
+  const { data, error, reload } = useLoad<Backlog>(path, () => 120);
+  const [picked, setPicked] = useState<Choice[]>([]);
+  const [reading, setReading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState<StartResult[]>([]);
+  const [problem, setProblem] = useState<string>();
+
+  if (!data)
+    return error ? (
+      <Problem text={error} retry={reload} />
+    ) : (
+      <Loading>Reading the open issues</Loading>
+    );
+  const free = Math.max(0, data.parallel - data.working);
+  const several = data.repos.length > 1;
+  const started = results.filter((one) => !one.error);
+
+  const pick = (choice: Choice, on: boolean) =>
+    setPicked((old) => (on ? [...old, choice] : old.filter((one) => keyOf(one) !== keyOf(choice))));
+  async function start() {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      // The text that was read, not the newest one. The server compares them.
+      const chosen = picked.map(({ repo, number, digest }) => ({ repo, number, digest }));
+      const answer = await call<{ results: StartResult[] }>("start", "POST", { stories: chosen });
+      setResults(answer.results);
+      setPicked([]);
+      setReading(false);
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setBusy(false);
+      reload();
+    }
+  }
+
+  if (reading) {
+    return (
+      <Section title="Read before you start">
+        <p className="mb-4 text-quiet">
+          An agent gets this text and works from it. Start only what you understand and trust.
+        </p>
+        <ul className="grid gap-6">
+          {picked.map((one) => (
+            <li key={keyOf(one)}>
+              <p className="mb-2">
+                <strong className="font-[650]">{one.title}</strong>{" "}
+                <Out href={one.url}>
+                  {several && one.repo}#{one.number}
+                </Out>
+              </p>
+              <Plain>{one.text}</Plain>
+            </li>
+          ))}
+        </ul>
+        {problem && <Problem text={problem} />}
+        <p className="mt-6 mb-4">
+          This can cost up to about <strong className="font-[650]">{costOfAll(picked)}</strong>{" "}
+          together. A run can go a little over its limit.
+        </p>
+        <div className="flex gap-2">
+          <Button variant="main" disabled={busy} onClick={start}>
+            {busy ? "Starting" : `Start ${runs(picked.length)}`}
+          </Button>
+          <Button disabled={busy} onClick={() => setReading(false)}>
+            Back
+          </Button>
+        </div>
+      </Section>
+    );
+  }
+  return (
+    <>
+      {error && <Problem text={error} retry={reload} />}
+      {started.length > 0 && (
+        <Done>
+          {runs(started.length)} started.{" "}
+          <a href={stories} className={LINK}>
+            See the stories
+          </a>
+        </Done>
+      )}
+      {results.map(
+        (one) =>
+          one.error && (
+            <Problem key={keyOf(one)} text={`${keyOf(one)} did not start. ${one.error}`} />
+          ),
+      )}
+      <p className="mt-6 flex items-center gap-3">
+        <span className="flex gap-[3px]" aria-hidden="true">
+          {Array.from({ length: data.parallel }, (_, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the places have no other name.
+            <i key={i} className={`h-1.5 w-6 ${i < data.working ? "bg-ink" : "bg-line"}`} />
+          ))}
+        </span>
+        <span className="text-quiet">
+          {data.working} of {runs(data.parallel)} going on.{" "}
+          {free === 0 ? "Wait until one ends to start more." : `${free} more can start.`}
+        </span>
+      </p>
+      {data.repos.map(({ repo, issues, limit, error }) => {
+        const ready = issues.filter(({ problem }) => !problem);
+        const rest = issues.filter(({ problem }) => problem);
+        const rows = (list: BacklogIssue[]) => (
+          <ul className="border-t border-ink">
+            {list.map((issue) => {
+              const choice = { ...issue, repo, limit };
+              const on = picked.some((one) => keyOf(one) === keyOf(choice));
+              return (
+                <li key={issue.number} className="flex items-start gap-3 border-b border-line">
+                  <input
+                    type="checkbox"
+                    className="mt-3.5"
+                    aria-label={`Choose ${issue.title}`}
+                    checked={on}
+                    disabled={!!error || !!issue.problem || (!on && picked.length >= free)}
+                    onChange={({ target }) => pick(choice, target.checked)}
+                  />
+                  <IssueRow repo={repo} issue={issue} />
+                </li>
+              );
+            })}
+          </ul>
+        );
+        return (
+          <section key={repo} aria-label={repo} className="mt-6">
+            {several && <h2 className="type-section mb-3">{repo}</h2>}
+            {error && (
+              <>
+                <Problem text={error} />
+                <a href={repoLink(repo, "health")} className={`${LINK} mb-6 inline-block`}>
+                  See what this repo needs
+                </a>
+              </>
+            )}
+            {!error && issues.length === 0 && (
+              <p className="text-quiet">
+                No open issue waits here.{" "}
+                <Out href={`https://github.com/${repo}/issues/new/choose`}>Write one on GitHub</Out>
+              </p>
+            )}
+            {ready.length > 0 && rows(ready)}
+            {rest.length > 0 && (
+              <Fold
+                className="mt-4"
+                open={ready.length === 0 && !error}
+                title={
+                  rest.length === 1 ? "1 issue is not ready" : `${rest.length} issues are not ready`
+                }
+              >
+                {rows(rest)}
+              </Fold>
+            )}
+          </section>
+        );
+      })}
+      {picked.length > 0 && (
+        <div className="sticky bottom-0 mt-auto flex items-center justify-between gap-4 border-t border-ink bg-bg py-4">
+          <span>
+            {picked.length} chosen, up to about {costOfAll(picked)}
+          </span>
+          <Button variant="main" onClick={() => setReading(true)}>
+            Read and start
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function IssueRow({ repo, issue }: { repo: string; issue: BacklogIssue }) {
+  const { number, title, url, criteria, problem, stopped } = issue;
+  const count = criteria.length === 1 ? "1 criterion" : `${criteria.length} criteria`;
+  return (
+    <Fold
+      className="min-w-0 flex-1"
+      title={
+        <>
+          <span className="min-w-0 font-semibold wrap-anywhere">{title}</span>
+          <span className={problem || stopped ? "font-semibold" : "text-quiet"}>
+            {problem ? "Not ready" : stopped ? "Stopped before" : count}
+          </span>
+        </>
+      }
+    >
+      {problem && <Plain className="mb-3">{problem}</Plain>}
+      <ul className="grid gap-1.5">
+        {criteria.map(({ id, text }) => (
+          <li key={id}>
+            <span className="font-semibold">{id}</span> {text}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Refine repo={repo} number={number} />
+        <Out href={url} className="ml-2">
+          Issue #{number}
+        </Out>
+      </div>
+    </Fold>
+  );
+}

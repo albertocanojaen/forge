@@ -5,6 +5,7 @@ import { call, messageOf } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
 import {
+  Done,
   Loading,
   Out,
   Page,
@@ -16,6 +17,7 @@ import {
 } from "../components/parts.js";
 import { Signal } from "../components/sidebar.js";
 import { repoLink } from "../links.js";
+import { BUTTONS, useMergeActions, useMerges } from "../merge/merges.js";
 import { needsYou, STATES, useStories } from "./state.js";
 import { provenOf } from "./stories-view.js";
 
@@ -144,14 +146,29 @@ type DecisionProps = { repo: string; story: Story; onStop: () => void };
 /** The column with what a person can do. */
 function Decision({ repo, story, onStop }: DecisionProps) {
   const { number, url, state, pull, run, proof } = story;
+  const { data } = useMerges(repo, pull?.state === "OPEN");
+  const { busy, done, problem, merge } = useMergeActions(repo);
+  const open = data?.pulls.find((one) => one.number === pull?.number);
+  const method = open && "method" in open.route ? open.route.method : undefined;
   return (
     <aside
       aria-label="Decision"
       className="flex w-[340px] flex-none flex-col border-l border-line px-8 pt-8 pb-6 max-lg:w-auto max-lg:border-t max-lg:border-l-0 max-lg:px-10 max-md:px-5"
     >
+      {done && <Done>{done}</Done>}
+      {problem && <Problem text={problem} />}
       <div className="mb-6 grid gap-2 *:h-11 *:justify-center">
+        {open && method && !open.blocker && (
+          <Button
+            variant={state === "review" ? "main" : "plain"}
+            disabled={busy !== undefined}
+            onClick={() => merge(open)}
+          >
+            {busy === undefined ? `${BUTTONS[method]} into ${open.base}` : "Merging"}
+          </Button>
+        )}
         {pull && (
-          <Button asChild variant={state === "review" ? "main" : "plain"}>
+          <Button asChild variant={state === "review" && !method ? "main" : "plain"}>
             <Out href={pull.url} className="no-underline">
               {state === "review" ? "Review pull request" : "Pull request"} #{pull.number}
             </Out>
@@ -170,6 +187,7 @@ function Decision({ repo, story, onStop }: DecisionProps) {
           </Out>
         </Button>
       </div>
+      {open?.blocker && <Fact title="Not ready to merge">{open.blocker}</Fact>}
       {state === "running" && (
         <Fact title="Stop">
           <StopRun path={`repos/${repo}/stories/${number}/stop`} onStop={onStop} />

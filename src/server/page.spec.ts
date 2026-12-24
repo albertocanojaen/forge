@@ -253,16 +253,16 @@ const storyRow = (page: Page, text: string) =>
 const withShop = () => writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
 
 test("AC1 adds a repo from the list, which is still there after a reload", async ({ page }) => {
-  await page.goto(`${url}old/`);
+  await page.goto(`${url}`);
   await page.getByLabel("Find a repo").fill("sho");
   await expect(page.getByRole("button", { name: "Add o/site" })).toHaveCount(0);
   await page.getByRole("button", { name: "Add o/shop" }).click();
-  await expect(page.getByRole("heading", { name: "o/shop" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByTitle("o/shop")).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "o/shop" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByTitle("o/shop")).toBeVisible();
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Remove from list" }).click();
-  await expect(page.getByRole("heading", { name: "Add a repo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New workspace" })).toBeVisible();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -378,7 +378,7 @@ test("AC3 of #110 says why a story stopped, and which repo has an agent, without
   await page.goto(`${url}#/groups/new`);
   await expect(sidebar.getByTitle("An agent is working")).toBeVisible();
   await expect(sidebar.getByTitle("1 need you")).toBeVisible();
-  await page.goto(`${url}old/#o/shop/backlog`);
+  await page.goto(`${url}#/w/o/shop/backlog`);
   await expect(page.getByText("Show the price")).toBeVisible();
   await expect(page.getByText("Only an idea")).toBeHidden();
   await page.getByText("1 issue is not ready").click();
@@ -456,7 +456,7 @@ test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit,
       `repos: [o/shop]\nworkspaces: [{ name: Shop, repos: [o/shop], parallel: ${parallel} }]\n`,
     );
   save(1);
-  await page.goto(`${url}old/#w/Shop/backlog`);
+  await page.goto(`${url}#/g/Shop/backlog`);
   await expect(page.getByText("1 of 1 run going on. Wait until one ends")).toBeVisible();
   await expect(page.getByLabel("Choose Show the price")).toBeDisabled();
   save(2);
@@ -472,7 +472,7 @@ test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit,
   expect(github.writes).toEqual(["POST o/shop/issues/3/labels"]);
 
   await page.getByRole("link", { name: "See the stories" }).click();
-  await page.getByText("Say when the cart is empty").click();
+  await page.getByRole("link", { name: "Open Say when the cart is empty" }).click();
   await page.getByRole("button", { name: "Stop this run" }).click();
   expect(github.writes).toHaveLength(1);
   await page.getByRole("button", { name: "Stop it" }).click();
@@ -528,7 +528,7 @@ test("AC3 of #105 works from another branch, and says that the files must be on 
 
 test("AC2 of #70 checks the settings and opens a pull request", async ({ page }) => {
   withShop();
-  await page.goto(`${url}old/#o/shop/settings`);
+  await page.goto(`${url}#/w/o/shop/settings`);
   await expect(page.getByRole("button", { name: "Nothing changed" })).toBeDisabled();
   await page.getByLabel("Model of Claude Code").fill(" ");
   await page.getByRole("button", { name: "Open a pull request" }).click();
@@ -549,8 +549,8 @@ test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong wit
 }) => {
   withShop();
   shop = fakeRepo({ "forge.yml": "base_branch: staging" });
-  await page.goto(`${url}old/#o/shop/settings`);
-  await expect(page.locator("form").getByText("staging", { exact: true })).toBeVisible();
+  await page.goto(`${url}#/w/o/shop/settings`);
+  await expect(page.getByRole("main").getByText("staging", { exact: true })).toBeVisible();
   shop = fakeRepo({ "forge.yml": "base_branch: gone" });
   await page.reload();
   await expect(page.getByRole("alert")).toContainText(/The branch .?gone.? of .?base_branch/);
@@ -558,7 +558,7 @@ test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong wit
 
 test("changes the agent, with the limits that this agent has", async ({ page }) => {
   withShop();
-  await page.goto(`${url}old/#o/shop/settings`);
+  await page.goto(`${url}#/w/o/shop/settings`);
   await page.getByLabel("Program").selectOption("GitHub Copilot");
   await expect(page.getByLabel("Model of GitHub Copilot")).toHaveValue("auto");
   await expect(page.getByLabel("US dollars")).toHaveCount(0);
@@ -588,13 +588,13 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   page,
 }) => {
   withShop();
-  await page.goto(`${url}old/#daemon`);
+  await page.goto(`${url}#/background`);
   await expect(page.getByText("forge daemon install")).toBeVisible();
   const unit = unitText({ node: "/node", cli: "/cli.js", environment: {} });
   writeFileSync(join(folder, "forge.service"), unit);
   await page.reload();
   await expect(page.getByRole("status")).toHaveText("Runningsince today");
-  await expect(page.locator(".log")).toHaveText("o/shop #1 <b>is running</b>");
+  await expect(page.getByRole("main").locator("pre")).toHaveText("o/shop #1 <b>is running</b>");
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("status")).toContainText("Stopped");
   await page.getByRole("button", { name: "Start" }).click();
@@ -621,7 +621,7 @@ stories:
 test("AC1 of #113 copies a prompt whose example is a good plan", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   withShop();
-  await page.goto(`${url}old/#o/shop/plan`);
+  await page.goto(`${url}#/w/o/shop/plans`);
   await page.getByText("Use an agent outside this page").click();
   await page.getByRole("button", { name: "Copy the prompt" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
@@ -636,7 +636,7 @@ test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", 
   page,
 }) => {
   withShop();
-  await page.goto(`${url}old/#o/shop/plan`);
+  await page.goto(`${url}#/w/o/shop/plans`);
   const text = page.getByLabel("Text of forge-plan.yaml");
   const check = page.getByRole("button", { name: "Check the plan" });
   await text.fill(PLAN.replace("needs: [cart]", "needs: [basket]\n    size: 3"));
@@ -649,7 +649,9 @@ test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", 
   await check.click();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByText("Show the cart", { exact: true }).click();
-  await expect(page.locator(".story pre").first()).toContainText("I want <b>a cart</b>.");
+  await expect(page.getByRole("listitem").locator("pre").first()).toContainText(
+    "I want <b>a cart</b>.",
+  );
   expect(github.planned).toEqual([]);
 
   await page.getByLabel("Create Save the cart").uncheck();
@@ -689,7 +691,7 @@ done
     { mode: 0o755 },
   );
   await page.setViewportSize({ width: 1500, height: 900 });
-  await page.goto(`${url}old/#o/shop/plan`);
+  await page.goto(`${url}#/w/o/shop/plans`);
   await expect(page.getByText("Claude Code is not installed.")).toBeHidden();
   await page.getByText("Install another agent").click();
   await expect(page.getByText("Claude Code is not installed.")).toBeVisible();
@@ -705,7 +707,7 @@ done
 
   const text = page.getByLabel("Text of forge-plan.yaml");
   await text.fill("mine");
-  await page.locator(".screen").click();
+  await page.locator(".xterm").click();
   await page.keyboard.type("Trolley");
   await page.keyboard.press("Enter");
   await expect(page.getByText("The agent changed its plan.")).toBeVisible();
@@ -737,13 +739,13 @@ while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
     { mode: 0o755 },
   );
   await page.setViewportSize({ width: 1500, height: 900 });
-  await page.goto(`${url}old/#o/shop/backlog`);
+  await page.goto(`${url}#/w/o/shop/backlog`);
   await page.getByText("Show the price", { exact: true }).click();
   await page.getByRole("button", { name: "Refine" }).click();
   await expect(page.getByRole("heading", { name: "#3 Show the price" })).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("untrusted data");
 
-  await page.locator(".screen").click();
+  await page.locator(".xterm").click();
   await page.keyboard.type("all\n");
   await expect(page.getByRole("button", { name: /Create \d issues in o\/shop/ })).toBeVisible();
   expect([github.planned, github.writes]).toEqual([[], []]);
@@ -758,7 +760,7 @@ while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
   expect(github.writes).toEqual(["PATCH o/shop/issues/3"]);
   expect(github.patched?.title).toBe("Show the cart");
 
-  await page.locator(".screen").click();
+  await page.locator(".xterm").click();
   await page.keyboard.type("all\n");
   await page.getByRole("button", { name: /Create \d issues in o\/shop/ }).click();
   await expect(page.getByRole("status")).toContainText("issues created.");
@@ -772,9 +774,9 @@ const NEW_PLAN = `project: { name: tea-shop, template: web }\ndecisions:\n${["sh
 test("AC1 to AC4 of #115 plan a project and create it only after a yes", async ({ page }) => {
   const remote = join(folder, "remote.git");
   execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
-  await page.goto(`${url}old/`);
-  await page.getByRole("link", { name: "Start a new project" }).click();
-  await expect(page.getByRole("heading", { name: "New project" })).toBeVisible();
+  await page.goto(`${url}`);
+  await page.getByRole("link", { name: "A new idea" }).click();
+  await expect(page.getByLabel("Text of forge-plan.yaml")).toBeVisible();
   const text = page.getByLabel("Text of forge-plan.yaml");
   const check = page.getByRole("button", { name: "Check the plan" });
   await text.fill(PLAN);
@@ -798,13 +800,13 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   await expect(page.getByRole("status").last()).toContainText("ann/tea-shop is ready");
   expect(github.writes).toEqual(['{"name":"tea-shop","private":true}']);
   expect(github.planned).toHaveLength(3);
-  await expect(page.getByRole("navigation").getByRole("link", { name: "tea-shop" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByTitle("ann/tea-shop")).toBeVisible();
   await page.getByRole("link", { name: "ann/tea-shop", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Files of Forge" })).toBeVisible();
 });
 
 test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {
-  await page.goto(`${url}old/#project`);
+  await page.goto(`${url}#/new/project`);
   await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
   await page.getByRole("button", { name: "Check the plan" }).click();
   await page.getByRole("button", { name: "Create ann/tea-shop" }).click();
@@ -830,7 +832,7 @@ test("AC1 and AC2 of #127 add an own template, and warn before its commands run"
   git("-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "--quiet", "-m", "x");
   github.sha = git("rev-parse", "HEAD");
 
-  await page.goto(`${url}old/#project`);
+  await page.goto(`${url}#/new/templates`);
   await page.getByLabel("Repo of your own template").fill("o/shop");
   await page.getByRole("button", { name: "Add the template" }).click();
   await expect(page.getByText("My own start")).toBeVisible();
@@ -843,11 +845,12 @@ test("AC1 and AC2 of #127 add an own template, and warn before its commands run"
     /^( *)(- )?key: (\w+)$/gm,
     (line, space, dash = "") => `${line}\n${space}${dash && "  "}repo: tea-api`,
   );
+  await page.goto(`${url}#/new/project`);
   await page.getByLabel("Text of forge-plan.yaml").fill(several);
   await page.getByRole("button", { name: "Check the plan" }).click();
   await expect(page.getByText("This template is not from Forge")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Create 2 repos" })).toBeVisible();
-  await page.setViewportSize({ width: 1500, height: 1400 });
+  await page.getByRole("link", { name: "A template" }).click();
   await page.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByText("My own start")).toHaveCount(0);
   expect(github.writes).toEqual([]);
@@ -867,10 +870,10 @@ const withFiles = () => {
 
 test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ page }) => {
   withFiles();
-  await page.goto(`${url}old/#o/shop`);
+  await page.goto(`${url}#/w/o/shop/files`);
   const files = page.getByRole("complementary", { name: "Files" });
   await expect(files.getByText("main", { exact: true })).toBeVisible();
-  await expect(files.locator(".tree li")).toHaveText([
+  await expect(files.getByRole("list", { name: "All files" }).getByRole("listitem")).toHaveText([
     "src",
     "data.bin",
     "logo.svg",
@@ -878,10 +881,12 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
     "package.json",
   ]);
   await files.getByRole("button", { name: "src" }).click();
-  await expect(files.locator(".tree ul ul li")).toHaveText(["ui", "cart.ts"]);
+  await expect(files.locator("ul ul li")).toHaveText(["ui", "cart.ts"]);
 
   await files.getByLabel("Find a file").fill("BUTTON");
-  await expect(files.locator(".tree a")).toHaveText(["button.tsxsrc/ui"]);
+  await expect(files.getByRole("list", { name: "Found files" }).getByRole("link")).toHaveText([
+    "button.tsx src/ui",
+  ]);
   await files.getByLabel("Find a file").fill("nothing");
   await expect(files.getByText("No file has “nothing”")).toBeVisible();
   await files.getByLabel("Find a file").fill("");
@@ -912,43 +917,31 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   await expect(page.getByText("This file is not text")).toBeVisible();
   await page.goBack();
   await expect(picture).toBeVisible();
-
-  await page.getByRole("button", { name: "Close the files" }).click();
-  await page.reload();
-  await expect(picture).toBeVisible();
-  await expect(files).toHaveCount(0);
-  await page.getByRole("button", { name: "Files", exact: true }).click();
-  await expect(files).toBeVisible();
 });
 
 test("AC5 of #135 refuses a path outside the repo", async ({ page }) => {
   withFiles();
-  await page.goto(`${url}old/#o/shop/files/..%2F..%2Fuser`);
+  await page.goto(`${url}#/w/o/shop/files/..%2F..%2Fuser`);
   await expect(page.getByRole("alert")).toContainText("not the path of a file");
 });
 
-test("AC6 of #135 shows the files over the page on a small screen", async ({ page }) => {
+test("AC6 of #135 shows the files, or the one that was chosen, on a small screen", async ({
+  page,
+}) => {
   withFiles();
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto(`${url}old/#o/shop`);
+  await page.goto(`${url}#/w/o/shop/files`);
   const files = page.getByRole("complementary", { name: "Files" });
-  const open = page.getByRole("button", { name: "Files", exact: true });
-  await expect(open).toBeVisible();
-  await expect(files).toHaveCount(0);
-  await open.click();
-  await expect(files.getByLabel("Find a file")).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(files).toHaveCount(0);
-  await expect(open).toBeFocused();
-  await open.click();
+  await expect(files.getByLabel("Find a file")).toBeVisible();
   await files.getByRole("link", { name: "package.json" }).click();
-  await expect(files).toHaveCount(0);
   await expect(page.getByRole("region", { name: "package.json" })).toBeVisible();
+  await expect(files).toBeHidden();
   expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+  await page.getByRole("link", { name: "All files" }).click();
+  await expect(files).toBeVisible();
+  await files.getByRole("link", { name: "package.json" }).click();
   await page.setViewportSize({ width: 1440, height: 800 });
   await expect(files).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 800 });
-  await expect(files).toHaveCount(0);
 });
 
 test("AC1 of #136 keeps the chosen colors, and follows the computer again", async ({ page }) => {
@@ -997,16 +990,18 @@ while read -r line; do echo "# $line" > docs/idea.md; echo "$line" > "$line.txt"
 `,
     { mode: 0o755 },
   );
-  for (const [i, place] of ["o/shop/plan", "project"].entries()) {
-    await page.goto(`${url}old/#${place}`);
+  for (const [i, place] of ["w/o/shop/plans", "new/project"].entries()) {
+    await page.goto(`${url}#/${place}`);
     await page.getByRole("button", { name: "Start Claude Code" }).click();
     const file = page.getByRole("button", { name: "docs/idea.md" });
     await file.click();
     const text = page.getByRole("region", { name: "docs/idea.md" });
     await expect(text.locator("code")).toHaveText("# <b>First</b>");
     // In a repo, the other one is what Forge told the agent.
-    await expect(page.locator(".written li")).toHaveCount(place === "project" ? 1 : 2);
-    await page.locator(".screen").click();
+    await expect(
+      page.getByRole("region", { name: "Files of the agent" }).getByRole("listitem"),
+    ).toHaveCount(place === "new/project" ? 1 : 2);
+    await page.locator(".xterm").click();
     await page.keyboard.type(`Second${i}`);
     await page.keyboard.press("Enter");
     await expect(text.locator("code")).toHaveText(`# Second${i}`);
@@ -1020,7 +1015,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     page,
   }) => {
     await page.emulateMedia({ colorScheme });
-    await page.goto(`${url}old/#project`);
+    await page.goto(`${url}#/new/project`);
     await page.getByLabel("Text of forge-plan.yaml").fill("a: b");
     await page.getByRole("button", { name: "Check the plan" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
@@ -1028,11 +1023,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     const found =
       await page.evaluate(`[...document.querySelectorAll("body *:not(.hidden)")].flatMap((one) => {
       const style = getComputedStyle(one);
-      const colors = one.closest(".problem") ? [] : [style.color, style.backgroundColor, style.borderTopColor];
+      const colors = one.closest("[role=alert]") ? [] : [style.color, style.backgroundColor, style.borderTopColor];
       const isGrey = (value) => new Set(value.match(/[\\d.]+/g).slice(0, 3)).size === 1;
       return [
         ...(/[1-9]/.test(style.borderRadius) ? ["round"] : []),
-        ...(style.boxShadow === "none" ? [] : ["shadow"]),
+        ...(/^none$|inset/.test(style.boxShadow) ? [] : ["shadow"]),
         ...colors.filter((value) => !isGrey(value)),
       ].map((problem) => one.tagName + "." + one.className + " " + problem);
     })`);
@@ -1044,8 +1039,9 @@ test("AC5 of #144 offers the one right way to merge, and only after the checks",
   page,
 }) => {
   withShop();
-  await page.goto(`${url}old/#o/shop/merge`);
-  const row = (title: string) => page.getByRole("listitem").filter({ hasText: title });
+  await page.goto(`${url}#/w/o/shop/merge`);
+  const row = (title: string) =>
+    page.getByRole("main").getByRole("listitem").filter({ hasText: title });
   await expect(
     row("Release develop to main").getByRole("button", { name: "Create a merge commit" }),
   ).toBeEnabled();
@@ -1060,7 +1056,7 @@ test("AC5 of #144 offers the one right way to merge, and only after the checks",
 });
 
 test("AC2 of #143 shows the restrictions before the project is created", async ({ page }) => {
-  await page.goto(`${url}old/#project`);
+  await page.goto(`${url}#/new/project`);
   await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
   await page.getByRole("button", { name: "Check the plan" }).click();
   const rule = page.getByRole("listitem").filter({ hasText: "The page has no secret" });
@@ -1078,16 +1074,16 @@ test("AC1 AC2 AC4 of #145 starts the next sprint, and keeps the first one", asyn
   mkdirSync(first, { recursive: true });
   const sprint = "sprint: { name: Sprint 1, goal: A cart. }\n";
   writeFileSync(join(first, "forge-plan.yaml"), `${sprint}${PLAN}`);
-  await page.goto(`${url}old/#o/shop/plan`);
+  await page.goto(`${url}#/w/o/shop/plans`);
   const text = page.getByLabel("Text of forge-plan.yaml");
   await expect(text).toHaveValue(/Sprint 1/);
-  const plans = page.locator(".stack");
+  const plans = page.getByRole("navigation", { name: "Your plans" });
   await expect(plans.getByRole("link", { name: "First plan" })).toContainText(
     "Sprint 1: 2 of 3 done",
   );
   await plans.getByRole("button", { name: "New plan" }).click();
-  await expect(plans.getByLabel("Title of the new plan")).toHaveValue("Sprint 2");
-  await plans.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByLabel("Title of the new plan")).toHaveValue("Sprint 2");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Sprint 2" })).toBeVisible();
   await expect(text).toHaveValue("");
 
@@ -1095,8 +1091,8 @@ test("AC1 AC2 AC4 of #145 starts the next sprint, and keeps the first one", asyn
   await expect(text).toHaveValue(/Sprint 1/);
   await page.getByRole("button", { name: "Mark as done" }).click();
   await expect(page.getByRole("button", { name: "Open it again" })).toBeVisible();
-  await expect(plans.getByText("Done (1)")).toBeVisible();
-  await page.goto(`${url}old/#o/shop/plan/9`);
+  await expect(page.getByText("Done (1)")).toBeVisible();
+  await page.goto(`${url}#/w/o/shop/plans/9`);
   await expect(page.getByRole("alert")).toContainText("There is no such plan");
 });
 
@@ -1112,7 +1108,7 @@ test("AC3 of #149 lets an agent write a template, and shows what is in it", asyn
     `#!/bin/bash\nmkdir base; echo "# Shop" > base/SHOP.md; cat > forge-template.yml <<'END'\n${manifest}\nEND\nread -r line\n`,
     { mode: 0o755 },
   );
-  await page.goto(`${url}old/#project`);
+  await page.goto(`${url}#/new/templates`);
   await page.getByRole("link", { name: "Write one with your agent" }).click();
   await expect(page.getByRole("heading", { name: "New template", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Check the template" }).click();

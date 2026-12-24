@@ -3,12 +3,15 @@ import type { RepoStories } from "../../../../src/server/app.js";
 import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Empty, Loading, Page, PageHeader, Problem, Tabs } from "../components/parts.js";
-import { groupLink, oldLink } from "../links.js";
+import { groupLink } from "../links.js";
 import { useGroups } from "../lists.js";
 import { isWorking } from "../repo/state.js";
 import { StoriesView } from "../repo/stories-view.js";
 
-const TABS = [["", "Stories"]] as const;
+const TABS = [
+  ["", "Stories"],
+  ["backlog", "Backlog"],
+] as const;
 
 type Props = { name: string; view: string; children: ReactNode };
 
@@ -67,7 +70,7 @@ export function GroupStories({ name }: { name: string }) {
       {stories?.length === 0 && (
         <Empty text="No story has started in these repos yet.">
           <Button asChild variant="main">
-            <a href={oldLink(`w/${encodeURIComponent(name)}/backlog`)}>Choose issues to start</a>
+            <a href={groupLink(name, "backlog")}>Choose issues to start</a>
           </Button>
         </Empty>
       )}

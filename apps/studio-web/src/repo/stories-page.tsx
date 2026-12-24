@@ -1,6 +1,6 @@
 import { Button } from "../components/button.js";
 import { Empty, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
-import { oldLink, repoLink } from "../links.js";
+import { repoLink } from "../links.js";
 import { useStories } from "./state.js";
 import { StoriesView, titleOf } from "./stories-view.js";
 
@@ -19,7 +19,7 @@ export function StoriesPage({ repo }: { repo: string }) {
           </Out>
         </Button>
         <Button asChild variant={stories?.length === 0 ? "plain" : "main"}>
-          <a href={oldLink(`${repo}/backlog`)}>Start a story</a>
+          <a href={repoLink(repo, "backlog")}>Start a story</a>
         </Button>
       </PageHeader>
       {error && <Problem text={error} retry={reload} />}

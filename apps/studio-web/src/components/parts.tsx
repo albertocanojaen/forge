@@ -18,7 +18,7 @@ export function Text({ children }: { children: string }) {
 }
 
 export const Code = ({ children }: { children: ReactNode }) => (
-  <code className="type-code">{children}</code>
+  <code className="type-code wrap-anywhere">{children}</code>
 );
 
 /** The room of a screen. */

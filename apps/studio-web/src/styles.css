@@ -114,3 +114,22 @@
   font-stretch: 112%;
   letter-spacing: -0.01em;
 }
+
+/* The names are those of the highlighter in `source.tsx`. Weight says what other editors say with color. */
+@layer components {
+  .hljs-comment,
+  .hljs-quote {
+    color: var(--quiet);
+  }
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-built_in,
+  .hljs-type,
+  .hljs-section,
+  .hljs-strong {
+    font-weight: 600;
+  }
+  .hljs-deletion {
+    color: var(--bad);
+  }
+}
