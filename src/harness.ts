@@ -175,7 +175,15 @@ export async function harness(options: HarnessOptions): Promise<number> {
     }
     if (command === "add") {
       const mcps = listOf(values.with);
-      for (const name of names) bundles[name] = { mcps: mcps ?? bundles[name]?.mcps ?? [] };
+      const offers = (name: string, mcp: string) =>
+        index.bundles.find(({ id }) => id === name)?.mcps.some(({ id }) => id === mcp);
+      for (const name of names) {
+        // A server that no bundle offers stays, so that the message below says it.
+        const own = mcps?.filter(
+          (mcp) => offers(name, mcp) || !names.some((other) => offers(other, mcp)),
+        );
+        bundles[name] = { mcps: own ?? bundles[name]?.mcps ?? [] };
+      }
     }
     if (command === "remove") {
       for (const name of names) {

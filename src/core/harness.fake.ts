@@ -48,8 +48,8 @@ export function fakeCatalog({ skill = "one\n", version = "1.0.0", extra = [] as 
         },
       },
       {
-        ...{ id: "build", step: "Build", description: "Build a story", conflicts: [], mcps },
-        environments: { "claude-code": claude([]), opencode },
+        ...{ id: "build", step: "Build", description: "Build a story", conflicts: [], mcps: [] },
+        environments: { "claude-code": { ...claude([]), optional: [] }, opencode },
       },
     ],
   };
