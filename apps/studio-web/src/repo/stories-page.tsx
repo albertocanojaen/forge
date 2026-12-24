@@ -1,12 +1,20 @@
+import { Navigate } from "@tanstack/react-router";
 import { Button } from "../components/button.js";
 import { Empty, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
+import { isSetUp, useChecks } from "../health/checks.js";
 import { repoLink } from "../links.js";
 import { useStories } from "./state.js";
 import { StoriesView, titleOf } from "./stories-view.js";
 
 export function StoriesPage({ repo }: { repo: string }) {
   const { data, error, reload } = useStories(repo, true);
-  const stories = data?.stories;
+  const checks = useChecks(repo);
+  const isEmpty = data?.stories.length === 0;
+  const stories = isEmpty && !checks.data && !checks.error ? undefined : data?.stories;
+  // There is nothing to see here before Forge is set up, so the first screen says how.
+  if (isEmpty && checks.data && !isSetUp(checks.data.checks)) {
+    return <Navigate to={repoLink(repo, "health").slice(1)} replace />;
+  }
   return (
     <Page>
       <PageHeader
@@ -23,7 +31,7 @@ export function StoriesPage({ repo }: { repo: string }) {
         </Button>
       </PageHeader>
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading the stories</Loading>}
+      {!stories && !error && <Loading>Reading the stories</Loading>}
       {stories?.length === 0 && (
         <Empty
           text={

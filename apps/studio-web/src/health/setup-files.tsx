@@ -9,12 +9,24 @@ import { PullDone, useSend } from "../components/pull.js";
 type Chosen = { work?: string; target?: string };
 
 /** The files that Forge needs in a repo, which go there in a pull request. */
-export function SetupFiles({ repo }: { repo: string }) {
+export const SetupFiles = ({ repo }: { repo: string }) => (
+  <Section title="Files of Forge">
+    <SetupFilesBody repo={repo} />
+  </Section>
+);
+
+type BodyProps = {
+  repo: string;
+  /** The screen says already what comes after the files. */
+  guided?: boolean;
+};
+
+export function SetupFilesBody({ repo, guided = false }: BodyProps) {
   const [choice, setChoice] = useState<Chosen>({});
   const query = new URLSearchParams(choice).toString();
   const { data, error, reload } = useLoad<Setup>(`repos/${repo}/setup${query && `?${query}`}`);
   return (
-    <Section title="Files of Forge">
+    <>
       {error && <Problem text={error} retry={reload} />}
       {!data && !error && <Loading>Reading the files of the repo</Loading>}
       {(data || choice.work) && (
@@ -25,8 +37,15 @@ export function SetupFiles({ repo }: { repo: string }) {
           onChoose={setChoice}
         />
       )}
-      {data && <Files key={`${data.base.branch} ${data.base.sha}`} repo={repo} setup={data} />}
-    </Section>
+      {data && (
+        <Files
+          key={`${data.base.branch} ${data.base.sha}`}
+          repo={repo}
+          setup={data}
+          guided={guided}
+        />
+      )}
+    </>
   );
 }
 
@@ -100,7 +119,7 @@ function BranchChoice({ setup, work, onChoose }: BranchProps) {
 const WORDS = { new: "New", same: "Already right", different: "Replaces your file" };
 const count = (files: number) => (files === 1 ? "1 file" : `${files} files`);
 
-function Files({ repo, setup }: { repo: string; setup: Setup }) {
+function Files({ repo, setup, guided }: { repo: string; setup: Setup; guided: boolean }) {
   const { files, found, todo, base, work } = setup;
   // A file that somebody wrote is only replaced when a person chooses it.
   const [paths, setPaths] = useState(
@@ -161,15 +180,17 @@ function Files({ repo, setup }: { repo: string; setup: Setup }) {
               : `Open a pull request with ${count(paths.length)}`}
         </Button>
       )}
-      <Fold title="What is left to do after that" className="mt-2">
-        <ol className="grid list-decimal gap-1 pl-4">
-          {todo.map((step) => (
-            <li key={step}>
-              <Text>{step}</Text>
-            </li>
-          ))}
-        </ol>
-      </Fold>
+      {!guided && (
+        <Fold title="What is left to do after that" className="mt-2">
+          <ol className="grid list-decimal gap-1 pl-4">
+            {todo.map((step) => (
+              <li key={step}>
+                <Text>{step}</Text>
+              </li>
+            ))}
+          </ol>
+        </Fold>
+      )}
     </>
   );
 }

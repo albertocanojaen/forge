@@ -1,41 +1,41 @@
 import { useState } from "react";
-import { call, messageOf, useLoad } from "../api.js";
+import { call, messageOf } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input } from "../components/form.js";
 import { Loading, Page, Plain, Problem, Section } from "../components/parts.js";
-import { encodePath, NEW_TEMPLATE, TEMPLATES } from "../links.js";
+import { encodePath, NEW_PROJECT, NEW_TEMPLATE, TEMPLATES } from "../links.js";
 import { Start } from "./start.js";
-
-type Template = {
-  id: string;
-  name: string;
-  description: string;
-  commands: string[];
-  /** The template that this one extends. */
-  parent?: string;
-  /** Only an own one has it. */
-  sha?: string;
-  problem?: string;
-};
+import { DRAFT, saveStart, useTemplates } from "./templates.js";
 
 export function TemplatesPage() {
-  const { data, error, reload } = useLoad<{ templates: Template[] }>("new/templates", () => 60);
+  const { data, error, reload } = useTemplates();
   const [repo, setRepo] = useState("");
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const change = async (method: "PUT" | "DELETE", name: string) => {
+  const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setProblem(undefined);
     try {
-      await call(`new/templates/${encodePath(name)}`, method);
-      if (method === "PUT") setRepo("");
-      reload();
+      await work();
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
       setBusy(false);
     }
   };
+  const change = (method: "PUT" | "DELETE", name: string) =>
+    run(async () => {
+      await call(`new/templates/${encodePath(name)}`, method);
+      if (method === "PUT") setRepo("");
+      reload();
+    });
+  const start = (template: string, name: string) =>
+    run(async () => {
+      const title = `${name} project`.slice(0, 80);
+      const { id } = await call<{ id: number }>(`plans/${DRAFT}`, "POST", { title });
+      await saveStart(id, { template, parts: [] });
+      location.hash = `${NEW_PROJECT}/${id}`;
+    });
   return (
     <Page>
       <Start way={TEMPLATES}>
@@ -50,31 +50,46 @@ export function TemplatesPage() {
         >
           {!data && !error && <Loading>Reading the templates</Loading>}
           <ul className="border-t border-ink">
-            {data?.templates.map(({ id, name, description, commands, parent, sha, problem }) => (
-              <li key={id} className="border-b border-line py-4">
-                <h3 className="text-[15px] font-[650]">
-                  {name} <span className="font-normal text-quiet">{id}</span>
-                </h3>
-                {problem ? <Problem text={problem} /> : <p>{description}</p>}
-                {parent && <p className="text-quiet">Extends {parent}.</p>}
-                {sha && (
-                  <>
-                    <p className="mt-2 mb-2 text-quiet">
-                      Commit {sha.slice(0, 10)}. A new project runs:
-                    </p>
-                    <Plain>{commands.join("\n")}</Plain>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button disabled={busy} onClick={() => change("PUT", id)}>
-                        Take the newest commit
-                      </Button>
-                      <Button disabled={busy} onClick={() => change("DELETE", id)}>
-                        Remove
-                      </Button>
-                    </div>
-                  </>
-                )}
-              </li>
-            ))}
+            {data?.templates.map(
+              ({ id, name, description, commands, parts, parent, sha, problem }) => (
+                <li key={id} className="border-b border-line py-4">
+                  <h3 className="text-[15px] font-[650]">
+                    {name} <span className="font-normal text-quiet">{id}</span>
+                  </h3>
+                  {problem ? <Problem text={problem} /> : <p>{description}</p>}
+                  {parent && <p className="text-quiet">Extends {parent}.</p>}
+                  {parts.length > 0 && (
+                    <p className="text-quiet">Parts: {parts.map((one) => one.id).join(", ")}.</p>
+                  )}
+                  {!problem && (
+                    <Button
+                      className="mt-3"
+                      aria-label={`Start a project from ${name}`}
+                      disabled={busy}
+                      onClick={() => start(id, name)}
+                    >
+                      Start a project
+                    </Button>
+                  )}
+                  {sha && (
+                    <>
+                      <p className="mt-2 mb-2 text-quiet">
+                        Commit {sha.slice(0, 10)}. A new project runs:
+                      </p>
+                      <Plain>{commands.join("\n")}</Plain>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button disabled={busy} onClick={() => change("PUT", id)}>
+                          Take the newest commit
+                        </Button>
+                        <Button disabled={busy} onClick={() => change("DELETE", id)}>
+                          Remove
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              ),
+            )}
           </ul>
         </Section>
         <form

@@ -33,7 +33,7 @@ export function StoriesView({ stories, showRepo = false }: Props) {
   const proven = stories.reduce((sum, story) => sum + provenOf(story), 0);
   return (
     <>
-      <div className="mt-7 grid grid-cols-4 border-t border-b border-t-ink border-b-line max-md:grid-cols-2">
+      <div className="mt-7 grid grid-cols-4 border-t border-b border-t-ink border-b-line @max-md:grid-cols-2">
         <Figure value={`${count(({ state }) => state === "merged")} of ${stories.length}`}>
           stories merged
         </Figure>
@@ -62,7 +62,7 @@ export function StoriesView({ stories, showRepo = false }: Props) {
 }
 
 const Figure = ({ value, children }: { value: ReactNode; children: ReactNode }) => (
-  <div className="border-line py-3.5 pr-4 pl-5 not-first:border-l first:pl-0 max-md:odd:border-l-0 max-md:odd:pl-0">
+  <div className="border-line py-3.5 pr-4 pl-5 not-first:border-l first:pl-0 @max-md:odd:border-l-0 @max-md:odd:pl-0">
     <div className="type-question tracking-normal">{value}</div>
     <span className="text-quiet">{children}</span>
   </div>
@@ -72,8 +72,8 @@ function Row({ story, showRepo }: { story: Listed; showRepo: boolean }) {
   const { number, title, state, proof, reason, repo } = story;
   const why = state === "stopped" ? reason?.split("\n", 1)[0] : undefined;
   return (
-    <li className="grid min-h-19 grid-cols-[1fr_120px_96px_148px] items-center gap-6 border-b border-line max-md:grid-cols-[1fr_auto] max-md:gap-x-4 max-md:gap-y-1 max-md:py-4">
-      <div className="min-w-0 py-2.5 max-md:col-span-2 max-md:py-0">
+    <li className="grid min-h-19 grid-cols-[1fr_120px_96px_148px] items-center gap-6 border-b border-line @max-md:grid-cols-[1fr_auto] @max-md:gap-x-4 @max-md:gap-y-1 @max-md:py-4">
+      <div className="min-w-0 py-2.5 @max-md:col-span-2 @max-md:py-0">
         <h3 className="text-[15px] leading-[22px] font-[650] wrap-anywhere">{title}</h3>
         <p className="flex items-center gap-1.5 text-quiet">
           {needsYou(story) && <Signal />}
@@ -88,7 +88,7 @@ function Row({ story, showRepo }: { story: Listed; showRepo: boolean }) {
         {proof && `${provenOf(story)} of ${proof.criteria.length} proven`}
       </span>
       <span className="text-right text-quiet">{proof && costOf(proof.cost)}</span>
-      <div className="flex justify-end max-md:col-span-2 max-md:justify-start">
+      <div className="flex justify-end @max-md:col-span-2 @max-md:justify-start">
         <Button asChild>
           <a href={storyLink(repo, number)} aria-label={`Open ${title}`}>
             {proof ? "Open proof" : "Open"}

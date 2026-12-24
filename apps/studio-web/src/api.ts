@@ -60,7 +60,16 @@ export function useLoad<T>(
     queryFn: () => call<T>(path),
     refetchInterval: ({ state }) => (seconds ? seconds(state.data) * 1_000 : false),
   });
-  const reload = useCallback(() => void refetch(), [refetch]);
+  const reload = useCallback(async () => {
+    const { isSuccess } = await refetch();
+    // What was wrong is often the same everywhere, such as a missing login.
+    if (isSuccess) {
+      queries.refetchQueries({
+        type: "active",
+        predicate: ({ state }) => state.status === "error",
+      });
+    }
+  }, [refetch]);
   return {
     data,
     error: error ? messageOf(error) : undefined,

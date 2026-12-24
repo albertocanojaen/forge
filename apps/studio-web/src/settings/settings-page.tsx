@@ -107,7 +107,7 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
   return (
     <form className="mt-7 grid max-w-[760px] gap-8" onSubmit={submit}>
       <Group title="Agent">
-        <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
+        <div className="grid grid-cols-2 gap-4 @max-md:grid-cols-1">
           <Field label="Program">
             <Select
               value={runtime}
@@ -131,7 +131,7 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
         </div>
       </Group>
       <Group title="Limits of one run">
-        <div className="grid grid-cols-3 gap-4 max-md:grid-cols-1">
+        <div className="grid grid-cols-3 gap-4 @max-md:grid-cols-1">
           {limits.map(({ key, label, min, step }) => (
             <Field key={key} label={label}>
               <Input

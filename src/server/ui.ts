@@ -74,7 +74,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       createTerminals({
         root: join(data, "plans"),
         environment: process.env,
-        newPrompt: () => newProjectPrompt(templates.list()),
+        newPrompt: (start) => newProjectPrompt(templates.list(), start),
         templatePrompt: () => templatePrompt(templates.list(), EXAMPLE),
       });
     const projects = createProjects({

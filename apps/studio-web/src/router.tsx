@@ -15,7 +15,8 @@ import { BacklogView } from "./backlog/backlog-view.js";
 import { Button } from "./components/button.js";
 import { Page, PageHeader } from "./components/parts.js";
 import { Shell } from "./components/shell.js";
-import { FilesPage } from "./files/files-page.js";
+import { FilePage } from "./files/file-page.js";
+import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
 import { GroupFormPage } from "./groups/group-form.js";
 import { GroupPage, GroupStories } from "./groups/group-page.js";
 import { HealthPage } from "./health/health-page.js";
@@ -34,10 +35,16 @@ import { SettingsPage } from "./settings/settings-page.js";
 const root = createRootRoute({
   component: function Root() {
     const path = useLocation({ select: ({ pathname }) => pathname });
-    const { owner, name } = useParams({ strict: false });
+    const { owner, name, _splat: file } = useParams({ strict: false });
+    const { data } = useRepos();
     const repo = owner && name ? `${owner}/${name}` : undefined;
+    const files = repo && has(data?.repos ?? [], repo) ? { repo, current: file } : undefined;
     return (
-      <Shell sidebar={<AppSidebar path={path} repo={repo} />}>
+      <Shell
+        sidebar={<AppSidebar path={path} repo={repo} />}
+        side={files && <FilesPanel key={repo} {...files} />}
+        sideButton={files && <FilesDrawer key={repo} {...files} />}
+      >
         <Outlet />
       </Shell>
     );
@@ -179,8 +186,7 @@ const routeTree = root.addChildren([
     screen("merge", MergePage),
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
-    screen("files", ({ repo }) => <FilesPage repo={repo} path={undefined} />),
-    partScreen("files/$", ({ repo, part }) => <FilesPage repo={repo} path={part} />),
+    partScreen("files/$", ({ repo, part }) => <FilePage key={part} repo={repo} path={part} />),
     screen("health", HealthPage),
     screen("settings", SettingsPage),
   ]),

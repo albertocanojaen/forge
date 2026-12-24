@@ -33,6 +33,16 @@ it("AC1 AC3 of #145 keeps the plan that was there, and starts others next to it"
   expect(open().add("o/r", "Three")).toBe(3);
 });
 
+it("keeps what a draft starts from, until the choice goes back to the agent", () => {
+  const plans = createPlans(mkdtempSync(join(tmpdir(), "forge-start-")));
+  const start = { template: "product", parts: ["web"] };
+  plans.change(DRAFT, 1, { start });
+  plans.change(DRAFT, 1, { title: "Shop" });
+  expect(plans.startOf(DRAFT, 1)).toEqual(start);
+  plans.change(DRAFT, 1, { start: null });
+  expect(plans.startOf(DRAFT, 1)).toBeUndefined();
+});
+
 it("gives a draft to its new repo, and keeps the other drafts", () => {
   const plans = open();
   put(plans.folder(DRAFT, 1), "stories: [{}]");

@@ -42,7 +42,7 @@ export function MergePage({ repo }: { repo: string }) {
             return (
               <li
                 key={number}
-                className="flex min-h-19 items-center justify-between gap-6 border-b border-line py-3 max-md:flex-col max-md:items-start max-md:gap-3"
+                className="flex min-h-19 items-center justify-between gap-6 border-b border-line py-3 @max-md:flex-col @max-md:items-start @max-md:gap-3"
               >
                 <div className="min-w-0 wrap-anywhere">
                   <p>
@@ -72,7 +72,7 @@ export function MergePage({ repo }: { repo: string }) {
         </ul>
       )}
       {data.waiting > 0 && (
-        <div className="mt-8 flex items-center justify-between gap-6 border border-line px-5 py-[18px] max-md:flex-col max-md:items-start">
+        <div className="mt-8 flex items-center justify-between gap-6 border border-line px-5 py-[18px] @max-md:flex-col @max-md:items-start">
           <p>
             {release} does not have {commits(data.waiting)} of {work}. Look at staging before you
             release.

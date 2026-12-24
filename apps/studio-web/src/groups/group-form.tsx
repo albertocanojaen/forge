@@ -64,7 +64,7 @@ function Form({ group, repos, groups }: FormProps) {
         send("PUT", { workspace: saved, was: group?.name }, groupLink(saved.name));
       }}
     >
-      <div className="grid grid-cols-[2fr_1fr] gap-4 max-md:grid-cols-1">
+      <div className="grid grid-cols-[2fr_1fr] gap-4 @max-md:grid-cols-1">
         <Field label="Name">
           <Input
             value={name}

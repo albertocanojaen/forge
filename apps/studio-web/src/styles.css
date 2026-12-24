@@ -9,6 +9,9 @@
   --breakpoint-*: initial;
   --breakpoint-md: 860px;
   --breakpoint-lg: 1200px;
+  /* The room of a screen, which gets smaller when the files are open next to it. */
+  --container-md: 640px;
+  --container-lg: 880px;
   --font-sans: Archivo, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", monospace;
 

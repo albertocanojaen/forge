@@ -11,9 +11,8 @@ import { PlanStack } from "../plans/plan-stack.js";
 import { Restrictions, Servers } from "./agreed.js";
 import { OwnerFields } from "./owner.js";
 import { Start } from "./start.js";
-
-/** The name that the server has for a project without a repo. */
-const DRAFT = "-/new";
+import { StartFrom } from "./start-from.js";
+import { DRAFT, useTemplates } from "./templates.js";
 
 export const ProjectPage = ({ plan }: { plan: string | undefined }) => (
   <>
@@ -33,18 +32,35 @@ export const ProjectPage = ({ plan }: { plan: string | undefined }) => (
       suggest={(count) => `Project ${count}`}
       noun="project"
     >
-      {({ id }) => (
-        <PlanDesk<ProjectReview> place={`${DRAFT}/${id}`} check="new/check" prompt="new-prompt">
-          {(review, text) => <Create review={review} text={text} plan={id} />}
-        </PlanDesk>
+      {({ id, start }) => (
+        <>
+          <StartFrom plan={id} start={start} />
+          <PlanDesk<ProjectReview>
+            place={`${DRAFT}/${id}`}
+            check="new/check"
+            prompt={`new-prompt?plan=${id}`}
+            firstStep={2}
+          >
+            {(review, text) => (
+              <Create review={review} text={text} plan={id} template={start?.template} />
+            )}
+          </PlanDesk>
+        </>
       )}
     </PlanStack>
   </>
 );
 
-type CreateProps = { review: ProjectReview; text: string; plan: number };
+type CreateProps = {
+  review: ProjectReview;
+  text: string;
+  plan: number;
+  /** The one that the person chose. */
+  template: string | undefined;
+};
 
-function Create({ review, text, plan }: CreateProps) {
+function Create({ review, text, plan, template }: CreateProps) {
+  const wanted = useTemplates().data?.templates.find(({ id }) => id === template)?.name;
   const { name, owners, repos, stories, brief, decisions } = review;
   const several = repos.length > 1;
   const [owner, setOwner] = useState(owners[0] ?? "");
@@ -78,8 +94,17 @@ function Create({ review, text, plan }: CreateProps) {
     }
   };
   return (
-    <Section title="3. Create the project">
+    <Section title="4. Create the project">
       <div className="grid gap-4">
+        {wanted && !repos.some((one) => one.template === wanted) && (
+          <p className="flex gap-3 border border-ink px-4 py-3">
+            <Icon name="warning" />
+            <span>
+              You chose the template {wanted}, and this plan uses {repos[0]?.template}. Go on only
+              when you agreed on that with the agent.
+            </span>
+          </p>
+        )}
         {brief && <p className="type-body whitespace-pre-line">{brief}</p>}
         <dl className="border-t border-ink *:grid *:grid-cols-[120px_1fr] *:gap-4 *:border-b *:border-line *:py-2.5">
           {decisions.map(({ topic, choice, why }) => (

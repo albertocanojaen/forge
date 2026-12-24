@@ -11,7 +11,7 @@ const FORGE_REPO = "albertocanojaen/forge";
 
 export type Check = {
   /** One word, such as "Secrets". */
-  area: string;
+  area: "Workflow" | "Secrets" | "Actions" | "Labels";
   name: string;
   /** "unknown" when the login may not look at it. */
   state: "ok" | "missing" | "unknown";

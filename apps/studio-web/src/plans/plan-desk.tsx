@@ -8,7 +8,7 @@ import { AgentView } from "./agent-view.js";
 
 /** The agent on one side, and what it made on the other. */
 export const Desk = ({ children }: { children: ReactNode }) => (
-  <div className="grid grid-cols-2 gap-x-10 *:min-w-0 max-lg:grid-cols-1">{children}</div>
+  <div className="grid grid-cols-2 gap-x-10 *:min-w-0 @max-lg:grid-cols-1">{children}</div>
 );
 
 type Props<Review> = {
@@ -17,11 +17,14 @@ type Props<Review> = {
   /** What gives the review of a text, and the prompt. */
   check: string;
   prompt: string;
+  /** When something comes before it. */
+  firstStep?: number;
   /** Shows the review of exactly this text. */
   children: (review: Review, text: string) => ReactNode;
 };
 
-export function PlanDesk<Review>({ place, check: path, prompt, children }: Props<Review>) {
+export function PlanDesk<Review>(props: Props<Review>) {
+  const { place, check: path, prompt, firstStep = 1, children } = props;
   const [text, setText] = useState("");
   const [checked, setChecked] = useState<{ review: Review; text: string }>();
   const [problem, setProblem] = useState<string>();
@@ -67,12 +70,12 @@ export function PlanDesk<Review>({ place, check: path, prompt, children }: Props
   }, [news, edited, use]);
   return (
     <Desk>
-      <Section title="1. Make a plan with your agent">
+      <Section title={`${firstStep}. Make a plan with your agent`}>
         <AgentView place={place} state={agent} />
         <Prompt path={prompt} />
       </Section>
       <div>
-        <Section title="2. Check the plan">
+        <Section title={`${firstStep + 1}. Check the plan`}>
           <form
             className="grid gap-4"
             onSubmit={(event) => {

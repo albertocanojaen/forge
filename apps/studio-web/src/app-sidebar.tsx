@@ -1,9 +1,8 @@
-import type { Check } from "../../../src/github/checks.js";
-import { useLoad } from "./api.js";
 import { Icon } from "./components/icon.js";
 import { Problem } from "./components/parts.js";
 import { Computer, PlusRow, SidebarFrame, Signal, Space } from "./components/sidebar.js";
 import { ThemeMenu } from "./components/theme-menu.js";
+import { useChecks } from "./health/checks.js";
 import { ADD_REPO, BACKGROUND, groupLink, NEW_GROUP, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
 import { isWorking, needsYou, STATES, useStories } from "./repo/state.js";
@@ -19,8 +18,8 @@ type Props = {
 const isIn = (path: string, group: string) =>
   decodeURIComponent(path).split("/")[2] === group && path.startsWith("/g/");
 
-/** These have screens inside: one plan, or one file. */
-const IN = /\/(plans|files)$/;
+/** It has a screen inside for each plan. */
+const IN = /\/plans$/;
 
 /** More are on the screen with all stories. */
 const SESSIONS = 6;
@@ -107,7 +106,6 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
         { name: "Stories", href: link(), note: waiting > 0 ? `${waiting} need you` : undefined },
         { name: "Backlog", href: link("backlog") },
         { name: "Merge", href: link("merge") },
-        { name: "Files", href: link("files") },
         {
           name: "Health",
           href: link("health"),
@@ -136,6 +134,6 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
 
 /** Asked only for the open repo, because one look is six questions to GitHub. */
 function useMissing(repo: string, open: boolean) {
-  const { data } = useLoad<{ checks: Check[] }>(`repos/${repo}/checks`, undefined, open);
+  const { data } = useChecks(repo, open);
   return data?.checks.filter(({ state }) => state === "missing").length ?? 0;
 }

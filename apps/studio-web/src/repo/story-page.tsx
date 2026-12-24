@@ -45,8 +45,8 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
   }
   const { title, state, pull, reason, proof } = story;
   return (
-    <div className="flex flex-1 max-lg:flex-col">
-      <Page className="min-w-0 max-lg:flex-none">
+    <div className="flex flex-1 @max-lg:flex-col">
+      <Page className="min-w-0 @max-lg:flex-none">
         <p className="mb-1.5 flex flex-wrap items-center gap-2">
           {needsYou(story) && <Signal />}
           <span className="font-semibold">{STATES[state]}</span>
@@ -99,7 +99,7 @@ const CELL = "border-b border-line py-3 pr-4 text-left align-middle font-normal 
 
 const Criteria = ({ criteria }: { criteria: CriterionResult[] }) => (
   <table aria-label="Criteria" className="mt-6 w-full border-separate border-spacing-0">
-    <thead className="max-md:hidden">
+    <thead className="@max-md:hidden">
       <tr>
         <th className={`${HEAD} w-[46%]`}>Criterion</th>
         <th className={`${HEAD} w-[24%]`}>Test</th>
@@ -113,7 +113,7 @@ const Criteria = ({ criteria }: { criteria: CriterionResult[] }) => (
         return (
           <tr
             key={id}
-            className="h-16 max-md:grid max-md:h-auto max-md:border-b max-md:border-line max-md:py-3 max-md:*:border-0 max-md:*:py-0.5"
+            className="h-16 @max-md:grid @max-md:h-auto @max-md:border-b @max-md:border-line @max-md:py-3 @max-md:*:border-0 @max-md:*:py-0.5"
           >
             <th scope="row" className={CELL}>
               <span className="font-semibold">{id}</span> {text}
@@ -153,11 +153,11 @@ function Decision({ repo, story, onStop }: DecisionProps) {
   return (
     <aside
       aria-label="Decision"
-      className="flex w-[340px] flex-none flex-col border-l border-line px-8 pt-8 pb-6 max-lg:w-auto max-lg:border-t max-lg:border-l-0 max-lg:px-10 max-md:px-5"
+      className="flex w-[340px] flex-none flex-col border-l border-line px-8 pt-8 pb-6 @max-lg:w-auto @max-lg:border-t @max-lg:border-l-0 @max-lg:px-10 @max-md:px-5"
     >
       {done && <Done>{done}</Done>}
       {problem && <Problem text={problem} />}
-      <div className="mb-6 grid gap-2 *:h-11 *:justify-center">
+      <div className="mb-6 grid gap-2 *:h-11 *:justify-center @max-lg:flex @max-lg:flex-wrap">
         {open && method && !open.blocker && (
           <Button
             variant={state === "review" ? "main" : "plain"}

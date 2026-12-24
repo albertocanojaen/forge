@@ -18,7 +18,7 @@ Run `forge init` in the root of your repo (see [how to get the package](#make-a-
 Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). Only this computer can reach it, and only with the address that the command prints. There you can:
 
 - **Plan.** Talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, and create its stories as issues. The agent knows the process, the architecture, the restrictions and the stories so far. Each repo has several plans, one for each sprint, and you can go on with an older one at any time.
-- **Start a project.** Without a repo, you decide the architecture and the restrictions with your agent first, and then the stories. Forge creates the repo from a [template](#templates-for-new-projects), with tests that pass and your stories as issues. A project can also get several repos.
+- **Start a project.** Without a repo, you decide the architecture and the restrictions with your agent first, and then the stories. Choose a [template](#templates-for-new-projects) first, or let the agent recommend one. Forge creates the repo from it, with tests that pass and your stories as issues. A project can also get several repos.
 - **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of their group.
 - **Merge.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button works after the checks passed.
 - **Set up.** Group your repos, read the files of a repo, set up Forge in it, and change its settings with a pull request.

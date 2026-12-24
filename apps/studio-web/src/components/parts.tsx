@@ -23,7 +23,7 @@ export const Code = ({ children }: { children: ReactNode }) => (
 
 /** The room of a screen. */
 export const Page = ({ className, ...rest }: ComponentProps<"div">) => (
-  <div className={cn("flex flex-1 flex-col px-10 py-8 max-md:px-5", className)} {...rest} />
+  <div className={cn("flex flex-1 flex-col px-10 py-8 @max-md:px-5", className)} {...rest} />
 );
 
 type PageHeaderProps = { title: ReactNode; intro?: ReactNode; children?: ReactNode };
@@ -31,12 +31,14 @@ type PageHeaderProps = { title: ReactNode; intro?: ReactNode; children?: ReactNo
 /** The title of a screen, with its buttons as children. */
 export function PageHeader({ title, intro, children }: PageHeaderProps) {
   return (
-    <div className="flex items-start justify-between gap-8 max-md:flex-col max-md:gap-4">
+    <div className="flex items-start justify-between gap-8 @max-md:flex-col @max-md:gap-4">
       <div className="min-w-0">
         <h1 className="type-title wrap-anywhere">{title}</h1>
         {intro && <p className="type-body mt-1.5 max-w-[780px] text-quiet">{intro}</p>}
       </div>
-      {children && <div className="flex flex-wrap gap-2 pt-0.5">{children}</div>}
+      {children && (
+        <div className="flex flex-none flex-wrap gap-2 pt-0.5 @max-md:flex-initial">{children}</div>
+      )}
     </div>
   );
 }
@@ -57,7 +59,7 @@ export function Problem({ text, retry }: { text: string; retry?: () => void }) {
   return (
     <div
       role="alert"
-      className="my-4 flex items-center gap-3 border border-bad px-4 py-3 max-md:flex-wrap"
+      className="my-4 flex items-center gap-3 border border-bad px-4 py-3 @max-md:flex-wrap"
     >
       <Icon name="close" className="text-bad" />
       <p className="min-w-0 flex-1 whitespace-pre-line wrap-anywhere">

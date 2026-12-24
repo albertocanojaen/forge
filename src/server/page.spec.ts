@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
@@ -28,6 +28,8 @@ const WAITING = {
 let github: {
   login: boolean;
   running: boolean;
+  /** No story has started. */
+  empty?: boolean;
   writes: string[];
   planned: object[];
   project: boolean;
@@ -176,7 +178,7 @@ const answer: typeof fetch = async (address, init) => {
     comments: { nodes: [{ author: bot, body: proof }] },
   };
   const repository = query.includes("issues(")
-    ? { issues: { nodes: issues } }
+    ? { issues: { nodes: github.empty ? [] : issues } }
     : { i1: { nodes: github.running ? [] : [pull] }, i2: { nodes: [] } };
   return Response.json({ data: { repository } });
 };
@@ -412,7 +414,7 @@ test("AC4 says what to do without a login, and goes on after it", async ({ page 
     "Run gh auth login in a terminal",
   );
   github.login = true;
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Try again" }).click();
   await expect(storyRow(page, "Say when the cart is empty")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
@@ -870,7 +872,7 @@ const withFiles = () => {
 
 test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ page }) => {
   withFiles();
-  await page.goto(`${url}#/w/o/shop/files`);
+  await page.goto(`${url}#/w/o/shop`);
   const files = page.getByRole("complementary", { name: "Files" });
   await expect(files.getByText("main", { exact: true })).toBeVisible();
   await expect(files.getByRole("list", { name: "All files" }).getByRole("listitem")).toHaveText([
@@ -917,6 +919,16 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   await expect(page.getByText("This file is not text")).toBeVisible();
   await page.goBack();
   await expect(picture).toBeVisible();
+
+  // It stays open or closed on every screen, and after a reload.
+  await page.getByRole("button", { name: "Hide the files" }).click();
+  await expect(files).toHaveCount(0);
+  await page.getByRole("link", { name: "Backlog" }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Backlog" })).toBeVisible();
+  await expect(files).toHaveCount(0);
+  await page.getByRole("button", { name: "Show the files" }).click();
+  await expect(files).toBeVisible();
 });
 
 test("AC5 of #135 refuses a path outside the repo", async ({ page }) => {
@@ -925,23 +937,103 @@ test("AC5 of #135 refuses a path outside the repo", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("not the path of a file");
 });
 
-test("AC6 of #135 shows the files, or the one that was chosen, on a small screen", async ({
-  page,
-}) => {
+test("AC6 of #135 shows the files over the page on a small screen", async ({ page }) => {
   withFiles();
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto(`${url}#/w/o/shop/files`);
+  for (const width of [390, 1000]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`${url}#/w/o/shop`);
+    const files = page.getByRole("dialog", { name: "Files" });
+    const open = page.getByRole("button", { name: "Show the files" });
+    await expect(open).toBeVisible();
+    await expect(files).toHaveCount(0);
+    await open.click();
+    await expect(files.getByLabel("Find a file")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(files).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await open.click();
+    await files.getByRole("link", { name: "package.json" }).click();
+    await expect(files).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "package.json" })).toBeVisible();
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(width);
+  }
+});
+
+test("scrolls the files, the text of a file and the screen each alone", async ({ page }) => {
+  const many = Array.from({ length: 80 }, (_, i) => [`many-${i}.txt`, "a line\n".repeat(300)]);
+  shop = fakeRepo(Object.fromEntries(many));
+  withShop();
+  await page.goto(`${url}#/w/o/shop/files/many-0.txt`);
   const files = page.getByRole("complementary", { name: "Files" });
-  await expect(files.getByLabel("Find a file")).toBeVisible();
-  await files.getByRole("link", { name: "package.json" }).click();
-  await expect(page.getByRole("region", { name: "package.json" })).toBeVisible();
-  await expect(files).toBeHidden();
-  expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
-  await page.getByRole("link", { name: "All files" }).click();
-  await expect(files).toBeVisible();
-  await files.getByRole("link", { name: "package.json" }).click();
-  await page.setViewportSize({ width: 1440, height: 800 });
-  await expect(files).toBeVisible();
+  const source = page.getByRole("region", { name: "many-0.txt" });
+  await expect(source).toBeVisible();
+  await expect(files.getByRole("link", { name: "many-79.txt" })).not.toBeInViewport();
+  await source.hover();
+  await page.mouse.wheel(0, 3_000);
+  const top = () => source.evaluate((box: { scrollTop: number }) => box.scrollTop);
+  await expect.poll(top).toBeGreaterThan(2_000);
+  await expect(page.getByRole("heading", { level: 1 })).toBeInViewport({ ratio: 1 });
+  await expect(files.getByRole("link", { name: "many-0.txt" })).toBeInViewport();
+
+  const before = await top();
+  await files.getByRole("link", { name: "many-5.txt" }).hover();
+  await page.mouse.wheel(0, 5_000);
+  await expect(files.getByRole("link", { name: "many-79.txt" })).toBeInViewport();
+  await expect(files.getByLabel("Find a file")).toBeInViewport({ ratio: 1 });
+  expect(await top()).toBe(before);
+});
+
+test("guides a person through a repo where Forge is not set up", async ({ page }) => {
+  withShop();
+  github.empty = true;
+  await page.goto(url);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up shop");
+  await expect(page).toHaveURL(/#\/w\/o\/shop\/health$/);
+  const steps = page.getByRole("list", { name: "Steps" });
+  await expect(steps.getByRole("heading", { name: "Add the files of Forge" })).toBeVisible();
+  await expect(steps.getByRole("button", { name: /^Open a pull request with/ })).toBeVisible();
+  const command = steps.getByText("gh secret set ANTHROPIC_API_KEY --repo o/shop");
+  await expect(command).toBeHidden();
+
+  // The workflow is there now, and the person comes back to the page.
+  shop = fakeRepo(
+    { ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n" },
+    { "actions/secrets": { secrets: [] } },
+  );
+  await page.evaluate("dispatchEvent(new Event('focus'))");
+  await expect(command).toBeVisible();
+  await expect(steps.getByRole("button", { name: /^Open a pull request with/ })).toBeHidden();
+  await page.getByRole("link", { name: "Stories" }).click();
+  await expect(page.getByText("No story has started here yet.")).toBeVisible();
+});
+
+test("starts a project from the template that a person chose", async ({ page }) => {
+  writeFileSync(
+    join(folder, "claude"),
+    `#!/bin/bash\nprintf '%s' "$1" > "${folder}/told"; read -r line\n`,
+    { mode: 0o755 },
+  );
+  await page.goto(`${url}#/new/templates`);
+  await page.getByRole("button", { name: "Start a project from Product" }).click();
+  await expect(page.getByRole("heading", { name: "Product project" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Product" })).toBeChecked();
+  await page.getByRole("checkbox", { name: "web" }).check();
+  await page.getByRole("button", { name: "Start Claude Code" }).click();
+  const told = join(folder, "told");
+  await expect
+    .poll(() => existsSync(told) && readFileSync(told, "utf8"))
+    .toContain("I chose the template product with these parts: web.");
+  await expect(page.getByRole("radio", { name: "Web page" })).toBeDisabled();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("radio", { name: "Let the agent recommend one" }).check();
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Let the agent recommend one" })).toBeChecked();
+
+  // The plan of the agent can still say something else, and then the page warns.
+  await page.getByRole("radio", { name: "Product" }).check();
+  await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await expect(page.getByText("You chose the template Product")).toBeVisible();
 });
 
 test("AC1 of #136 keeps the chosen colors, and follows the computer again", async ({ page }) => {
@@ -1026,7 +1118,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       const colors = one.closest("[role=alert]") ? [] : [style.color, style.backgroundColor, style.borderTopColor];
       const isGrey = (value) => new Set(value.match(/[\\d.]+/g).slice(0, 3)).size === 1;
       return [
-        ...(/[1-9]/.test(style.borderRadius) ? ["round"] : []),
+        // A radio button of the browser is round.
+        ...(/[1-9]/.test(style.borderRadius) && one.type !== "radio" ? ["round"] : []),
         ...(/^none$|inset/.test(style.boxShadow) ? [] : ["shadow"]),
         ...colors.filter((value) => !isGrey(value)),
       ].map((problem) => one.tagName + "." + one.className + " " + problem);

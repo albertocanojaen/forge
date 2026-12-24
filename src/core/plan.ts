@@ -225,8 +225,21 @@ const EXAMPLE_RESTRICTIONS: z.input<typeof planSchema>["restrictions"] = [
   },
 ];
 
+/** The template that a person chose before the conversation, with its parts. */
+export const startSchema = z.strictObject({
+  template: templateId,
+  parts: z.array(key).max(50).default([]),
+});
+export type ProjectStart = z.infer<typeof startSchema>;
+
+const chosen = ({ template, parts }: ProjectStart) =>
+  `I chose the template ${template} ${parts.length > 0 ? `with these parts: ${parts.join(", ")}` : "and none of its parts yet"}. Use it. When something that I need does not fit it, or needs another part, say why and let me decide.`;
+
 /** The same for a project without a repo: first the architecture, and then the stories. */
-export function newProjectPrompt(templates: { id: string; manifest: Manifest }[]): string {
+export function newProjectPrompt(
+  templates: { id: string; manifest: Manifest }[],
+  start?: ProjectStart,
+): string {
   const example = {
     project: { name: "small-shop", template: "product", parts: ["web"], mcp: ["context7"] },
     decisions: EXAMPLE_DECISIONS,
@@ -270,7 +283,7 @@ For this project that means:
 ${Object.entries(TOPICS)
   .map(([topic, text]) => `   - ${topic}: ${text}`)
   .join("\n")}
-3. Choose a template and its parts. Forge creates the repo from them, with working code, tests, CI and the files for the deployment:
+3. ${start ? chosen(start) : "Choose a template and its parts."} Forge creates the repo from them, with working code, tests, CI and the files for the deployment:
 ${list.join("\n").replace(/^/gm, "   ")}
    Say it when the project needs something that no template has, and write a story for it, early in the plan.
 4. Agree with me on the restrictions. This is the most important step, because they hold for every later change, and nobody can break one without me. Tell me those of the template, ask what must never happen in this project, and turn each answer into one restriction. Give it a check when a machine can see it in the files.

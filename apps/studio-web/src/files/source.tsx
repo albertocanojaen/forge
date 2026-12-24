@@ -13,7 +13,7 @@ export function Content({ file, path, className = "" }: Props) {
   if (file.kind === "text") return <Source text={file.text} path={path} className={className} />;
   if (file.kind === "image") {
     return (
-      <div className="grid place-items-center border border-line bg-soft p-8">
+      <div className="grid min-h-0 place-items-center overflow-auto border border-line bg-soft p-8">
         <img src={file.url} alt={path} />
       </div>
     );
@@ -49,7 +49,7 @@ function Source({ text, path, className }: { text: string; path: string; classNa
       // biome-ignore lint/a11y/noNoninteractiveTabindex: so that the keyboard can scroll it.
       tabIndex={0}
       aria-label={path}
-      className={`overflow-auto border border-line ${className}`}
+      className={`min-h-0 overflow-auto border border-line ${className}`}
     >
       <div className="type-code flex min-w-max">
         <pre
