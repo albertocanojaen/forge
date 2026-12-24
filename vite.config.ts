@@ -16,7 +16,7 @@ export default defineConfig({
     },
   ],
   build: {
-    outDir: "../../dist/ui",
+    outDir: "../../dist/ui/old",
     emptyOutDir: true,
     assetsInlineLimit: 0,
     modulePreload: false,

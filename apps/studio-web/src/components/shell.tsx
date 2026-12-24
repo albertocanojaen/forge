@@ -1,25 +1,19 @@
-import { Outlet } from "@tanstack/react-router";
 import { Dialog } from "radix-ui";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { IconButton } from "./button.js";
-import { Logo, Sidebar } from "./sidebar.js";
+import { layers } from "./layers.js";
+import { Logo } from "./sidebar.js";
 
 /** The sidebar and the screen. Under 860 px the sidebar is a drawer behind a button. */
-export function Shell() {
-  return (
-    <div className="flex h-dvh overflow-hidden max-md:flex-col">
-      <div className="max-md:hidden">
-        <Sidebar />
-      </div>
-      <Drawer />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-        <Outlet />
-      </main>
-    </div>
-  );
-}
+export const Shell = ({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) => (
+  <div className="flex h-dvh overflow-hidden max-md:flex-col">
+    <div className="max-md:hidden">{sidebar}</div>
+    <Drawer sidebar={sidebar} />
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">{children}</main>
+  </div>
+);
 
-function Drawer() {
+function Drawer({ sidebar }: { sidebar: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -29,7 +23,7 @@ function Drawer() {
         </Dialog.Trigger>
         <Logo />
       </div>
-      <Dialog.Portal>
+      <Dialog.Portal container={layers()}>
         <Dialog.Overlay className="fixed inset-0 bg-bg/80 md:hidden" />
         <Dialog.Content
           aria-describedby={undefined}
@@ -39,7 +33,7 @@ function Drawer() {
           }}
         >
           <Dialog.Title className="sr-only">Sidebar</Dialog.Title>
-          <Sidebar />
+          {sidebar}
           <Dialog.Close asChild>
             <IconButton
               icon="close"

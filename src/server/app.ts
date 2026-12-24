@@ -138,7 +138,7 @@ const HEADERS = {
   // The terminal writes its own styles into the page. Scripts can only be files of Forge.
   "cache-control": "no-store",
   "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "cross-origin-resource-policy": "same-origin",
   // The token is in the address.
   "referrer-policy": "no-referrer",
@@ -476,7 +476,7 @@ export function createApp({
 
   app.get("/:token/*", (c) => {
     const path = c.req.path.split("/").slice(2).join("/");
-    const file = page.get(path || "index.html");
+    const file = page.get(path === "" || path.endsWith("/") ? `${path}index.html` : path);
     if (!file) return c.notFound();
     return c.body(file.body, 200, { "content-type": file.type });
   });

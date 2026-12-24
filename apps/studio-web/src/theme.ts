@@ -1,29 +1,38 @@
-export type Theme = "light" | "dark";
+import { useSyncExternalStore } from "react";
+import { remember, remembered } from "./remember.js";
 
-type Store = Pick<Storage, "getItem" | "setItem">;
-type Root = { dataset: DOMStringMap };
+export const THEMES = [
+  ["system", "Same as this computer"],
+  ["light", "Light"],
+  ["dark", "Dark"],
+] as const;
+export type Theme = (typeof THEMES)[number][0];
 
-const KEY = "forge-studio-theme";
+const root = document.documentElement;
+const system = matchMedia("(prefers-color-scheme: dark)");
+const watchers = new Set<() => void>();
+let theme: Theme = THEMES.find(([name]) => name === remembered("theme"))?.[0] ?? "system";
 
-/** The theme that the person chose, or else the one of the computer. */
-export function firstTheme(store: Store, systemIsDark: boolean): Theme {
-  try {
-    const saved = store.getItem(KEY);
-    if (saved === "light" || saved === "dark") return saved;
-  } catch {
-    // A browser can block the storage. The choice then lasts until the page is closed.
-  }
-  return systemIsDark ? "dark" : "light";
+/** The page itself has the attribute, so `tokens.css` follows without React. */
+const paint = () => {
+  root.dataset.theme = theme === "system" ? (system.matches ? "dark" : "light") : theme;
+};
+// Before the first picture of the page.
+paint();
+system.addEventListener("change", paint);
+
+export function chooseTheme(next: Theme) {
+  theme = next;
+  paint();
+  remember("theme", next);
+  for (const tell of watchers) tell();
 }
 
-/** The page itself holds the theme, so the colors of `tokens.css` follow without React. */
-export function switchTheme(root: Root, store: Store): Theme {
-  const next = root.dataset.theme === "dark" ? "light" : "dark";
-  root.dataset.theme = next;
-  try {
-    store.setItem(KEY, next);
-  } catch {
-    // See above.
-  }
-  return next;
-}
+export const useTheme = () =>
+  useSyncExternalStore(
+    (tell) => {
+      watchers.add(tell);
+      return () => watchers.delete(tell);
+    },
+    () => theme,
+  );

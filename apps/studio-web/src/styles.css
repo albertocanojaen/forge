@@ -83,3 +83,34 @@
 @utility type-code {
   font: 400 13px / 20px var(--font-mono);
 }
+
+@layer base {
+  /* What a browser extension puts next to the page. The security policy takes its styles away, so
+     it would stand under the page in pieces. */
+  html > :not(head, body),
+  body > :not(#root, #layers, [data-radix-focus-guard]) {
+    /* biome-ignore lint/complexity/noImportantStyles: they set their own styles on the element. */
+    display: none !important;
+  }
+  input:is([type="checkbox"], [type="radio"]) {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    accent-color: var(--ink);
+  }
+  ::placeholder {
+    color: var(--quiet);
+    opacity: 1;
+  }
+  summary {
+    cursor: pointer;
+  }
+}
+
+@utility type-question {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  font-stretch: 112%;
+  letter-spacing: -0.01em;
+}

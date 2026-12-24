@@ -18,14 +18,14 @@
     ".github/ISSUE_TEMPLATE/story.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && vite build --logLevel warn",
+    "build": "tsc -p tsconfig.build.json && pnpm build:page",
+    "build:page": "vite build apps/studio-web --logLevel warn && vite build --logLevel warn",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "lint": "biome check --error-on-warnings",
     "studio": "vite apps/studio-web",
     "prepack": "rm -rf dist && pnpm build && git describe --always --dirty --abbrev=64 --exclude='*' > dist/commit",
     "test": "vitest run",
-    "test:studio": "playwright test -c apps/studio-web",
-    "test:ui": "vite build --logLevel warn && playwright test",
+    "test:ui": "pnpm build:page && playwright test",
     "test:demo": "playwright test -c examples/demo-app",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/core && tsc -p src/ui && tsc -p apps/studio-web && tsc -p examples/demo-app"
   },

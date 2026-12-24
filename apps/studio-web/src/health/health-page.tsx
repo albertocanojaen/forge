@@ -1,64 +1,63 @@
-import { useQuery } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
+import type { Check } from "../../../../src/github/checks.js";
+import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
-import { PageHeader, Text } from "../components/text.js";
-import { healthQuery } from "../queries.js";
-import { CheckRow } from "./check-row.js";
-import { ago, headline } from "./health.js";
+import { CopyButton, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
+import { ago, headline } from "./headline.js";
+import { type CheckLine, HealthView } from "./health-view.js";
+import { SetupFiles } from "./setup-files.js";
 
-const SLOW = [
-  { name: "Live", does: "Starts each server, tries the model key and reads the board." },
-  { name: "Deep", does: "Runs install, test and start in the sandbox. Takes a few minutes." },
-];
+/** What a person must do comes first. */
+const ORDER = ["missing", "unknown", "ok"] as const;
+const STATES = { missing: "failed", unknown: "unknown", ok: "passed" } as const;
 
-export function HealthPage() {
-  const { ws } = useParams({ from: "/w/$ws/health" });
-  const { data: report, error, isFetching, refetch } = useQuery(healthQuery(ws));
-  const again = (label: string) => (
-    <Button variant="main" disabled={isFetching} onClick={() => refetch()}>
-      {isFetching ? "Checking" : label}
-    </Button>
-  );
+export function HealthPage({ repo }: { repo: string }) {
+  const { data, error, loading, at, reload } = useLoad<{ checks: Check[] }>(`repos/${repo}/checks`);
+  if (!data) {
+    return (
+      <Page>
+        <PageHeader title="Health" />
+        {error ? <Problem text={error} retry={reload} /> : <Loading>Looking at the repo</Loading>}
+        <SetupFiles repo={repo} />
+      </Page>
+    );
+  }
+  const { checks } = data;
   return (
-    <div className="flex flex-1 flex-col px-10 py-8 max-md:px-5">
-      {report ? (
-        <PageHeader {...headline(report)}>{again("Check again")}</PageHeader>
-      ) : error ? (
-        <PageHeader title="The checks could not run" intro={error.message}>
-          {again("Check again")}
-        </PageHeader>
-      ) : report === null ? (
-        <PageHeader title="Health" intro="No check has run in this workspace yet.">
-          {again("Check now")}
-        </PageHeader>
-      ) : (
-        <PageHeader title="Health" intro="Running the checks" />
-      )}
-      {report && (
-        <>
-          <ul className="mt-7 border-t border-ink">
-            {report.checks.map((check) => (
-              <CheckRow key={check.id} check={check} workspace={ws} />
-            ))}
-          </ul>
-          <h2 className="type-section mt-8 mb-3">Checks that take longer</h2>
-          <div className="flex gap-4 max-md:flex-col">
-            {SLOW.map(({ name, does }) => (
-              <div
-                key={name}
-                className="flex flex-1 flex-col items-start border border-line px-5 py-[18px]"
-              >
-                <strong className="text-[15px] font-[650]">{name}</strong>
-                <span className="mt-0.5 mb-3.5 text-quiet">{does}</span>
-                <Button>Run {name.toLowerCase()} checks</Button>
-              </div>
-            ))}
-          </div>
-          <p className="mt-auto pt-4 text-quiet">
-            <Text>{`Same as \`forge doctor\` in the terminal. Last run ${ago(report.ranAt, new Date())}.`}</Text>
-          </p>
-        </>
-      )}
-    </div>
+    <HealthView
+      {...headline(checks)}
+      action={
+        <Button variant="main" disabled={loading} onClick={reload}>
+          {loading ? "Checking" : "Check again"}
+        </Button>
+      }
+      checks={ORDER.flatMap((state) => checks.filter((one) => one.state === state)).map(lineOf)}
+      foot={`Last checked ${ago(at, new Date())}.`}
+    >
+      {error && <Problem text={error} />}
+      <SetupFiles repo={repo} />
+    </HealthView>
   );
+}
+
+function lineOf({ area, name, state, help, command, url }: Check): CheckLine {
+  if (state === "ok") return { id: name, area, state: "passed", message: name };
+  return {
+    id: name,
+    area,
+    state: STATES[state],
+    message: name,
+    fix: `${state === "unknown" ? "Your login may not look at this. " : ""}${help}${command ? ` \`${command}\`` : ""}`,
+    actions: (
+      <>
+        {command && <CopyButton text={command}>Copy the command</CopyButton>}
+        {url && (
+          <Button asChild>
+            <Out href={url} className="no-underline">
+              Open on GitHub
+            </Out>
+          </Button>
+        )}
+      </>
+    ),
+  };
 }

@@ -5,7 +5,7 @@ export async function call<T>(path: string, method = "GET", body?: unknown): Pro
   let response: Response;
   try {
     // Relative, because the address of the page has the token.
-    response = await fetch(`api/${path}`, {
+    response = await fetch(`../api/${path}`, {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });

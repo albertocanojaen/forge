@@ -1,84 +1,82 @@
-import { useQuery } from "@tanstack/react-query";
 import {
+  createHashHistory,
   createRootRoute,
   createRoute,
   createRouter,
-  redirect,
+  Outlet,
+  useLocation,
   useParams,
 } from "@tanstack/react-router";
+import { AppSidebar } from "./app-sidebar.js";
+import { Button } from "./components/button.js";
+import { Page, PageHeader } from "./components/parts.js";
 import { Shell } from "./components/shell.js";
-import { PageHeader } from "./components/text.js";
-import { TopBar } from "./components/top-bar.js";
 import { HealthPage } from "./health/health-page.js";
-import { tabsQuery } from "./queries.js";
+import { oldLink } from "./links.js";
+import { has, useRepos } from "./lists.js";
 
 const root = createRootRoute({
-  component: Shell,
-  notFoundComponent: () => <Message title="There is nothing at this address" />,
-});
-
-const home = createRoute({
-  getParentRoute: () => root,
-  path: "/",
-  beforeLoad: () => {
-    throw redirect({ to: "/w/$ws/health", params: { ws: "tea-shop" } });
-  },
-});
-
-const health = createRoute({
-  getParentRoute: () => root,
-  path: "/w/$ws/health",
-  component: HealthPage,
-});
-
-const session = createRoute({
-  getParentRoute: () => root,
-  path: "/w/$ws/s/$issue",
-  component: function SessionPage() {
-    const { ws, issue } = useParams({ from: "/w/$ws/s/$issue" });
-    const { data: tabs = [] } = useQuery(tabsQuery(ws));
+  component: function Root() {
+    const path = useLocation({ select: ({ pathname }) => pathname });
+    const { owner, name } = useParams({ strict: false });
+    const repo = owner && name ? `${owner}/${name}` : undefined;
     return (
-      <>
-        <TopBar tabs={tabs} current={issue} />
-        <Later />
-      </>
+      <Shell sidebar={<AppSidebar path={path} repo={repo} />}>
+        <Outlet />
+      </Shell>
+    );
+  },
+  notFoundComponent: () => (
+    <Page>
+      <PageHeader title="There is nothing at this address" />
+    </Page>
+  ),
+});
+
+const repoRoute = createRoute({
+  getParentRoute: () => root,
+  path: "/w/$owner/$name",
+  component: function Repo() {
+    const repo = useRepo();
+    const { data } = useRepos();
+    if (!data || has(data.repos, repo)) return <Outlet />;
+    return (
+      <Page>
+        <PageHeader title={repo} intro="This repo is not in your list.">
+          <Button asChild variant="main">
+            <a href={oldLink("add")}>Add a repo</a>
+          </Button>
+        </PageHeader>
+      </Page>
     );
   },
 });
 
-// The screens that DESIGN.md builds after health.
-const later = <Path extends string>(path: Path) =>
-  createRoute({ getParentRoute: () => root, path, component: Later });
+function useRepo() {
+  const { owner, name } = useParams({ from: "/w/$owner/$name" });
+  return `${owner}/${name}`;
+}
 
-const routeTree = root.addChildren([
-  home,
-  health,
-  session,
-  later("/w/$ws/spec"),
-  later("/w/$ws/sprint/$n"),
-  later("/w/$ws/review/$pr"),
-  later("/w/$ws/harness"),
-  later("/w/$ws/harness/roles/$role"),
-  later("/w/$ws/harness/mcp"),
-  later("/new"),
-]);
+/** A screen of one repo. Another repo starts it from the beginning. */
+const screen = <Path extends string>(
+  path: Path,
+  View: (props: { repo: string }) => React.ReactNode,
+) =>
+  createRoute({
+    getParentRoute: () => repoRoute,
+    path,
+    component: function Screen() {
+      const repo = useRepo();
+      return <View key={repo} repo={repo} />;
+    },
+  });
 
-export const router = createRouter({ routeTree });
+const routeTree = root.addChildren([repoRoute.addChildren([screen("health", HealthPage)])]);
+
+export const router = createRouter({ routeTree, history: createHashHistory() });
 
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
   }
-}
-
-function Later() {
-  return <Message title="This screen is not built yet" />;
-}
-
-function Message({ title }: { title: string }) {
-  return (
-    <div className="px-10 py-8 max-md:px-5">
-      <PageHeader title={title} />
-    </div>
-  );
 }

@@ -157,7 +157,7 @@ function Screen({ place, fresh, onEnd }: ScreenProps) {
       call(`plans/${place}/agent/size`, "POST", { cols, rows }).catch(() => {});
 
     const read = async () => {
-      const response = await fetch(`api/plans/${place}/agent/output`, { signal: stop.signal });
+      const response = await fetch(`../api/plans/${place}/agent/output`, { signal: stop.signal });
       const reader = response.body?.getReader();
       if (!response.ok || !reader) throw new Error("Forge cannot show the terminal. Reload.");
       const listen = () =>

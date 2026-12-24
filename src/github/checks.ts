@@ -10,6 +10,8 @@ import { listFolder, readText } from "./repo-files.js";
 const FORGE_REPO = "albertocanojaen/forge";
 
 export type Check = {
+  /** One word, such as "Secrets". */
+  area: string;
   name: string;
   /** "unknown" when the login may not look at it. */
   state: "ok" | "missing" | "unknown";
@@ -56,6 +58,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
   const looks: [Omit<Check, "state">, () => Promise<boolean>][] = [
     [
       {
+        area: "Workflow",
         name: "The workflow of Forge is on the default branch",
         help: "Set up Forge here and merge the pull request.",
       },
@@ -63,6 +66,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
     ],
     [
       {
+        area: "Secrets",
         name: `The secret ${key}`,
         help: "Use a separate key with a low spending limit, or a token that can only use Copilot. The command asks for it, and only GitHub gets it.",
         command: `gh secret set ${key} --repo ${repo}`,
@@ -74,6 +78,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
     ],
     [
       {
+        area: "Actions",
         name: "GitHub Actions may open pull requests",
         help: 'Turn on "Allow GitHub Actions to create and approve pull requests".',
         url: `${settings}/actions`,
@@ -88,6 +93,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
     ],
     [
       {
+        area: "Actions",
         name: "GitHub Actions may run Forge",
         help: `Turn on Actions. If only some actions can run, allow those of GitHub and ${FORGE_REPO}/*.`,
         url: `${settings}/actions`,
@@ -96,6 +102,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
     ],
     ...[READY_LABEL, BLOCKED_LABEL].map((name): [Omit<Check, "state">, () => Promise<boolean>] => [
       {
+        area: "Labels",
         name: `The label ${name}`,
         help: name === READY_LABEL ? "It starts a run." : "Forge sets it when a run stops.",
         command: `gh label create ${name} --repo ${repo}`,
