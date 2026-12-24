@@ -452,6 +452,13 @@ const HIDDEN_KEY = /<!-- forge-story:([a-z0-9-]+) -->\s*$/;
 /** The key of the story that an issue was made from. */
 export const keyIn = (body: string) => HIDDEN_KEY.exec(body)?.[1];
 
+/** What the section "Blocked by" of an issue names, such as "#4" or "owner/repo#4". */
+export function blockersIn(body: string): string[] {
+  const [, section = ""] =
+    /^## Blocked by[ \t]*\r?\n([\s\S]*?)(?=^#+ |^<!--|(?![\s\S]))/m.exec(body) ?? [];
+  return [...new Set(section.match(/(?:[\w.-]+\/[\w.-]+)?#\d+/g))];
+}
+
 /** The text of the issue. `numbers` has the issues of the stories that must be done first. */
 export function issueBody(
   story: PlanStory,

@@ -4,9 +4,12 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ExplainedError } from "../core/failure.js";
 import { createApi } from "../github/api.js";
+import { decide } from "../github/autopilot.js";
+import { createStarter } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList } from "../server/repo-list.js";
+import { createAutopilot } from "./autopilot.js";
 import { createRun, plain, type Run } from "./run.js";
 import {
   createService,
@@ -206,9 +209,19 @@ async function watchForever(
     stories: (repo) => readStories(api, repo),
     log,
   });
+  const starter = createStarter({ api });
+  const startNext = createAutopilot({
+    settings: list.autopilots,
+    decide: (settings) => decide(api, settings, Date.now()),
+    start: async (repo, { number, digest }) =>
+      (await starter.start([{ repo, number, digest }], list.groupOf))[0],
+    stop: (repo) => list.setAutopilot(repo, (old) => old && { ...old, stopped: true }),
+    log,
+  });
   log("Forge started");
   for (;;) {
     await round();
+    await startNext();
     await sleep(ROUND_SECONDS * 1_000);
   }
 }

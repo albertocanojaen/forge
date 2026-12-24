@@ -23,7 +23,7 @@ Run `forge ui` to open the local page of Forge in your browser. It uses the logi
 - **Merge.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button works after the checks passed.
 - **Set up.** Group your repos in workspaces, read the files of a repo, set up Forge in it, and change its settings with a pull request.
 
-In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes; it starts no runs. For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
+In WSL2, `forge daemon install` keeps Forge running as a service of systemd, also without an open terminal. It watches your repos and logs what changes. It starts runs only where you switch on "Start stories automatically" in the backlog of a repo, within [your limits](docs/MVP.md#work-through-the-backlog). For this it needs a Windows task, which it shows first and creates only after your yes. `forge daemon uninstall` removes both.
 
 Or do it by hand:
 

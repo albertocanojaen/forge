@@ -39,9 +39,9 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | Own templates | A template can extend another one, and add files, parts, restrictions and MCP servers. A person writes it with their own agent on the local page | No |
 | Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
 | Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | No |
-| Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |
+| Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures. It is off until a person switches it on for a repo | No |
 
-The last one makes many runs without a person, so it waits until Gate A shows that people merge the PRs. The agent that works on a story always runs in CI, never in the daemon.
+The last one makes many runs without a person, so leave it off until Gate A shows that people merge the PRs. The agent that works on a story always runs in CI, never in the daemon.
 
 There is one exception to "in CI": on the local page, a person can talk to their own agent to make a plan. It starts only when that person asks for it, with their own login and its own questions for permission, in a folder with only the plan. Forge gives it no token, and creates issues from its plan only after the person has read them. It ends with `forge ui`.
 
@@ -200,6 +200,17 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 - `spec` in a plan has a name, the parts of the goal, decisions and open questions. The page opens a draft PR that adds them with the brief as `specs/NAME.md` to the branch where the work happens. Until a person merges it, Forge creates no story of that plan. The file in the repo counts, not the plan: each story links to one of its parts, and the page lists the parts that no story and no issue covers. Work without `spec` needs no such PR.
 - "Refine" on an issue of the backlog makes a plan for only that issue and starts the agent of the person, with the text of the issue in `forge-issue.md`, marked as untrusted. Up to six stories become issues that say "Part of" the first one. One story can take the place of the old text, after the person saw the difference and only if nobody changed the issue since.
 - `sprint` in a plan has a name and a goal. Its issues go in a GitHub milestone with that name, and the list shows how many are done.
+
+### Work through the backlog
+
+In the backlog of a repo, a person chooses a sprint, the most for 24 hours and the most open PRs of Forge. The service then looks every five minutes and adds `forge:ready` to at most one story, with the login of that person. The settings are under `autopilot` in `~/.config/forge/config.yaml`.
+
+- It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by". A blocker is done when its issue is closed or its PR is merged.
+- Nothing starts while a run is going on in the repo, or while the workspace has no free run.
+- Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. A run counts with the cost in its proof. Without one, and always with Copilot, it counts with its full limit from `forge.yml`, and so does each earlier attempt.
+- Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again.
+- A story of somebody without write access waits until a person with write access has read and approved it on the page. The approval is for that text: after a change, it waits again.
+- The page says why nothing starts, and the log of the service too. It never merges.
 
 ### Own templates
 

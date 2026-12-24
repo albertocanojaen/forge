@@ -40,6 +40,8 @@ export type Story = {
   pull?: StoryPull | undefined;
   run?: { url: string } | undefined;
   proof?: StoryProof | undefined;
+  /** The run that the proof is from. A later one can have none. */
+  proofRun?: string | undefined;
   /** Why the last run stopped. */
   reason?: string | undefined;
 };

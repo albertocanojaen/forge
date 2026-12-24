@@ -3,12 +3,14 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
+import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { issueForAgent, PLAN_PROMPT, parsePlan, refinePrompt } from "../core/plan.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
+import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
@@ -17,7 +19,7 @@ import { createStories, type Progress, readProgress, reviewPlan } from "../githu
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
-import { createStarter, type Group } from "../github/starter.js";
+import { createStarter } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
@@ -90,6 +92,15 @@ const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
 export type ListedPlan = PlanEntry & { progress?: Progress | undefined };
+export type AutopilotState = Partial<Decision> & {
+  settings?: Autopilot | undefined;
+  /** The open milestones to choose from. */
+  goals: string[];
+  /** Without the service, nothing starts. */
+  service: boolean;
+  /** Why Forge cannot say more. */
+  error?: string;
+};
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
 /** Of the text that a person read. */
@@ -107,6 +118,13 @@ const startSchema = z.strictObject({
     .max(20),
 });
 
+const autopilotChoice = autopilotSchema.pick({
+  goal: true,
+  max_per_day: true,
+  max_open_pulls: true,
+});
+const approveSchema = z.strictObject({ number: z.int().positive(), digest });
+const goalsSchema = z.array(z.object({ title: z.string() }));
 const planSchema = z.strictObject({ text: z.string() });
 const createSchema = z.strictObject({ text: z.string(), keys: z.array(z.string()).min(1) });
 const replaceSchema = z.strictObject({ text: z.string(), digest });
@@ -151,6 +169,8 @@ const same = (a: string, b: string) => {
   const hash = (text: string) => createHash("sha256").update(text).digest();
   return timingSafeEqual(hash(a), hash(b));
 };
+
+const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** The app of `forge ui`. Nothing is answered before the three checks at the top. */
 export function createApp({
@@ -244,24 +264,16 @@ export function createApp({
     return c.json({ repos: await Promise.all(workspace.repos.map(read)) });
   });
 
-  /** The repos that share a limit with this one. A repo without a workspace has its own. */
-  const groupOf = (repo: string): Group => {
-    const same = (other: string) => other.toLowerCase() === repo.toLowerCase();
-    if (!repos.read().some(same)) {
-      throw new ExplainedError(`${repo} is not in your list. Add it first.`);
-    }
-    return repos.workspaces().find((one) => one.repos.some(same)) ?? { repos: [repo], parallel: 2 };
-  };
   app.get("/:token/api/backlog", async (c) => c.json(await starter.backlog(spaceOf(c))));
   app.get("/:token/api/repos/:owner/:name/backlog", async (c) => {
     const repo = repoOf(c);
-    const { repos: found, ...counts } = await starter.backlog(groupOf(repo));
+    const { repos: found, ...counts } = await starter.backlog(repos.groupOf(repo));
     const same = (one: { repo: string }) => one.repo.toLowerCase() === repo.toLowerCase();
     return c.json({ repos: found.filter(same), ...counts });
   });
   app.post("/:token/api/start", async (c) => {
     const { stories } = await bodyOf(c, startSchema);
-    return c.json({ results: await starter.start(stories, groupOf) });
+    return c.json({ results: await starter.start(stories, repos.groupOf) });
   });
   app.post("/:token/api/repos/:owner/:name/stories/:number/stop", async (c) => {
     const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
@@ -323,6 +335,56 @@ export function createApp({
   app.post(`${repoPath}/settings`, async (c) =>
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );
+  // The service starts the stories. The page only says what it may do, and shows what it would do.
+  app.get(`${repoPath}/autopilot`, async (c) => {
+    const repo = repoOf(c);
+    const settings = repos.autopilots().find((one) => isSame(one.repo, repo));
+    const [{ state }, goals] = await Promise.all([
+      service.state(),
+      api.get(`repos/${repo}/milestones?state=open&per_page=100`, goalsSchema),
+    ]);
+    const known = {
+      settings,
+      goals: goals.map(({ title }) => title),
+      service: state === "running",
+    };
+    if (!settings) return c.json(known satisfies AutopilotState);
+    try {
+      const decision = await decide(api, settings, Date.now());
+      return c.json({ ...known, ...decision } satisfies AutopilotState);
+    } catch (error) {
+      if (!(error instanceof ExplainedError || error instanceof ConfigError)) throw error;
+      return c.json({ ...known, error: error.message } satisfies AutopilotState);
+    }
+  });
+  app.put(`${repoPath}/autopilot`, async (c) => {
+    const repo = repoOf(c);
+    repos.groupOf(repo);
+    const choice = await bodyOf(c, autopilotChoice);
+    const since = new Date().toISOString();
+    repos.setAutopilot(repo, (old) => ({
+      ...{ repo, ...choice, since, stopped: false, approved: old?.approved ?? [] },
+    }));
+    return c.json({});
+  });
+  app.delete(`${repoPath}/autopilot`, (c) => {
+    repos.setAutopilot(repoOf(c), () => undefined);
+    return c.json({});
+  });
+  app.post(`${repoPath}/autopilot/approve`, async (c) => {
+    const repo = repoOf(c);
+    const yes = await bodyOf(c, approveSchema);
+    const { login } = await api.get("user", z.object({ login: z.string() }));
+    if (!(await canWrite(api, repo, login))) {
+      throw new ExplainedError(`Only a person with write access to ${repo} can approve a story.`);
+    }
+    repos.setAutopilot(repo, (old) => {
+      if (!old) throw new ExplainedError("It is switched off for this repo. Switch it on first.");
+      const others = old.approved.filter(({ number }) => number !== yes.number);
+      return { ...old, approved: [...others, yes] };
+    });
+    return c.json({});
+  });
   app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
   app.get("/:token/api/new-prompt", (c) => c.json({ prompt: projects.prompt() }));
   const templatesNow = () => ({

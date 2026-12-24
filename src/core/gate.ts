@@ -46,7 +46,7 @@ const labelEventSchema = z.object({
 });
 
 /** GitHub reports "maintain" as "write" and "triage" as "read". Anything else is a no. */
-const CAN_WRITE: readonly string[] = ["admin", "write"];
+export const CAN_WRITE: readonly string[] = ["admin", "write"];
 
 /** Decides if a run may start. Every answer that is not a clear yes is a no. */
 export async function runGate(input: GateInput): Promise<GateResult> {

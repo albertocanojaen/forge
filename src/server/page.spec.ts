@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
@@ -38,6 +38,8 @@ let github: {
   patched?: { title: string; body: string };
 };
 let shop: ReturnType<typeof fakeRepo>;
+/** The open issues of the milestone. */
+let strangers: object[];
 /** What the repo has. A person can merge something while the page is open. */
 let files: Record<string, string>;
 let active: boolean;
@@ -92,6 +94,10 @@ const answer: typeof fetch = async (address, init) => {
     if (method === "PATCH") Object.assign(github, { patched: JSON.parse(String(init?.body)) });
     return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
   }
+  if (path.includes("/issues?milestone=")) return Response.json(strangers);
+  if (path.includes("/collaborators/")) {
+    return Response.json({ permission: path.includes("/ann/") ? "admin" : "read" });
+  }
   if (path.includes("/milestones")) {
     const one = { number: 1, title: "Sprint 1", open_issues: 1, closed_issues: 2 };
     return Response.json([one]);
@@ -142,6 +148,8 @@ const answer: typeof fetch = async (address, init) => {
       status: github.running ? "in_progress" : "completed",
       conclusion: github.running ? null : "success",
       created_at: "2026-01-03T00:00:00Z",
+      run_started_at: "2026-01-03T00:00:00Z",
+      run_attempt: 1,
     };
     return Response.json({ workflow_runs: [run] });
   }
@@ -187,6 +195,7 @@ const answer: typeof fetch = async (address, init) => {
 test.beforeEach(async () => {
   github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
+  strangers = [];
   files = {
     "package.json": '{ "scripts": { "test": "vitest run" } }',
     "forge.yml": "agent: { max_usd: 2 }\n",
@@ -782,6 +791,50 @@ test("AC1 to AC3 of #72 create stories only from a spec that a person merged", a
   await expect(page.getByRole("status")).toContainText("3 issues created.");
   const link = "[see](https://github.com/o/shop/blob/main/specs/cart.md#see)";
   expect(github.planned[0]).toMatchObject({ body: expect.stringContaining(link) });
+});
+
+test("AC1 AC2 AC3 AC5 of #73 switch on that stories start by themselves", async ({ page }) => {
+  withShop();
+  github.running = false;
+  const workflow = `jobs:\n  forge:\n    uses: x/forge/.github/workflows/forge.yml@${"a".repeat(64)}\n`;
+  files[".github/workflows/forge.yml"] = workflow;
+  strangers = [
+    {
+      ...{ number: 8, title: "Sell flowers", body: WAITING.body, labels: [] },
+      ...{ html_url: `${web}/issues/8`, user: { login: "eve" } },
+    },
+  ];
+  await page.goto(`${url}#o/shop/backlog`);
+  await page.getByRole("button", { name: "Set up" }).click();
+  await expect(page.getByLabel("Sprint")).toHaveValue("Sprint 1");
+  await page.getByLabel("Most for 24 hours").fill("1.5");
+  await page.getByRole("button", { name: "Switch on" }).click();
+  // A run can cost 2 dollars.
+  await expect(page.getByText("more than your limit of $1.50 for a day")).toBeVisible();
+  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByLabel("Most for 24 hours").fill("20");
+  await page.getByRole("button", { name: "Switch on" }).click();
+  await expect(page.getByText("No story in Sprint 1 is ready to start.")).toBeVisible();
+
+  await expect(page.getByRole("link", { name: "Open Background" })).toHaveAttribute(
+    "href",
+    "#daemon",
+  );
+  await page.getByText("Sell flowers").click();
+  await expect(page.getByText("From eve")).toBeVisible();
+  await page.getByRole("button", { name: "Approve this text" }).click();
+  await expect(page.getByText("Next: #8 Sell flowers")).toBeVisible();
+
+  const config = join(folder, "config.yaml");
+  writeFileSync(config, readFileSync(config, "utf8").replace("stopped: false", "stopped: true"));
+  await page.reload();
+  await expect(page.getByText("Two runs failed one after the other.")).toBeVisible();
+  await page.getByRole("button", { name: "Start again" }).click();
+  await expect(page.getByText("Next: #8 Sell flowers")).toBeVisible();
+  await page.getByRole("button", { name: "Switch off" }).click();
+  await expect(page.getByText("Off. You start each story.")).toBeVisible();
+  // The page starts nothing. Only the service does.
+  expect(github.writes).toEqual([]);
 });
 
 const NEW_PLAN = `project: { name: tea-shop, template: web }\ndecisions:\n${["shape", "apps", "data", "services", "delivery"].map((topic) => `  - { topic: ${topic}, choice: Our ${topic}, why: It is enough }`).join("\n")}\n${PLAN}`;

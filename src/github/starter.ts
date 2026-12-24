@@ -215,7 +215,7 @@ export const digestOf = (title: string, body: string) =>
     .digest("hex");
 
 /** Says with the rules of the gate if a run can start from this text. */
-function judge(title: string, body: string): Pick<BacklogIssue, "criteria" | "problem"> {
+export function judge(title: string, body: string): Pick<BacklogIssue, "criteria" | "problem"> {
   try {
     const { criteria } = parseWorkItem({ issue: 1, title, body, baseSha: "0".repeat(40) });
     return { criteria };
@@ -232,7 +232,7 @@ function explain(error: unknown): string {
 }
 
 /** The limit in the `forge.yml` that a run would use. Rejects when a run could not start. */
-async function readLimit(api: Api, repo: string): Promise<RunLimit> {
+export async function readLimit(api: Api, repo: string): Promise<RunLimit> {
   const base = await readBase(api, repo);
   const [ready, source] = await Promise.all([
     hasWorkflow(api, repo, base.branch),

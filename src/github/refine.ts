@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 import { lineDiff } from "../core/init.js";
-import { issueBody, keyIn, MAX_REFINED, type Plan } from "../core/plan.js";
+import { blockersIn, issueBody, keyIn, MAX_REFINED, type Plan } from "../core/plan.js";
 import type { Api } from "./api.js";
 import { createStories, type PlanResult, type PlanReview, reviewPlan } from "./plan.js";
 import { digestOf } from "./starter.js";
@@ -106,11 +106,8 @@ function checked(plan: Plan, old: OldIssue): Plan {
 /** Keeps what the format of a plan does not have: its key, what blocks it and what it is a part of. */
 function replacement({ stories: [story] }: Plan, old: OldIssue): { title: string; body: string } {
   if (!story) throw new ExplainedError("The plan has no story.");
-  const [, blocked = ""] =
-    /^## Blocked by[ \t]*\r?\n([\s\S]*?)(?=^#|^<!--|(?![\s\S]))/m.exec(old.body) ?? [];
-  const blockers = [...new Set(blocked.match(/(?:[\w.-]+\/[\w.-]+)?#\d+/g))];
   const [, partOf] = /^## Part of\s+- #(\d+)/m.exec(old.body) ?? [];
-  const kept = { ...story, key: keyIn(old.body) ?? story.key, needs: blockers };
+  const kept = { ...story, key: keyIn(old.body) ?? story.key, needs: blockersIn(old.body) };
   return {
     title: story.title,
     body: issueBody(kept, new Map(), partOf ? { partOf: Number(partOf) } : {}),

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { call, messageOf, useLoad } from "./api.js";
+import { AutopilotView } from "./autopilot.js";
 import { BackgroundView } from "./background.js";
 import { BacklogView } from "./backlog.js";
 import { FilePanel, FileView } from "./files.js";
@@ -283,7 +284,10 @@ function Repo({ repo, view, path, onRemove }: RepoProps) {
         ) : view === "merge" ? (
           <MergesView repo={repo} />
         ) : view === "backlog" ? (
-          <BacklogView path={`repos/${repo}/backlog`} stories={`#${repo}`} />
+          <>
+            <BacklogView path={`repos/${repo}/backlog`} stories={`#${repo}`} />
+            <AutopilotView repo={repo} />
+          </>
         ) : (
           <StoryList repo={repo} loaded={stories} />
         )}

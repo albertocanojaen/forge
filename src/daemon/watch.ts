@@ -18,8 +18,14 @@ export type WatchOptions = {
   log: (line: string) => void;
 };
 
+/** Another message can have text that is not from Forge. */
+export const textOf = (error: unknown) =>
+  error instanceof ExplainedError
+    ? error.message
+    : JSON.stringify(error instanceof Error ? error.message : String(error));
+
 /**
- * The work of the service: looks at the repos and logs what changed. It starts no runs. Gives a
+ * The work of the service: looks at the repos and logs what changed. Gives a
  * function for one round, which never rejects.
  */
 export function createWatch({ repos, stories, log }: WatchOptions) {
@@ -33,11 +39,6 @@ export function createWatch({ repos, stories, log }: WatchOptions) {
     else problems.set(place, problem);
     log(problem === undefined ? `${place}: works again` : `${place}: ${problem}`);
   }
-  // Another message can have text that is not from Forge.
-  const textOf = (error: unknown) =>
-    error instanceof ExplainedError
-      ? error.message
-      : JSON.stringify(error instanceof Error ? error.message : String(error));
 
   return async function round(): Promise<void> {
     let names: string[];

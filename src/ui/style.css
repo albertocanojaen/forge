@@ -1060,6 +1060,10 @@ main .apart {
   border-top: 1px solid var(--line);
 }
 
+main .apart > .stories {
+  justify-self: stretch;
+}
+
 main .apart > h3 {
   margin: 0;
 }
