@@ -93,6 +93,13 @@ describe("AC1 installs a bundle", () => {
   });
 });
 
+it("AC1 gives an MCP server to the bundles that offer it", async () => {
+  expect((await run(`add review build --for claude-code --with docs ${FROM}`)).code).toBe(0);
+  expect(read(".forge/harness.yml")).toMatch(
+    /review:\n {4}mcps:\n {6}- docs\n {2}build:\n {4}mcps: \[\]/,
+  );
+});
+
 describe("AC2 a JSON file of the project", () => {
   const MINE =
     '{\n    "mcpServers": {\n        "mine": { "type": "http" }\n    },\n    "other": 1\n}\n';
