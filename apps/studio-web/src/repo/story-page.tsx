@@ -202,6 +202,12 @@ function Decision({ repo, story, onStop }: DecisionProps) {
               <dd>{proof.duration}</dd>
               <dt>Estimated cost</dt>
               <dd>{proof.cost}</dd>
+              {proof.reviewCost && (
+                <>
+                  <dt>Cost of the review</dt>
+                  <dd>{proof.reviewCost}</dd>
+                </>
+              )}
             </dl>
           </Fact>
         </>

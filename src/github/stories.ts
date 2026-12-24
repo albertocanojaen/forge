@@ -68,19 +68,17 @@ const pullsSchema = inRepository(
     }),
   ),
 );
-const runsSchema = z.object({
-  workflow_runs: z.array(
-    z.object({
-      html_url: z.url(),
-      display_title: z.string(),
-      path: z.string(),
-      status: z.string().nullable(),
-      conclusion: z.string().nullable(),
-      created_at: z.string(),
-      referenced_workflows: z.array(z.object({ path: z.string() })).nullish(),
-    }),
-  ),
+/** A run of a workflow, as GitHub lists it. */
+export const runSchema = z.object({
+  html_url: z.url(),
+  display_title: z.string(),
+  path: z.string(),
+  status: z.string().nullable(),
+  conclusion: z.string().nullable(),
+  created_at: z.string(),
+  referenced_workflows: z.array(z.object({ path: z.string() })).nullish(),
 });
+const runsSchema = z.object({ workflow_runs: z.array(runSchema) });
 
 /** The newest stories of a repo that have a label of Forge, with all that GitHub knows of them. */
 export async function readStories(api: Api, repo: string): Promise<Story[]> {
@@ -139,6 +137,7 @@ export async function readStories(api: Api, repo: string): Promise<Story[]> {
       state,
       pull,
       proof,
+      proofRun: proofBody && readRunUrl(proofBody),
       run: url ? { url } : undefined,
       reason: stopped && readFailure(stopped),
     };
@@ -157,7 +156,7 @@ function inside<T>(
 }
 
 /** Another label starts the workflow too, and then all of its jobs are skipped. */
-const isForge = (run: z.infer<typeof runsSchema>["workflow_runs"][number]) =>
+export const isForge = (run: z.infer<typeof runSchema>) =>
   run.conclusion !== "skipped" &&
   [run.path, ...(run.referenced_workflows ?? []).map(({ path }) => path)].some((path) =>
     /(^|\/)\.github\/workflows\/forge\.yml(@|$)/.test(path),

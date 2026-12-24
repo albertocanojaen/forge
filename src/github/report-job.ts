@@ -10,6 +10,7 @@ import {
   failureComment,
   failureSchema,
 } from "../core/failure.js";
+import { REVIEW_FILE, type Review, reviewSchema } from "../core/review.js";
 import { SCREENSHOTS_FILE, screenshotsSchema } from "../core/screenshots.js";
 import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
 import { workItemSchema } from "../core/work-item.js";
@@ -25,6 +26,11 @@ const FORGE_AUTHOR = "github-actions[bot]";
 const envSchema = z.object({
   /** The jobs in the order they run, such as "build=success gate=failure". */
   FORGE_JOBS: z.string().regex(/^[a-z]+=[a-z]+( [a-z]+=[a-z]+)*$/),
+  /** How `review` ended. Not one of the jobs above, because the proof is useful without it. */
+  FORGE_REVIEW: z
+    .string()
+    .regex(/^[a-z]*$/)
+    .optional(),
   /** From `publish`, so empty when the run stopped before its end. */
   FORGE_COMMIT: z.string().regex(/^([0-9a-f]{40}([0-9a-f]{24})?)?$/),
   FORGE_PULL: z.string().regex(/^([1-9]\d*)?$/),
@@ -46,7 +52,8 @@ export type ReportOptions = {
   environment: NodeJS.ProcessEnv;
   /**
    * Where `work-item.json`, `run.json` and the `failure.json` of a job that failed are, if they
-   * exist. What `verify` left is in the folder `verify`, so that it cannot replace those.
+   * exist. What `verify` and `review` left is in folders with those names, so that it cannot replace
+   * them.
    */
   folder: string;
   log: (line: string) => void;
@@ -142,7 +149,15 @@ async function postProof(
   const screenshots = join("verify", SCREENSHOTS_FILE);
   const artifact = (id: string | undefined) =>
     id && `${runUrl.replace(/\/attempts\/\d+$/, "")}/artifacts/${id}`;
+  // "skipped" means that the repo did not turn the review on.
+  const review: Review | undefined = /^(skipped)?$/.test(env.FORGE_REVIEW ?? "")
+    ? undefined
+    : (readFile(folder, join("review", REVIEW_FILE), MAX_RESULTS_BYTES, reviewSchema) ?? {
+        result: { problem: "no_review" },
+        costUsd: null,
+      });
   const body = proofComment({
+    review,
     criteria: workItem.criteria,
     // Code of the agent ran in `verify`, so a file that is not exactly right does not count.
     results: readFile(folder, results, MAX_RESULTS_BYTES, testResultsSchema) ?? {

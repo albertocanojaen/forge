@@ -235,3 +235,36 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
   expect(await start("T", { host, origin: `http://${host}` })).toBe(200);
   expect(calls).toEqual(["start"]);
 });
+
+it("AC1 AC3 AC5 of #73 switch it on, start it again and approve a text, for one repo", async () => {
+  const path = "repos/o/r/autopilot";
+  const choice = { goal: "Sprint 1", max_per_day: 10, max_open_pulls: 2 };
+  expect((await call(path, "PUT", { body: choice })).body.error).toContain("not in your list");
+  await call("repos/o/r", "PUT");
+  await call("repos/o/s", "PUT");
+  const yes = { number: 4, digest: "a".repeat(64) };
+  const permission = (permission: string) => async (address: unknown) =>
+    Response.json({ login: "ann", permission, address: String(address) });
+  const approve = (level: string) =>
+    call(`${path}/approve`, "POST", { body: yes, github: permission(level) });
+  expect((await approve("write")).body.error).toContain("Switch it on first");
+  expect((await call(path, "PUT", { body: choice })).status).toBe(200);
+  expect((await approve("read")).body.error).toContain("Only a person with write access");
+  expect(readFileSync(file, "utf8")).toContain("approved: []");
+  expect((await approve("write")).status).toBe(200);
+
+  const saved = () => createRepoList(file).autopilots();
+  createRepoList(file).setAutopilot("o/r", (old) => old && { ...old, stopped: true });
+  const [before] = saved();
+  expect(before).toMatchObject({ ...choice, stopped: true, approved: [yes] });
+  await call(path, "PUT", { body: { ...choice, max_per_day: 5 } });
+  expect(saved()).toMatchObject([{ max_per_day: 5, stopped: false, approved: [yes] }]);
+  expect(Date.parse(saved()[0]?.since ?? "")).toBeGreaterThanOrEqual(
+    Date.parse(before?.since ?? ""),
+  );
+  for (const wrong of [{ max_per_day: 0 }, { max_open_pulls: 0 }, { goal: "" }]) {
+    expect((await call(path, "PUT", { body: { ...choice, ...wrong } })).status).toBe(502);
+  }
+  await call(path, "DELETE");
+  expect(saved()).toEqual([]);
+});

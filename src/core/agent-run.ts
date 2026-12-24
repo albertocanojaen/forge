@@ -16,6 +16,7 @@ export type AgentRun = z.infer<typeof agentRunSchema>;
 export const AGENT_SECRETS: Record<Runtime, string> = {
   "claude-code": "ANTHROPIC_API_KEY",
   copilot: "COPILOT_GITHUB_TOKEN",
+  opencode: "OPENCODE_API_KEY",
 };
 
 /** How the agent process ended. Everything in it is untrusted. */
@@ -83,9 +84,14 @@ export function readAgentExit(
   exit: AgentExit,
   agent: Config["agent"],
 ): Omit<AgentRun, "durationMs"> {
-  return agent.runtime === "copilot"
-    ? readCopilotExit(exit, agent.max_credits)
-    : readClaudeExit(exit);
+  switch (agent.runtime) {
+    case "claude-code":
+      return readClaudeExit(exit);
+    case "copilot":
+      return readCopilotExit(exit, agent.max_credits);
+    case "opencode":
+      return readOpenCodeExit(exit, agent.max_steps);
+  }
 }
 
 function readClaudeExit(exit: AgentExit): Omit<AgentRun, "durationMs"> {
@@ -150,6 +156,56 @@ function readCopilotExit(exit: AgentExit, maxCredits: number): Omit<AgentRun, "d
     );
   }
   return end("ok", answer);
+}
+
+// One JSON object per line. Other types of events say nothing about the end.
+const eventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("text"),
+    part: z.object({ messageID: z.string(), text: z.string() }),
+  }),
+  z.object({
+    type: z.literal("step_finish"),
+    part: z.object({ reason: z.string(), cost: z.number().nonnegative() }),
+  }),
+  z.object({ type: z.literal("error"), error: z.object({ message: z.string() }) }),
+]);
+
+/** The run gets one step more than the limit, and in that one it has no tools. */
+function readOpenCodeExit(exit: AgentExit, maxSteps: number): Omit<AgentRun, "durationMs"> {
+  const events = exit.stdout
+    .split("\n")
+    .flatMap((line) => eventSchema.safeParse(parseJson(line)).data ?? []);
+  const steps = events.flatMap((event) => (event.type === "step_finish" ? event.part : []));
+  // OpenCode says 0 for a model without a known price. A step that was stopped has no cost.
+  const cost = steps.reduce((sum, step) => sum + step.cost, 0);
+  const costUsd = cost > 0 && !exit.timedOut ? cost : null;
+  if (exit.timedOut || steps.length > maxSteps) {
+    const limit = exit.timedOut ? "timeout_minutes" : "max_steps";
+    return {
+      status: "limit_reached",
+      summary: `The agent reached the limit agent.${limit}, so its changes are not used. Make the story smaller or raise the limit in forge.yml, and run again.`,
+      costUsd,
+    };
+  }
+  const texts = events.flatMap((event) => (event.type === "text" ? event.part : []));
+  const answer = texts
+    .filter(({ messageID }) => messageID === texts.at(-1)?.messageID)
+    .map(({ text }) => text)
+    .join("\n")
+    .trim();
+  // Any other end, such as "length", means that the model was cut off.
+  if (exit.exitCode === 0 && steps.at(-1)?.reason === "stop" && answer) {
+    return { status: "ok", summary: answer, costUsd };
+  }
+  const errors = events.flatMap((event) => (event.type === "error" ? event.error.message : []));
+  const details = errors.join("\n") || exit.stderr.trim() || answer;
+  return {
+    status: "failed",
+    summary:
+      `The agent did not finish (exit code ${exit.exitCode ?? "none"}, last step "${steps.at(-1)?.reason ?? "none"}"). Check the key in OPENCODE_API_KEY and the model name, and run again.\n\n${details.slice(-2_000)}`.trim(),
+    costUsd,
+  };
 }
 
 function parseJson(source: string): unknown {

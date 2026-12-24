@@ -47,6 +47,8 @@ Agree on what always holds and what must never happen. These come before every s
 
 ### 5. Sprint
 
+A new goal starts with a spec in \`specs/\`: the goal, its parts, the decisions and the open questions. The person reads it in a pull request, and the stories come only after the merge. Each story covers one part.
+
 One sprint has one goal that a person can try at the end. Take the smallest set of stories that reaches it:
 
 - First what is risky or unknown, and what others build on.

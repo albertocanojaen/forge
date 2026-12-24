@@ -116,9 +116,11 @@ export async function openPull(
     name: string;
     title: string;
     body: string;
+    /** A draft says that a person must read it first. */
+    draft?: boolean;
   },
 ): Promise<{ number: number; url: string }> {
-  const { base, files, title, body } = input;
+  const { base, files, title, body, draft } = input;
   const git = `repos/${repo}/git`;
   let branch: string;
   try {
@@ -149,7 +151,7 @@ export async function openPull(
     const pull = await api.post(
       `repos/${repo}/pulls`,
       z.object({ number: z.int().positive(), html_url: z.url() }),
-      { title, body, head: branch, base: base.branch },
+      { title, body, head: branch, base: base.branch, ...(draft && { draft }) },
     );
     return { number: pull.number, url: pull.html_url };
   } catch (error) {
