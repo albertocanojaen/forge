@@ -19,6 +19,15 @@ export function fakeRepo(files: Record<string, string>, answers: Record<string, 
   const send: typeof fetch = async (address, init) => {
     const url = new URL(String(address));
     const path = decodeURIComponent(url.pathname.replace(/^\/repos\/[^/]+\/[^/]+\/?/, ""));
+    if (path === "graphql" || url.pathname === "/graphql") {
+      const { variables } = JSON.parse(String(init?.body)) as { variables: Record<string, string> };
+      const repository = Object.entries(variables).flatMap(([key, place]) => {
+        if (!/^p\d+$/.test(key)) return [];
+        const text = files[place.slice(place.indexOf(":") + 1)];
+        return [[`f${key.slice(1)}`, text === undefined ? null : { text, isTruncated: false }]];
+      });
+      return Response.json({ data: { repository: Object.fromEntries(repository) } });
+    }
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       writes.push({ path, body });
