@@ -73,10 +73,18 @@ export async function decide(
     readRuns(api, repo, Math.min(dayBefore(now), Date.parse(since))),
     api.get(`repos/${repo}/pulls?state=open&per_page=${PAGE}`, pullsSchema),
   ]);
+  if ("steps" in limit) {
+    return no(
+      "OpenCode has no limit in dollars, so Forge cannot keep to your limit for a day. Start its stories by hand, or choose another agent in the Settings.",
+    );
+  }
   const inDollars = "usd" in limit;
   const costs = new Map(
     stories.flatMap(({ proof, proofRun }) => {
-      const cost = proof && inDollars ? dollarsIn(proof.cost) : undefined;
+      if (!proof || !inDollars) return [];
+      const [work, review] = [proof.cost, proof.reviewCost ?? "about $0"].map(dollarsIn);
+      // When one of them is unknown, the run counts as its full limit.
+      const cost = work === undefined || review === undefined ? undefined : work + review;
       return proofRun && cost !== undefined ? [[proofRun, cost] as const] : [];
     }),
   );

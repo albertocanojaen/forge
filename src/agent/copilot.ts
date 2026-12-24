@@ -47,15 +47,18 @@ export async function runCopilot(options: AgentOptions<Limits>): Promise<AgentEx
   }
   writeFileSync(
     join(config, "agents/forge.agent.md"),
-    `---\ndescription: Implements one story\n---\n${rules}`,
+    `---\ndescription: The agent of Forge\n---\n${rules}`,
   );
 
   const args = [
     ...["--agent=forge", "--no-custom-instructions", "--disable-builtin-mcps"],
     // No shell, web, sub-agents or skills, so the agent cannot run code or send the token away.
-    "--available-tools=view,create,edit,apply_patch,glob,grep",
+    `--available-tools=${options.readOnly ? "view,glob,grep" : "view,create,edit,apply_patch,glob,grep"}`,
     // Nobody can answer, so everything that is not allowed here is denied.
-    ...["--allow-tool=write", "--deny-tool=shell,url,memory", "--no-ask-user"],
+    ...(options.readOnly
+      ? ["--deny-tool=write,shell,url,memory"]
+      : ["--allow-tool=write", "--deny-tool=shell,url,memory"]),
+    "--no-ask-user",
     "--disallow-temp-dir",
     `--model=${limits.model}`,
     `--max-ai-credits=${limits.max_credits}`,

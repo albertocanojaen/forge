@@ -28,24 +28,27 @@ const run = (id: number, hour: number, change: object = {}) => ({
   ...change,
 });
 
+const CLAUDE = "agent: { max_usd: 4 }\n";
+
 /** What GitHub knows. A test changes it. */
 let github: {
   issues: object[];
   runs: object[];
   pulls: object[];
   /** Stories with a label, with the run and the cost in their proof. */
-  labelled: { number: number; run?: number; cost?: string }[];
+  labelled: { number: number; run?: number; cost?: string; review?: string }[];
+  config: string;
   answers: Record<string, unknown>;
 };
 beforeEach(() => {
-  github = { issues: [], runs: [], pulls: [], labelled: [], answers: {} };
+  github = { issues: [], runs: [], pulls: [], labelled: [], answers: {}, config: CLAUDE };
 });
 
 function next(change: Partial<Autopilot> = {}) {
   const repo = fakeRepo(
     {
       ".github/workflows/forge.yml": `jobs:\n  forge:\n    uses: x/forge/.github/workflows/forge.yml@${"a".repeat(64)}\n`,
-      "forge.yml": "agent: { max_usd: 4 }\n",
+      "forge.yml": github.config,
     },
     {
       milestones: [{ number: 7, title: "Sprint 1" }],
@@ -66,8 +69,9 @@ function next(change: Partial<Autopilot> = {}) {
       ...{ createdAt: "2026-01-01T00:00:00Z", comments: { nodes: [] } },
       labels: { nodes: [{ name: "forge:ready" }] },
     }));
-    const pulls = github.labelled.map(({ number, run, cost }) => {
-      const body = `**Time of the agent:** 1 minute. **Estimated cost:** ${cost}.\n\n[Open the run](${web}/actions/runs/${run})\n\n${PROOF_MARKER}`;
+    const pulls = github.labelled.map(({ number, run, cost, review }) => {
+      const about = review ? `**Review:** It read it. **Estimated cost:** ${review}.\n\n` : "";
+      const body = `${about}**Time of the agent:** 1 minute. **Estimated cost:** ${cost}.\n\n[Open the run](${web}/actions/runs/${run})\n\n${PROOF_MARKER}`;
       const author = { login: "github-actions", __typename: "Bot" };
       const pull = {
         ...{ number: number + 50, url: `${web}/pull/${number + 50}`, state: "OPEN" },
@@ -133,6 +137,26 @@ it("AC2 AC4 of #73 keep to the money for a day, also when a cost is unknown", as
   expect(why).toBe(
     "The runs of the last 24 hours count as $5.50, and the next one can cost $4.00. Together that is more than your limit of $9.40 for a day.",
   );
+});
+
+it("AC2 of #73 counts the AI review, which can cost as much as the work", async () => {
+  github.issues = [issue(5)];
+  github.config = `${CLAUDE}review: true\n`;
+  github.labelled = [
+    { number: 1, run: 1, cost: "about $1.50", review: "about $0.50" },
+    { number: 2, run: 2, cost: "about $1.00", review: "unknown" },
+  ];
+  // Together 2, 8 as unknown, and 8 for the next one.
+  github.runs = [run(1, 1), run(2, 2)];
+  expect((await next({ max_per_day: 18 })).next?.number).toBe(5);
+  expect((await next({ max_per_day: 17.9 })).why).toContain("count as $10.00");
+});
+
+it("AC2 of #73 starts nothing with OpenCode, which has no limit in money", async () => {
+  github.issues = [issue(5)];
+  github.config = "agent: { runtime: opencode }\n";
+  const { next: none, why } = await next();
+  expect([none, why]).toEqual([undefined, expect.stringContaining("no limit in dollars")]);
 });
 
 it("AC2 of #73 keeps to the number of open pull requests of Forge", async () => {

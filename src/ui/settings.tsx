@@ -33,6 +33,10 @@ const AGENTS: Record<Agent["runtime"], { name: string; limits: (typeof MINUTES)[
       MINUTES,
     ],
   },
+  opencode: {
+    name: "OpenCode",
+    limits: [{ key: "max_steps", label: "Steps of the agent", min: "1", step: "1" }, MINUTES],
+  },
 };
 /** As text, so that a field can be empty while a person types. */
 const textsOf = (agent: Agent): Record<string, string> =>

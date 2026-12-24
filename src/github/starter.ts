@@ -10,8 +10,8 @@ import { hasWorkflow } from "./checks.js";
 import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
 
-/** The most that one run may use. */
-export type RunLimit = { usd: number } | { credits: number };
+/** The most that one run may use, together with its AI review when that is on. */
+export type RunLimit = { usd: number } | { credits: number } | { steps: number };
 
 export type BacklogIssue = {
   number: number;
@@ -252,6 +252,16 @@ export async function readLimit(api: Api, repo: string): Promise<RunLimit> {
     }
     config = parseConfig(other);
   }
-  const { agent } = config;
-  return agent.runtime === "copilot" ? { credits: agent.max_credits } : { usd: agent.max_usd };
+  const { agent, review } = config;
+  // The review has two tries with half of the limits each.
+  const tries = review ? 2 : 0;
+  const half = (value: number, least = 1) => Math.max(least, Math.floor(value / 2));
+  switch (agent.runtime) {
+    case "claude-code":
+      return { usd: agent.max_usd + (tries * agent.max_usd) / 2 };
+    case "copilot":
+      return { credits: agent.max_credits + tries * half(agent.max_credits, 30) };
+    case "opencode":
+      return { steps: agent.max_steps + tries * half(agent.max_steps) };
+  }
 }

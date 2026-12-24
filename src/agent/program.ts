@@ -14,6 +14,8 @@ export type AgentOptions<Limits = Config["agent"]> = {
   modelKey: string;
   path: string;
   timeoutMs: number;
+  /** For a review: the agent gets no tool that changes a file. */
+  readOnly?: boolean;
   /** How long the agent gets to stop by itself before it is killed. */
   graceMs?: number;
 };
@@ -25,13 +27,14 @@ type Program = {
   args: string[];
   /** All that it needs besides the folders and the path. Nothing else of our own gets in. */
   env: Record<string, string>;
+  /** The most characters that it may print. */
+  maxOutput?: number;
 };
-
-const MAX_OUTPUT = 10_000_000;
 
 /** Runs an agent once. Rejects only when it cannot start or prints too much. */
 export function runProgram(program: Program, options: AgentOptions<unknown>): Promise<AgentExit> {
   const { graceMs = 10_000 } = options;
+  const { maxOutput = 10_000_000 } = program;
   return new Promise((resolve, reject) => {
     const child = spawn(program.command, program.args, {
       cwd: options.checkout,
@@ -68,7 +71,7 @@ export function runProgram(program: Program, options: AgentOptions<unknown>): Pr
     const output = { stdout: "", stderr: "" };
     for (const name of ["stdout", "stderr"] as const) {
       child[name].setEncoding("utf8").on("data", (chunk: string) => {
-        if (output[name].length + chunk.length > MAX_OUTPUT) {
+        if (output[name].length + chunk.length > maxOutput) {
           tooLong = true;
           signal("SIGKILL");
         } else {
@@ -95,7 +98,8 @@ export function runProgram(program: Program, options: AgentOptions<unknown>): Pr
     child.on("close", (exitCode) => {
       for (const timer of timers) clearTimeout(timer);
       if (tooLong) {
-        reject(new Error("The agent printed more than 10 MB, so Forge stopped it. Run again."));
+        const size = `${maxOutput / 1_000_000} MB`;
+        reject(new Error(`The agent printed more than ${size}, so Forge stopped it. Run again.`));
       } else {
         resolve({ exitCode, timedOut, ...output });
       }

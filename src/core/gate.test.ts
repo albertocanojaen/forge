@@ -67,6 +67,15 @@ it("AC5 takes the agent from the commit that the run works from, not from the de
   expect((await on("copilot", "version: 1")).result).toMatchObject({ runtime: "claude-code" });
 });
 
+it("AC4 of #17 says if the forge.yml that the run works from asks for a review", async () => {
+  const on = async (main: string, staging?: string) =>
+    (await gate(eventWith(), files(main, staging))).result;
+  expect(await on("version: 1")).toMatchObject({ review: false });
+  expect(await on("review: true")).toMatchObject({ review: true });
+  const main = "base_branch: staging\nreview: true";
+  expect(await on(main, "version: 1")).toMatchObject({ review: false });
+});
+
 it("AC1 checks the person who added the label and reads forge.yml from the base commit", async () => {
   const { calls } = await gate(eventWith({ user: { id: 1, login: "author" } }));
   expect(calls).toEqual(["permission ana 7", `read forge.yml ${baseSha}`, "pulls forge/issue-6"]);

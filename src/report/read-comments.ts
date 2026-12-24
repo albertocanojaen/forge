@@ -30,7 +30,11 @@ export function readProof(body: string): StoryProof | undefined {
   const tests = /^\*\*(?:Tests|Tests failed|No test passed):\*\* (.+)\.$/m.exec(body)?.[1];
   const [, duration = "unknown", cost = "unknown"] =
     /^\*\*Time of the agent:\*\* (.+?)\. \*\*Estimated cost:\*\* (.+)\.$/m.exec(body) ?? [];
-  return { criteria, tests: tests ?? "no test results", cost, duration };
+  const reviewCost = /^\*\*Review:\*\* .* \*\*Estimated cost:\*\* (.+)\.$/m.exec(body)?.[1];
+  return {
+    ...{ criteria, tests: tests ?? "no test results", cost, duration },
+    ...(reviewCost && { reviewCost }),
+  };
 }
 
 /** The reason in a comment of `failureComment`, or `undefined` when it is another comment. */

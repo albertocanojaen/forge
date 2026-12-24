@@ -28,10 +28,11 @@ export type GateInput = {
 
 /**
  * The run works from `workItem.baseSha`, a commit of `baseBranch`, and its PR goes to that branch.
- * `runtime` is the agent in the `forge.yml` of that commit.
+ * `runtime` is the agent in the `forge.yml` of that commit, and `review` says if a second one judges
+ * the result.
  */
 export type GateResult =
-  | { allowed: true; workItem: WorkItem; baseBranch: string; runtime: Runtime }
+  | { allowed: true; workItem: WorkItem; baseBranch: string; runtime: Runtime; review: boolean }
   | { allowed: false; reason: string };
 
 const labelEventSchema = z.object({
@@ -80,9 +81,10 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   let workItem: WorkItem;
   let baseBranch: string;
   let runtime: Runtime;
+  let review: boolean;
   try {
     const base = await findBase(input);
-    ({ baseBranch, runtime } = base);
+    ({ baseBranch, runtime, review } = base);
     workItem = parseWorkItem({
       issue: issue.number,
       title: issue.title,
@@ -110,15 +112,15 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   }
   const problem = openPullsProblem(pulls, branch, baseBranch);
   if (problem) return refuse(`Forge did not start. ${problem}`);
-  return { allowed: true, workItem, baseBranch, runtime };
+  return { allowed: true, workItem, baseBranch, runtime, review };
 }
 
 /** Looks up the base once, so that all jobs use the same commit when the branch moves later. */
 async function findBase({ baseSha, defaultBranch, github }: GateInput) {
   const config = parseConfig(await github.readFile("forge.yml", baseSha));
-  const branch = config.base_branch;
+  const { base_branch: branch, review } = config;
   if (!branch || branch === defaultBranch) {
-    return { baseSha, baseBranch: defaultBranch, runtime: config.agent.runtime };
+    return { baseSha, baseBranch: defaultBranch, runtime: config.agent.runtime, review };
   }
 
   const tip = await github.branchTip(branch);
@@ -135,8 +137,8 @@ async function findBase({ baseSha, defaultBranch, github }: GateInput) {
     );
   }
   try {
-    const { agent } = parseConfig(source);
-    return { baseSha: tip, baseBranch: branch, runtime: agent.runtime };
+    const { agent, review } = parseConfig(source);
+    return { baseSha: tip, baseBranch: branch, runtime: agent.runtime, review };
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     throw new ConfigError(`In the branch \`${branch}\`: ${error.message}`);
