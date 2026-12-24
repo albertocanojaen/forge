@@ -1,3 +1,4 @@
+import type { RunCost } from "./cost.js";
 import type { CriterionResult } from "./criteria.js";
 import { BLOCKED_LABEL } from "./failure.js";
 
@@ -42,8 +43,8 @@ export type Story = {
   pull?: StoryPull | undefined;
   run?: { url: string } | undefined;
   proof?: StoryProof | undefined;
-  /** The run that the proof is from. A later one can have none. */
-  proofRun?: string | undefined;
+  /** What each run of it cost, also those that failed. */
+  costs: RunCost[];
   /** Why the last run stopped. */
   reason?: string | undefined;
 };

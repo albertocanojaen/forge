@@ -201,7 +201,7 @@ it("AC2 keeps the cost when the agent reports it after the time limit", async ()
     `process.on("SIGINT", () => { ${report()} process.exit(0); }); setInterval(() => {}, 1000);`,
     { timeoutMs: 1_500, graceMs: 5_000 },
   );
-  expect(run).toMatchObject({ status: "limit_reached", costUsd: 0.5 });
+  expect(run).toMatchObject({ status: "limit_reached", costUsd: 0.5, costIncomplete: true });
 });
 
 it("AC3 writes every change to changes.patch and the result to run.json", async () => {

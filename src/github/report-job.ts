@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
+import { addCosts, costOf, mergeCosts, type RunCost, readCosts, type Spent } from "../core/cost.js";
 import {
   BLOCKED_LABEL,
   cleanReason,
@@ -96,9 +97,10 @@ export async function reportJob(options: ReportOptions): Promise<number> {
       .find(([, result]) => result !== "success") ?? [];
   const runUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
   let reason = job && readReason(folder, job, environment);
+  const cost = costOfRun(env, folder);
   if (!job) {
     try {
-      await postProof(github, env, folder, issue, runUrl);
+      await postProof(github, env, folder, issue, runUrl, cost);
     } catch (error) {
       // Without the proof the run did not do its work, so the issue has to say that.
       log(`Error: ${messageOf(error)}`);
@@ -115,6 +117,7 @@ export async function reportJob(options: ReportOptions): Promise<number> {
             cancelled: result === "cancelled",
             reason,
             runUrl,
+            cost,
           }),
         ),
         github.addLabel(issue, BLOCKED_LABEL),
@@ -139,6 +142,7 @@ async function postProof(
   folder: string,
   issue: number,
   runUrl: string,
+  cost: RunCost,
 ) {
   const { FORGE_COMMIT: commit, FORGE_PULL: pull, FORGE_RESULTS, FORGE_SCREENSHOTS } = env;
   const workItem = readFile(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
@@ -156,8 +160,19 @@ async function postProof(
         result: { problem: "no_review" },
         costUsd: null,
       });
+  // Anybody can write the marker, and other workflows write with the same name.
+  const [onPull, onIssue] = await Promise.all(
+    [Number(pull), issue].map(async (number) =>
+      (await github.listComments(number)).filter(({ author }) => author === FORGE_AUTHOR),
+    ),
+  );
+  const old = onPull?.find(({ body }) => body.trimEnd().endsWith(PROOF_MARKER));
+  const earlier = [...(onIssue ?? []), ...(old ? [old] : [])].flatMap(({ body }) =>
+    readCosts(body),
+  );
   const body = proofComment({
     review,
+    costs: mergeCosts([...earlier, cost]),
     criteria: workItem.criteria,
     // Code of the agent ran in `verify`, so a file that is not exactly right does not count.
     results: readFile(folder, results, MAX_RESULTS_BYTES, testResultsSchema) ?? {
@@ -170,11 +185,22 @@ async function postProof(
     resultsUrl: artifact(FORGE_RESULTS),
     screenshotsUrl: artifact(FORGE_SCREENSHOTS),
   });
-  // Anybody can write the marker, and other workflows write with the same name.
-  const old = (await github.listComments(Number(pull))).find(
-    ({ author, body }) => author === FORGE_AUTHOR && body.trimEnd().endsWith(PROOF_MARKER),
-  );
   await (old ? github.updateComment(old.id, body) : github.comment(Number(pull), body));
+}
+
+/** What this attempt cost. A job that did not start cost nothing. */
+function costOfRun(env: Environment, folder: string): RunCost {
+  const attempt = Number(env.GITHUB_RUN_ATTEMPT);
+  const paid = (file: (Spent & { attempt?: number | undefined }) | undefined) =>
+    // "Re-run failed jobs" uses the files of jobs that ended well in an earlier attempt again.
+    file?.attempt !== undefined && file.attempt !== attempt ? [] : [costOf(file)];
+  const work = /(^| )implement=skipped( |$)/.test(env.FORGE_JOBS)
+    ? []
+    : paid(readFile(folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema));
+  const review = /^(skipped)?$/.test(env.FORGE_REVIEW ?? "")
+    ? []
+    : paid(readFile(folder, join("review", REVIEW_FILE), MAX_RESULTS_BYTES, reviewSchema));
+  return { run: Number(env.GITHUB_RUN_ID), attempt, ...addCosts([...work, ...review]) };
 }
 
 function readFile<T>(folder: string, path: string, maxBytes: number, schema: z.ZodType<T>) {

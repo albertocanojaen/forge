@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { z } from "zod";
 import { AGENT_SECRETS, readAgentExit } from "../core/agent-run.js";
 import { type Config, parseConfig } from "../core/config.js";
+import { addCosts, type Cost, costOf } from "../core/cost.js";
 import {
   buildReviewPrompt,
   REVIEW_FILE,
@@ -21,7 +22,7 @@ import {
 import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { readUntrustedBytes, readUntrustedFile } from "../report/untrusted-file.js";
-import { keyFor, startAgent, writeTokenIn } from "./implement-job.js";
+import { attemptOf, keyFor, startAgent, writeTokenIn } from "./implement-job.js";
 import { takeSnapshot } from "./snapshot.js";
 
 const envSchema = z.object({
@@ -64,9 +65,18 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
   }
 
   const temp = realpathSync(mkdtempSync(join(tmpdir(), "forge-review-")));
-  const save = (result: Review["result"], costUsd: Review["costUsd"]) => {
+  // Every try that started counts, also when it did not say what it cost.
+  const costs: Cost[] = [];
+  const save = (result: Review["result"]) => {
+    const { usd, whole } = addCosts(costs);
+    const review: Review = {
+      result,
+      costUsd: usd > 0 || whole ? usd : null,
+      ...(usd > 0 && !whole && { costIncomplete: true }),
+      attempt: attemptOf(environment),
+    };
     // The reasons get to the pull request.
-    let text = JSON.stringify({ result, costUsd } satisfies Review);
+    let text = JSON.stringify(review);
     for (const name of Object.values(AGENT_SECRETS)) {
       const secret = environment[name];
       if (secret) text = text.replaceAll(secret, "[model key]");
@@ -89,39 +99,39 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
     const { agent } = parseConfig(snapshot.readFile("forge.yml"));
     const modelKey = keyFor(agent.runtime, environment);
     const diff = snapshot.diff({ binary: false });
-    if (diff.length > MAX_DIFF_BYTES) return save({ problem: "too_large" }, null);
+    if (diff.length > MAX_DIFF_BYTES) return save({ problem: "too_large" });
     // Not a checkout, so the reviewer finds no instructions and settings of the repo either.
     const input = join(temp, "input");
-    if (!prepare(input, folder, workItem, diff)) return save({ problem: "no_results" }, null);
+    if (!prepare(input, folder, workItem, diff)) return save({ problem: "no_results" });
 
     const instructionsFile = join(temp, "rules.md");
     writeFileSync(instructionsFile, REVIEW_RULES);
     const limits = halfOf(agent);
-    let costUsd: number | null = 0;
     let problem: string | undefined;
     for (const attempt of [1, 2]) {
       const home = join(temp, `home-${attempt}`);
       mkdirSync(home);
+      const index = costs.push({ usd: 0, whole: false }) - 1;
       const exit = await runAgent({
         ...{ checkout: input, home, instructionsFile, limits, modelKey, path, readOnly: true },
         prompt: buildReviewPrompt(workItem.criteria, problem),
         timeoutMs: limits.timeout_minutes * 60_000,
       });
       const run = readAgentExit(exit, limits);
-      costUsd = costUsd === null || run.costUsd === null ? null : costUsd + run.costUsd;
-      if (run.status === "limit_reached") return save({ problem: "limit_reached" }, costUsd);
+      costs[index] = costOf(run);
+      if (run.status === "limit_reached") return save({ problem: "limit_reached" });
       const answer =
         run.status === "ok"
           ? readVerdicts(run.summary, workItem.criteria)
           : { problem: "The run ended with an error." };
-      if ("verdicts" in answer) return save(answer, costUsd);
+      if ("verdicts" in answer) return save(answer);
       problem = answer.problem;
       log(`Answer ${attempt} of the reviewer cannot be used. ${problem}`);
     }
-    return save({ problem: "bad_answer" }, costUsd);
+    return save({ problem: "bad_answer" });
   } catch (error) {
     log(`Error: ${error instanceof Error ? error.message : String(error)}`);
-    return save({ problem: "no_review" }, null);
+    return save({ problem: "no_review" });
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

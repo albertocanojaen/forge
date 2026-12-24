@@ -1,23 +1,24 @@
 import { expect, it } from "vitest";
-import { type AutopilotRun, dollarsIn, failedTwice, spentIn } from "./autopilot.js";
+import { type AutopilotRun, failedTwice, spentIn } from "./autopilot.js";
 
 const now = Date.parse("2026-03-02T12:00:00Z");
+const cost = (usd: number, attempt = 1, whole = true) => ({ run: 1, attempt, usd, whole });
 const run = (startedAt: string, change: Partial<AutopilotRun> = {}): AutopilotRun => ({
-  ...{ startedAt, attempts: 1, ended: true, good: true, ...change },
+  ...{ startedAt, attempts: 1, ended: true, good: true, costs: [], ...change },
 });
 
 it("AC2 AC4 of #73 count the last 24 hours, with the full limit for an unknown cost", () => {
   const runs = [
-    run("2026-03-01T11:59:00Z", { cost: 100 }),
-    run("2026-03-01T12:01:00Z", { cost: 0.5 }),
+    run("2026-03-01T11:59:00Z", { costs: [cost(100)] }),
+    run("2026-03-01T12:01:00Z", { costs: [cost(0.5)] }),
     run("2026-03-02T01:00:00Z"),
-    // Only the cost of its last attempt is known.
-    run("2026-03-02T02:00:00Z", { cost: 1, attempts: 3 }),
+    // The cost of its second attempt is not known.
+    run("2026-03-02T02:00:00Z", { costs: [cost(1), cost(2, 3)], attempts: 3 }),
   ];
-  expect(spentIn(runs, 5, now)).toBe(0.5 + 5 + 1 + 10);
-  expect(["about $0.42", "about $3", "unknown", "$1", "about $1 x"].map(dollarsIn)).toEqual([
-    ...[0.42, 3, undefined, undefined, undefined],
-  ]);
+  expect(spentIn(runs, 5, now)).toBe(0.5 + 5 + 1 + 5 + 2);
+  // A part counts only when it is more than the limit.
+  const part = (usd: number) => [run("2026-03-02T01:00:00Z", { costs: [cost(usd, 1, false)] })];
+  expect([spentIn(part(1), 5, now), spentIn(part(6), 5, now)]).toEqual([5, 6]);
 });
 
 it("AC3 of #73 finds two failed runs in a row since a person started it", () => {

@@ -1,16 +1,23 @@
 import { z } from "zod";
 import type { Config, Runtime } from "./config.js";
+import { CREDITS_PER_USD, type Spent, spentFields } from "./cost.js";
 import type { WorkItem } from "./work-item.js";
 
 export const agentRunSchema = z.strictObject({
   status: z.enum(["ok", "no_changes", "limit_reached", "failed"]),
   summary: z.string(),
-  /** An estimate reported by the agent. `null` when it did not report one. */
-  costUsd: z.number().nonnegative().nullable(),
+  ...spentFields,
   durationMs: z.int().nonnegative(),
 });
 
 export type AgentRun = z.infer<typeof agentRunSchema>;
+/** What the output of an agent says about its run. */
+type Ended = Omit<AgentRun, "durationMs" | "attempt">;
+
+const spent = (costUsd: number | null, incomplete: boolean): Spent => ({
+  costUsd,
+  ...(costUsd !== null && incomplete && { costIncomplete: true }),
+});
 
 /** The environment variable with the key of each agent, which is also the name of the secret. */
 export const AGENT_SECRETS: Record<Runtime, string> = {
@@ -72,6 +79,8 @@ const resultSchema = z.object({
   result: z.string().optional(),
   errors: z.array(z.string()).optional(),
   total_cost_usd: z.number().nonnegative(),
+  terminal_reason: z.string().optional(),
+  modelUsage: z.record(z.string(), z.object({ costBasis: z.string().optional() })).default({}),
 });
 
 const LIMITS = new Map([
@@ -80,10 +89,7 @@ const LIMITS = new Map([
 ]);
 
 /** Reads what the agent reported. "ok" still has to become "no_changes" when the patch is empty. */
-export function readAgentExit(
-  exit: AgentExit,
-  agent: Config["agent"],
-): Omit<AgentRun, "durationMs"> {
+export function readAgentExit(exit: AgentExit, agent: Config["agent"]): Ended {
   switch (agent.runtime) {
     case "claude-code":
       return readClaudeExit(exit);
@@ -94,28 +100,38 @@ export function readAgentExit(
   }
 }
 
-function readClaudeExit(exit: AgentExit): Omit<AgentRun, "durationMs"> {
+function readClaudeExit(exit: AgentExit): Ended {
   const result = resultSchema.safeParse(parseJson(exit.stdout)).data;
-  const costUsd = result?.total_cost_usd ?? null;
+  const models = Object.values(result?.modelUsage ?? {});
+  // For a model that it does not know, Claude Code takes the price of another one.
+  const guessed = models.some(({ costBasis }) => costBasis === "unknown");
+  const unanswered = result?.is_error === true && models.length === 0;
+  // Of the answer that was cut off, it counts what went in and nearly nothing of what came out.
+  const cutOff = exit.timedOut || result?.terminal_reason?.startsWith("aborted") === true;
+  const cost = spent(
+    // 0 is true only when no model answered, for example because the key is wrong.
+    result && !guessed ? result.total_cost_usd || (unanswered ? 0 : null) : null,
+    cutOff,
+  );
   const limit = exit.timedOut ? "timeout_minutes" : LIMITS.get(result?.subtype ?? "");
   if (limit) {
-    const cost = result ? "" : " The cost is unknown, because the agent was stopped.";
+    const unknown = result ? "" : " The cost is unknown, because the agent was stopped.";
     return {
       status: "limit_reached",
-      summary: `The agent reached the limit agent.${limit}, so its changes are not used.${cost} Make the story smaller or raise the limit in forge.yml, and run again.`,
-      costUsd,
+      summary: `The agent reached the limit agent.${limit}, so its changes are not used.${unknown} Make the story smaller or raise the limit in forge.yml, and run again.`,
+      ...cost,
     };
   }
   // An API error has the subtype "success" too, so every sign of a problem counts.
   if (result?.subtype === "success" && !result.is_error && exit.exitCode === 0) {
-    return { status: "ok", summary: result.result ?? "", costUsd };
+    return { status: "ok", summary: result.result ?? "", ...cost };
   }
   const details = result?.result || result?.errors?.join("\n") || exit.stderr.trim().slice(-2_000);
   return {
     status: "failed",
     summary:
       `The agent stopped with an error (exit code ${exit.exitCode ?? "none"}). Check the model key and the model name, and run again.\n\n${details}`.trim(),
-    costUsd,
+    ...cost,
   };
 }
 
@@ -126,14 +142,17 @@ const usageSchema = z.object({
   aiCreditsStatus: z.string().default("complete"),
 });
 
-/** Copilot CLI reports credits and no money, so the cost stays unknown. */
-function readCopilotExit(exit: AgentExit, maxCredits: number): Omit<AgentRun, "durationMs"> {
+function readCopilotExit(exit: AgentExit, maxCredits: number): Ended {
   const usage = usageSchema.safeParse(parseJson(exit.usage ?? "")).data;
   const credits = usage && usage.totalNanoAiu / 1e9;
-  const end = (status: AgentRun["status"], summary: string) => ({ status, summary, costUsd: null });
+  const cost = spent(
+    credits === undefined ? null : credits / CREDITS_PER_USD,
+    exit.timedOut || usage?.aiCreditsStatus !== "complete",
+  );
+  const end = (status: AgentRun["status"], summary: string) => ({ status, summary, ...cost });
   // From 90% of the limit Copilot takes away the tools, so the work can be half done.
-  const spent = credits !== undefined && credits >= maxCredits * 0.9;
-  if (exit.timedOut || spent) {
+  const usedUp = credits !== undefined && credits >= maxCredits * 0.9;
+  if (exit.timedOut || usedUp) {
     const limit = exit.timedOut ? "timeout_minutes" : "max_credits";
     const used = credits === undefined ? "an unknown number of" : credits.toFixed(1);
     return end(
@@ -172,20 +191,21 @@ const eventSchema = z.discriminatedUnion("type", [
 ]);
 
 /** The run gets one step more than the limit, and in that one it has no tools. */
-function readOpenCodeExit(exit: AgentExit, maxSteps: number): Omit<AgentRun, "durationMs"> {
+function readOpenCodeExit(exit: AgentExit, maxSteps: number): Ended {
   const events = exit.stdout
     .split("\n")
     .flatMap((line) => eventSchema.safeParse(parseJson(line)).data ?? []);
   const steps = events.flatMap((event) => (event.type === "step_finish" ? event.part : []));
-  // OpenCode says 0 for a model without a known price. A step that was stopped has no cost.
-  const cost = steps.reduce((sum, step) => sum + step.cost, 0);
-  const costUsd = cost > 0 && !exit.timedOut ? cost : null;
+  // OpenCode says 0 for a model without a known price, and nothing of a step that was cut off.
+  const sum = steps.reduce((total, step) => total + step.cost, 0);
+  const cutOff = exit.timedOut || exit.exitCode !== 0 || steps.some((step) => step.cost === 0);
+  const cost = spent(sum || null, cutOff);
   if (exit.timedOut || steps.length > maxSteps) {
     const limit = exit.timedOut ? "timeout_minutes" : "max_steps";
     return {
       status: "limit_reached",
       summary: `The agent reached the limit agent.${limit}, so its changes are not used. Make the story smaller or raise the limit in forge.yml, and run again.`,
-      costUsd,
+      ...cost,
     };
   }
   const texts = events.flatMap((event) => (event.type === "text" ? event.part : []));
@@ -196,7 +216,7 @@ function readOpenCodeExit(exit: AgentExit, maxSteps: number): Omit<AgentRun, "du
     .trim();
   // Any other end, such as "length", means that the model was cut off.
   if (exit.exitCode === 0 && steps.at(-1)?.reason === "stop" && answer) {
-    return { status: "ok", summary: answer, costUsd };
+    return { status: "ok", summary: answer, ...cost };
   }
   const errors = events.flatMap((event) => (event.type === "error" ? event.error.message : []));
   const details = errors.join("\n") || exit.stderr.trim() || answer;
@@ -204,7 +224,7 @@ function readOpenCodeExit(exit: AgentExit, maxSteps: number): Omit<AgentRun, "du
     status: "failed",
     summary:
       `The agent did not finish (exit code ${exit.exitCode ?? "none"}, last step "${steps.at(-1)?.reason ?? "none"}"). Check the key in OPENCODE_API_KEY and the model name, and run again.\n\n${details.slice(-2_000)}`.trim(),
-    costUsd,
+    ...cost,
   };
 }
 

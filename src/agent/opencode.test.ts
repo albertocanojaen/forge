@@ -149,10 +149,10 @@ it("AC4 of #67 gives limit_reached when the steps or the time run out", async ()
   expect(run.costUsd).toBe(1.5);
 });
 
-it("AC4 of #67 gives limit_reached when the time runs out, with an unknown cost", async () => {
+it("AC4 of #67 gives limit_reached when the time runs out, with the known part of the cost", async () => {
   const time = { timeoutMs: 500, graceMs: 200 };
   const { run } = await implement(`${step()} setInterval(() => {}, 1000);`, { time });
-  expect(run).toMatchObject({ status: "limit_reached", costUsd: null });
+  expect(run).toMatchObject({ status: "limit_reached", costUsd: 0.5, costIncomplete: true });
   expect(run.summary).toContain("agent.timeout_minutes");
 });
 

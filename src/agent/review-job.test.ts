@@ -135,6 +135,14 @@ it("AC2 of #17 asks once more after a bad answer, and says why", async () => {
   expect(file).toEqual({ result: JSON.parse(verdicts()), costUsd: 0.5 });
 });
 
+it("AC1 AC3 of #179 keeps the known part of the cost, and the attempt that paid it", async () => {
+  setUp({ "cart.ts": "new\n" });
+  const { review: file } = await review([claude("x"), ""], { GITHUB_RUN_ATTEMPT: "2" });
+  expect(file).toMatchObject({ costUsd: 0.25, costIncomplete: true, attempt: 2 });
+  put("verify/test-results.json", { problem: "no_junit" });
+  expect((await review([])).review.costUsd).toBe(0);
+});
+
 it.each<[string, string[], string, number | null, number]>([
   ["two bad answers", [claude("x"), claude("y")], "bad_answer", 0.5, 2],
   ["two runs that crash", ["", ""], "bad_answer", null, 2],
