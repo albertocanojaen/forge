@@ -16,6 +16,7 @@ import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
+import { openSpec } from "../github/spec.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import type { Projects } from "./new-project.js";
@@ -370,6 +371,10 @@ export function createApp({
     return c.json(await createStories(api, repoOf(c), parsePlan(text), keys));
   });
 
+  app.post(`${repoPath}/plan/spec`, async (c) => {
+    const { text } = await bodyOf(c, planSchema);
+    return c.json(await openSpec(api, repoOf(c), parsePlan(text)));
+  });
   const issueIn = (c: Context) => {
     const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
     if (number.success) return number.data;

@@ -38,7 +38,7 @@ export async function reviewRefined(
 ): Promise<RefineReview> {
   const old = await readIssue(api, repo, number);
   const [only, ...others] = checked(plan, old).stories;
-  if (!only || others.length > 0) return reviewPlan(api, repo, plan, number);
+  if (!only || others.length > 0) return reviewPlan(api, repo, plan, { partOf: number });
   const next = replacement(plan, old);
   const story = { key: only.key, title: next.title, text: next.body, needs: [] };
   const textOf = ({ title, body }: { title: string; body: string }) =>
@@ -64,7 +64,7 @@ export async function createRefined(
   number: number,
 ): Promise<PlanResult> {
   checked(plan, await readIssue(api, repo, number));
-  return createStories(api, repo, plan, keys, number);
+  return createStories(api, repo, plan, keys, { partOf: number });
 }
 
 /** Writes the one story over the old text, but only over the text that the person saw. */
@@ -91,6 +91,9 @@ function checked(plan: Plan, old: OldIssue): Plan {
       `The plan has ${stories.length} stories, and one issue gives at most ${MAX_REFINED}. Ask your agent for fewer, or plan a sprint.`,
     );
   }
+  if (plan.spec) {
+    throw new ExplainedError('One issue needs no spec. Leave out "spec" and "part".');
+  }
   const key = keyIn(old.body);
   if (stories.length > 1 && stories.some((story) => story.key === key)) {
     throw new ExplainedError(
@@ -110,6 +113,6 @@ function replacement({ stories: [story] }: Plan, old: OldIssue): { title: string
   const kept = { ...story, key: keyIn(old.body) ?? story.key, needs: blockers };
   return {
     title: story.title,
-    body: issueBody(kept, new Map(), partOf ? Number(partOf) : undefined),
+    body: issueBody(kept, new Map(), partOf ? { partOf: Number(partOf) } : {}),
   };
 }

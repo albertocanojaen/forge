@@ -242,6 +242,7 @@ function Review({ repo, path, review, text }: ReviewProps) {
   const [made, setMade] = useState(0);
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const { spec, uncovered = [] } = review;
   const create = async () => {
     setBusy(true);
     setProblem(undefined);
@@ -263,7 +264,8 @@ function Review({ repo, path, review, text }: ReviewProps) {
     setKeys((old) => (on ? [...old, key] : old.filter((other) => other !== key)));
   return (
     <section>
-      <h3>3. Create the issues</h3>
+      {spec && <Spec {...{ path, text, spec }} />}
+      <h3>{spec ? "4" : "3"}. Create the issues</h3>
       <div className="form plan">
         {review.brief && <p className="brief">{review.brief}</p>}
         <p className="quiet">
@@ -283,6 +285,11 @@ function Review({ repo, path, review, text }: ReviewProps) {
             </li>
           ))}
         </ul>
+        {uncovered.length > 0 && (
+          <p className="note" role="note">
+            No story yet for: {uncovered.join(", ")}
+          </p>
+        )}
         {problem && <Problem text={problem} />}
         {made > 0 && (
           <p className="done" role="status">
@@ -292,22 +299,79 @@ function Review({ repo, path, review, text }: ReviewProps) {
             </span>
           </p>
         )}
-        {stories.some(({ issue }) => !issue) && (
-          <button
-            type="button"
-            className="main"
-            disabled={busy || keys.length === 0}
-            onClick={create}
-          >
-            {busy
-              ? "Creating…"
-              : keys.length === 0
-                ? "Choose a story"
-                : `Create ${issues(keys.length)} in ${repo}`}
-          </button>
+        {spec && spec.state !== "merged" ? (
+          <p className="quiet">You can create them after the spec is merged.</p>
+        ) : (
+          stories.some(({ issue }) => !issue) && (
+            <button
+              type="button"
+              className="main"
+              disabled={busy || keys.length === 0}
+              onClick={create}
+            >
+              {busy
+                ? "Creating…"
+                : keys.length === 0
+                  ? "Choose a story"
+                  : `Create ${issues(keys.length)} in ${repo}`}
+            </button>
+          )
         )}
       </div>
     </section>
+  );
+}
+
+type SpecProps = { path: string; text: string; spec: NonNullable<PlanReview["spec"]> };
+
+/** The goal goes in the repo first, and only a person can approve it. */
+function Spec({ path, text, spec }: SpecProps) {
+  const [pull, setPull] = useState(spec.pull);
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const open = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      setPull(await call<NonNullable<typeof pull>>(`${path}/spec`, "POST", { text }));
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <h3>3. Approve the spec</h3>
+      <div className="form plan">
+        <ul className="stories">
+          <li className="story">
+            <details>
+              <summary>
+                <span className="title">{spec.path}</span>
+                <span className={pull ? "check" : "quiet"}>
+                  {spec.state === "merged" ? "Merged" : pull ? "Waits for you" : "New"}
+                </span>
+                <Icon name="open" />
+              </summary>
+              <pre>{spec.text}</pre>
+            </details>
+          </li>
+        </ul>
+        {problem && <Problem text={problem} />}
+        {spec.state !== "merged" &&
+          (pull ? (
+            <p role="status">
+              Read and merge <Out href={pull.url}>pull request #{pull.number}</Out>. Then check the
+              plan again.
+            </p>
+          ) : (
+            <button type="button" className="main" disabled={busy} onClick={open}>
+              {busy ? "Opening…" : "Open a pull request with the spec"}
+            </button>
+          ))}
+      </div>
+    </>
   );
 }
 

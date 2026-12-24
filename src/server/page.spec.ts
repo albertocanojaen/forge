@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerType } from "@hono/node-server";
 import { expect, test } from "@playwright/test";
+import { z } from "zod";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { createService, unitText } from "../daemon/service.js";
@@ -37,6 +38,8 @@ let github: {
   patched?: { title: string; body: string };
 };
 let shop: ReturnType<typeof fakeRepo>;
+/** What the repo has. A person can merge something while the page is open. */
+let files: Record<string, string>;
 let active: boolean;
 let folder: string;
 let server: ServerType | undefined;
@@ -184,13 +187,15 @@ const answer: typeof fetch = async (address, init) => {
 test.beforeEach(async () => {
   github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
-  shop = fakeRepo(
-    {
-      "package.json": '{ "scripts": { "test": "vitest run" } }',
-      "forge.yml": "agent: { max_usd: 2 }\n",
-    },
-    { "actions/secrets": { secrets: [] }, "actions/permissions": 403 },
-  );
+  files = {
+    "package.json": '{ "scripts": { "test": "vitest run" } }',
+    "forge.yml": "agent: { max_usd: 2 }\n",
+  };
+  shop = fakeRepo(files, {
+    pulls: [],
+    "actions/secrets": { secrets: [] },
+    "actions/permissions": 403,
+  });
   folder = mkdtempSync(join(tmpdir(), "forge-page-"));
   const token = async () => {
     if (github.login) return "t";
@@ -743,6 +748,40 @@ while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
   for (const made of github.planned) {
     expect(made).toMatchObject({ body: expect.stringContaining("## Part of\n\n- #3\n") });
   }
+});
+
+test("AC1 to AC3 of #72 create stories only from a spec that a person merged", async ({ page }) => {
+  withShop();
+  const spec = `spec:
+  name: cart
+  parts:
+    - { key: see, text: A person sees the cart. }
+    - { key: pay, text: A person pays. }
+  questions: [Which card?]
+`;
+  const text = `${spec}${PLAN.replaceAll("    story:", "    part: see\n    story:")}`;
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${url}#o/shop/plan`);
+  await page.getByLabel("Text of forge-plan.yaml").fill(text);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await page.getByText("specs/cart.md", { exact: true }).click();
+  await expect(page.locator("pre", { hasText: "Which card?" })).toBeVisible();
+  await expect(page.getByText("No story yet for: pay")).toBeVisible();
+  const create = page.getByRole("button", { name: "Create 3 issues in o/shop" });
+  await expect(create).toHaveCount(0);
+  expect(shop.writes).toEqual([]);
+
+  await page.getByRole("button", { name: "Open a pull request with the spec" }).click();
+  await expect(page.getByRole("link", { name: "pull request #9" })).toBeVisible();
+  await expect(create).toHaveCount(0);
+  const tree = shop.writes[0]?.body.tree;
+  files["specs/cart.md"] = z.array(z.object({ content: z.string() })).parse(tree)[0]?.content ?? "";
+  await page.getByRole("button", { name: "Check the plan" }).click();
+  await expect(page.getByText("Merged", { exact: true })).toBeVisible();
+  await create.click();
+  await expect(page.getByRole("status")).toContainText("3 issues created.");
+  const link = "[see](https://github.com/o/shop/blob/main/specs/cart.md#see)";
+  expect(github.planned[0]).toMatchObject({ body: expect.stringContaining(link) });
 });
 
 const NEW_PLAN = `project: { name: tea-shop, template: web }\ndecisions:\n${["shape", "apps", "data", "services", "delivery"].map((topic) => `  - { topic: ${topic}, choice: Our ${topic}, why: It is enough }`).join("\n")}\n${PLAN}`;

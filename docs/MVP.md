@@ -38,10 +38,10 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | MCP servers | A template offers them, a plan chooses, and people get them in Claude Code, Codex and OpenCode. A run in CI uses none | No |
 | Own templates | A template can extend another one, and add files, parts, restrictions and MCP servers. A person writes it with their own agent on the local page | No |
 | Daemon for WSL2 | A systemd user service, and a Windows task that keeps WSL open | No |
-| Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | Yes |
+| Spec-driven flow | Goal → spec → plan → stories; a person merges the spec | No |
 | Work through the backlog | The daemon starts the next story within limits for money, open PRs and failures | Yes |
 
-The last two make many runs without a person, so they wait until Gate A shows that people merge the PRs. The agent that works on a story always runs in CI, never in the daemon.
+The last one makes many runs without a person, so it waits until Gate A shows that people merge the PRs. The agent that works on a story always runs in CI, never in the daemon.
 
 There is one exception to "in CI": on the local page, a person can talk to their own agent to make a plan. It starts only when that person asks for it, with their own login and its own questions for permission, in a folder with only the plan. Forge gives it no token, and creates issues from its plan only after the person has read them. It ends with `forge ui`.
 
@@ -197,6 +197,7 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 - Each repo has a list of plans, and so have the projects without a repo. A new plan leaves the others as they are. An open one can go on at any time, also with another agent.
 - The plans are in `~/.local/share/forge/plans/OWNER/NAME` (the first one) and `~/.local/share/forge/plans-more/OWNER/NAME/NUMBER`, only on this computer.
 - Before an agent starts, Forge writes `forge-context.md` in the folder of the plan: the architecture, the restrictions, the instructions of the repo, and the newest stories with their state. Issues of people without write access are left out, because anybody can write in a public repo.
+- `spec` in a plan has a name, the parts of the goal, decisions and open questions. The page opens a draft PR that adds them with the brief as `specs/NAME.md` to the branch where the work happens. Until a person merges it, Forge creates no story of that plan. The file in the repo counts, not the plan: each story links to one of its parts, and the page lists the parts that no story and no issue covers. Work without `spec` needs no such PR.
 - "Refine" on an issue of the backlog makes a plan for only that issue and starts the agent of the person, with the text of the issue in `forge-issue.md`, marked as untrusted. Up to six stories become issues that say "Part of" the first one. One story can take the place of the old text, after the person saw the difference and only if nobody changed the issue since.
 - `sprint` in a plan has a name and a goal. Its issues go in a GitHub milestone with that name, and the list shows how many are done.
 
