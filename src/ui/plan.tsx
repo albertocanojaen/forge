@@ -263,62 +263,64 @@ function Review({ repo, path, review, text }: ReviewProps) {
   const choose = (key: string, on: boolean) =>
     setKeys((old) => (on ? [...old, key] : old.filter((other) => other !== key)));
   return (
-    <section>
+    <>
       {spec && <Spec {...{ path, text, spec }} />}
-      <h3>{spec ? "4" : "3"}. Create the issues</h3>
-      <div className="form plan">
-        {review.brief && <p className="brief">{review.brief}</p>}
-        <p className="quiet">
-          Read each story. An agent will work from this text, but only after you start it.
-        </p>
-        <ul className="stories">
-          {stories.map((story) => (
-            <li key={story.key} className="story file">
-              <input
-                type="checkbox"
-                aria-label={`Create ${story.title}`}
-                checked={keys.includes(story.key)}
-                disabled={busy || !!story.issue}
-                onChange={({ target }) => choose(story.key, target.checked)}
-              />
-              <StoryRow story={story} />
-            </li>
-          ))}
-        </ul>
-        {uncovered.length > 0 && (
-          <p className="note" role="note">
-            No story yet for: {uncovered.join(", ")}
+      <section>
+        <h3>{spec ? "4" : "3"}. Create the issues</h3>
+        <div className="form plan">
+          {review.brief && <p className="brief">{review.brief}</p>}
+          <p className="quiet">
+            Read each story. An agent will work from this text, but only after you start it.
           </p>
-        )}
-        {problem && <Problem text={problem} />}
-        {made > 0 && (
-          <p className="done" role="status">
-            <Icon name="review" />
-            <span>
-              {issues(made)} created. <a href={`#${repo}/backlog`}>See the backlog</a>
-            </span>
-          </p>
-        )}
-        {spec && spec.state !== "merged" ? (
-          <p className="quiet">You can create them after the spec is merged.</p>
-        ) : (
-          stories.some(({ issue }) => !issue) && (
-            <button
-              type="button"
-              className="main"
-              disabled={busy || keys.length === 0}
-              onClick={create}
-            >
-              {busy
-                ? "Creating…"
-                : keys.length === 0
-                  ? "Choose a story"
-                  : `Create ${issues(keys.length)} in ${repo}`}
-            </button>
-          )
-        )}
-      </div>
-    </section>
+          <ul className="stories">
+            {stories.map((story) => (
+              <li key={story.key} className="story file">
+                <input
+                  type="checkbox"
+                  aria-label={`Create ${story.title}`}
+                  checked={keys.includes(story.key)}
+                  disabled={busy || !!story.issue}
+                  onChange={({ target }) => choose(story.key, target.checked)}
+                />
+                <StoryRow story={story} />
+              </li>
+            ))}
+          </ul>
+          {uncovered.length > 0 && (
+            <p className="note" role="note">
+              No story yet for: {uncovered.join(", ")}
+            </p>
+          )}
+          {problem && <Problem text={problem} />}
+          {made > 0 && (
+            <p className="done" role="status">
+              <Icon name="review" />
+              <span>
+                {issues(made)} created. <a href={`#${repo}/backlog`}>See the backlog</a>
+              </span>
+            </p>
+          )}
+          {spec && spec.state !== "merged" ? (
+            <p className="quiet">You can create them after the spec is merged.</p>
+          ) : (
+            stories.some(({ issue }) => !issue) && (
+              <button
+                type="button"
+                className="main"
+                disabled={busy || keys.length === 0}
+                onClick={create}
+              >
+                {busy
+                  ? "Creating…"
+                  : keys.length === 0
+                    ? "Choose a story"
+                    : `Create ${issues(keys.length)} in ${repo}`}
+              </button>
+            )
+          )}
+        </div>
+      </section>
+    </>
   );
 }
 
@@ -341,11 +343,11 @@ function Spec({ path, text, spec }: SpecProps) {
     }
   };
   return (
-    <>
+    <section>
       <h3>3. Approve the spec</h3>
       <div className="form plan">
         <ul className="stories">
-          <li className="story">
+          <li className="story file">
             <details>
               <summary>
                 <span className="title">{spec.path}</span>
@@ -371,7 +373,7 @@ function Spec({ path, text, spec }: SpecProps) {
             </button>
           ))}
       </div>
-    </>
+    </section>
   );
 }
 
