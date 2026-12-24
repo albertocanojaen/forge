@@ -23,7 +23,7 @@ export function HealthPage({ repo }: { repo: string }) {
   if (!data || (missing && !found && !unread)) {
     return (
       <Page>
-        <PageHeader title="Health" />
+        <PageHeader title="Checklist" />
         {error ? <Problem text={error} retry={reload} /> : <Loading>Looking at the repo</Loading>}
         <SetupFiles repo={repo} />
       </Page>

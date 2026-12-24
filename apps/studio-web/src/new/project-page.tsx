@@ -167,7 +167,7 @@ function Create({ review, text, plan, template }: CreateProps) {
             {job.repos.map((one, i) => (
               <span key={one}>
                 {i > 0 && ", "}
-                <a href={repoLink(one, "health")} className={LINK}>
+                <a href={repoLink(one, "config")} className={LINK}>
                   {one}
                 </a>
               </span>

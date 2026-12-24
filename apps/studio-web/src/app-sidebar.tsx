@@ -18,8 +18,8 @@ type Props = {
 const isIn = (path: string, group: string) =>
   decodeURIComponent(path).split("/")[2] === group && path.startsWith("/g/");
 
-/** It has a screen inside for each plan. */
-const IN = /\/plans$/;
+/** They have screens inside. */
+const IN = /\/(plans|config)$/;
 
 /** More are on the screen with all stories. */
 const SESSIONS = 6;
@@ -106,14 +106,12 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
         { name: "Stories", href: link(), note: waiting > 0 ? `${waiting} need you` : undefined },
         { name: "Backlog", href: link("backlog") },
         { name: "Pull requests", href: link("pulls") },
-        { name: "Harness", href: link("harness") },
         {
-          name: "Health",
-          href: link("health"),
+          name: "Configuration",
+          href: link("config"),
           note: missing > 0 ? `${missing} missing` : undefined,
           bad: true,
         },
-        { name: "Settings", href: link("settings") },
       ]}
       sessions={stories
         .filter((story) => needsYou(story) || isWorking(story))

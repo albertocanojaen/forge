@@ -13,7 +13,7 @@ export function StoriesPage({ repo }: { repo: string }) {
   const stories = isEmpty && !checks.data && !checks.error ? undefined : data?.stories;
   // There is nothing to see here before Forge is set up, so the first screen says how.
   if (isEmpty && checks.data && !isSetUp(checks.data.checks)) {
-    return <Navigate to={repoLink(repo, "health").slice(1)} replace />;
+    return <Navigate to={repoLink(repo, "config").slice(1)} replace />;
   }
   return (
     <Page>
@@ -38,7 +38,7 @@ export function StoriesPage({ repo }: { repo: string }) {
             <>
               No story has started here yet. Write an issue with acceptance criteria, start it from
               the backlog, and it shows up here with its proof. The first time, look at{" "}
-              <a href={repoLink(repo, "health")} className="underline">
+              <a href={repoLink(repo, "config")} className="underline">
                 what this repo needs
               </a>
               .

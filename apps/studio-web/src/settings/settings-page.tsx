@@ -12,7 +12,7 @@ export function SettingsPage({ repo }: { repo: string }) {
   return (
     <Page>
       <PageHeader
-        title="Settings"
+        title="Agent"
         intro={
           data && (
             <>

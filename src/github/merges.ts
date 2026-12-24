@@ -82,7 +82,7 @@ export function branchesOf(
   try {
     work = parseConfig(config).base_branch;
   } catch (error) {
-    // The Settings page says what is wrong with it.
+    // The tab Agent of the page says what is wrong with it.
     if (!(error instanceof ConfigError)) throw error;
   }
   if (work && work !== standard) return { work, release: standard };

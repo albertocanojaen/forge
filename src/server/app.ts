@@ -22,6 +22,7 @@ import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
+import { readKeys } from "../github/keys.js";
 import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
 import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
@@ -53,6 +54,8 @@ export type AppOptions = {
   terminals: Terminals;
   projects: Projects;
   maker: TemplateMaker;
+  /** The variables of this computer. The page gets only if one is there. */
+  environment: NodeJS.ProcessEnv;
   log: (line: string) => void;
 };
 
@@ -214,6 +217,7 @@ export function createApp({
   terminals,
   projects,
   maker,
+  environment,
   log,
 }: AppOptions) {
   const app = new Hono();
@@ -336,6 +340,9 @@ export function createApp({
     const { id } = await bodyOf(c, fixSchema);
     return c.json({ pull: await fixCheck(api, repoOf(c), id) });
   });
+  app.get(`${repoPath}/keys`, async (c) =>
+    c.json(await readKeys(api, repoOf(c), (name) => Boolean(environment[name]))),
+  );
   app.get(`${repoPath}/setup`, async (c) =>
     c.json(
       await readSetup(api, repoOf(c), own, {
