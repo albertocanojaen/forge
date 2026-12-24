@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cleanReason, failureComment } from "./failure.js";
+import { cleanReason, failureComment, withoutCommands } from "./failure.js";
 
 const comment = (reason: string | undefined, cancelled = false) =>
   failureComment({ job: "gate", cancelled, reason, runUrl: "https://github.test/run" });
@@ -53,4 +53,13 @@ it("AC2 hides environment values, also when they are split by invisible characte
 it("AC2 limits the length and the number of lines", () => {
   expect(cleanReason("x".repeat(100_000))).toBe(`${"x".repeat(1_500)}…`);
   expect(cleanReason("x\n".repeat(200)).split("\n")).toHaveLength(40);
+});
+
+it("AC1 of #49 leaves no command for the runner in text that a job logs", () => {
+  const text = "a ::b\n::error::x\r\t::add-mask::y ##[warning]z\n:::: \u00a0";
+  const safe = withoutCommands(text);
+  for (const line of safe.split(/[\r\n]/)) expect(line.trimStart().startsWith("::")).toBe(false);
+  expect(safe).not.toContain("##[");
+  expect(safe).toContain("a ::b");
+  expect(withoutCommands("::a\n::b")).toBe(": :a\n: :b");
 });

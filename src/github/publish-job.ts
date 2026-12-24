@@ -9,7 +9,7 @@ import { openPullsProblem, workBranch } from "../core/open-pulls.js";
 import { findBadNames, findProblems, type Problem, quote } from "../core/protected-paths.js";
 import { brokenText, findBroken } from "../core/restrictions.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
-import { createGitHubClient, type PublishGitHub } from "./client.js";
+import { createGitHubClient, type PublishGitHub, tokenSchema } from "./client.js";
 import { createGit } from "./git.js";
 
 const envSchema = z.object({
@@ -24,7 +24,7 @@ const envSchema = z.object({
   GITHUB_OUTPUT: z.string().min(1),
   GITHUB_REPOSITORY: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   GITHUB_SERVER_URL: z.url(),
-  GITHUB_TOKEN: z.string().min(1),
+  GITHUB_TOKEN: tokenSchema,
 });
 const eventSchema = z.object({ issue: z.object({ number: z.int().positive() }) });
 
@@ -225,9 +225,13 @@ function pullBody(issue: number, base: string, defaultBranch: string): string {
   return `For #${issue}\n\n${about}\n\n**Close the issue by hand:** this pull request goes to \`${base}\`, and GitHub closes issues only from pull requests to the default branch.`;
 }
 
+/** GitHub refuses a longer one. */
+const MAX_TITLE = 256;
+
 /** Splits mentions and issue links with an invisible character, so GitHub does not act on them. */
 function plainTitle(title: string): string {
-  return title.slice(0, 200).replace(/[@#]|GH-|\/(?=\d)/gi, "$&\u200b");
+  const text = title.slice(0, 200).replace(/[@#]|GH-|\/(?=\d)/gi, "$&\u200b");
+  return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text;
 }
 
 /** Untrusted text goes in code spans, so it cannot mention people or close issues. */

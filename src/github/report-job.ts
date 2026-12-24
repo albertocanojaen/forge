@@ -15,7 +15,7 @@ import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test
 import { workItemSchema } from "../core/work-item.js";
 import { PROOF_MARKER, proofComment } from "../report/proof-comment.js";
 import { readUntrustedFile } from "../report/untrusted-file.js";
-import { createGitHubClient, type ReportGitHub } from "./client.js";
+import { createGitHubClient, type ReportGitHub, tokenSchema } from "./client.js";
 
 // More than the largest list that the schema of the screenshots allows.
 const MAX_LIST_BYTES = 2_000_000;
@@ -37,7 +37,7 @@ const envSchema = z.object({
   GITHUB_RUN_ATTEMPT: z.string().regex(/^\d+$/),
   GITHUB_RUN_ID: z.string().regex(/^\d+$/),
   GITHUB_SERVER_URL: z.url(),
-  GITHUB_TOKEN: z.string().min(1),
+  GITHUB_TOKEN: tokenSchema,
 });
 type Environment = z.infer<typeof envSchema>;
 const eventSchema = z.object({ issue: z.object({ number: z.int().positive() }) });
