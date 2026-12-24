@@ -14,6 +14,8 @@ const builtIn = [
   ".opencode/**",
   "opencode.json",
   "opencode.jsonc",
+  ".vscode/mcp.json",
+  ".forge/**",
   "forge.yml",
 ];
 

@@ -1,0 +1,87 @@
+import { expect, it } from "vitest";
+import { fakeCatalog } from "../core/harness.fake.js";
+import { type Choice, HARNESS_SOURCE } from "../core/harness.js";
+import { createApi } from "./api.js";
+import { openHarness, previewHarness, readHarness } from "./harness.js";
+import { fakeRepo } from "./repo.fake.js";
+
+const SKILL = ".claude/skills/review/SKILL.md";
+const review: Choice = {
+  source: HARNESS_SOURCE,
+  environments: ["claude-code"],
+  bundles: { review: { mcps: ["docs"] } },
+};
+
+/** One GitHub, whose repo is also the catalog. */
+function make(files: Record<string, string>, catalog = fakeCatalog()) {
+  const github = fakeRepo({ ...catalog, ...files });
+  const api = createApi({ token: async () => "t", fetch: github.send });
+  const base = { branch: "main", sha: github.sha };
+  const open = async (choice = review, replace: string[] = []) => {
+    await openHarness(api, "o/r", { base, commit: github.sha, choice, replace });
+    const body = github.writes.find(({ path }) => path === "git/trees")?.body;
+    const tree = body?.tree as { path: string; content?: string; sha?: null }[];
+    const texts = Object.fromEntries(tree.map((one) => [one.path, one.content ?? one.sha]));
+    return { texts, pull: github.writes.find(({ path }) => path === "pulls")?.body };
+  };
+  return { api, base, open, sha: github.sha };
+}
+
+it("AC1 names the bundles, what the repo has and the programs that it is for", async () => {
+  const state = await readHarness(make({ "CLAUDE.md": "x", ".vscode/mcp.json": "{}" }).api, "o/r");
+  expect(state.installed).toBeUndefined();
+  expect(state.found).toEqual(["claude-code", "copilot"]);
+  expect(state.bundles.map(({ id, step }) => [id, step])).toEqual([
+    ["review", "Review"],
+    ["build", "Build"],
+  ]);
+});
+
+it("AC2 shows each file with its difference, and writes nothing", async () => {
+  const { api, base, sha } = make({ [SKILL]: "mine\n" });
+  const { changes, todo } = await previewHarness(api, "o/r", { base, commit: sha, choice: review });
+  expect(changes).toEqual([
+    { name: ".claude/rules/tests.md", state: "new", content: "Test it.\n" },
+    { name: SKILL, state: "yours", content: "one\n", diff: "-mine\n+one\n " },
+    { name: ".mcp.json: mcpServers.docs", state: "new", content: expect.any(String) },
+  ]);
+  expect(todo).toContain("Set DOCS_TOKEN on your computer, for docs.");
+});
+
+it("AC3 opens a pull request to the branch of the work, with the files, the choice and the lock", async () => {
+  const { api, open } = make({ "forge.yml": "base_branch: staging\n", ".mcp.json": '{ "a": 1 }' });
+  expect((await readHarness(api, "o/r")).base.branch).toBe("staging");
+  const { texts, pull } = await open();
+  expect(Object.keys(texts).sort()).toEqual([
+    ".claude/rules/tests.md",
+    SKILL,
+    ".forge/harness.lock",
+    ".forge/harness.yml",
+    ".mcp.json",
+  ]);
+  expect(JSON.parse(texts[".mcp.json"] ?? "")).toMatchObject({ a: 1, mcpServers: { docs: {} } });
+  expect(pull?.body).toContain("- review");
+});
+
+it("AC4 keeps a file that somebody changed, unless they chose to replace it", async () => {
+  const kept = await make({ [SKILL]: "mine\n" }).open();
+  expect(kept.texts).not.toHaveProperty([SKILL]);
+  expect(kept.texts[".forge/harness.lock"]).toContain("kept: true");
+  expect(kept.pull?.body).toContain(`These stay as you wrote them:\n\n- \`${SKILL}\``);
+  expect((await make({ [SKILL]: "mine\n" }).open(review, [SKILL])).texts[SKILL]).toBe("one\n");
+});
+
+it("AC5 says that there is a newer version, and removes what nobody wants", async () => {
+  const { texts } = await make({}).open();
+  const files = Object.fromEntries(Object.entries(texts).map(([path, text]) => [path, text ?? ""]));
+  const now = make(files);
+  expect((await readHarness(now.api, "o/r")).installed?.newest).toBe(true);
+  await expect(now.open()).rejects.toThrow("has all of this already");
+  const lock = files[".forge/harness.lock"]?.replace(/commit: a+/, `commit: ${"b".repeat(40)}`);
+  const old = make({ ...files, ".forge/harness.lock": lock ?? "" });
+  expect((await readHarness(old.api, "o/r")).installed).toMatchObject({
+    ...{ newest: false, version: "1.0.0" },
+  });
+  const gone = await old.open({ ...review, bundles: {} });
+  expect(Object.values(gone.texts)).toEqual(Object.keys(files).map(() => null));
+});

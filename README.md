@@ -65,6 +65,21 @@ Before the first run, check that:
 The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. To work from a branch such as `staging`, set [`base_branch`](docs/MVP.md#another-base-branch) there. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
 
+### Skills and rules for your agents
+
+`forge harness` gives the agents that you use yourself, such as Claude Code, Copilot or OpenCode, what they need for one step of the work: skills, agents, rules, prompts and MCP servers. They come in bundles from [forge-harness](https://github.com/albertocanojaen/forge-harness), or from a catalog of your own with `--from OWNER/NAME`.
+
+```sh
+forge harness                                # choose step by step
+forge harness add review --for claude-code   # or say it in one line
+forge harness update                         # take the newest version
+forge harness check                          # for CI: says if a file is missing or was changed
+```
+
+On the local page, the tab Harness of a repo does the same and opens a pull request.
+
+Your choice is in `.forge/harness.yml`, which you can also edit; `forge harness sync` then makes the files. Commit them all. Forge never replaces a file that you changed without asking you. The agent that Forge starts in CI does not read these files.
+
 ### Templates for new projects
 
 - `product`: one repo with an API (NestJS), Postgres (Prisma) and CI. Staging and production run with Docker on one server or two, which a script prepares. Parts to add: `web` (Next.js), `mobile` (Expo), `worker`, `storage` and `login`.

@@ -18,6 +18,7 @@ const root = join(import.meta.dirname, "..");
 const tsc = join(root, "node_modules/typescript/bin/tsc");
 const commands = [
   "init",
+  "harness",
   "ui",
   "daemon",
   "check",

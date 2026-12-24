@@ -16,7 +16,13 @@ const titleSchema = z
   .trim()
   .regex(/^[^\p{C}]{1,80}$/u, "A plan needs a title of 1 to 80 characters.");
 const listSchema = z.array(
-  z.object({ id: z.int().positive(), title: titleSchema, done: z.boolean().default(false) }),
+  z.object({
+    id: z.int().positive(),
+    title: titleSchema,
+    done: z.boolean().default(false),
+    /** The number of the issue that this plan refines. */
+    issue: z.int().positive().optional(),
+  }),
 );
 type Saved = z.infer<typeof listSchema>[number];
 export type PlanEntry = Saved & {
@@ -92,6 +98,19 @@ export function createPlans(root: string) {
       write(repo, [...plans, { id, title: titleOf(title), done: false }]);
       return id;
     },
+    /** The open plan that refines an issue, which is made when it is not there. */
+    refine(repo: string, issue: number, title: string): number {
+      const plans = read(repo);
+      const open = plans.findLast((one) => one.issue === issue && !one.done);
+      if (open) return open.id;
+      const id = Math.max(...plans.map((one) => one.id)) + 1;
+      const visible = title.replace(/\p{C}/gu, "");
+      const short = [...`#${issue} ${visible}`].slice(0, 80).join("").trim();
+      write(repo, [...plans, { id, title: titleOf(short), done: false, issue }]);
+      return id;
+    },
+    /** The issue that a plan refines, if it does. */
+    issueOf: (repo: string, id: number) => read(repo).find((one) => one.id === id)?.issue,
     change(
       repo: string,
       id: number,

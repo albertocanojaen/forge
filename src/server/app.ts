@@ -1,19 +1,22 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
-import { PLAN_PROMPT, parsePlan } from "../core/plan.js";
+import { choiceSchema } from "../core/harness.js";
+import { issueForAgent, PLAN_PROMPT, parsePlan, refinePrompt } from "../core/plan.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
+import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
+import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
@@ -90,19 +93,29 @@ const settingsSchema = z.strictObject({
   }),
 });
 
+const wishSchema = z.strictObject({
+  base: baseSchema,
+  commit: baseSchema.shape.sha,
+  // Only a repo, because the page must not read a folder of this computer.
+  choice: choiceSchema.extend({ source: repoName }),
+});
+const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
+
 const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
 export type ListedPlan = PlanEntry & { progress?: Progress | undefined };
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
+/** Of the text that a person read. */
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const startSchema = z.strictObject({
   stories: z
     .array(
       z.strictObject({
         repo: repoName,
         number: z.int().positive(),
-        digest: z.string().regex(/^[0-9a-f]{64}$/),
+        digest,
       }),
     )
     .min(1)
@@ -111,6 +124,7 @@ const startSchema = z.strictObject({
 
 const planSchema = z.strictObject({ text: z.string() });
 const createSchema = z.strictObject({ text: z.string(), keys: z.array(z.string()).min(1) });
+const replaceSchema = z.strictObject({ text: z.string(), digest });
 
 const projectSchema = z.strictObject({
   text: z.string(),
@@ -324,6 +338,20 @@ export function createApp({
   app.post(`${repoPath}/settings`, async (c) =>
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );
+  app.get(`${repoPath}/harness`, async (c) => {
+    const from = c.req.query("from");
+    const source = from === undefined ? undefined : repoName.safeParse(from);
+    if (source && !source.success) {
+      throw new ExplainedError('A catalog is a repo, such as "owner/name". Correct it.');
+    }
+    return c.json(await readHarness(api, repoOf(c), source?.data));
+  });
+  app.post(`${repoPath}/harness/check`, async (c) =>
+    c.json(await previewHarness(api, repoOf(c), await bodyOf(c, wishSchema))),
+  );
+  app.post(`${repoPath}/harness`, async (c) =>
+    c.json(await openHarness(api, repoOf(c), await bodyOf(c, harnessSchema))),
+  );
   app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
   app.get("/:token/api/new-prompt", (c) => c.json({ prompt: projects.prompt() }));
   const templatesNow = () => ({
@@ -370,6 +398,37 @@ export function createApp({
     // The text is checked again, so only what a plan can have reaches GitHub.
     const { text, keys } = await bodyOf(c, createSchema);
     return c.json(await createStories(api, repoOf(c), parsePlan(text), keys));
+  });
+
+  const issueIn = (c: Context) => {
+    const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
+    if (number.success) return number.data;
+    throw new ExplainedError("This is not the number of an issue.");
+  };
+  const refinePath = `${repoPath}/issues/:number/refine`;
+  /** Makes the plan on this computer. On GitHub, nothing changes. */
+  app.post(refinePath, async (c) => {
+    const repo = repoOf(c);
+    const { number, title } = await readIssue(api, repo, issueIn(c));
+    return c.json({ id: terminals.plans.refine(repo, number, title) });
+  });
+  app.get(`${refinePath}/prompt`, async (c) => {
+    const issue = await readIssue(api, repoOf(c), issueIn(c));
+    const prompt = `${refinePrompt(issue.number)}\n${issueForAgent(issue, randomUUID())}`;
+    return c.json({ prompt });
+  });
+  app.post(`${refinePath}/check`, async (c) => {
+    const { text } = await bodyOf(c, planSchema);
+    return c.json(await reviewRefined(api, repoOf(c), parsePlan(text), issueIn(c)));
+  });
+  app.post(`${refinePath}/create`, async (c) => {
+    const { text, keys } = await bodyOf(c, createSchema);
+    return c.json(await createRefined(api, repoOf(c), parsePlan(text), keys, issueIn(c)));
+  });
+  app.post(`${refinePath}/replace`, async (c) => {
+    const { text, digest } = await bodyOf(c, replaceSchema);
+    await replaceIssue(api, repoOf(c), parsePlan(text), { number: issueIn(c), digest });
+    return c.json({});
   });
 
   // The plans of a repo, or of the projects that have none yet, one after the other.
@@ -427,7 +486,9 @@ export function createApp({
             if (error instanceof ExplainedError) return undefined;
             throw error;
           });
-    await terminals.start(placeOf(c), agent, size, context);
+    const refined = terminals.plans.issueOf(repo, Number(c.req.param("plan")));
+    const issue = refined === undefined ? undefined : await readIssue(api, repo, refined);
+    await terminals.start(placeOf(c), agent, size, context, issue);
     return c.json({});
   });
   app.post(`${planPath}/agent/keys`, async (c) => {
