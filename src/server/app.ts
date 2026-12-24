@@ -5,6 +5,7 @@ import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
+import { choiceSchema } from "../core/harness.js";
 import {
   issueForAgent,
   PLAN_PROMPT,
@@ -18,6 +19,7 @@ import type { Api } from "../github/api.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
+import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
@@ -90,6 +92,14 @@ const settingsSchema = z.strictObject({
     }),
   }),
 });
+
+const wishSchema = z.strictObject({
+  base: baseSchema,
+  commit: baseSchema.shape.sha,
+  // Only a repo, because the page must not read a folder of this computer.
+  choice: choiceSchema.extend({ source: repoName }),
+});
+const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
 
 const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
@@ -331,6 +341,20 @@ export function createApp({
   app.get(`${repoPath}/settings`, async (c) => c.json(await readSettings(api, repoOf(c))));
   app.post(`${repoPath}/settings`, async (c) =>
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
+  );
+  app.get(`${repoPath}/harness`, async (c) => {
+    const from = c.req.query("from");
+    const source = from === undefined ? undefined : repoName.safeParse(from);
+    if (source && !source.success) {
+      throw new ExplainedError('A catalog is a repo, such as "owner/name". Correct it.');
+    }
+    return c.json(await readHarness(api, repoOf(c), source?.data));
+  });
+  app.post(`${repoPath}/harness/check`, async (c) =>
+    c.json(await previewHarness(api, repoOf(c), await bodyOf(c, wishSchema))),
+  );
+  app.post(`${repoPath}/harness`, async (c) =>
+    c.json(await openHarness(api, repoOf(c), await bodyOf(c, harnessSchema))),
   );
   app.get("/:token/api/plan-prompt", (c) => c.json({ prompt: PLAN_PROMPT }));
   app.get("/:token/api/new-prompt", (c) => {

@@ -19,6 +19,7 @@ import { FilePage } from "./files/file-page.js";
 import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
 import { GroupFormPage } from "./groups/group-form.js";
 import { GroupPage, GroupStories } from "./groups/group-page.js";
+import { HarnessPage } from "./harness/harness-page.js";
 import { HealthPage } from "./health/health-page.js";
 import { ADD_REPO, groupLink, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
@@ -187,6 +188,7 @@ const routeTree = root.addChildren([
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
     partScreen("files/$", ({ repo, part }) => <FilePage key={part} repo={repo} path={part} />),
+    screen("harness", HarnessPage),
     screen("health", HealthPage),
     screen("settings", SettingsPage),
   ]),

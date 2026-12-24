@@ -33,14 +33,14 @@ export function FilesPanel({ repo, current }: Props) {
   if (!open) {
     return (
       <div className={RAIL}>
-        <IconButton icon="files" label="Show the files" onClick={() => show(true)} />
+        <IconButton icon="files" label="Open the files" onClick={() => show(true)} />
       </div>
     );
   }
   return (
     <aside aria-label="Files" className="w-[320px] flex-none border-l border-line">
       <Tree repo={repo} current={current}>
-        <IconButton icon="right" label="Hide the files" onClick={() => show(false)} />
+        <IconButton icon="right" label="Close the files" onClick={() => show(false)} />
       </Tree>
     </aside>
   );
@@ -52,7 +52,7 @@ export function FilesDrawer({ repo, current }: Props) {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
-        <IconButton icon="files" label="Show the files" />
+        <IconButton icon="files" label="Open the files" />
       </Dialog.Trigger>
       <Dialog.Portal container={layers()}>
         <Dialog.Overlay className="fixed inset-0 bg-bg/80" />
@@ -66,7 +66,7 @@ export function FilesDrawer({ repo, current }: Props) {
           <Dialog.Title className="sr-only">Files</Dialog.Title>
           <Tree repo={repo} current={current}>
             <Dialog.Close asChild>
-              <IconButton icon="close" label="Hide the files" />
+              <IconButton icon="close" label="Close the files" />
             </Dialog.Close>
           </Tree>
         </Dialog.Content>

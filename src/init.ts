@@ -57,7 +57,7 @@ export async function init(options: InitOptions): Promise<number> {
         }
       }
       try {
-        write(folder, path, content, old);
+        writeTarget(folder, path, content, old);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         throw new Error(
@@ -135,7 +135,7 @@ export const storyTemplate = () =>
   readFileSync(join(PACKAGE, ".github/ISSUE_TEMPLATE/story.md"), "utf8");
 
 /** The file as it is now, or `undefined`. Throws when a link could lead out of the repo. */
-function readTarget(folder: string, path: string): string | undefined {
+export function readTarget(folder: string, path: string): string | undefined {
   for (let parent = dirname(path); parent !== "."; parent = dirname(parent)) {
     const stat = lstatSync(join(folder, parent), { throwIfNoEntry: false });
     if (stat && !stat.isDirectory()) {
@@ -150,7 +150,13 @@ function readTarget(folder: string, path: string): string | undefined {
   }
 }
 
-function write(folder: string, path: string, content: string, old: string | undefined) {
+/** Writes a file that a person said yes to. Throws when it is not `old` any more. */
+export function writeTarget(
+  folder: string,
+  path: string,
+  content: string,
+  old: string | undefined,
+) {
   // The yes was for what the person saw.
   if (readTarget(folder, path) !== old) {
     throw new Error("It changed in the meantime.");
