@@ -158,7 +158,7 @@ it("AC3 lists the settings, the secret, the labels and the warnings", () => {
     "forge:ready",
     "forge:blocked",
     "trust everyone who can edit issues",
-    "GitHub Team or Enterprise",
+    "GitHub Free has no draft pull requests",
     "Node 24",
   ]) {
     expect(text).toContain(part);

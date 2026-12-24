@@ -58,7 +58,7 @@ jobs:
 
 Before the first run, check that:
 
-- A private repo has GitHub Team or Enterprise. Forge opens draft PRs, which GitHub Free does not have for private repos.
+- You know what a private repo on GitHub Free lacks: draft PRs and branch rules. Forge opens normal PRs there, so nothing holds back a merge before your review.
 - The Actions settings of your repo or organization allow this repo and `actions/*`, if they limit what can run.
 - Your tests run on Node 24.
 

@@ -197,4 +197,26 @@ describe("pull requests", () => {
     expect(sent).toEqual(["https://api.test/repos/o/r/pulls", "POST", { ...input, draft: true }]);
     await expect(answer(403, "").createDraftPullRequest(input)).rejects.toThrow("repo setting");
   });
+
+  it("opens a normal PR that says it only where GitHub has no drafts", async () => {
+    const input = { title: "t", head: "forge/issue-8", base: "main", body: "Closes #8" };
+    const sent: Record<string, unknown>[] = [];
+    const refuse = (message: string) =>
+      client(async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        return body.draft
+          ? Response.json({ message }, { status: 422 })
+          : Response.json(pull(3, "o/r"), { status: 201 });
+      });
+    const text = "Draft pull requests are not supported in this repository.";
+    expect(await refuse(text).createDraftPullRequest(input)).toBe(3);
+    expect(sent[1]).toEqual({
+      ...input,
+      body: expect.stringMatching(/^\*\*Review this before you merge it\.[\s\S]*\n\nCloses #8$/),
+    });
+    sent.length = 0;
+    await expect(refuse("Validation Failed").createDraftPullRequest(input)).rejects.toThrow("422");
+    expect(sent).toHaveLength(1);
+  });
 });
