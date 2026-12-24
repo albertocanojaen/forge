@@ -45,6 +45,43 @@ it("AC4 does not count a test that only an attribute marks as not run", () => {
   expect(report).toMatchObject({ passed: 0, skipped: 1 });
 });
 
+/** As pytest 9.2 writes them. */
+const pytest = (tests: string, counts: string) =>
+  `<testsuites name="pytest tests">${suite(tests, `name="pytest" ${counts}`)}</testsuites>`;
+
+it("AC1 of #45 reads pytest results where the total also counts subtests", () => {
+  const tests = '<testcase name="test_AC1_subs"/><testcase name="test_AC4_plain"/>';
+  const counts = 'errors="0" failures="0" skipped="0" tests="5"';
+  expect(parseJUnit(pytest(tests, counts))).toMatchObject({ passed: 2, failed: 0, skipped: 0 });
+
+  const failed =
+    '<testcase name="test_AC2"><failure message="1 != 1"/><failure message="contains 1 failed subtest"/></testcase>';
+  expect(parseJUnit(pytest(failed, 'errors="0" failures="2" tests="4"'))).toMatchObject({
+    passed: 0,
+    failed: 1,
+  });
+});
+
+it("AC2 of #45 counts a pytest test that fails in teardown as failed", () => {
+  const teardown = '<testcase name="test_AC3"><error message="failed on teardown"/></testcase>';
+  for (const total of [1, 2]) {
+    const report = parseJUnit(pytest(teardown, `errors="1" failures="0" tests="${total}"`));
+    expect(report).toMatchObject({ passed: 0, failed: 1 });
+  }
+});
+
+it.each([
+  ["another tool", suite('<testcase name="a"/>', 'name="jest" tests="5"')],
+  ["a failure that is not listed", pytest('<testcase name="a"/>', 'failures="1" tests="2"')],
+  ["a skipped test that is not listed", pytest('<testcase name="a"/>', 'skipped="1" tests="2"')],
+  [
+    "one of two failures",
+    pytest('<testcase name="a"><failure/></testcase>', 'failures="1" errors="1" tests="2"'),
+  ],
+])("AC3 of #45 still refuses fewer entries than the totals: %s", (_name, xml) => {
+  expect(() => parseJUnit(xml)).toThrow("counts");
+});
+
 const passed = '<testcase name="a"/>';
 const bomb = '<!DOCTYPE x [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]>';
 
