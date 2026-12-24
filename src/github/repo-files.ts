@@ -111,7 +111,8 @@ export async function openPull(
   repo: string,
   input: {
     base: Base;
-    files: { path: string; content: string }[];
+    /** Without a content, the file is deleted. */
+    files: { path: string; content: string | null }[];
     name: string;
     title: string;
     body: string;
@@ -125,7 +126,10 @@ export async function openPull(
       `${git}/commits/${base.sha}`,
       z.object({ tree: madeSchema }),
     );
-    const entries = files.map((file) => ({ ...file, mode: "100644", type: "blob" }));
+    const entries = files.map(({ path, content }) => ({
+      ...{ path, mode: "100644", type: "blob" },
+      ...(content === null ? { sha: null } : { content }),
+    }));
     const tree = await api.post(`${git}/trees`, madeSchema, { base_tree: old.sha, tree: entries });
     const commit = await api.post(`${git}/commits`, madeSchema, {
       message: title,

@@ -6,6 +6,7 @@ import type { ServerType } from "@hono/node-server";
 import { expect, test } from "@playwright/test";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
+import { fakeCatalog } from "../core/harness.fake.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeRepo } from "../github/repo.fake.js";
@@ -144,6 +145,7 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
   const { query } = JSON.parse(String(init?.body));
+  if (query.includes("expression: $p0")) return shop.send(address, init);
   if (query.includes("headRefOid")) {
     const pull = (number: number, title: string, head: string, base: string, state: string) => ({
       ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
@@ -1084,4 +1086,43 @@ test("AC3 of #149 lets an agent write a template, and shows what is in it", asyn
   await expect(page.getByText("only its proxy opens ports")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Create .+\/team-shop-template$/ })).toBeEnabled();
   expect(github.writes).toEqual([]);
+});
+
+test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({
+  page,
+}) => {
+  const skill = ".claude/skills/review/SKILL.md";
+  const mine = "<img src=x onerror=alert(1)>\n";
+  withShop();
+  shop = fakeRepo({ ...fakeCatalog(), "CLAUDE.md": "x", [skill]: mine });
+  await page.goto(`${url}#o/shop/harness`);
+  await expect(page.getByRole("checkbox", { name: "Claude Code" })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Show the files" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Review Review a change" }).check();
+  await page.getByRole("checkbox", { name: "With docs" }).check();
+  await page.getByRole("button", { name: "Show the files" }).click();
+
+  await expect(page.getByText(".mcp.json: mcpServers.docs")).toBeVisible();
+  await page.getByText(skill).click();
+  await expect(page.getByText("-<img src=x onerror=alert(1)>")).toBeVisible();
+  expect(shop.writes).toEqual([]);
+  await page.getByRole("checkbox", { name: `Replace ${skill}` }).check();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("status").getByText("Pull request #9")).toBeVisible();
+  await expect(page.getByText("Set DOCS_TOKEN on your computer")).toBeVisible();
+  const tree = shop.writes.find(({ path }) => path === "git/trees")?.body.tree;
+  const files = tree as { path: string; content: string }[];
+  expect(files.find(({ path }) => path === skill)?.content).toBe("one\n");
+
+  // The same repo after the merge, when the catalog has gone on.
+  const merged = Object.fromEntries(files.map(({ path, content }) => [path, content]));
+  const lock = merged[".forge/harness.lock"]?.replace(/commit: a+/, `commit: ${"b".repeat(40)}`);
+  shop = fakeRepo({
+    ...fakeCatalog({ version: "2.0.0" }),
+    ...merged,
+    ".forge/harness.lock": lock ?? "",
+  });
+  await page.reload();
+  await expect(page.getByText("Version 2.0.0 is there. This repo has 1.0.0.")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Review Review a change" })).toBeChecked();
 });
