@@ -3,6 +3,7 @@ import type { Check } from "../../../../src/github/checks.js";
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
 import { Command, Out, Page, PageHeader, Text } from "../components/parts.js";
+import { FixButton } from "./fix-button.js";
 import { SetupFilesBody } from "./setup-files.js";
 
 const STEPS: Record<Check["area"], { title: string; why: string }> = {
@@ -22,8 +23,16 @@ const STEPS: Record<Check["area"], { title: string; why: string }> = {
     title: "Create the labels",
     why: "They say on GitHub which story starts, and which one stopped.",
   },
+  Tests: {
+    title: "Let the tests prove something",
+    why: "A story is done when a test says so, so Forge must find the results.",
+  },
+  Access: {
+    title: "Know who can do what",
+    why: "This stops nothing. Read it once before the first story.",
+  },
 };
-const ORDER: Check["area"][] = ["Workflow", "Secrets", "Actions", "Labels"];
+const ORDER: Check["area"][] = ["Workflow", "Secrets", "Actions", "Labels", "Tests", "Access"];
 
 type Props = { repo: string; checks: Check[]; loading: boolean; reload: () => void };
 
@@ -34,11 +43,12 @@ export function SetupGuide({ repo, checks, loading, reload }: Props) {
     addEventListener("focus", reload);
     return () => removeEventListener("focus", reload);
   }, [reload]);
-  const steps = ORDER.map((area) => {
+  const steps = ORDER.flatMap((area) => {
     const own = checks.filter((one) => one.area === area);
+    if (own.length === 0) return [];
     const state = own.some((one) => one.state === "missing")
       ? "missing"
-      : own.some((one) => one.state === "unknown")
+      : own.some((one) => one.state !== "ok")
         ? "unknown"
         : "ok";
     return { area, own, state } as const;
@@ -81,7 +91,7 @@ export function SetupGuide({ repo, checks, loading, reload }: Props) {
             ) : (
               <ul className="grid gap-5">
                 {own.map((check) => (
-                  <Todo key={check.name} check={check} />
+                  <Todo key={check.name} repo={repo} check={check} />
                 ))}
               </ul>
             )}
@@ -121,17 +131,26 @@ const Step = ({ number, title, word, open, done, children }: StepProps) => (
   </li>
 );
 
-const Todo = ({ check: { name, state, help, command, url } }: { check: Check }) => (
+type TodoProps = { repo: string; check: Check };
+
+const Todo = ({ repo, check: { name, state, help, command, url, fix } }: TodoProps) => (
   <li className="flex items-start gap-3">
-    <Icon name={state === "ok" ? "check" : state === "unknown" ? "warning" : "right"} />
+    <Icon name={state === "ok" ? "check" : state === "missing" ? "right" : "warning"} />
     <div className="grid min-w-0 flex-1 gap-2">
-      <p className="font-semibold">{name}</p>
+      <p className="font-semibold">
+        <Text>{name}</Text>
+      </p>
       {state !== "ok" && (
         <>
           <p className="text-quiet">
             {state === "unknown" && "Your login may not look at this. "}
             <Text>{help}</Text>
           </p>
+          {fix && state === "missing" && (
+            <div>
+              <FixButton repo={repo} fix={fix} />
+            </div>
+          )}
           {command && <Command>{command}</Command>}
           {url && (
             <div>

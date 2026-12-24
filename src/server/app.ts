@@ -23,6 +23,7 @@ import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
+import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
@@ -112,6 +113,7 @@ const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
 
 /** `unchecked` when the person said yes to a merge without checks. */
 const mergeSchema = z.strictObject({ sha: z.string(), unchecked: z.boolean().optional() });
+const fixSchema = z.strictObject({ id: z.enum(["labels", "actions", "junit"]) });
 const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
@@ -330,6 +332,10 @@ export function createApp({
   };
   const repoPath = "/:token/api/repos/:owner/:name";
   app.get(`${repoPath}/checks`, async (c) => c.json({ checks: await readChecks(api, repoOf(c)) }));
+  app.post(`${repoPath}/checks/fix`, async (c) => {
+    const { id } = await bodyOf(c, fixSchema);
+    return c.json({ pull: await fixCheck(api, repoOf(c), id) });
+  });
   app.get(`${repoPath}/setup`, async (c) =>
     c.json(
       await readSetup(api, repoOf(c), own, {

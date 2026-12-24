@@ -424,6 +424,21 @@ test("AC4 of #110 says what is missing first, and copies the command", async ({
   );
 });
 
+test("creates the labels after a click, and looks at the repo again", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#/w/o/shop/health`);
+  const label = page.getByRole("listitem").filter({ hasText: "The label forge:ready" });
+  await expect(label).toContainText("Failed");
+  shop = fakeRepo(files, {
+    labels: [],
+    "labels/forge:ready": { name: "forge:ready" },
+    "labels/forge:blocked": { name: "forge:blocked" },
+  });
+  await label.getByRole("button", { name: "Create the labels" }).click();
+  await expect(label).toContainText("Passed");
+  expect(shop.writes.map(({ body }) => body.name)).toEqual(["forge:ready", "forge:blocked"]);
+});
+
 test("AC4 says what to do without a login, and goes on after it", async ({ page }) => {
   withShop();
   github.login = false;
