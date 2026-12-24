@@ -1,9 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { parse } from "yaml";
+import { flowWorkflows } from "./core/merges.js";
 
 /** The script that chooses what production gets, with a GitHub that a test describes. */
 const file = "templates/product/base/.github/workflows/production.yml";
@@ -79,4 +80,70 @@ it.each<[string, Fake, string | undefined, string]>([
 it("does nothing for the first commit, and goes back to an older run", () => {
   expect(choose({})).toMatchObject({ status: 0, output: "" });
   expect(choose({}, "12")).toMatchObject({ status: 0, output: "run=12" });
+});
+
+/** Runs the script of `sync.yml` after a push to `main`, in a real repo and with a fake GitHub. */
+function sync(change: (git: (...args: string[]) => void) => void, open = 0) {
+  const repo = join(folder, "repo");
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], {
+      cwd: repo,
+      stdio: "pipe",
+    });
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", repo]);
+  const save = (name: string) => {
+    writeFileSync(join(repo, name), name);
+    git("add", ".");
+    git("commit", "--quiet", "--message", name);
+  };
+  save("first");
+  git("branch", "develop");
+  change((...args) => (args[0] === "save" ? save(args[1] ?? "") : git(...args)));
+  git("checkout", "--quiet", "main");
+  // What the checkout of the job has of the other branch.
+  git("update-ref", "refs/remotes/origin/develop", "develop");
+  const calls = join(folder, "calls");
+  writeFileSync(calls, "");
+  writeFileSync(
+    join(folder, "gh"),
+    `#!/bin/bash\nif [[ "$2" == list ]]; then echo ${open}; else printf '%s\\n' "$@" > ${calls}; fi\n`,
+    { mode: 0o755 },
+  );
+  const job = parse(flowWorkflows()[1]?.content ?? "");
+  const { status, stderr } = spawnSync("bash", ["-c", job.jobs.sync.steps[1].run], {
+    cwd: repo,
+    encoding: "utf8",
+    env: { PATH: `${folder}:${process.env.PATH}` },
+  });
+  expect(stderr).toBe("");
+  expect(status).toBe(0);
+  return { job, created: readFileSync(calls, "utf8").split("\n").slice(0, 6).join(" ") };
+}
+type Change = Parameters<typeof sync>[0];
+const hotfix: Change = (git) => {
+  git("checkout", "--quiet", "-b", "hotfix/price", "main");
+  git("save", "fix");
+  git("checkout", "--quiet", "main");
+  git("merge", "--quiet", "--no-ff", "--no-edit", "hotfix/price");
+};
+const released: Change = (git) => {
+  git("checkout", "--quiet", "develop");
+  git("save", "feature");
+  git("checkout", "--quiet", "main");
+  git("merge", "--quiet", "--no-ff", "--no-edit", "develop");
+};
+
+it("AC4 of #144 opens the pull request that brings a hotfix back to develop", () => {
+  const { job, created } = sync(hotfix);
+  expect(created).toBe("pr create --base develop --head main");
+  expect(job.on).toEqual({ push: { branches: ["main"] } });
+  expect(job.jobs.sync.permissions).toEqual({ contents: "read", "pull-requests": "write" });
+});
+
+it.each<[string, Change, number]>([
+  ["a release", released, 0],
+  ["the first commit", () => {}, 0],
+  ["a hotfix whose pull request is open already", hotfix, 1],
+])("AC4 of #144 opens nothing after %s", (_, change, open) => {
+  expect(sync(change, open).created).toBe("");
 });
