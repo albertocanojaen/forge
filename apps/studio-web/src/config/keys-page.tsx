@@ -36,11 +36,13 @@ export function KeysPage({ repo }: { repo: string }) {
           <Section title="On GitHub, for the runs">
             <KeyList
               keys={data.github}
-              help={({ name }) => (
+              help={({ name, optional }) => (
                 <>
                   <p className="text-quiet">
-                    Use a separate key with a low spending limit. The command asks for the value,
-                    and only GitHub gets it.
+                    {optional
+                      ? "Use a token that can only change your projects."
+                      : "Use a separate key with a low spending limit, or a token that can only use Copilot."}{" "}
+                    The command asks for the value, and only GitHub gets it.
                   </p>
                   <Command>{`gh secret set ${name} --repo ${repo}`}</Command>
                 </>
