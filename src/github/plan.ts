@@ -29,7 +29,12 @@ export type PlanResult = {
 };
 
 /** What a plan would create in a repo. Only reads. */
-export async function reviewPlan(api: Api, repo: string, plan: Plan): Promise<PlanReview> {
+export async function reviewPlan(
+  api: Api,
+  repo: string,
+  plan: Plan,
+  partOf?: number,
+): Promise<PlanReview> {
   const made = await findAll(api, plan, () => repo);
   const links = linksFrom(made, repo);
   return {
@@ -37,7 +42,7 @@ export async function reviewPlan(api: Api, repo: string, plan: Plan): Promise<Pl
     stories: plan.stories.map((story) => ({
       key: story.key,
       title: story.title,
-      text: issueBody(story, links),
+      text: issueBody(story, links, partOf),
       needs: story.needs,
       issue: issueOf(made.get(story.key)),
     })),
@@ -50,6 +55,8 @@ export async function createStories(
   target: string | RepoOf,
   plan: Plan,
   keys: string[],
+  /** The issue that the stories are made from. */
+  partOf?: number,
 ): Promise<PlanResult> {
   const repoOf = typeof target === "string" ? () => target : target;
   const made = await findAll(api, plan, repoOf);
@@ -72,7 +79,7 @@ export async function createStories(
   for (const story of chosen) {
     try {
       const repo = repoOf(story);
-      const body = issueBody(story, linksFrom(made, repo));
+      const body = issueBody(story, linksFrom(made, repo), partOf);
       const answer = await api.post(`repos/${repo}/issues`, issueSchema, {
         title: story.title,
         body,

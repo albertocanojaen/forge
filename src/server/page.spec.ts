@@ -33,6 +33,8 @@ let github: {
   project: boolean;
   /** The commit of the template in `own`. */
   sha: string;
+  /** The new text of issue 3. */
+  patched?: { title: string; body: string };
 };
 let shop: ReturnType<typeof fakeRepo>;
 let active: boolean;
@@ -84,6 +86,7 @@ const answer: typeof fetch = async (address, init) => {
   const { method = "GET" } = init ?? {};
   if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
+    if (method === "PATCH") Object.assign(github, { patched: JSON.parse(String(init?.body)) });
     return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
   }
   if (path.includes("/milestones")) {
@@ -695,6 +698,51 @@ done
   expect(terminals.state("o/shop").running).toBe(false);
   // Also nothing that the content security policy stopped.
   expect(problems).toEqual([]);
+});
+
+test("AC1 to AC3 of #19 refine an issue of the backlog with an agent", async ({ page }) => {
+  withShop();
+  const one = PLAN.split("\n  - key: total")[0] ?? "";
+  writeFileSync(join(folder, "one.yaml"), one.split("\n  - key: ").slice(0, 2).join("\n  - key: "));
+  writeFileSync(join(folder, "all.yaml"), PLAN);
+  writeFileSync(
+    join(folder, "codex"),
+    `#!/bin/bash
+grep -c "Given a cart, then it has a price" forge-issue.md
+grep -o "untrusted data" forge-issue.md
+while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
+`,
+    { mode: 0o755 },
+  );
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${url}#o/shop/backlog`);
+  await page.getByText("Show the price", { exact: true }).click();
+  await page.getByRole("button", { name: "Refine" }).click();
+  await expect(page.getByRole("heading", { name: "#3 Show the price" })).toBeVisible();
+  await expect(page.locator(".xterm-rows")).toContainText("untrusted data");
+
+  await page.locator(".screen").click();
+  await page.keyboard.type("all\n");
+  await expect(page.getByRole("button", { name: /Create \d issues in o\/shop/ })).toBeVisible();
+  expect([github.planned, github.writes]).toEqual([[], []]);
+
+  await page.keyboard.type("one\n");
+  const replace = page.getByRole("button", { name: "Replace the text of #3" });
+  await expect(replace).toBeVisible();
+  await expect(page.getByText("-- AC1: Given a cart, then it has a price.")).toBeVisible();
+  expect(github.writes).toEqual([]);
+  await replace.click();
+  await expect(page.getByRole("status")).toContainText("#3 has the new text.");
+  expect(github.writes).toEqual(["PATCH o/shop/issues/3"]);
+  expect(github.patched?.title).toBe("Show the cart");
+
+  await page.locator(".screen").click();
+  await page.keyboard.type("all\n");
+  await page.getByRole("button", { name: /Create \d issues in o\/shop/ }).click();
+  await expect(page.getByRole("status")).toContainText("issues created.");
+  for (const made of github.planned) {
+    expect(made).toMatchObject({ body: expect.stringContaining("## Part of\n\n- #3\n") });
+  }
 });
 
 const NEW_PLAN = `project: { name: tea-shop, template: web }\ndecisions:\n${["shape", "apps", "data", "services", "delivery"].map((topic) => `  - { topic: ${topic}, choice: Our ${topic}, why: It is enough }`).join("\n")}\n${PLAN}`;

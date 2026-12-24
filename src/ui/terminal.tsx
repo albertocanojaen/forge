@@ -2,12 +2,18 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
-import type { AgentChoice, TerminalState } from "../agent/terminal.js";
+import type { AgentChoice, AgentId, TerminalState } from "../agent/terminal.js";
 import { call, type Loaded, messageOf, useLoad } from "./api.js";
 import { Command, Icon, Problem, Skeleton } from "./parts.js";
 
 /** Until the page knows how much room there is. */
 const SIZE = { cols: 80, rows: 24 };
+
+/** What another part of the page asked for. Not in the address, so a link can never start an agent. */
+let asked: { place: string; agent: AgentId } | undefined;
+export const startOn = (place: string, agent: AgentId) => {
+  asked = { place, agent };
+};
 
 type Props = { place: string; state: Loaded<TerminalState> };
 
@@ -31,6 +37,14 @@ export function AgentView({ place, state: { data, error, reload } }: Props) {
       reload();
     }
   };
+  const ready = !!data && !!choices.data;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it starts once, when it can.
+  useEffect(() => {
+    if (!ready || asked?.place !== place) return;
+    const { agent } = asked;
+    asked = undefined;
+    if (!data.running) send("start", { agent, ...SIZE });
+  }, [ready, place]);
   if (!data || !choices.data) {
     const text = error ?? choices.error;
     const retry = () => {

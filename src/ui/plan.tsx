@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { TerminalState } from "../agent/terminal.js";
 import type { PlanResult, PlanReview, ReviewedStory } from "../github/plan.js";
+import type { RefineReview } from "../github/refine.js";
 import { call, messageOf, useLoad } from "./api.js";
 import { WrittenFiles } from "./files.js";
 import { Icon, Out, Problem } from "./parts.js";
@@ -24,15 +25,24 @@ export const PlanView = ({ repo, plan }: { repo: string; plan: string | undefine
     link={(id) => `${repo}/plan/${id}`}
     suggest={(count) => `Sprint ${count}`}
   >
-    {({ id }) => (
-      <PlanDesk<PlanReview>
-        place={`${repo}/${id}`}
-        check={`repos/${repo}/plan/check`}
-        prompt="plan-prompt"
-      >
-        {(review, text) => <Review repo={repo} review={review} text={text} />}
-      </PlanDesk>
-    )}
+    {({ id, issue }) => {
+      const path = issue ? `repos/${repo}/issues/${issue}/refine` : `repos/${repo}/plan`;
+      return (
+        <PlanDesk<RefineReview>
+          place={`${repo}/${id}`}
+          check={`${path}/check`}
+          prompt={issue ? `${path}/prompt` : "plan-prompt"}
+        >
+          {({ replaces, ...review }, text) =>
+            replaces ? (
+              <Replace {...{ repo, path, text }} old={replaces} />
+            ) : (
+              <Review {...{ repo, path, review, text }} />
+            )
+          }
+        </PlanDesk>
+      );
+    }}
   </PlanStack>
 );
 
@@ -178,9 +188,53 @@ function Prompt({ path }: { path: string }) {
 
 export const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`);
 
-type ReviewProps = { repo: string; review: PlanReview; text: string };
+type OldText = NonNullable<RefineReview["replaces"]>;
+type ReplaceProps = { repo: string; path: string; text: string; old: OldText };
 
-function Review({ repo, review, text }: ReviewProps) {
+/** The issue is small enough, so its text gets better and no other issue is made. */
+function Replace({ repo, path, text, old: { number, title, diff, digest } }: ReplaceProps) {
+  const [state, setState] = useState<"open" | "busy" | "done">("open");
+  const [problem, setProblem] = useState<string>();
+  const replace = async () => {
+    setState("busy");
+    setProblem(undefined);
+    try {
+      await call(`${path}/replace`, "POST", { text, digest });
+      setState("done");
+    } catch (error) {
+      setProblem(messageOf(error));
+      setState("open");
+    }
+  };
+  return (
+    <section>
+      <h3>3. Replace the text of the issue</h3>
+      <div className="form plan more">
+        <p className="quiet">
+          #{number} {title}. Lines with "-" go away, and lines with "+" are new.
+        </p>
+        <pre>{diff}</pre>
+        {problem && <Problem text={problem} />}
+        {state === "done" ? (
+          <p className="done" role="status">
+            <Icon name="review" />
+            <span>
+              #{number} has the new text. <a href={`#${repo}/backlog`}>See the backlog</a>
+            </span>
+          </p>
+        ) : (
+          <button type="button" className="main" disabled={state === "busy"} onClick={replace}>
+            {state === "busy" ? "Replacing…" : `Replace the text of #${number}`}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+type ReviewProps = { repo: string; path: string; review: PlanReview; text: string };
+
+function Review({ repo, path, review, text }: ReviewProps) {
   const [stories, setStories] = useState(review.stories);
   const [keys, setKeys] = useState(
     review.stories.filter(({ issue }) => !issue).map(({ key }) => key),
@@ -193,7 +247,7 @@ function Review({ repo, review, text }: ReviewProps) {
     setProblem(undefined);
     try {
       const body = { text, keys };
-      const result = await call<PlanResult>(`repos/${repo}/plan/create`, "POST", body);
+      const result = await call<PlanResult>(`${path}/create`, "POST", body);
       const issueOf = (key: string) => result.created.find((one) => one.key === key);
       setStories((old) => old.map((one) => ({ ...one, issue: issueOf(one.key) ?? one.issue })));
       setKeys((old) => (result.error ? old.filter((key) => !issueOf(key)) : []));
