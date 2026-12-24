@@ -2,6 +2,23 @@ import { expect, test } from "@playwright/test";
 
 const HEALTH = "/w/tea-shop/health";
 
+test("health shows each check with its state in words", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(HEALTH);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Two things need a fix");
+  const rows = page.getByRole("main").getByRole("listitem");
+  await expect(rows).toHaveCount(5);
+  await expect(rows.filter({ hasText: "Failed" })).toHaveCount(2);
+  await expect(rows.filter({ hasText: "Warning" })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Health" })).toHaveAttribute("aria-current", "page");
+});
+
+test("a workspace without checks says so", async ({ page }) => {
+  await page.goto("/w/forge/health");
+  await expect(page.getByText("No check has run in this workspace yet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check now" })).toBeVisible();
+});
+
 test("the theme stays after a reload", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(HEALTH);

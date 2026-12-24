@@ -9,6 +9,7 @@ import {
 import { Shell } from "./components/shell.js";
 import { PageHeader } from "./components/text.js";
 import { TopBar } from "./components/top-bar.js";
+import { HealthPage } from "./health/health-page.js";
 import { tabsQuery } from "./queries.js";
 
 const root = createRootRoute({
@@ -22,6 +23,12 @@ const home = createRoute({
   beforeLoad: () => {
     throw redirect({ to: "/w/$ws/health", params: { ws: "tea-shop" } });
   },
+});
+
+const health = createRoute({
+  getParentRoute: () => root,
+  path: "/w/$ws/health",
+  component: HealthPage,
 });
 
 const session = createRoute({
@@ -39,13 +46,13 @@ const session = createRoute({
   },
 });
 
-// The screens of DESIGN.md that are not built yet.
+// The screens that DESIGN.md builds after health.
 const later = <Path extends string>(path: Path) =>
   createRoute({ getParentRoute: () => root, path, component: Later });
 
 const routeTree = root.addChildren([
   home,
-  later("/w/$ws/health"),
+  health,
   session,
   later("/w/$ws/spec"),
   later("/w/$ws/sprint/$n"),
