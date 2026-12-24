@@ -22,6 +22,7 @@ import {
   parseChoice,
   parseLock,
   planHarness,
+  todoOf,
   writeHarness,
 } from "./core/harness.js";
 import type { Api } from "./github/api.js";
@@ -235,7 +236,7 @@ export async function harness(options: HarnessOptions): Promise<number> {
         log(`Yours stays: ${name}`);
     }
     if (targets.length === 0) log(`Nothing to change. This is version ${index.version}.`);
-    const todo = todoOf(catalog, choice);
+    const todo = todoOf(index, choice);
     if (targets.length > 0 && todo.length > 0) log(`\n${todo.map((one) => `- ${one}`).join("\n")}`);
     return 0;
   } catch (error) {
@@ -254,25 +255,6 @@ function remove(root: string, path: string) {
   }
 }
 
-/** What a person still does after the files are there. */
-export function todoOf({ index }: Pick<HarnessCatalog, "index">, choice: Choice): string[] {
-  const bundles = index.bundles.filter(({ id }) => Object.hasOwn(choice.bundles, id));
-  const variables = bundles.flatMap(({ id, mcps }) =>
-    mcps
-      .filter((one) => choice.bundles[id]?.mcps.includes(one.id))
-      .flatMap((one) =>
-        one.variables.map((name) => `Set ${name} on your computer, for ${one.id}.`),
-      ),
-  );
-  const notes = bundles.flatMap(({ environments }) =>
-    choice.environments.flatMap((one) =>
-      (environments[one]?.notes ?? []).map((note) => `${ENVIRONMENTS[one]}: ${note}`),
-    ),
-  );
-  const last = bundles.length > 0 ? ["Start your agent again, so that it reads the files."] : [];
-  return [...new Set([...variables, ...notes, ...last])];
-}
-
 async function open(
   api: Api,
   root: string,
@@ -281,9 +263,10 @@ async function open(
 ): Promise<HarnessCatalog> {
   if (!/^\.{0,2}\//.test(source)) return openCatalog(api, source, commit);
   const place = resolve(root, source);
-  const read = async (path: string) => {
-    const file = join(place, path);
-    return existsSync(file) ? readFileSync(file, "utf8") : undefined;
-  };
-  return { commit: "", read, index: indexOf(source, await read(INDEX_FILE)) };
+  const read = async (paths: string[]) =>
+    paths.map((path) => {
+      const file = join(place, path);
+      return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+    });
+  return { commit: "", read, index: indexOf(source, (await read([INDEX_FILE]))[0]) };
 }

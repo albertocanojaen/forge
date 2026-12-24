@@ -438,3 +438,22 @@ export function findEnvironments(has: (path: string) => boolean): Environment[] 
   ];
   return signs.flatMap(([name, paths]) => (paths.some(has) ? [name] : []));
 }
+
+/** What a person still does after the files are there. */
+export function todoOf(index: HarnessIndex, choice: Choice): string[] {
+  const bundles = index.bundles.filter(({ id }) => Object.hasOwn(choice.bundles, id));
+  const variables = bundles.flatMap(({ id, mcps }) =>
+    mcps
+      .filter((one) => choice.bundles[id]?.mcps.includes(one.id))
+      .flatMap((one) =>
+        one.variables.map((name) => `Set ${name} on your computer, for ${one.id}.`),
+      ),
+  );
+  const notes = bundles.flatMap(({ environments }) =>
+    choice.environments.flatMap((one) =>
+      (environments[one]?.notes ?? []).map((note) => `${ENVIRONMENTS[one]}: ${note}`),
+    ),
+  );
+  const last = bundles.length > 0 ? ["Start your agent again, so that it reads the files."] : [];
+  return [...new Set([...variables, ...notes, ...last])];
+}

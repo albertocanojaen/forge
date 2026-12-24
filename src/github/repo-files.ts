@@ -63,6 +63,46 @@ export async function readText(api: Api, repo: string, sha: string, path: string
   return Buffer.from(file.content, "base64").toString("utf8");
 }
 
+const blobSchema = z.object({ text: z.string().nullable(), isTruncated: z.boolean() });
+/** GitHub answers this many at once without trouble. */
+const TEXTS = 50;
+
+/** The texts of many files at a commit, in few requests. `undefined` for each that is not there. */
+export async function readTexts(api: Api, repo: string, sha: string, paths: string[]) {
+  const [owner, name] = repo.split("/");
+  const read = async (some: string[]) => {
+    const query = `query($owner: String!, $name: String!${some.map((_, i) => `, $p${i}: String!`).join("")}) {
+      repository(owner: $owner, name: $name) {
+        ${some.map((_, i) => `f${i}: object(expression: $p${i}) { ... on Blob { text isTruncated } }`).join("\n")}
+      }
+    }`;
+    const places = Object.fromEntries(some.map((path, i) => [`p${i}`, `${sha}:${path}`]));
+    const { data } = await api.query(
+      query,
+      { owner, name, ...places },
+      z.object({
+        data: z.object({
+          // A folder has no fields here.
+          repository: z.record(z.string(), blobSchema.or(z.strictObject({})).nullable()).nullable(),
+        }),
+      }),
+    );
+    if (!data.repository) throw new NoAccessError(404);
+    return some.map((path, i) => {
+      const file = data.repository?.[`f${i}`];
+      if (!file) return undefined;
+      if ("text" in file && file.text !== null && !file.isTruncated) return file.text;
+      throw new ExplainedError(
+        `${path} in ${repo} is not a text, or very large, so Forge cannot use it. Replace it and try again.`,
+      );
+    });
+  };
+  const parts = Array.from({ length: Math.ceil(paths.length / TEXTS) }, (_, i) =>
+    paths.slice(i * TEXTS, (i + 1) * TEXTS),
+  );
+  return (await Promise.all(parts.map(read))).flat();
+}
+
 const madeSchema = z.object({ sha: shaSchema });
 
 /** Puts files on a new branch and opens a PR to the one of `base`. It changes no other branch. */

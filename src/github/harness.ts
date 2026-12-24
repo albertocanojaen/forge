@@ -5,17 +5,16 @@ import {
   type HarnessIndex,
   INDEX_FILE,
   parseIndex,
-  type SourceFile,
   sourcesOf,
 } from "../core/harness.js";
 import { type Api, NoAccessError } from "./api.js";
-import { readBase, readText } from "./repo-files.js";
+import { readBase, readTexts } from "./repo-files.js";
 
 /** A catalog at one commit. The commit is empty for a folder. */
 export type HarnessCatalog = {
   commit: string;
   index: HarnessIndex;
-  read: (path: string) => Promise<string | undefined>;
+  read: (paths: string[]) => Promise<(string | undefined)[]>;
 };
 
 /** The catalog in a repo on GitHub, at its newest commit when none is named. */
@@ -26,8 +25,8 @@ export async function openCatalog(
 ): Promise<HarnessCatalog> {
   try {
     const sha = commit || (await readBase(api, repo)).sha;
-    const read = (path: string) => readText(api, repo, sha, path);
-    return { commit: sha, read, index: indexOf(repo, await read(INDEX_FILE)) };
+    const read = (paths: string[]) => readTexts(api, repo, sha, paths);
+    return { commit: sha, read, index: indexOf(repo, (await read([INDEX_FILE]))[0]) };
   } catch (error) {
     if (!(error instanceof NoAccessError)) throw error;
     throw new ExplainedError(
@@ -44,10 +43,8 @@ export function indexOf(place: string, text: string | undefined): HarnessIndex {
 }
 
 /** The files for a choice, and each is the one that the index names. */
-export const fetchFiles = ({ index, read }: HarnessCatalog, choice: Choice) =>
-  Promise.all(
-    sourcesOf(index, choice).map(async (file: SourceFile) => ({
-      ...file,
-      content: checked(file, await read(`built/${file.source}`)),
-    })),
-  );
+export async function fetchFiles({ index, read }: HarnessCatalog, choice: Choice) {
+  const files = sourcesOf(index, choice);
+  const texts = await read(files.map(({ source }) => `built/${source}`));
+  return files.map((file, i) => ({ ...file, content: checked(file, texts[i]) }));
+}
