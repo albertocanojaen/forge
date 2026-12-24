@@ -29,9 +29,10 @@ Or do it by hand:
 
 1. Add this file as `.github/workflows/forge.yml`. Replace `FULL_COMMIT_SHA` with a full commit id from the `main` branch of this repo, so that the version cannot change by itself.
 2. In the settings of your repo, under Actions > General, turn on "Allow GitHub Actions to create and approve pull requests".
-3. There, under Secrets and variables > Actions, add the secret of your agent. The other one can stay away.
+3. There, under Secrets and variables > Actions, add the secret of your agent. The others can stay away.
    - Claude Code, the default: `ANTHROPIC_API_KEY`. Use a separate key with a low spending limit.
    - GitHub Copilot: `COPILOT_GITHUB_TOKEN`, a fine-grained token of a person with a Copilot plan. Give it only the account permission "Copilot Requests", and put `agent: { runtime: copilot }` in [`forge.yml`](docs/MVP.md#configuration).
+   - OpenCode: `OPENCODE_API_KEY`, the key of the provider that you choose, and `agent: { runtime: opencode, model: provider/model }` in `forge.yml`.
 4. If you want Forge to move the card of the issue on a project board, add the secret `FORGE_PROJECT_TOKEN`: a classic token with the scope `project`, and `repo` for a private repo. The field "Status" needs the options "In Progress", "In Review" and "Blocked".
 5. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
 
@@ -51,6 +52,7 @@ jobs:
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
       FORGE_PROJECT_TOKEN: ${{ secrets.FORGE_PROJECT_TOKEN }}
 ```
 
@@ -62,6 +64,21 @@ Before the first run, check that:
 
 The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. To work from a branch such as `staging`, set [`base_branch`](docs/MVP.md#another-base-branch) there. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
+
+### Skills and rules for your agents
+
+`forge harness` gives the agents that you use yourself, such as Claude Code, Copilot or OpenCode, what they need for one step of the work: skills, agents, rules, prompts and MCP servers. They come in bundles from [forge-harness](https://github.com/albertocanojaen/forge-harness), or from a catalog of your own with `--from OWNER/NAME`.
+
+```sh
+forge harness                                # choose step by step
+forge harness add review --for claude-code   # or say it in one line
+forge harness update                         # take the newest version
+forge harness check                          # for CI: says if a file is missing or was changed
+```
+
+On the local page, the tab Harness of a repo does the same and opens a pull request.
+
+Your choice is in `.forge/harness.yml`, which you can also edit; `forge harness sync` then makes the files. Commit them all. Forge never replaces a file that you changed without asking you. The agent that Forge starts in CI does not read these files.
 
 ### Templates for new projects
 

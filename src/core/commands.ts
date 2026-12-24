@@ -1,6 +1,7 @@
-/** The CLI commands: `init`, `ui`, `daemon` and `check` for a person, then one per CI job, in the order the jobs run, and `board`, which two of them use. */
+/** The CLI commands: `init`, `harness`, `ui`, `daemon` and `check` for a person, then one per CI job, in the order the jobs run, and `board`, which two of them use. */
 export const COMMANDS = {
   init: "Set up Forge in this repo: workflow, forge.yml and story template",
+  harness: "Give the agents of this repo skills, rules and tools from a catalog",
   ui: "Open the local page of Forge in the browser",
   daemon: "Keep Forge running in WSL2: install, start, stop, status, logs, uninstall",
   check: "Check that this commit keeps the restrictions of forge.yml: --base BRANCH",
@@ -8,6 +9,7 @@ export const COMMANDS = {
   implement: "Run the coding agent and save its patch",
   publish: "Push the patch and open a draft PR",
   verify: "Run the project's checks and collect test results",
+  review: "Let a second agent judge each criterion",
   report: "Post the proof on the PR, or say on the issue why a run stopped",
   board: "Move the card of the issue on the project board",
 } as const;

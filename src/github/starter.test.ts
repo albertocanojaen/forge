@@ -193,6 +193,8 @@ it("AC2 gives the limit of the branch that the run works from", async () => {
   };
   const credits = "agent: { runtime: copilot, max_credits: 40 }\n";
   expect((await read(credits))?.limit).toEqual({ credits: 40 });
+  const steps = "agent: { runtime: opencode, max_steps: 9 }\n";
+  expect((await read(steps))?.limit).toEqual({ steps: 9 });
   expect((await read())?.error).toContain("branch `staging` does not exist or has no");
 });
 

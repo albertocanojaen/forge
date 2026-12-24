@@ -11,7 +11,7 @@ import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
 
 /** The most that one run may use. */
-export type RunLimit = { usd: number } | { credits: number };
+export type RunLimit = { usd: number } | { credits: number } | { steps: number };
 
 export type BacklogIssue = {
   number: number;
@@ -253,5 +253,12 @@ async function readLimit(api: Api, repo: string): Promise<RunLimit> {
     config = parseConfig(other);
   }
   const { agent } = config;
-  return agent.runtime === "copilot" ? { credits: agent.max_credits } : { usd: agent.max_usd };
+  switch (agent.runtime) {
+    case "claude-code":
+      return { usd: agent.max_usd };
+    case "copilot":
+      return { credits: agent.max_credits };
+    case "opencode":
+      return { steps: agent.max_steps };
+  }
 }

@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 import { implementJob } from "./agent/implement-job.js";
+import { reviewJob } from "./agent/review-job.js";
 import { check } from "./check.js";
 import { COMMANDS } from "./core/commands.js";
 import { withoutCommands } from "./core/failure.js";
 import { daemon } from "./daemon/daemon.js";
+import { createApi } from "./github/api.js";
 import { boardJob } from "./github/board-job.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
+import { harness } from "./harness.js";
 import { askInTerminal, init } from "./init.js";
 import { verifyJob } from "./report/verify-job.js";
+import { ghToken } from "./server/login.js";
 import { startUi } from "./server/ui.js";
 
 const HELP = `Usage: forge <command>
@@ -45,6 +49,9 @@ if (command === "--help" || command === "-h") {
     log: print,
     ask,
   });
+} else if (command === "harness") {
+  const api = createApi({ token: ghToken });
+  process.exitCode = await harness({ args, folder: process.cwd(), log: print, ask, api });
 } else if (command === "ui") {
   // The server keeps the process alive.
   const server = await startUi({ args, log: print });
@@ -70,6 +77,8 @@ if (command === "--help" || command === "-h") {
     log,
     toRunner: raw,
   });
+} else if (command === "review") {
+  process.exitCode = await reviewJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "report") {
   process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "board") {
