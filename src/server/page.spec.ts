@@ -6,6 +6,7 @@ import type { ServerType } from "@hono/node-server";
 import { expect, test } from "@playwright/test";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
+import { fakeCatalog } from "../core/harness.fake.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeRepo } from "../github/repo.fake.js";
@@ -33,6 +34,8 @@ let github: {
   project: boolean;
   /** The commit of the template in `own`. */
   sha: string;
+  /** The new text of issue 3. */
+  patched?: { title: string; body: string };
 };
 let shop: ReturnType<typeof fakeRepo>;
 let active: boolean;
@@ -84,6 +87,7 @@ const answer: typeof fetch = async (address, init) => {
   const { method = "GET" } = init ?? {};
   if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
+    if (method === "PATCH") Object.assign(github, { patched: JSON.parse(String(init?.body)) });
     return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
   }
   if (path.includes("/milestones")) {
@@ -141,6 +145,7 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
   const { query } = JSON.parse(String(init?.body));
+  if (query.includes("expression: $p0")) return shop.send(address, init);
   if (query.includes("headRefOid")) {
     const pull = (number: number, title: string, head: string, base: string, state: string) => ({
       ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
@@ -697,6 +702,51 @@ done
   expect(problems).toEqual([]);
 });
 
+test("AC1 to AC3 of #19 refine an issue of the backlog with an agent", async ({ page }) => {
+  withShop();
+  const one = PLAN.split("\n  - key: total")[0] ?? "";
+  writeFileSync(join(folder, "one.yaml"), one.split("\n  - key: ").slice(0, 2).join("\n  - key: "));
+  writeFileSync(join(folder, "all.yaml"), PLAN);
+  writeFileSync(
+    join(folder, "codex"),
+    `#!/bin/bash
+grep -c "Given a cart, then it has a price" forge-issue.md
+grep -o "untrusted data" forge-issue.md
+while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
+`,
+    { mode: 0o755 },
+  );
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${url}#o/shop/backlog`);
+  await page.getByText("Show the price", { exact: true }).click();
+  await page.getByRole("button", { name: "Refine" }).click();
+  await expect(page.getByRole("heading", { name: "#3 Show the price" })).toBeVisible();
+  await expect(page.locator(".xterm-rows")).toContainText("untrusted data");
+
+  await page.locator(".screen").click();
+  await page.keyboard.type("all\n");
+  await expect(page.getByRole("button", { name: /Create \d issues in o\/shop/ })).toBeVisible();
+  expect([github.planned, github.writes]).toEqual([[], []]);
+
+  await page.keyboard.type("one\n");
+  const replace = page.getByRole("button", { name: "Replace the text of #3" });
+  await expect(replace).toBeVisible();
+  await expect(page.getByText("-- AC1: Given a cart, then it has a price.")).toBeVisible();
+  expect(github.writes).toEqual([]);
+  await replace.click();
+  await expect(page.getByRole("status")).toContainText("#3 has the new text.");
+  expect(github.writes).toEqual(["PATCH o/shop/issues/3"]);
+  expect(github.patched?.title).toBe("Show the cart");
+
+  await page.locator(".screen").click();
+  await page.keyboard.type("all\n");
+  await page.getByRole("button", { name: /Create \d issues in o\/shop/ }).click();
+  await expect(page.getByRole("status")).toContainText("issues created.");
+  for (const made of github.planned) {
+    expect(made).toMatchObject({ body: expect.stringContaining("## Part of\n\n- #3\n") });
+  }
+});
+
 const NEW_PLAN = `project: { name: tea-shop, template: web }\ndecisions:\n${["shape", "apps", "data", "services", "delivery"].map((topic) => `  - { topic: ${topic}, choice: Our ${topic}, why: It is enough }`).join("\n")}\n${PLAN}`;
 
 test("AC1 to AC4 of #115 plan a project and create it only after a yes", async ({ page }) => {
@@ -1036,4 +1086,43 @@ test("AC3 of #149 lets an agent write a template, and shows what is in it", asyn
   await expect(page.getByText("only its proxy opens ports")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Create .+\/team-shop-template$/ })).toBeEnabled();
   expect(github.writes).toEqual([]);
+});
+
+test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({
+  page,
+}) => {
+  const skill = ".claude/skills/review/SKILL.md";
+  const mine = "<img src=x onerror=alert(1)>\n";
+  withShop();
+  shop = fakeRepo({ ...fakeCatalog(), "CLAUDE.md": "x", [skill]: mine });
+  await page.goto(`${url}#o/shop/harness`);
+  await expect(page.getByRole("checkbox", { name: "Claude Code" })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Show the files" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Review Review a change" }).check();
+  await page.getByRole("checkbox", { name: "With docs" }).check();
+  await page.getByRole("button", { name: "Show the files" }).click();
+
+  await expect(page.getByText(".mcp.json: mcpServers.docs")).toBeVisible();
+  await page.getByText(skill).click();
+  await expect(page.getByText("-<img src=x onerror=alert(1)>")).toBeVisible();
+  expect(shop.writes).toEqual([]);
+  await page.getByRole("checkbox", { name: `Replace ${skill}` }).check();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("status").getByText("Pull request #9")).toBeVisible();
+  await expect(page.getByText("Set DOCS_TOKEN on your computer")).toBeVisible();
+  const tree = shop.writes.find(({ path }) => path === "git/trees")?.body.tree;
+  const files = tree as { path: string; content: string }[];
+  expect(files.find(({ path }) => path === skill)?.content).toBe("one\n");
+
+  // The same repo after the merge, when the catalog has gone on.
+  const merged = Object.fromEntries(files.map(({ path, content }) => [path, content]));
+  const lock = merged[".forge/harness.lock"]?.replace(/commit: a+/, `commit: ${"b".repeat(40)}`);
+  shop = fakeRepo({
+    ...fakeCatalog({ version: "2.0.0" }),
+    ...merged,
+    ".forge/harness.lock": lock ?? "",
+  });
+  await page.reload();
+  await expect(page.getByText("Version 2.0.0 is there. This repo has 1.0.0.")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Review Review a change" })).toBeChecked();
 });

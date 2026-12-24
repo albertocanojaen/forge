@@ -626,6 +626,29 @@ input[type="radio"] {
   gap: 0.625rem;
 }
 
+.form > h4 {
+  margin: 1rem 0 0;
+}
+
+.bundle {
+  display: grid;
+  gap: 0.5rem;
+  padding-block: 0.625rem;
+  border-top: 1px solid var(--line);
+}
+
+.bundle .pick {
+  align-items: start;
+}
+
+.bundle .quiet {
+  display: block;
+}
+
+.server {
+  margin-left: 1.625rem;
+}
+
 .choices .pick {
   display: flex;
   flex: 1;
