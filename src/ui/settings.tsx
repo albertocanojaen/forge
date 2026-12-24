@@ -1,8 +1,32 @@
 import { type FormEvent, useState } from "react";
 import type { Settings } from "../github/setup.js";
-import { useLoad } from "./api.js";
-import { Problem, Skeleton } from "./parts.js";
-import { PullDone, useSend } from "./setup.js";
+import { call, messageOf, useLoad } from "./api.js";
+import { Icon, Out, Problem, Skeleton } from "./parts.js";
+
+type Pull = { number: number; url: string };
+
+const PullDone = ({ pull }: { pull: Pull }) => (
+  <p className="done" role="status">
+    <Icon name="review" />
+    <span>
+      <Out href={pull.url}>Pull request #{pull.number}</Out> is open. It counts after you merge it.
+    </span>
+  </p>
+);
+
+/** Sends one request that opens a pull request. */
+function useSend(path: string) {
+  const [state, setState] = useState<{ busy?: boolean; pull?: Pull; error?: string }>({});
+  const send = async (body: unknown) => {
+    setState({ busy: true });
+    try {
+      setState({ pull: await call<Pull>(path, "POST", body) });
+    } catch (error) {
+      setState({ error: messageOf(error) });
+    }
+  };
+  return { ...state, send };
+}
 
 export function SettingsView({ repo }: { repo: string }) {
   const { data, error, reload } = useLoad<Settings>(`repos/${repo}/settings`);

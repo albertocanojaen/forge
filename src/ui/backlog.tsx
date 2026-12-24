@@ -151,7 +151,7 @@ export function BacklogView({ path, stories }: { path: string; stories: string }
                 <p>
                   <Text>{error}</Text>
                 </p>
-                <a href={`#${repo}/setup`}>Open Setup</a>
+                <a href={`../#/w/${repo}/health`}>Open Health</a>
               </div>
             )}
             {!error && issues.length === 0 && (

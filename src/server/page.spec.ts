@@ -784,7 +784,7 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   expect(github.planned).toHaveLength(3);
   await expect(page.getByRole("navigation").getByRole("link", { name: "tea-shop" })).toBeVisible();
   await page.getByRole("link", { name: "ann/tea-shop", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "What this repo needs" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Files of Forge" })).toBeVisible();
 });
 
 test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {

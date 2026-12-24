@@ -41,7 +41,7 @@ export function StoryList({ repo, loaded }: { repo: string; loaded: Loaded<Stori
           <p>
             Write an issue with acceptance criteria and start it from the{" "}
             <a href={`#${repo}/backlog`}>backlog</a>. It shows up here with its state and proof. The
-            first time, look at <a href={`#${repo}/setup`}>what this repo needs</a>.
+            first time, look at <a href={`../#/w/${repo}/health`}>what this repo needs</a>.
           </p>
           <Out href={`https://github.com/${repo}/issues/new/choose`}>Write an issue on GitHub</Out>
         </div>

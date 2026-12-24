@@ -301,7 +301,7 @@ function Create({ review, text, plan, onAdd }: CreateProps) {
               {job.repos.map((one, i) => (
                 <span key={one}>
                   {i > 0 && ", "}
-                  <a href={`#${one}/setup`}>{one}</a>
+                  <a href={`../#/w/${one}/health`}>{one}</a>
                 </span>
               ))}
             </span>

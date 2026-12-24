@@ -10,7 +10,6 @@ import { PlanView } from "./plan.js";
 import { remember, remembered } from "./remember.js";
 import { AddRepo, RepoLink } from "./repos.js";
 import { SettingsView } from "./settings.js";
-import { SetupView } from "./setup.js";
 import { StoryList, useStories } from "./stories.js";
 import { NewTemplate } from "./template-desk.js";
 import { Logo, ThemeChoice } from "./theme.js";
@@ -202,7 +201,6 @@ const VIEWS = [
   ["backlog", "Backlog"],
   ["merge", "Merge"],
   ["plan", "Plan"],
-  ["setup", "Setup"],
   ["settings", "Settings"],
 ] as const;
 
@@ -271,8 +269,6 @@ function Repo({ repo, view, path, onRemove }: RepoProps) {
         <Tabs views={VIEWS} view={view} link={(path) => `#${repo}${path && `/${path}`}`} />
         {file ? (
           <FileView key={file} repo={repo} path={file} />
-        ) : view === "setup" ? (
-          <SetupView repo={repo} />
         ) : view === "settings" ? (
           <>
             <SettingsView repo={repo} />
