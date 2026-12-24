@@ -28,6 +28,25 @@ export type Check = {
 // Only the names. GitHub never gives the value of a secret, and Forge never asks for it.
 const namesSchema = z.object({ secrets: z.array(z.object({ name: z.string() })) });
 
+/** The names of the secrets that a workflow of the repo can use. */
+export async function readSecretNames(api: Api, repo: string, type?: string): Promise<string[]> {
+  const at = `repos/${repo}`;
+  const read = async (place: string) =>
+    (await api.get(`${at}/actions/${place}?per_page=100`, namesSchema)).secrets.map(
+      ({ name }) => name,
+    );
+  const own = await read("secrets");
+  const schema = z.object({ owner: z.object({ type: z.string() }) });
+  const kind = type ?? (await api.get(at, schema)).owner.type;
+  if (kind !== "Organization") return own;
+  const shared = await read("organization-secrets").catch((error) => {
+    // Those of the repo are known, so what is missing there is still worth a look.
+    if (error instanceof NoAccessError && own.length > 0) return [];
+    throw error;
+  });
+  return [...own, ...shared];
+}
+
 /** What a repo needs besides its files. Looks only, and changes nothing. */
 export async function readChecks(api: Api, repo: string): Promise<Check[]> {
   const at = `repos/${repo}`;
@@ -54,10 +73,6 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
   };
   const workflows = readWorkflows(api, repo, branch);
   const key = AGENT_SECRETS[await agentOf(api, repo, branch)];
-  const hasKey = async (place: string) =>
-    (await api.get(`${at}/actions/${place}?per_page=100`, namesSchema)).secrets.some(
-      ({ name }) => name === key,
-    );
   const label = (name: string) => () =>
     api.get(`${at}/labels/${encodeURIComponent(name)}`, z.object({ name: z.string() })).then(
       () => true,
@@ -84,9 +99,7 @@ export async function readChecks(api: Api, repo: string): Promise<Check[]> {
         command: `gh secret set ${key} --repo ${repo}`,
         url: `${settings}/secrets/actions`,
       },
-      async () =>
-        (await hasKey("secrets")) ||
-        (owner.type === "Organization" && (await hasKey("organization-secrets"))),
+      async () => (await readSecretNames(api, repo, owner.type)).includes(key),
     ],
     [
       {
@@ -145,7 +158,7 @@ async function agentOf(api: Api, repo: string, branch: string): Promise<Runtime>
     const sha = await tipOf(api, repo, branch);
     return parseConfig(await readText(api, repo, sha, INIT_PATHS.config)).agent.runtime;
   } catch (error) {
-    // The Settings page says what is wrong with the file.
+    // The tab Agent of the page says what is wrong with the file.
     if (error instanceof NoAccessError || error instanceof ConfigError) return "claude-code";
     throw error;
   }

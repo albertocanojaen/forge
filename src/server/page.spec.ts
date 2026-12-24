@@ -239,6 +239,7 @@ test.beforeEach(async () => {
       },
     },
     args: [],
+    environment: { DOCS_KEY: "a-secret-value" },
     log: () => {},
     port: 0,
     folder: join(import.meta.dirname, "../../dist/ui"),
@@ -280,7 +281,8 @@ test("AC1 adds a repo from the list, which is still there after a reload", async
   await expect(page.getByRole("navigation").getByTitle("o/shop")).toBeVisible();
   await page.reload();
   await expect(page.getByRole("navigation").getByTitle("o/shop")).toBeVisible();
-  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: /^Configuration/ }).click();
+  await page.getByRole("link", { name: "Agent", exact: true }).click();
   await page.getByRole("button", { name: "Remove from list" }).click();
   await expect(page.getByRole("heading", { name: "New workspace" })).toBeVisible();
 });
@@ -291,7 +293,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const problems: string[] = [];
     page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
     await page.emulateMedia({ colorScheme });
-    await page.goto(`${url}#/w/o/shop/health`);
+    await page.goto(`${url}#/w/o/shop/config`);
     const logo = page.getByRole("navigation").getByRole("img", { name: "Forge" });
     await expect(logo).toHaveCount(1);
     await expect(logo).toHaveAttribute("src", new RegExp(`/logo-${colorScheme}-`));
@@ -354,7 +356,7 @@ test("AC1 of #110 shows nothing that a browser extension puts next to the page",
   page,
 }) => {
   withShop();
-  await page.goto(`${url}#/w/o/shop/health`);
+  await page.goto(`${url}#/w/o/shop/config`);
   await expect(page.getByText("Files of Forge")).toBeVisible();
   await page.evaluate(`
     for (const parent of [document.body, document.documentElement]) {
@@ -411,11 +413,11 @@ test("AC4 of #110 says what is missing first, and copies the command", async ({
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   withShop();
-  await page.goto(`${url}#/w/o/shop/health`);
+  await page.goto(`${url}#/w/o/shop/config`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Four things need a fix");
   await expect(page.getByText("Forge cannot see 2 settings")).toBeVisible();
   await expect(page.getByRole("main").getByRole("listitem").first()).toContainText("Failed");
-  await expect(page.getByRole("link", { name: /^Health/ })).toContainText("4 missing");
+  await expect(page.getByRole("link", { name: /^Configuration/ })).toContainText("4 missing");
   const secret = page.getByRole("listitem").filter({ hasText: "The secret ANTHROPIC_API_KEY" });
   await secret.getByRole("button", { name: "Copy the command" }).click();
   await expect(secret.getByRole("button", { name: "Copied" })).toBeVisible();
@@ -424,9 +426,30 @@ test("AC4 of #110 says what is missing first, and copies the command", async ({
   );
 });
 
+test("shows in one place which keys are there, and never a value", async ({ page }) => {
+  withShop();
+  const variable = (name: string) => ({ a: `\${${name}}` });
+  const servers = { github: variable("GITHUB_MCP_TOKEN"), docs: variable("DOCS_KEY") };
+  files[".mcp.json"] = JSON.stringify({ mcpServers: servers });
+  await page.goto(`${url}#/w/o/shop/config`);
+  await page.getByRole("navigation", { name: "Configuration" }).getByText("Keys").click();
+  const row = (name: string) =>
+    page.getByRole("main").getByRole("listitem").filter({ hasText: name });
+  await expect(row("ANTHROPIC_API_KEY")).toContainText("Missing");
+  await expect(row("GITHUB_MCP_TOKEN")).toContainText("Missing");
+  await expect(row("GITHUB_MCP_TOKEN")).toContainText("MCP server: github");
+  await expect(row("DOCS_KEY")).toContainText("Set");
+  await expect(page.getByRole("main")).not.toContainText("a-secret-value");
+  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Configuration/ })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
 test("creates the labels after a click, and looks at the repo again", async ({ page }) => {
   withShop();
-  await page.goto(`${url}#/w/o/shop/health`);
+  await page.goto(`${url}#/w/o/shop/config`);
   const label = page.getByRole("listitem").filter({ hasText: "The label forge:ready" });
   await expect(label).toContainText("Failed");
   shop = fakeRepo(files, {
@@ -529,7 +552,7 @@ test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {
 
 test("AC1 of #70 shows the files, and adds them only after a yes", async ({ page }) => {
   withShop();
-  await page.goto(`${url}#/w/o/shop/health`);
+  await page.goto(`${url}#/w/o/shop/config`);
   await page.getByText(".github/workflows/forge.yml", { exact: true }).click();
   await expect(page.locator("pre").first()).toContainText("uses: albertocanojaen/forge/");
   // The file that exists is not chosen by itself.
@@ -548,7 +571,7 @@ test("AC3 of #105 works from another branch, and says that the files must be on 
     { pulls: [{ base: { ref: "staging" } }] },
   );
   withShop();
-  await page.goto(`${url}#/w/o/shop/health`);
+  await page.goto(`${url}#/w/o/shop/config`);
   await page.getByRole("button", { name: "Work from staging" }).click();
   await expect(page.getByText("The files must be on both branches")).toBeVisible();
   await expect(page.getByLabel("staging", { exact: true })).toBeChecked();
@@ -563,7 +586,7 @@ test("AC3 of #105 works from another branch, and says that the files must be on 
 
 test("AC2 of #70 checks the settings and opens a pull request", async ({ page }) => {
   withShop();
-  await page.goto(`${url}#/w/o/shop/settings`);
+  await page.goto(`${url}#/w/o/shop/config/agent`);
   await expect(page.getByRole("button", { name: "Nothing changed" })).toBeDisabled();
   await page.getByLabel("Model of Claude Code").fill(" ");
   await page.getByRole("button", { name: "Open a pull request" }).click();
@@ -584,7 +607,7 @@ test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong wit
 }) => {
   withShop();
   shop = fakeRepo({ "forge.yml": "base_branch: staging" });
-  await page.goto(`${url}#/w/o/shop/settings`);
+  await page.goto(`${url}#/w/o/shop/config/agent`);
   await expect(page.getByRole("main").getByText("staging", { exact: true })).toBeVisible();
   shop = fakeRepo({ "forge.yml": "base_branch: gone" });
   await page.reload();
@@ -593,7 +616,7 @@ test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong wit
 
 test("changes the agent, with the limits that this agent has", async ({ page }) => {
   withShop();
-  await page.goto(`${url}#/w/o/shop/settings`);
+  await page.goto(`${url}#/w/o/shop/config/agent`);
   await page.getByLabel("Program").selectOption("GitHub Copilot");
   await expect(page.getByLabel("Model of GitHub Copilot")).toHaveValue("auto");
   await expect(page.getByLabel("US dollars")).toHaveCount(0);
@@ -608,7 +631,7 @@ test("AC3 of #70 says what is missing and how to add it, without a place for a v
   page,
 }) => {
   withShop();
-  await page.goto(`${url}#/w/o/shop/health`);
+  await page.goto(`${url}#/w/o/shop/config`);
   const secret = page.getByRole("listitem").filter({ hasText: "The secret ANTHROPIC_API_KEY" });
   await expect(secret).toContainText("Failed");
   await expect(secret).toContainText("gh secret set ANTHROPIC_API_KEY --repo o/shop");
@@ -1099,7 +1122,7 @@ test("guides a person through a repo where Forge is not set up", async ({ page }
   github.empty = true;
   await page.goto(url);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up shop");
-  await expect(page).toHaveURL(/#\/w\/o\/shop\/health$/);
+  await expect(page).toHaveURL(/#\/w\/o\/shop\/config$/);
   const steps = page.getByRole("list", { name: "Steps" });
   await expect(steps.getByRole("heading", { name: "Add the files of Forge" })).toBeVisible();
   await expect(steps.getByRole("button", { name: /^Open a pull request with/ })).toBeVisible();
@@ -1150,7 +1173,7 @@ test("starts a project from the template that a person chose", async ({ page }) 
 test("AC1 of #136 keeps the chosen colors, and follows the computer again", async ({ page }) => {
   withShop();
   await page.emulateMedia({ colorScheme: "light" });
-  await page.goto(`${url}#/w/o/shop/health`);
+  await page.goto(`${url}#/w/o/shop/config`);
   const theme = page.locator("html");
   const choose = async (name: string) => {
     await page.getByRole("button", { name: "Switch theme" }).click();
@@ -1170,13 +1193,13 @@ test("AC1 of #136 keeps the chosen colors, and follows the computer again", asyn
 test("shows the sidebar as a drawer on a phone, and cuts nothing off", async ({ page }) => {
   withShop();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${url}#/w/o/shop/health`);
+  await page.goto(`${url}#/w/o/shop/config`);
   await expect(page.getByText("The secret ANTHROPIC_API_KEY", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Add forge.yml", { exact: true })).toBeVisible();
   const outside =
     "document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth";
   expect(await page.evaluate(outside)).toBe(0);
-  const health = page.getByRole("navigation").getByRole("link", { name: /^Health/ });
+  const health = page.getByRole("navigation").getByRole("link", { name: /^Configuration/ });
   await expect(health).toBeHidden();
   await page.getByRole("button", { name: "Open the sidebar" }).click();
   await health.click();
@@ -1353,7 +1376,7 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   const mine = "<img src=x onerror=alert(1)>\n";
   withShop();
   shop = fakeRepo({ ...fakeCatalog(), "CLAUDE.md": "x", [skill]: mine });
-  await page.goto(`${url}#/w/o/shop/harness`);
+  await page.goto(`${url}#/w/o/shop/config/harness`);
   await expect(page.getByRole("checkbox", { name: "Claude Code" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Show the files" })).toBeDisabled();
   await page.getByRole("checkbox", { name: "Review Review a change" }).check();

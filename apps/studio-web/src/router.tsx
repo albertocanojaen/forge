@@ -8,6 +8,7 @@ import {
   useLocation,
   useParams,
 } from "@tanstack/react-router";
+import type { ComponentProps } from "react";
 import { AppSidebar } from "./app-sidebar.js";
 import { BackgroundPage } from "./background-page.js";
 import { BacklogPage } from "./backlog/backlog-page.js";
@@ -15,6 +16,8 @@ import { BacklogView } from "./backlog/backlog-view.js";
 import { Button } from "./components/button.js";
 import { Page, PageHeader } from "./components/parts.js";
 import { Shell } from "./components/shell.js";
+import { ConfigTabs } from "./config/config-tabs.js";
+import { KeysPage } from "./config/keys-page.js";
 import { FilePage } from "./files/file-page.js";
 import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
 import { GroupFormPage } from "./groups/group-form.js";
@@ -94,6 +97,14 @@ const screen = <Path extends string>(
       return <View key={repo} repo={repo} />;
     },
   });
+
+type ConfigView = ComponentProps<typeof ConfigTabs>["view"];
+const configScreen = (path: ConfigView, View: (props: { repo: string }) => React.ReactNode) =>
+  screen(path, ({ repo }) => (
+    <ConfigTabs repo={repo} view={path}>
+      <View repo={repo} />
+    </ConfigTabs>
+  ));
 
 /** A screen of a repo that has one thing in the address: a story, a plan or a file. */
 const partScreen = <Path extends string>(
@@ -188,9 +199,10 @@ const routeTree = root.addChildren([
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
     partScreen("files/$", ({ repo, part }) => <FilePage key={part} repo={repo} path={part} />),
-    screen("harness", HarnessPage),
-    screen("health", HealthPage),
-    screen("settings", SettingsPage),
+    configScreen("config", HealthPage),
+    configScreen("config/agent", SettingsPage),
+    configScreen("config/harness", HarnessPage),
+    configScreen("config/keys", KeysPage),
   ]),
 ]);
 
