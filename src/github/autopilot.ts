@@ -3,10 +3,10 @@ import {
   type Autopilot,
   type AutopilotRun,
   dayBefore,
-  dollarsIn,
   failedTwice,
   spentIn,
 } from "../core/autopilot.js";
+import { CREDITS_PER_USD } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { CAN_WRITE, READY_LABEL } from "../core/gate.js";
 import { blockersIn } from "../core/plan.js";
@@ -79,22 +79,14 @@ export async function decide(
     );
   }
   const inDollars = "usd" in limit;
-  const costs = new Map(
-    stories.flatMap(({ proof, proofRun }) => {
-      if (!proof || !inDollars) return [];
-      const [work, review] = [proof.cost, proof.reviewCost ?? "about $0"].map(dollarsIn);
-      // When one of them is unknown, the run counts as its full limit.
-      const cost = work === undefined || review === undefined ? undefined : work + review;
-      return proofRun && cost !== undefined ? [[proofRun, cost] as const] : [];
-    }),
-  );
+  const costs = stories.flatMap((story) => story.costs);
   const all = runs.map(
     (run): AutopilotRun => ({
       startedAt: run.run_started_at,
       attempts: run.run_attempt,
       ended: run.status === "completed",
       good: run.conclusion === "success",
-      cost: costs.get(run.html_url),
+      costs: costs.filter((cost) => run.html_url.endsWith(`/actions/runs/${cost.run}`)),
     }),
   );
   if (failedTwice(all, since)) return no(FAILED, { stopped: true });
@@ -131,9 +123,11 @@ export async function decide(
       `${branches.length} pull requests of Forge are open, and the limit is ${max_open_pulls}. Merge or close one.`,
     );
   }
+  const rate = inDollars ? 1 : CREDITS_PER_USD;
   const full = inDollars ? limit.usd : limit.credits;
-  const money = (amount: number) => (inDollars ? `$${amount.toFixed(2)}` : `${amount} credits`);
-  const spent = spentIn(all, full, now);
+  const money = (amount: number) =>
+    inDollars ? `$${amount.toFixed(2)}` : `${Math.ceil(amount - 0.001)} credits`;
+  const spent = spentIn(all, full / rate, now) * rate;
   // One cent of rounding must not stop a day that fits exactly.
   if (spent + full > max_per_day + 0.001) {
     return wait(

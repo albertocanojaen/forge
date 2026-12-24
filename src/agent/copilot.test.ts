@@ -109,7 +109,8 @@ it("AC2 works in the checkout with the same prompt and instructions, and leaves 
   expect(run).toEqual({
     status: "ok",
     summary: "Done.",
-    costUsd: null,
+    // 12 credits of $0.01.
+    costUsd: 0.12,
     durationMs: expect.any(Number),
   });
   expect(patch).toContain("+new");
@@ -215,7 +216,7 @@ it.each([
 ])("AC5 does not start when %s", async (_name, agent, secrets, text) => {
   const { code, run, seen } = await implement(say(), { agent, secrets });
   expect(code).toBe(1);
-  expect(run).toMatchObject({ status: "failed", costUsd: null });
+  expect(run).toMatchObject({ status: "failed", costUsd: 0 });
   expect(run.summary).toContain(text);
   expect(seen).toBeNull();
 });
@@ -229,21 +230,48 @@ it("AC5 keeps the token out of the patch and the summary", async () => {
   expect(patch).toBeUndefined();
 });
 
-it.each([
+it.each<[string, string, string, string, number | null, true?]>([
   // From 90% on, Copilot has no tools any more, so the work can be half done.
-  ["the credits are nearly used", `${say()} ${use(90)}`, "limit_reached", "agent.max_credits"],
-  ["more credits are used", `${use(130)} process.exitCode = 1;`, "limit_reached", "130.0 AI"],
-  ["the credits are unknown", say(), "failed", "did not say how many AI credits"],
-  ["the credits are 0", `${say()} ${use(0)}`, "failed", "did not say how many AI credits"],
-  ["only a part of the credits is known", `${say()} ${use(5, "partial")}`, "failed", "whole run"],
-  ["a known part is over the limit", `${say()} ${use(95, "partial")}`, "limit_reached", "95.0 AI"],
-  ["Copilot ends with an error", `${say()} ${use(12)} process.exitCode = 3;`, "failed", "code 3"],
-  ["there is no answer", use(12), "failed", "stopped with an error"],
-  ["the token is wrong", 'console.error("no auth"); process.exitCode = 1;', "failed", "no auth"],
-])("AC6 does not use the changes when %s", async (_name, script, status, text) => {
+  ["the credits are nearly used", `${say()} ${use(90)}`, "limit_reached", "agent.max_credits", 0.9],
+  ["more credits are used", `${use(130)} process.exitCode = 1;`, "limit_reached", "130.0 AI", 1.3],
+  ["the credits are unknown", say(), "failed", "did not say how many AI credits", null],
+  ["the credits are 0", `${say()} ${use(0)}`, "failed", "did not say how many AI credits", null],
+  [
+    "only a part of the credits is known",
+    `${say()} ${use(5, "partial")}`,
+    "failed",
+    "whole run",
+    0.05,
+    true,
+  ],
+  [
+    "a known part is over the limit",
+    `${say()} ${use(95, "partial")}`,
+    "limit_reached",
+    "95.0 AI",
+    0.95,
+    true,
+  ],
+  [
+    "Copilot ends with an error",
+    `${say()} ${use(12)} process.exitCode = 3;`,
+    "failed",
+    "code 3",
+    0.12,
+  ],
+  ["there is no answer", use(12), "failed", "stopped with an error", 0.12],
+  [
+    "the token is wrong",
+    'console.error("no auth"); process.exitCode = 1;',
+    "failed",
+    "no auth",
+    null,
+  ],
+])("AC6 does not use the changes when %s", async (_name, script, status, text, costUsd, part) => {
   const { code, run, patch } = await implement(`${change} ${script}`);
   expect(code).toBe(1);
-  expect(run).toMatchObject({ status, costUsd: null });
+  expect(run).toMatchObject({ status, costUsd });
+  expect(run.costIncomplete).toBe(part);
   expect(run.summary).toContain(text);
   expect(patch).toBeUndefined();
 });

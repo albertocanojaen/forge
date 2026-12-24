@@ -1,5 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
 import type { Autopilot } from "../core/autopilot.js";
+import { writeCosts } from "../core/cost.js";
 import { PROOF_MARKER } from "../report/proof-comment.js";
 import { createApi } from "./api.js";
 import { decide } from "./autopilot.js";
@@ -36,7 +37,7 @@ let github: {
   runs: object[];
   pulls: object[];
   /** Stories with a label, with the run and the cost in their proof. */
-  labelled: { number: number; run?: number; cost?: string; review?: string }[];
+  labelled: { number: number; run?: number; usd?: number; whole?: boolean }[];
   config: string;
   answers: Record<string, unknown>;
 };
@@ -69,9 +70,8 @@ function next(change: Partial<Autopilot> = {}) {
       ...{ createdAt: "2026-01-01T00:00:00Z", comments: { nodes: [] } },
       labels: { nodes: [{ name: "forge:ready" }] },
     }));
-    const pulls = github.labelled.map(({ number, run, cost, review }) => {
-      const about = review ? `**Review:** It read it. **Estimated cost:** ${review}.\n\n` : "";
-      const body = `${about}**Time of the agent:** 1 minute. **Estimated cost:** ${cost}.\n\n[Open the run](${web}/actions/runs/${run})\n\n${PROOF_MARKER}`;
+    const pulls = github.labelled.map(({ number, run = 0, usd = 0, whole = true }) => {
+      const body = `x\n\n${writeCosts([{ run, attempt: 1, usd, whole }])}\n\n${PROOF_MARKER}`;
       const author = { login: "github-actions", __typename: "Bot" };
       const pull = {
         ...{ number: number + 50, url: `${web}/pull/${number + 50}`, state: "OPEN" },
@@ -126,8 +126,8 @@ it("AC1 of #73 starts nothing while a run is going on", async () => {
 it("AC2 AC4 of #73 keep to the money for a day, also when a cost is unknown", async () => {
   github.issues = [issue(5)];
   github.labelled = [
-    { number: 1, run: 1, cost: "about $1.50" },
-    { number: 2, run: 2, cost: "unknown" },
+    { number: 1, run: 1, usd: 1.5 },
+    { number: 2, run: 2, whole: false },
   ];
   // Together 1.50, 4 as unknown, and 4 for the next one.
   github.runs = [run(1, 1), run(2, 2)];
@@ -139,17 +139,26 @@ it("AC2 AC4 of #73 keep to the money for a day, also when a cost is unknown", as
   );
 });
 
-it("AC2 of #73 counts the AI review, which can cost as much as the work", async () => {
+it("AC4 of #179 counts exact amounts, and the review in the full limit", async () => {
   github.issues = [issue(5)];
   github.config = `${CLAUDE}review: true\n`;
   github.labelled = [
-    { number: 1, run: 1, cost: "about $1.50", review: "about $0.50" },
-    { number: 2, run: 2, cost: "about $1.00", review: "unknown" },
+    { number: 1, run: 1, usd: 2.004 },
+    { number: 2, run: 2, usd: 1, whole: false },
   ];
-  // Together 2, 8 as unknown, and 8 for the next one.
+  // Together 2.004, 8 as not completely known, and 8 for the next one.
   github.runs = [run(1, 1), run(2, 2)];
-  expect((await next({ max_per_day: 18 })).next?.number).toBe(5);
-  expect((await next({ max_per_day: 17.9 })).why).toContain("count as $10.00");
+  expect((await next({ max_per_day: 18.01 })).next?.number).toBe(5);
+  expect((await next({ max_per_day: 18 })).why).toContain("count as $10.00");
+});
+
+it("AC4 of #179 counts Copilot in credits, from what it reported", async () => {
+  github.issues = [issue(5)];
+  github.config = "agent: { runtime: copilot, max_credits: 100 }\n";
+  github.labelled = [{ number: 1, run: 1, usd: 0.425 }];
+  github.runs = [run(1, 1)];
+  expect((await next({ max_per_day: 143 })).next?.number).toBe(5);
+  expect((await next({ max_per_day: 142 })).why).toContain("count as 43 credits");
 });
 
 it("AC2 of #73 starts nothing with OpenCode, which has no limit in money", async () => {

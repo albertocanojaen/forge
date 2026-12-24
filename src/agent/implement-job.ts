@@ -92,6 +92,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   const temp = mkdtempSync(join(tmpdir(), "forge-implement-"));
   let run: Omit<AgentRun, "durationMs">;
   let patch: Buffer | undefined;
+  let started = false;
   try {
     const snapshot = takeSnapshot(checkout, join(temp, "base.git"), workItem.baseSha);
     if (snapshot.diff().length > 0) {
@@ -104,6 +105,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     const home = join(temp, "home");
     mkdirSync(home);
 
+    started = true;
     run = readAgentExit(
       await runAgent({
         checkout,
@@ -131,7 +133,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
       }
     }
   } catch (error) {
-    run = { status: "failed", summary: messageOf(error), costUsd: null };
+    run = { status: "failed", summary: messageOf(error), costUsd: started ? null : 0 };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -142,6 +144,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   const result = agentRunSchema.parse({
     ...run,
     summary,
+    attempt: attemptOf(environment),
     durationMs: Math.max(0, Math.round(now() - start)),
   });
   if (result.status === "ok" && patch) writeFileSync(patchFile, patch);
@@ -150,6 +153,10 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   log(`The agent run ended as "${result.status}". The summary is in run.json.`);
   return result.status === "ok" ? 0 : 1;
 }
+
+/** Which attempt of the workflow run this is, or `undefined` outside GitHub Actions. */
+export const attemptOf = ({ GITHUB_RUN_ATTEMPT: attempt = "" }: NodeJS.ProcessEnv) =>
+  /^[1-9]\d{0,5}$/.test(attempt) ? Number(attempt) : undefined;
 
 /** The name of a token that no job with an agent may have. */
 export const writeTokenIn = (environment: NodeJS.ProcessEnv) =>

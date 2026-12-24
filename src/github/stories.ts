@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mergeCosts, readCosts } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import { type Story, type StoryPull, type StoryRun, storyState } from "../core/stories.js";
@@ -117,7 +118,8 @@ export async function readStories(api: Api, repo: string): Promise<Story[]> {
       active: found.status !== "completed",
       good: found.conclusion === "success",
     };
-    const from = pulls[`i${issue.number}`]?.nodes.find((pull) => !pull.isCrossRepository);
+    const own = (pulls[`i${issue.number}`]?.nodes ?? []).filter((one) => !one.isCrossRepository);
+    const from = own[0];
     const pull: StoryPull | undefined = from && {
       number: from.number,
       url: from.url,
@@ -137,7 +139,11 @@ export async function readStories(api: Api, repo: string): Promise<Story[]> {
       state,
       pull,
       proof,
-      proofRun: proofBody && readRunUrl(proofBody),
+      costs: mergeCosts(
+        [...ofForge(issue.comments), ...own.flatMap((one) => ofForge(one.comments))].flatMap(
+          readCosts,
+        ),
+      ),
       run: url ? { url } : undefined,
       reason: stopped && readFailure(stopped),
     };

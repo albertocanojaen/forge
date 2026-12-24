@@ -588,6 +588,8 @@ async function runWorkflow(scenario: Scenario = {}) {
           JSON.stringify({ ref: "refs/heads/staging", object: { type: "commit", sha } }),
         );
       } else if (request.url?.includes("/pulls?")) response.end(JSON.stringify(pulls));
+      else if (request.method === "GET" && request.url?.includes("/issues/9/comments?"))
+        response.end("[]");
       else if (request.url?.includes("/issues/41/comments?"))
         response.end(JSON.stringify(comments));
       else if (request.method === "PATCH") response.end("{}");
@@ -843,7 +845,7 @@ it("AC1 AC3 a good run turns an issue with shell code into a draft PR and clears
   expect(bodies[0]).toMatchObject({ draft: true, head: "forge/issue-9" });
 }, 60_000);
 
-it("AC2 AC5 AC6 a good run with Copilot gives it only its token and says that the cost is unknown", async () => {
+it("AC2 AC5 AC6 a good run with Copilot gives it only its token and says what its credits cost", async () => {
   const copilot = `const fs = require("node:fs");
 const { env, argv } = process;
 if (argv[2] === "skill") {
@@ -863,7 +865,7 @@ console.log("Done.");`;
   expect(errors).toEqual([]);
   expect(text).toBe("new");
   expect(writes).toContain("POST /repos/o/r/pulls");
-  expect(JSON.stringify(bodies)).toContain("**Estimated cost:** unknown.");
+  expect(JSON.stringify(bodies)).toContain("**Estimated cost:** about $0.05.");
 }, 60_000);
 
 it("AC1 AC2 of #17 puts the verdict of the second agent in the proof, and goes on without one", async () => {

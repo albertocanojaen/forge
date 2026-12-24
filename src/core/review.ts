@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { spentFields } from "./cost.js";
 import type { WorkItem } from "./work-item.js";
 
 /** What the `review` job leaves for `report`. */
@@ -37,8 +38,8 @@ export const reviewSchema = z.strictObject({
       problem: z.enum(Object.keys(REVIEW_PROBLEMS) as [Problem, ...Problem[]]),
     }),
   ]),
-  /** Of all tries together. `null` when one of them did not say it. */
-  costUsd: z.number().nonnegative().nullable(),
+  /** Of all tries together. */
+  ...spentFields,
 });
 export type Review = z.infer<typeof reviewSchema>;
 export type Verdict = z.infer<typeof verdictSchema>;

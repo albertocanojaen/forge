@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RunCost } from "./cost.js";
 
 /** What a person agreed to when they switched it on for a repo. */
 export const autopilotSchema = z.strictObject({
@@ -24,18 +25,24 @@ export type AutopilotRun = {
   attempts: number;
   ended: boolean;
   good: boolean;
-  /** Of the newest attempt, or nothing when Forge does not know it. */
-  cost?: number | undefined;
+  /** Of the attempts that said it, in dollars. */
+  costs: RunCost[];
 };
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 export const dayBefore = (now: number) => now - DAY_MS;
 
-/** What the runs of the last 24 hours cost. Without a known cost, a run counts as its full limit. */
+/**
+ * What the runs of the last 24 hours cost, in dollars. An attempt whose whole cost is not known counts
+ * as its full limit, or as what is known when that is more.
+ */
 export function spentIn(runs: AutopilotRun[], limit: number, now: number): number {
   return runs
     .filter(({ startedAt }) => Date.parse(startedAt) > dayBefore(now))
-    .reduce((sum, { cost, attempts }) => sum + (cost ?? limit) + (attempts - 1) * limit, 0);
+    .flatMap(({ attempts, costs }) =>
+      Array.from({ length: attempts }, (_, i) => costs.find(({ attempt }) => attempt === i + 1)),
+    )
+    .reduce((sum, cost) => sum + (cost?.whole ? cost.usd : Math.max(limit, cost?.usd ?? 0)), 0);
 }
 
 /** If two runs one after the other failed since a person started it. */
@@ -44,10 +51,4 @@ export function failedTwice(runs: AutopilotRun[], since: string): boolean {
     .filter(({ ended, startedAt }) => ended && Date.parse(startedAt) >= Date.parse(since))
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   return ended.some(({ good }, i) => !good && ended[i - 1]?.good === false);
-}
-
-/** The amount in a proof, such as "about $0.42". */
-export function dollarsIn(cost: string): number | undefined {
-  const [, amount] = /^about \$(\d+(?:\.\d+)?)$/.exec(cost) ?? [];
-  return amount === undefined ? undefined : Number(amount);
 }

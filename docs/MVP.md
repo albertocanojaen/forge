@@ -127,6 +127,13 @@ type CriterionResult = {
 - `proven` needs at least one passing test and no failing test with that id. Without a test the result is `no_proof`, never `proven`.
 - This shows that a test exists and passes, not that the test is a good one. A person checks that, and with `review: true` a second agent too.
 
+### What a run costs
+
+- The cost is what the agent reports, at list prices. It is not the bill: a discount or a new price can make a difference.
+- "about" is the whole cost. "at least" means that the agent was stopped in an answer, so it used more than it could say. "unknown" means that it said nothing, or guessed the price of a model that it does not know.
+- `max_usd` can be passed by one answer, because Claude Code checks it after each one. The cost that Forge shows and counts has that answer in it.
+- Each comment of Forge about a run ends with a line that people do not see, with the amounts without rounding. The proof also shows the sum of all runs of the story. An attempt counts once, also after "Re-run failed jobs".
+
 ### The review
 
 With `review: true` in `forge.yml`, a second run of the same agent says for each criterion if it accepts it, and why.
@@ -169,7 +176,7 @@ agent:
 ```
 
 - Copilot has no limit on turns or in dollars. `max_credits` is a soft limit: one answer can go over it, and from 90% on Copilot stops working, so Forge does not use the changes.
-- Copilot reports credits and no money, so the proof says that the cost is unknown.
+- Copilot reports credits. GitHub documents that 1 credit is $0.01, so the proof shows dollars, also for credits that your plan includes.
 
 OpenCode works with many providers. `model` has the name of the provider first:
 
@@ -231,7 +238,7 @@ In the backlog of a repo, a person chooses a sprint, the most for 24 hours and t
 
 - It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by". A blocker is done when its issue is closed or its PR is merged.
 - Nothing starts while a run is going on in the repo, or while the workspace has no free run.
-- Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. A run counts with the cost in its proof. Without one, and always with Copilot, it counts with its full limit from `forge.yml`, and so does each earlier attempt. The AI review counts too: its cost, and in the full limit as much again as the work. With OpenCode nothing starts by itself, because it has no limit in dollars.
+- Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. Each attempt of a run counts with its exact cost, also when it failed; see "What a run costs". One whose whole cost is unknown, or that has not ended, counts with its full limit from `forge.yml`. With `review: true` that limit is twice as high. With OpenCode nothing starts by itself, because it has no limit in dollars.
 - Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again.
 - A story of somebody without write access waits until a person with write access has read and approved it on the page. The approval is for that text: after a change, it waits again.
 - The page says why nothing starts, and the log of the service too. It never merges.

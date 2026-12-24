@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { readCosts, writeCosts } from "../core/cost.js";
 import { ExplainedError } from "../core/failure.js";
 import { PROOF_MARKER } from "../report/proof-comment.js";
 import type { Comment, ReportGitHub } from "./client.js";
@@ -97,6 +98,46 @@ it("AC2 updates its own comment and never the comment of somebody else", async (
   calls = [];
   expect((await report(GOOD)).code).toBe(0);
   expect(calls).toEqual([expect.stringMatching(/^update 4 <table>/), "remove 8 forge:blocked"]);
+});
+
+it("AC2 AC3 of #179 adds up the runs of a story, each attempt once", async () => {
+  const author = "github-actions[bot]";
+  const onIssue: Comment[] = [];
+  const listComments = async (issue: number) => (issue === 8 ? onIssue : comments);
+  const costs = () => readCosts(calls[0]?.replace(/^\w+ \d+ /, "") ?? "");
+  // The gate stopped the first run, so no agent started.
+  save("failure.json", { reason: "No criteria" });
+  await report("build=success gate=failure implement=skipped", { listComments });
+  expect(costs()).toEqual([{ run: 5, attempt: 1, usd: 0, whole: true }]);
+  onIssue.push({ id: 1, author, body: calls[0]?.slice("comment 8 ".length) ?? "" });
+  // The agent of the second attempt ended well, and publish failed.
+  calls = [];
+  save("run.json", { ...run("ok", "done"), costUsd: 1.2345, attempt: 2 });
+  const failed = "build=success gate=success implement=success publish=failure";
+  await report(failed, { listComments }, { GITHUB_RUN_ATTEMPT: "2" });
+  expect(costs()).toEqual([{ run: 5, attempt: 2, usd: 1.2345, whole: true }]);
+  onIssue.push({ id: 2, author, body: calls[0]?.slice("comment 8 ".length) ?? "" });
+  onIssue.push({
+    id: 3,
+    author: "eve",
+    body: writeCosts([{ run: 9, attempt: 1, usd: 99, whole: true }]),
+  });
+  // "Re-run failed jobs" takes the work of attempt 2 again, and adds a review.
+  calls = [];
+  mkdirSync(join(folder, "review"));
+  save("review/review.json", { result: { problem: "bad_answer" }, costUsd: 0.5, attempt: 3 });
+  await report(GOOD, { listComments }, { GITHUB_RUN_ATTEMPT: "3", FORGE_REVIEW: "success" });
+  expect(costs().map(({ attempt, usd }) => [attempt, usd])).toEqual([
+    [1, 0],
+    [2, 1.2345],
+    [3, 0.5],
+  ]);
+  expect(calls[0]).toContain("**This story so far:** about $1.73 in 3 runs, with the reviews.");
+});
+
+it("AC2 of #179 says unknown when the agent ran and left nothing", async () => {
+  await report("build=success gate=success implement=cancelled");
+  expect(calls[0]).toContain("**Estimated cost:** unknown.");
 });
 
 const refuse = async () => {
