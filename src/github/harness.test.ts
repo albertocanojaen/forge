@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { fakeCatalog } from "../core/harness.fake.js";
-import { type Choice, HARNESS_SOURCE } from "../core/harness.js";
+import { type Choice, ENVIRONMENTS, HARNESS_SOURCE } from "../core/harness.js";
 import { createApi } from "./api.js";
 import { openHarness, previewHarness, readHarness } from "./harness.js";
 import { fakeRepo } from "./repo.fake.js";
@@ -60,6 +61,15 @@ it("AC2 of #194 says which files the format check of a repo has to leave out", a
   ]);
   const ignored = { ".prettierrc": "{}", ".prettierignore": ".claude\n.mcp.json\n" };
   expect(await todo(ignored)).toEqual([]);
+  // The settings of our own template need nothing more, for any program.
+  const { api, base, sha } = make({
+    "biome.json": readFileSync("templates/product/base/biome.json", "utf8"),
+  });
+  const environments = Object.keys(ENVIRONMENTS) as Choice["environments"];
+  const choice = { ...review, environments, bundles: { review: { mcps: [] } } };
+  const wish = { base, commit: sha, choice };
+  const { todo: left } = await previewHarness(api, "o/r", wish);
+  expect(left.filter((one) => one.startsWith("Leave"))).toEqual([]);
 });
 
 it("AC3 opens a pull request to the branch of the work, with the files, the choice and the lock", async () => {

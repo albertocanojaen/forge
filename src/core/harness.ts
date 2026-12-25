@@ -468,7 +468,8 @@ function formatNotes(choice: Choice, readFile: ReadFile): string[] {
     const found = settings.find((path) => readFile(path) !== undefined);
     if (!found) return [];
     const texts = [found, ...ignores].map((path) => readFile(path) ?? "").join("\n");
-    const open = places.filter((place) => !texts.includes(place));
+    // Without its folder, a file is out too.
+    const open = places.filter((place) => !texts.includes(place.split("/")[0] ?? place));
     const [file = found] = ignores;
     return open.length > 0
       ? [`Leave ${open.join(", ")} out in ${file}, or ${name} can fail on files of the harness.`]
