@@ -1,5 +1,5 @@
 import type { AgentRun } from "../core/agent-run.js";
-import { addCosts, costOf, costText, type RunCost, writeCosts } from "../core/cost.js";
+import { addCosts, type Cost, costOf, costText, type RunCost, writeCosts } from "../core/cost.js";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
 import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
 import { type Screenshots, SKIP_REASONS } from "../core/screenshots.js";
@@ -22,6 +22,17 @@ export type Proof = {
   review?: Review | undefined;
   /** Of all runs of this story, with this one. */
   costs?: RunCost[];
+  /** Only when the agent worked on it more than once. */
+  rounds?: {
+    /** The one that this proof is about. */
+    shown: number;
+    /** A later one that ended without a result. */
+    stopped: number | undefined;
+    /** Of all rounds, with their reviews. */
+    cost: Cost;
+    /** What the last round did not solve. Untrusted text. */
+    open: string[];
+  };
   /** The commit that was tested. */
   commit: string;
   runUrl: string;
@@ -91,6 +102,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutScreenshots(proof, limit),
     aboutReview(proof.review),
     aboutRun(proof.run),
+    aboutRounds(proof.rounds, limit),
     aboutStory(proof.costs),
     `Tested commit: ${commit}`,
     links.join(" · "),
@@ -150,6 +162,23 @@ function aboutReview(review: Proof["review"]): string | undefined {
       ? `It needs a person. ${REVIEW_PROBLEMS[result.problem]}`
       : "A second agent read the changes, the tests and the screenshots, and not what the first one said. It can be wrong too.";
   return `**Review:** ${about} **Estimated cost:** ${costText(costOf(review))}.`;
+}
+
+function aboutRounds(rounds: Proof["rounds"], limit: Limit): string | undefined {
+  if (!rounds) return undefined;
+  const { shown, stopped, cost, open } = rounds;
+  const lines = [
+    `**Rounds:** this is the result of round ${shown}.${stopped ? ` Round ${stopped} stopped, so its changes are not here. Read its log in the run.` : ""} All rounds with their reviews cost ${costText(cost)}.`,
+  ];
+  if (open.length > 0) {
+    const items = open.slice(0, limit.names).map((one) => `<li>${plain(one, 300)}</li>`);
+    const more = open.length - items.length;
+    if (more > 0) items.push(`<li>${more} more</li>`);
+    lines.push(
+      ["<p>A person has to look at what is still open:</p>", "<ul>", ...items, "</ul>"].join("\n"),
+    );
+  }
+  return lines.join("\n\n");
 }
 
 /** What all runs of the story cost, when there was more than this one. */

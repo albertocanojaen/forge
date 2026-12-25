@@ -4,6 +4,7 @@ import {
   type Choice,
   checked,
   type Environment,
+  FORMATTER_FILES,
   findEnvironments,
   HARNESS_SOURCE,
   type HarnessChange,
@@ -131,13 +132,13 @@ async function planFor(api: Api, repo: string, { base, commit, choice }: Harness
     readInstalled(api, repo, base),
   ]);
   const all = [...files, ...(lock?.files ?? [])].map(({ path }) => path);
-  const paths = [...new Set([...all, CHOICE_FILE, LOCK_FILE])];
+  const paths = [...new Set([...all, CHOICE_FILE, LOCK_FILE, ...FORMATTER_FILES])];
   const texts = await readTexts(api, repo, base.sha, paths);
   const now = new Map(paths.map((path, i) => [path, texts[i]]));
   const readFile = (path: string) => now.get(path);
   const { version } = catalog.index;
   const plan = planHarness({ files, choice, commit, version, lock, readFile });
-  return { plan, readFile, version, todo: todoOf(catalog.index, choice) };
+  return { plan, readFile, version, todo: todoOf(catalog.index, choice, readFile) };
 }
 
 /** Shows each file before anything changes. */

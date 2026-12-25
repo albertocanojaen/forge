@@ -439,8 +439,46 @@ export function findEnvironments(has: (path: string) => boolean): Environment[] 
   return signs.flatMap(([name, paths]) => (paths.some(has) ? [name] : []));
 }
 
+/** The settings of programs that check the format of all files, and where each one leaves some out. */
+const FORMATTERS = [
+  { name: "Biome", settings: ["biome.json", "biome.jsonc"], ignores: [] },
+  {
+    name: "Prettier",
+    settings: [".prettierrc", ".prettierrc.json", ".prettierrc.yaml", "prettier.config.js"],
+    ignores: [".prettierignore"],
+  },
+];
+/** Forge reads these to say what to do, and never changes them. */
+export const FORMATTER_FILES = FORMATTERS.flatMap(({ settings, ignores }) => [
+  ...settings,
+  ...ignores,
+]);
+/** Where the files of an environment are, but not the ones of a person next to them. */
+const PLACES: Record<Environment, string[]> = {
+  "claude-code": [".claude", ".mcp.json"],
+  copilot: [".github", ".vscode/mcp.json"],
+  "copilot-cli": [".github"],
+  opencode: [".opencode", "opencode.json"],
+};
+
+/** The files of the harness have a form of their own, so a check of the format would fail. */
+function formatNotes(choice: Choice, readFile: ReadFile): string[] {
+  const places = [...new Set(choice.environments.flatMap((one) => PLACES[one]))];
+  return FORMATTERS.flatMap(({ name, settings, ignores }) => {
+    const found = settings.find((path) => readFile(path) !== undefined);
+    if (!found) return [];
+    const texts = [found, ...ignores].map((path) => readFile(path) ?? "").join("\n");
+    // Without its folder, a file is out too.
+    const open = places.filter((place) => !texts.includes(place.split("/")[0] ?? place));
+    const [file = found] = ignores;
+    return open.length > 0
+      ? [`Leave ${open.join(", ")} out in ${file}, or ${name} can fail on files of the harness.`]
+      : [];
+  });
+}
+
 /** What a person still does after the files are there. */
-export function todoOf(index: HarnessIndex, choice: Choice): string[] {
+export function todoOf(index: HarnessIndex, choice: Choice, readFile: ReadFile): string[] {
   const bundles = index.bundles.filter(({ id }) => Object.hasOwn(choice.bundles, id));
   const variables = bundles.flatMap(({ id, mcps }) =>
     mcps
@@ -455,5 +493,6 @@ export function todoOf(index: HarnessIndex, choice: Choice): string[] {
     ),
   );
   const last = bundles.length > 0 ? ["Start your agent again, so that it reads the files."] : [];
-  return [...new Set([...variables, ...notes, ...last])];
+  const formats = bundles.length > 0 ? formatNotes(choice, readFile) : [];
+  return [...new Set([...variables, ...formats, ...notes, ...last])];
 }

@@ -4,19 +4,10 @@ import type { TemplateReview } from "../../../../src/server/template-maker.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input } from "../components/form.js";
-import {
-  Done,
-  Fold,
-  LINK,
-  Page,
-  PageHeader,
-  Plain,
-  Problem,
-  Section,
-} from "../components/parts.js";
+import { Done, Fold, LINK, Page, PageHeader, Plain, Problem } from "../components/parts.js";
+import { type Step, Steps } from "../components/steps.js";
 import { NEW_PROJECT, NEW_TEMPLATE } from "../links.js";
 import { AgentView } from "../plans/agent-view.js";
-import { Desk } from "../plans/plan-desk.js";
 import { PlanStack } from "../plans/plan-stack.js";
 import { Restrictions, Servers } from "./agreed.js";
 import { OwnerFields } from "./owner.js";
@@ -29,7 +20,7 @@ export const TemplatePage = ({ plan }: { plan: string | undefined }) => (
     <Page className="flex-none">
       <PageHeader
         title="New template"
-        intro="Tell your agent how your projects start: the stack, the tools, and what must always hold. Nothing is created until you have read the result and say yes."
+        intro="How your projects start: the stack, the tools, and what must always hold."
       />
     </Page>
     <div className="flex-none border-t border-line" />
@@ -51,11 +42,13 @@ function TemplateDesk({ plan }: { plan: number }) {
   const [review, setReview] = useState<TemplateReview>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState("write");
   const check = async () => {
     setBusy(true);
     setProblem(undefined);
     try {
       setReview(await call<TemplateReview>("new/template/check", "POST", { plan }));
+      setStep("rules");
     } catch (error) {
       setReview(undefined);
       setProblem(messageOf(error));
@@ -63,51 +56,44 @@ function TemplateDesk({ plan }: { plan: number }) {
       setBusy(false);
     }
   };
-  return (
-    <Desk>
-      <Section title="1. Write it with your agent">
-        <AgentView place={place} state={agent} />
-      </Section>
-      <div>
-        <Section title="2. Check the template">
-          <p className="mb-4 text-quiet">
-            Forge puts the files together with each part, and looks if they keep the restrictions.
-            It runs nothing. The first project that you make from it runs its commands and tests.
-          </p>
+  const steps: Step[] = [
+    {
+      id: "write",
+      name: "Write",
+      note: agent.data?.running ? "Agent is running" : undefined,
+      done: !!review,
+      content: (
+        <>
           {problem && <Problem text={problem} />}
-          <Button variant={review ? "plain" : "main"} disabled={busy} onClick={check}>
-            {busy ? "Checking" : "Check the template"}
-          </Button>
-        </Section>
-        {review && <Create key={review.id} review={review} plan={plan} />}
-      </div>
-    </Desk>
-  );
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border border-line px-4 py-3">
+            <p className="text-quiet">When it is written, let Forge read it. That runs nothing.</p>
+            <Button variant={review ? "plain" : "main"} disabled={busy} onClick={check}>
+              {busy ? "Checking" : "Check the template"}
+            </Button>
+          </div>
+          <AgentView place={place} state={agent} />
+        </>
+      ),
+    },
+    {
+      id: "rules",
+      name: "Rules and files",
+      content: review && <Rules review={review} onNext={() => setStep("create")} />,
+    },
+    {
+      id: "create",
+      name: "Create",
+      content: review && <Create key={review.id} review={review} plan={plan} />,
+    },
+  ];
+  return <Steps steps={steps} current={review ? step : "write"} onStep={setStep} />;
 }
 
-function Create({ review, plan }: { review: TemplateReview; plan: number }) {
-  const { id, name, description, parent, commands, restrictions, parts, mcp, files } = review;
-  const [owner, setOwner] = useState(review.owners[0] ?? "");
-  const [repo, setRepo] = useState(`${slug(name)}-template`);
-  const [hidden, setHidden] = useState(true);
-  const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<string>();
-  const create = async () => {
-    setBusy(true);
-    setProblem(undefined);
-    try {
-      const input = { id, plan, owner, name: repo, private: hidden };
-      setDone((await call<{ repo: string }>("new/template/create", "POST", input)).repo);
-    } catch (error) {
-      setProblem(messageOf(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const isFixed = busy || done !== undefined;
+/** What each project gets from it. */
+function Rules({ review, onNext }: { review: TemplateReview; onNext: () => void }) {
+  const { name, description, parent, commands, restrictions, parts, mcp, files } = review;
   return (
-    <Section title="3. Create its repo">
+    <>
       <h3 className="text-[15px] font-[650]">{name}</h3>
       <p className="mb-4">{description}</p>
       {parent && (
@@ -134,38 +120,62 @@ function Create({ review, plan }: { review: TemplateReview; plan: number }) {
       <Fold title={`Files of this template (${files.length})`} className="my-2">
         <Plain>{files.join("\n")}</Plain>
       </Fold>
-      <div className="grid gap-4">
-        <OwnerFields
-          owners={review.owners}
-          {...{ owner, hidden }}
-          disabled={isFixed}
-          onOwner={setOwner}
-          onHidden={setHidden}
-        />
-        <Field label="Name of the repo">
-          <Input
-            value={repo}
-            disabled={isFixed}
-            onChange={(event) => setRepo(event.target.value)}
-          />
-        </Field>
-        {problem && <Problem text={problem} />}
-        {done ? (
-          <Done>
-            {done} is in the list of templates.{" "}
-            <a href={NEW_PROJECT} className={LINK}>
-              Start a project
-            </a>
-          </Done>
-        ) : (
-          <div>
-            <Button variant="main" disabled={busy || !repo} onClick={create}>
-              {busy ? "Creating" : `Create ${owner}/${repo}`}
-            </Button>
-          </div>
-        )}
-      </div>
-    </Section>
+      <Button variant="main" className="mt-2" onClick={onNext}>
+        Go on to create it
+      </Button>
+    </>
+  );
+}
+
+function Create({ review, plan }: { review: TemplateReview; plan: number }) {
+  const { id, name } = review;
+  const [owner, setOwner] = useState(review.owners[0] ?? "");
+  const [repo, setRepo] = useState(`${slug(name)}-template`);
+  const [hidden, setHidden] = useState(true);
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string>();
+  const create = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const input = { id, plan, owner, name: repo, private: hidden };
+      setDone((await call<{ repo: string }>("new/template/create", "POST", input)).repo);
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const isFixed = busy || done !== undefined;
+  return (
+    <div className="grid gap-4">
+      <OwnerFields
+        owners={review.owners}
+        {...{ owner, hidden }}
+        disabled={isFixed}
+        onOwner={setOwner}
+        onHidden={setHidden}
+      />
+      <Field label="Name of the repo">
+        <Input value={repo} disabled={isFixed} onChange={(event) => setRepo(event.target.value)} />
+      </Field>
+      {problem && <Problem text={problem} />}
+      {done ? (
+        <Done>
+          {done} is in the list of templates.{" "}
+          <a href={NEW_PROJECT} className={LINK}>
+            Start a project
+          </a>
+        </Done>
+      ) : (
+        <div>
+          <Button variant="main" disabled={busy || !repo} onClick={create}>
+            {busy ? "Creating" : `Create ${owner}/${repo}`}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 

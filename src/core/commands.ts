@@ -10,6 +10,7 @@ export const COMMANDS = {
   publish: "Push the patch and open a draft PR",
   verify: "Run the project's checks and collect test results",
   review: "Let a second agent judge each criterion",
+  judge: "Decide if the agent works on what is still open",
   report: "Post the proof on the PR, or say on the issue why a run stopped",
   board: "Move the card of the issue on the project board",
 } as const;

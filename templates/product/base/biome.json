@@ -7,7 +7,17 @@
     "defaultBranch": "main"
   },
   "files": {
-    "includes": ["**", "!**/generated", "!**/next-env.d.ts"]
+    "includes": [
+      "**",
+      "!**/generated",
+      "!**/next-env.d.ts",
+      "!.claude",
+      "!.opencode",
+      "!.github",
+      "!.vscode",
+      "!.mcp.json",
+      "!opencode.json"
+    ]
   },
   "formatter": {
     "indentStyle": "space",

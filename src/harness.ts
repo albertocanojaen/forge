@@ -244,7 +244,7 @@ export async function harness(options: HarnessOptions): Promise<number> {
         log(`Yours stays: ${name}`);
     }
     if (targets.length === 0) log(`Nothing to change. This is version ${index.version}.`);
-    const todo = todoOf(index, choice);
+    const todo = todoOf(index, choice, readFile);
     if (targets.length > 0 && todo.length > 0) log(`\n${todo.map((one) => `- ${one}`).join("\n")}`);
     return 0;
   } catch (error) {

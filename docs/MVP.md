@@ -47,7 +47,7 @@ There is one exception to "in CI": on the local page, a person can talk to their
 
 ## Flow
 
-One workflow with five jobs, and a sixth that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
+One workflow with six jobs, and a seventh that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
@@ -56,6 +56,7 @@ One workflow with five jobs, and a sixth that a repo can turn on. Each job is on
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
 | `review` | Only with `review: true`. A second agent judges each criterion from the changes, the tests and the screenshots, writes `review.json` | Read contents | Only the key of the chosen agent |
+| `judge` | Reads what is still open and what it cost, and says if the agent works on it once more, writes `round.json` | Read contents | None |
 | `report` | Combines the files into one PR comment | Write pull requests and issues | The project token, only in the step after the comment |
 
 The jobs are in `.github/workflows/forge.yml`, which every repo calls from a small workflow, this one from `forge-ready.yml`. The caller gives the sum of these permissions and the key of its agent, and each job takes only its part. A job `build` with read access and no secret comes first: it packs Forge from the commit of the Forge repo that the caller names.
@@ -141,6 +142,16 @@ With `review: true` in `forge.yml`, a second run of the same agent says for each
 - It gets the changes, the criteria, the test results and the screenshots, and never what the first agent said. It can only read those files.
 - It has two tries with half of the limits of `agent` each, so a review costs at most as much as the work. After that the proof says "needs a person".
 - It does not change the status that the tests give, and it does not stop the run. Its answer is in the column "Review" of the proof.
+
+### More rounds
+
+When tests fail or the reviewer does not accept a criterion, the agent works on the story again, up to two more times.
+
+- It starts from its own earlier changes, and gets the story and only what is still open.
+- All rounds share one budget: `max_usd`, or twice that with `review: true`. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
+- There is no further round when the cost of one is not known completely, when less than a tenth of the budget is left, or when there are no test results. Only Claude Code has a limit in dollars, so the other agents get one round.
+- The jobs of a later round are `implement2`, `publish2` and so on, with the same steps, permissions and keys. When one stops before it pushes, the proof is about the round before it and says so.
+- After the last round the proof lists what is still open, and a person decides.
 
 ## Configuration
 

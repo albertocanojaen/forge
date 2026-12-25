@@ -1,0 +1,68 @@
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { agentRunSchema } from "../core/agent-run.js";
+import { costOf } from "../core/cost.js";
+import { REVIEW_FILE, reviewSchema } from "../core/review.js";
+import { BEFORE, findingsOf, nextRound, ROUND_FILE, roundSchema } from "../core/rounds.js";
+import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
+import { readUntrustedFile } from "./untrusted-file.js";
+
+const envSchema = z.object({
+  /** Dollars for all rounds, from `gate`. */
+  FORGE_BUDGET: z.coerce.number().positive(),
+  /** How `review` ended, which is "skipped" when the repo did not ask for one. */
+  FORGE_REVIEW: z.string().regex(/^[a-z]+$/),
+  /** Empty in the first round. */
+  ROUND: z.string().regex(/^(-[23])?$/),
+  GITHUB_OUTPUT: z.string().min(1),
+});
+
+export type JudgeOptions = {
+  environment: NodeJS.ProcessEnv;
+  /** What the other jobs left is in the folders `work`, `verify`, `review` and `before`. */
+  folder: string;
+  log: (line: string) => void;
+};
+
+/**
+ * The `judge` job: says if the agent works on the story once more, and writes `round.json` for that.
+ * Whatever is missing here, the run goes on to a person.
+ */
+export function judgeJob({ environment, folder, log }: JudgeOptions): number {
+  const file = join(folder, ROUND_FILE);
+  rmSync(file, { force: true });
+  const env = envSchema.safeParse(environment);
+  if (!env.success) {
+    const names = env.error.issues.map((issue) => issue.path.join(".")).join(", ");
+    log(`Error: missing or wrong environment variables: ${names}. Run this in GitHub Actions.`);
+    return 1;
+  }
+  const { FORGE_BUDGET: budget, FORGE_REVIEW, ROUND, GITHUB_OUTPUT } = env.data;
+  // Code of the agent ran in `verify`, so a file counts only when it is exactly right.
+  const read = <T>(path: string, schema: z.ZodType<T>): T | undefined => {
+    try {
+      return schema.parse(JSON.parse(readUntrustedFile(folder, path, MAX_RESULTS_BYTES) ?? ""));
+    } catch {
+      return undefined;
+    }
+  };
+  const run = read(join("work", "run.json"), agentRunSchema);
+  const results = read(join("verify", RESULTS_FILE), testResultsSchema);
+  const review = read(join("review", REVIEW_FILE), reviewSchema);
+  const left = ROUND ? read(join(BEFORE, ROUND_FILE), roundSchema)?.left : budget;
+  const next = nextRound({
+    budget,
+    left: left ?? 0,
+    costs: [costOf(run), ...(FORGE_REVIEW === "skipped" ? [] : [costOf(review)])],
+    findings: findingsOf(results, review),
+  });
+  if (next) writeFileSync(file, JSON.stringify(next));
+  appendFileSync(GITHUB_OUTPUT, `again=${next !== undefined}\n`);
+  log(
+    next
+      ? `The agent works on ${next.findings.length} open points, with $${next.left.toFixed(2)} left.`
+      : "There is no further round. Nothing is open, or the rest of the budget is unknown or too small.",
+  );
+  return 0;
+}

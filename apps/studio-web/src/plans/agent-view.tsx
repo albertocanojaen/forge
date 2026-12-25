@@ -7,10 +7,15 @@ import { WrittenFiles } from "../files/written-files.js";
 import { takeAsked } from "./asked.js";
 import { Screen, SIZE } from "./screen.js";
 
-type Props = { place: string; state: Loaded<TerminalState> };
+type Props = {
+  place: string;
+  state: Loaded<TerminalState>;
+  /** An agent starts, also when another screen asked for it. */
+  onStart?: () => void;
+};
 
 /** Starts an agent of this computer, and shows its terminal and its files. */
-export function AgentView({ place, state: { data, error, reload } }: Props) {
+export function AgentView({ place, state: { data, error, reload }, onStart }: Props) {
   const choices = useLoad<{ agents: AgentChoice[] }>("agents");
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -19,6 +24,7 @@ export function AgentView({ place, state: { data, error, reload } }: Props) {
   const send = async (action: string, body?: unknown) => {
     setBusy(true);
     setProblem(undefined);
+    if (action === "start") onStart?.();
     try {
       await call(`plans/${place}/agent/${action}`, "POST", body);
       if (action === "start") setTurn((old) => old + 1);
@@ -89,7 +95,7 @@ export function AgentView({ place, state: { data, error, reload } }: Props) {
       {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
       {data.agent && <Screen key={turn} place={place} fresh={turn > 0} onEnd={reload} />}
       <p className="text-quiet">
-        It works in <Code>{data.folder}</Code> with your login, and can do what you allow it to do.
+        Works in <Code>{data.folder}</Code> with your login. You decide what it may do.
       </p>
       <WrittenFiles place={place} written={data.written} />
     </div>

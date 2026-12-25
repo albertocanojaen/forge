@@ -272,3 +272,11 @@ ${body}
     300_000,
   );
 });
+
+it("AC3 of #18 takes half of what is left in a later round, for both tries together", async () => {
+  setUp({ "cart.ts": "new\n" });
+  put("before/round.json", { left: 2, findings: ["This test failed: SECRET-FINDING"] });
+  const { seen } = await review([claude(verdicts())], { ROUND: "-3" });
+  expect(seen[0]?.limits).toMatchObject({ max_usd: 0.5 });
+  expect(JSON.stringify(seen)).not.toContain("SECRET-FINDING");
+});
