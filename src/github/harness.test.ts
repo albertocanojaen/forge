@@ -48,6 +48,20 @@ it("AC2 shows each file with its difference, and writes nothing", async () => {
   expect(todo).toContain("Set DOCS_TOKEN on your computer, for docs.");
 });
 
+it("AC2 of #194 says which files the format check of a repo has to leave out", async () => {
+  const todo = async (files: Record<string, string>) => {
+    const { api, base, sha } = make(files);
+    const wish = { base, commit: sha, choice: review };
+    return (await previewHarness(api, "o/r", wish)).todo.filter((one) => one.startsWith("Leave"));
+  };
+  expect(await todo({})).toEqual([]);
+  expect(await todo({ "biome.json": "{}" })).toEqual([
+    "Leave .claude, .mcp.json out in biome.json, or Biome can fail on files of the harness.",
+  ]);
+  const ignored = { ".prettierrc": "{}", ".prettierignore": ".claude\n.mcp.json\n" };
+  expect(await todo(ignored)).toEqual([]);
+});
+
 it("AC3 opens a pull request to the branch of the work, with the files, the choice and the lock", async () => {
   const { api, open } = make({ "forge.yml": "base_branch: staging\n", ".mcp.json": '{ "a": 1 }' });
   expect((await readHarness(api, "o/r")).base.branch).toBe("staging");

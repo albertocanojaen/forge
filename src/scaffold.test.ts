@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -79,6 +88,22 @@ it("AC5 of #123 makes the project with its decisions, its tests and the files of
   expect(read(".github/ISSUE_TEMPLATE/story.md")).toBe("story\n");
   // It must not be proof for the first criterion of a story.
   expect(criteriaIn(read("src/App.test.tsx"))).toEqual([]);
+});
+
+it("AC1 of #194 leaves the files of the harness out of the format check", () => {
+  cpSync("templates/product/base/biome.json", join(parent, "biome.json"));
+  const biome = join(process.cwd(), "node_modules/.bin/biome");
+  const check = (path: string) => {
+    mkdirSync(dirname(join(parent, path)), { recursive: true });
+    writeFileSync(join(parent, path), '{"a":\n1}');
+    const { status } = spawnSync(biome, ["check", "--vcs-enabled=false"], { cwd: parent });
+    rmSync(join(parent, path));
+    return status;
+  };
+  const own = [".claude/skills/x/a.json", ".github/skills/x/a.json", ".opencode/skills/x/a.json"];
+  for (const path of [...own, ".mcp.json", ".vscode/mcp.json", "opencode.json"])
+    expect([path, check(path)]).toEqual([path, 0]);
+  expect(check("apps/a.json")).toBe(1);
 });
 
 it("AC3 of #124 finds the results of every package that has tests", async () => {
