@@ -2,15 +2,16 @@ import { type ReactNode, useState } from "react";
 import type { TerminalState } from "../../../../src/agent/terminal.js";
 import type { ProjectStart } from "../../../../src/core/plan.js";
 import { messageOf, useLoad } from "../api.js";
+import { Button } from "../components/button.js";
 import { Choice } from "../components/form.js";
-import { LINK, Loading, Problem, Section } from "../components/parts.js";
+import { LINK, Loading, Problem } from "../components/parts.js";
 import { TEMPLATES } from "../links.js";
 import { DRAFT, neededBy, saveStart, type Template, useTemplates } from "./templates.js";
 
-type Props = { plan: number; start: ProjectStart | undefined };
+type Props = { plan: number; start: ProjectStart | undefined; onNext: () => void };
 
 /** The first step of a project. The agent gets the choice, and Forge makes the repo from it. */
-export function StartFrom({ plan, start: saved }: Props) {
+export function StartFrom({ plan, start: saved, onNext }: Props) {
   const { data, error, reload } = useTemplates();
   const agent = useLoad<TerminalState>(`plans/${DRAFT}/${plan}/agent`).data;
   const [problem, setProblem] = useState<string>();
@@ -49,9 +50,9 @@ export function StartFrom({ plan, start: saved }: Props) {
     </li>
   );
   return (
-    <Section title="1. Choose a template">
+    <>
       <p className="mb-3 text-quiet">
-        It gives the new repo working code, tests, CI and rules.{" "}
+        Working code, tests, CI and rules for the new repo.{" "}
         <a href={TEMPLATES} className={LINK}>
           See all templates, or add your own
         </a>
@@ -89,7 +90,10 @@ export function StartFrom({ plan, start: saved }: Props) {
             )}
         </ul>
       )}
-    </Section>
+      <Button variant="main" className="mt-5" onClick={onNext}>
+        Go on to the plan
+      </Button>
+    </>
   );
 }
 

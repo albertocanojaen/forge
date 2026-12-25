@@ -3,9 +3,9 @@ import type { ProjectJob, ProjectReview } from "../../../../src/server/new-proje
 import { call, messageOf, queries, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
-import { Done, LINK, Loading, Page, Plain, Problem, Section } from "../components/parts.js";
+import { Done, LINK, Loading, Page, Plain, Problem } from "../components/parts.js";
 import { NEW_PROJECT, repoLink } from "../links.js";
-import { PlanDesk } from "../plans/plan-desk.js";
+import { AGENT, PlanDesk } from "../plans/plan-desk.js";
 import { issues, PlannedStory } from "../plans/plan-review.js";
 import { PlanStack } from "../plans/plan-stack.js";
 import { Restrictions, Servers } from "./agreed.js";
@@ -18,10 +18,7 @@ export const ProjectPage = ({ plan }: { plan: string | undefined }) => (
   <>
     <Page className="flex-none">
       <Start way={NEW_PROJECT}>
-        <p className="mt-5 text-quiet">
-          Tell your agent what you want to build. Nothing is created until you have read the plan
-          and say yes.
-        </p>
+        <p className="mt-5 text-quiet">Nothing is created before the last step.</p>
       </Start>
     </Page>
     <div className="flex-none border-t border-line" />
@@ -33,21 +30,87 @@ export const ProjectPage = ({ plan }: { plan: string | undefined }) => (
       noun="project"
     >
       {({ id, start }) => (
-        <>
-          <StartFrom plan={id} start={start} />
-          <PlanDesk<ProjectReview>
-            place={`${DRAFT}/${id}`}
-            check="new/check"
-            prompt={`new-prompt?plan=${id}`}
-            firstStep={2}
-          >
-            {(review, text) => (
-              <Create review={review} text={text} plan={id} template={start?.template} />
-            )}
-          </PlanDesk>
-        </>
+        <PlanDesk<ProjectReview>
+          place={`${DRAFT}/${id}`}
+          check="new/check"
+          prompt={`new-prompt?plan=${id}`}
+          before={(go) => ({
+            id: "template",
+            name: "Template",
+            note: start?.template ?? "Agent recommends",
+            done: !!start,
+            content: <StartFrom plan={id} start={start} onNext={() => go(AGENT)} />,
+          })}
+          later={["Decisions", "Stories", "Create"]}
+          sum={({ name, stories }) => `${name} with ${issues(stories.length)}`}
+        >
+          {({ review, text, go }) => [
+            {
+              id: "decisions",
+              name: "Decisions",
+              content: <Decisions review={review} onNext={() => go("stories")} />,
+            },
+            {
+              id: "stories",
+              name: "Stories",
+              note: issues(review.stories.length),
+              content: <Stories review={review} onNext={() => go("create")} />,
+            },
+            {
+              id: "create",
+              name: "Create",
+              content: <Create review={review} text={text} plan={id} template={start?.template} />,
+            },
+          ]}
+        </PlanDesk>
       )}
     </PlanStack>
+  </>
+);
+
+type StepProps = { review: ProjectReview; onNext: () => void };
+
+/** What holds for the whole project. The person agrees to it by creating the project. */
+const Decisions = ({ review: { brief, decisions, repos }, onNext }: StepProps) => (
+  <>
+    {brief && <p className="type-body mb-4 max-w-[780px] whitespace-pre-line">{brief}</p>}
+    <dl className="mb-6 border-t border-ink *:grid *:grid-cols-[120px_1fr] *:gap-4 *:border-b *:border-line *:py-2.5">
+      {decisions.map(({ topic, choice, why }) => (
+        <div key={`${topic} ${choice}`}>
+          <dt className="font-semibold">{topic}</dt>
+          <dd>
+            {choice} <span className="text-quiet">{why}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+    {repos.map((one) => (
+      <section key={one.name} aria-label={`Rules of ${one.name}`}>
+        {repos.length > 1 && <h3 className="mb-2 text-[15px] font-[650]">{one.name}</h3>}
+        <Restrictions all={one.restrictions} />
+        <Servers all={one.mcp} />
+      </section>
+    ))}
+    <Button variant="main" onClick={onNext}>
+      Go on to the stories
+    </Button>
+  </>
+);
+
+const Stories = ({ review: { repos, stories }, onNext }: StepProps) => (
+  <>
+    <p className="mb-3 text-quiet">An agent works from this text, but only after you start it.</p>
+    <ul className="border-t border-ink">
+      {stories.map((story) => (
+        <li key={story.key} className="border-b border-line">
+          {repos.length > 1 && <p className="pt-2 text-quiet">{story.repo}</p>}
+          <PlannedStory story={story} />
+        </li>
+      ))}
+    </ul>
+    <Button variant="main" className="mt-4" onClick={onNext}>
+      Go on to create it
+    </Button>
   </>
 );
 
@@ -61,7 +124,7 @@ type CreateProps = {
 
 function Create({ review, text, plan, template }: CreateProps) {
   const wanted = useTemplates().data?.templates.find(({ id }) => id === template)?.name;
-  const { name, owners, repos, stories, brief, decisions } = review;
+  const { name, owners, repos, stories } = review;
   const several = repos.length > 1;
   const [owner, setOwner] = useState(owners[0] ?? "");
   const [hidden, setHidden] = useState(true);
@@ -94,99 +157,74 @@ function Create({ review, text, plan, template }: CreateProps) {
     }
   };
   return (
-    <Section title="4. Create the project">
-      <div className="grid gap-4">
-        {wanted && !repos.some((one) => one.template === wanted) && (
-          <p className="flex gap-3 border border-ink px-4 py-3">
-            <Icon name="warning" />
-            <span>
-              You chose the template {wanted}, and this plan uses {repos[0]?.template}. Go on only
-              when you agreed on that with the agent.
-            </span>
-          </p>
-        )}
-        {brief && <p className="type-body whitespace-pre-line">{brief}</p>}
-        <dl className="border-t border-ink *:grid *:grid-cols-[120px_1fr] *:gap-4 *:border-b *:border-line *:py-2.5">
-          {decisions.map(({ topic, choice, why }) => (
-            <div key={`${topic} ${choice}`}>
-              <dt className="font-semibold">{topic}</dt>
-              <dd>
-                {choice} <span className="text-quiet">{why}</span>
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <OwnerFields
-          {...{ owners, owner, hidden }}
-          disabled={busy}
-          onOwner={setOwner}
-          onHidden={setHidden}
-        />
-        {repos.map((one) => (
-          <section key={one.name} aria-label={one.name} className="border-t border-ink pt-4">
-            <h3 className="mb-2 text-[15px] font-[650]">
-              {one.name}: {one.template}
-              {one.parts.length > 0 && ` with ${one.parts.map(({ id }) => id).join(", ")}`}
-            </h3>
-            {one.from && (
-              <p className="mb-4 flex gap-3 border border-ink px-4 py-3">
-                <Icon name="warning" />
-                <span className="min-w-0">
-                  This template is not from Forge. It is from {one.from.repo} at{" "}
-                  {one.from.sha.slice(0, 10)}. Its commands and tests can do on this computer all
-                  that you can do. Go on only when you trust it.
-                </span>
-              </p>
-            )}
-            <Restrictions all={one.restrictions} />
-            <Servers all={one.mcp} />
-            <p className="mb-2 text-quiet">These commands make it on this computer:</p>
-            <Plain>{one.commands.join("\n")}</Plain>
-          </section>
-        ))}
-        <p className="text-quiet">
-          {several
-            ? `Each repo gets its project, these decisions and the files of Forge, and they go in the group ${name}. Together they get`
-            : "The repo gets the project, these decisions, the files of Forge and"}{" "}
-          {issues(stories.length)}. Read each one: an agent will work from this text, but only after
-          you start it.
+    <div className="grid gap-4">
+      {wanted && !repos.some((one) => one.template === wanted) && (
+        <p className="flex gap-3 border border-ink px-4 py-3">
+          <Icon name="warning" />
+          <span>
+            You chose the template {wanted}, and this plan uses {repos[0]?.template}. Go on only
+            when you agreed on that with the agent.
+          </span>
         </p>
-        <ul className="border-t border-ink">
-          {stories.map((story) => (
-            <li key={story.key} className="border-b border-line">
-              {several && <p className="pt-2 text-quiet">{story.repo}</p>}
-              <PlannedStory story={story} />
-            </li>
-          ))}
-        </ul>
-        {(problem ?? job?.error) && <Problem text={problem ?? job?.error ?? ""} />}
-        {job?.state === "working" && <Loading>{job.steps.at(-1) ?? "Starting"}</Loading>}
-        {done ? (
-          <Done>
-            {repo} is ready. See what only you can do:{" "}
-            {job.repos.map((one, i) => (
-              <span key={one}>
-                {i > 0 && ", "}
-                <a href={repoLink(one, "config")} className={LINK}>
-                  {one}
-                </a>
+      )}
+      <OwnerFields
+        {...{ owners, owner, hidden }}
+        disabled={busy}
+        onOwner={setOwner}
+        onHidden={setHidden}
+      />
+      {repos.map((one) => (
+        <section key={one.name} aria-label={one.name} className="border-t border-ink pt-4">
+          <h3 className="mb-2 text-[15px] font-[650]">
+            {one.name}: {one.template}
+            {one.parts.length > 0 && ` with ${one.parts.map(({ id }) => id).join(", ")}`}
+          </h3>
+          {one.from && (
+            <p className="mb-4 flex gap-3 border border-ink px-4 py-3">
+              <Icon name="warning" />
+              <span className="min-w-0">
+                This template is not from Forge. It is from {one.from.repo} at{" "}
+                {one.from.sha.slice(0, 10)}. Its commands and tests can do on this computer all that
+                you can do. Go on only when you trust it.
               </span>
-            ))}
-          </Done>
-        ) : (
-          <div>
-            <Button variant="main" disabled={busy} onClick={create}>
-              {busy
-                ? "Creating"
-                : job?.state === "failed"
-                  ? "Try again"
-                  : several
-                    ? `Create ${repos.length} repos`
-                    : `Create ${repo}`}
-            </Button>
-          </div>
-        )}
-      </div>
-    </Section>
+            </p>
+          )}
+          <p className="mb-2 text-quiet">These commands make it on this computer:</p>
+          <Plain>{one.commands.join("\n")}</Plain>
+        </section>
+      ))}
+      <p className="text-quiet">
+        {several
+          ? `Each repo gets its project, the decisions and the files of Forge, and they go in the group ${name}. Together they get ${issues(stories.length)}.`
+          : `The repo gets the project, the decisions, the files of Forge and ${issues(stories.length)}.`}
+      </p>
+      {(problem ?? job?.error) && <Problem text={problem ?? job?.error ?? ""} />}
+      {job?.state === "working" && <Loading>{job.steps.at(-1) ?? "Starting"}</Loading>}
+      {done ? (
+        <Done>
+          {repo} is ready. Set it up, and then build its first sprint:{" "}
+          {job.repos.map((one, i) => (
+            <span key={one}>
+              {i > 0 && ", "}
+              <a href={repoLink(one, "config")} className={LINK}>
+                {one}
+              </a>
+            </span>
+          ))}
+        </Done>
+      ) : (
+        <div>
+          <Button variant="main" disabled={busy} onClick={create}>
+            {busy
+              ? "Creating"
+              : job?.state === "failed"
+                ? "Try again"
+                : several
+                  ? `Create ${repos.length} repos`
+                  : `Create ${repo}`}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

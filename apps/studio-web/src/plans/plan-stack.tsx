@@ -17,7 +17,11 @@ type Props = {
   suggest: (count: number) => string;
   /** What one of them is. */
   noun: "plan" | "project" | "template";
-  children: (plan: ListedPlan) => ReactNode;
+  children: (
+    plan: ListedPlan,
+    /** `next` ends this plan and starts another one. */
+    stack: { next: () => void; busy: boolean },
+  ) => ReactNode;
 };
 
 /** All plans of a repo. One is open, and the others stay as they are. */
@@ -60,6 +64,14 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
       const { id } = await call<{ id: number }>(path, "POST", { title });
       setTitle(undefined);
       location.hash = link(id);
+    });
+  const next = ({ id }: ListedPlan) =>
+    run(async () => {
+      const title = suggest(plans.length + 1);
+      const { id: newest } = await call<{ id: number }>(path, "POST", { title });
+      // After the new one is there, so that an error here loses nothing.
+      await call(`${path}/${id}`, "POST", { done: true });
+      location.hash = link(newest);
     });
   const finish = ({ id, done }: ListedPlan) =>
     run(async () => {
@@ -115,7 +127,7 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
                 {current.done ? "Open it again" : "Mark as done"}
               </Button>
             </PageHeader>
-            {children(current)}
+            {children(current, { next: () => next(current), busy })}
           </div>
         ) : (
           <Problem text={`There is no such ${noun}. Choose one from the list.`} />
