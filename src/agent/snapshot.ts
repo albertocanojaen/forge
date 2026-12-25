@@ -10,6 +10,8 @@ export type Snapshot = {
    * `binary` it only says that such a file is different, which is enough to read.
    */
   diff(options?: { binary: boolean }): Buffer;
+  /** Puts an earlier patch of `diff` in the checkout. */
+  apply(patchFile: string): void;
 };
 
 /**
@@ -55,6 +57,9 @@ export function takeSnapshot(
         throw new Error(`${path} is a link. Replace it with a normal file and run again.`);
       }
       return git("cat-file", "blob", `${baseSha}:${path}`).toString();
+    },
+    apply(patchFile) {
+      git("apply", "--whitespace=nowarn", patchFile);
     },
     diff({ binary } = { binary: true }) {
       // Git reads the config of a nested repo, and leaves its files out of the patch.

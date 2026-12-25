@@ -27,6 +27,7 @@ const commands = [
   "publish",
   "verify",
   "review",
+  "judge",
   "report",
   "board",
 ];

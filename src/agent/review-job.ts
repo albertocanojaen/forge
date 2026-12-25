@@ -22,7 +22,14 @@ import {
 import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { readUntrustedBytes, readUntrustedFile } from "../report/untrusted-file.js";
-import { attemptOf, keyFor, startAgent, writeTokenIn } from "./implement-job.js";
+import {
+  attemptOf,
+  keyFor,
+  limitsOf,
+  readRound,
+  startAgent,
+  writeTokenIn,
+} from "./implement-job.js";
 import { takeSnapshot } from "./snapshot.js";
 
 const envSchema = z.object({
@@ -31,6 +38,11 @@ const envSchema = z.object({
   /** The checkout of the commit that `publish` pushed. Nothing in it is ever run. */
   FORGE_CHECKOUT: z.string().min(1),
   PATH: z.string().min(1),
+  /** Only in a later round, which then has its budget in `before`. */
+  ROUND: z
+    .string()
+    .regex(/^(-[23])?$/)
+    .default(""),
 });
 const MAX_DIFF_BYTES = 2_000_000;
 
@@ -96,7 +108,9 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
       workItem.baseSha,
       realpathSync(base),
     );
-    const { agent } = parseConfig(snapshot.readFile("forge.yml"));
+    const config = parseConfig(snapshot.readFile("forge.yml"));
+    const { agent } = config;
+    const round = env.data.ROUND ? readRound(folder) : undefined;
     const modelKey = keyFor(agent.runtime, environment);
     const diff = snapshot.diff({ binary: false });
     if (diff.length > MAX_DIFF_BYTES) return save({ problem: "too_large" });
@@ -106,7 +120,7 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
 
     const instructionsFile = join(temp, "rules.md");
     writeFileSync(instructionsFile, REVIEW_RULES);
-    const limits = halfOf(agent);
+    const limits = halfOf(limitsOf(config, round));
     let problem: string | undefined;
     for (const attempt of [1, 2]) {
       const home = join(temp, `home-${attempt}`);

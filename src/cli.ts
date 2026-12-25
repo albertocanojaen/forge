@@ -12,6 +12,7 @@ import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
 import { harness } from "./harness.js";
 import { askInTerminal, init } from "./init.js";
+import { judgeJob } from "./report/judge-job.js";
 import { verifyJob } from "./report/verify-job.js";
 import { ghToken } from "./server/login.js";
 import { startUi } from "./server/ui.js";
@@ -79,6 +80,8 @@ if (command === "--help" || command === "-h") {
   });
 } else if (command === "review") {
   process.exitCode = await reviewJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "judge") {
+  process.exitCode = judgeJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "report") {
   process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "board") {

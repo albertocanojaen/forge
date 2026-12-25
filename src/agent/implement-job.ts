@@ -10,7 +10,8 @@ import {
   buildPrompt,
   readAgentExit,
 } from "../core/agent-run.js";
-import { parseConfig, type Runtime } from "../core/config.js";
+import { type Config, parseConfig, type Runtime } from "../core/config.js";
+import { BEFORE, ROUND_FILE, type Round, roundSchema, shareOf } from "../core/rounds.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
 import { runCopilot } from "./copilot.js";
@@ -22,6 +23,11 @@ const envSchema = z.object({
   /** The clean checkout of the base commit that the agent works in. */
   FORGE_CHECKOUT: z.string().min(1),
   PATH: z.string().min(1),
+  /** Only in a later round, which then has the files of the round before it in `before`. */
+  ROUND: z
+    .string()
+    .regex(/^(-[23])?$/)
+    .default(""),
 });
 
 export type ImplementOptions = {
@@ -99,6 +105,11 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
       throw new Error("The checkout is not a clean copy of the base commit. Check it out again.");
     }
     const config = parseConfig(snapshot.readFile("forge.yml"));
+    const round = env.data.ROUND ? readRound(folder) : undefined;
+    const limits = limitsOf(config, round);
+    const patchBefore = round && join(folder, BEFORE, "changes.patch");
+    if (patchBefore) snapshot.apply(patchBefore);
+    const before = patchBefore ? snapshot.diff() : Buffer.alloc(0);
     const modelKey = keyFor(config.agent.runtime, environment);
     const instructionsFile = join(temp, "AGENTS.md");
     writeFileSync(instructionsFile, snapshot.readFile("AGENTS.md") ?? "");
@@ -111,18 +122,18 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
         checkout,
         home,
         instructionsFile,
-        prompt: buildPrompt(workItem, config),
-        limits: config.agent,
+        prompt: buildPrompt(workItem, config, round?.findings),
+        limits,
         modelKey,
         path,
         timeoutMs: config.agent.timeout_minutes * 60_000,
       }),
-      config.agent,
+      limits,
     );
     if (run.status === "ok") {
       try {
         patch = snapshot.diff();
-        if (patch.length === 0) run.status = "no_changes";
+        if (patch.length === 0 || patch.equals(before)) run.status = "no_changes";
         if (secrets.some((secret) => patch?.includes(secret))) {
           throw new Error(
             "The changes contain the model key, so they are not used. Replace the key.",
@@ -152,6 +163,19 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   // The summary can hold agent output, which GitHub Actions could read as a command in the log.
   log(`The agent run ended as "${result.status}". The summary is in run.json.`);
   return result.status === "ok" ? 0 : 1;
+}
+
+/** Without it, a later round would start from nothing and with the whole budget. */
+export const readRound = (folder: string): Round =>
+  roundSchema.parse(JSON.parse(readFileSync(join(folder, BEFORE, ROUND_FILE), "utf8")));
+
+/** What is left for a later round. Only an agent with a limit in dollars gets one. */
+export function limitsOf({ agent, review }: Config, round: Round | undefined): Config["agent"] {
+  if (!round) return agent;
+  if (agent.runtime !== "claude-code") {
+    throw new Error(`The agent "${agent.runtime}" has no limit in dollars, so it gets one round.`);
+  }
+  return { ...agent, max_usd: Math.min(agent.max_usd, shareOf(round.left, review)) };
 }
 
 /** Which attempt of the workflow run this is, or `undefined` outside GitHub Actions. */
