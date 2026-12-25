@@ -1,0 +1,54 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { judgeJob } from "./judge-job.js";
+
+let folder: string;
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "forge-judge-test-"));
+  const tests = [{ name: "AC1 x", status: "failed", criteria: ["AC1"] }];
+  save("verify", "test-results.json", { report: { passed: 0, failed: 1, skipped: 0, tests } });
+  save("work", "run.json", { status: "ok", summary: "SAID", costUsd: 2, durationMs: 1 });
+});
+afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+function save(where: string, name: string, value: unknown) {
+  mkdirSync(join(folder, where), { recursive: true });
+  writeFileSync(join(folder, where, name), JSON.stringify(value));
+}
+function judge(environment = {}) {
+  const output = join(folder, "output");
+  rmSync(output, { force: true });
+  const env = { FORGE_BUDGET: "10", FORGE_REVIEW: "skipped", ROUND: "", GITHUB_OUTPUT: output };
+  const code = judgeJob({ environment: { ...env, ...environment }, folder, log: () => {} });
+  const file = join(folder, "round.json");
+  return {
+    code,
+    output: existsSync(output) ? readFileSync(output, "utf8") : undefined,
+    round: existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined,
+  };
+}
+
+it("AC1 AC3 gives the next round the findings and the rest of the budget, and no word of the agent", () => {
+  const findings = ["This test failed: AC1 x"];
+  const first = judge();
+  expect(first).toEqual({ code: 0, output: "again=true\n", round: { left: 8, findings } });
+  save("before", "round.json", first.round);
+  expect(judge({ ROUND: "-2" }).round).toEqual({ left: 6, findings });
+});
+
+it("AC3 counts the review, and stops when its cost is not known", () => {
+  const review = { result: { problem: "bad_answer" }, costUsd: 3 };
+  save("review", "review.json", review);
+  expect(judge({ FORGE_REVIEW: "success" }).round.left).toBe(5);
+  save("review", "review.json", { ...review, costUsd: null });
+  expect(judge({ FORGE_REVIEW: "success" })).toEqual({ code: 0, output: "again=false\n" });
+});
+
+it("AC2 goes to a person when a file is missing or not right", () => {
+  expect(judge({ ROUND: "-3" }).output).toBe("again=false\n");
+  save("verify", "test-results.json", { report: "all good" });
+  expect(judge().output).toBe("again=false\n");
+  expect(judge({ FORGE_BUDGET: "" }).code).toBe(1);
+});
