@@ -9,8 +9,8 @@ import {
 import { CREDITS_PER_USD } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { CAN_WRITE, READY_LABEL } from "../core/gate.js";
-import { blockersIn } from "../core/plan.js";
 import { type Api, NoAccessError } from "./api.js";
+import { openBlockers } from "./blockers.js";
 import { digestOf, judge, readLimit } from "./starter.js";
 import { isForge, readStories, runSchema } from "./stories.js";
 
@@ -135,19 +135,24 @@ export async function decide(
     );
   }
 
-  let blocked = 0;
-  for (const { number, title, body, labels } of trusted) {
+  const ready = trusted.filter(({ number, title, body, labels }) => {
     const names = labels.map(({ name }) => name);
-    if (names.includes(READY_LABEL) || names.includes(BLOCKED_LABEL)) continue;
-    if (branches.includes(`forge/issue-${number}`)) continue;
-    if (judge(title, body ?? "").problem) continue;
-    const open = await Promise.all(blockersIn(body ?? "").map((one) => isOpen(api, repo, one)));
-    if (open.includes(true)) blocked += 1;
-    else return { next: { number, title, digest: digestOf(title, body ?? "") }, unapproved };
+    if (names.includes(READY_LABEL) || names.includes(BLOCKED_LABEL)) return false;
+    return !branches.includes(`forge/issue-${number}`) && !judge(title, body ?? "").problem;
+  });
+  const open = await openBlockers(
+    api,
+    repo,
+    ready.map(({ body }) => body ?? ""),
+  );
+  const first = ready.find((_, i) => open[i]?.length === 0);
+  if (first) {
+    const { number, title, body } = first;
+    return { next: { number, title, digest: digestOf(title, body ?? "") }, unapproved };
   }
   return wait(
-    blocked > 0
-      ? `Every story that is left in ${goal} waits for another one (${blocked}).`
+    ready.length > 0
+      ? `Every story that is left in ${goal} waits for another one (${ready.length}).`
       : `No story in ${goal} is ready to start.`,
   );
 }
@@ -194,27 +199,6 @@ export async function canWrite(api: Api, repo: string, login: string): Promise<b
     return CAN_WRITE.includes(permission);
   } catch (error) {
     if (error instanceof NoAccessError) return false;
-    throw error;
-  }
-}
-
-const mergedSchema = z.array(z.object({ merged_at: z.string().nullable() }));
-
-/** If a story still has to be done. One that is merged is done, also before its issue is closed. */
-async function isOpen(api: Api, repo: string, link: string): Promise<boolean> {
-  const [other, number] = link.split("#");
-  const place = other || repo;
-  try {
-    const { state } = await api.get(
-      `repos/${place}/issues/${number}`,
-      z.object({ state: z.string() }),
-    );
-    if (state === "closed") return false;
-    const head = encodeURIComponent(`${place.split("/")[0]}:forge/issue-${number}`);
-    const pulls = await api.get(`repos/${place}/pulls?state=closed&head=${head}`, mergedSchema);
-    return !pulls.some(({ merged_at }) => merged_at !== null);
-  } catch (error) {
-    if (error instanceof NoAccessError) return true;
     throw error;
   }
 }

@@ -4,6 +4,7 @@ import { writeCosts } from "../core/cost.js";
 import { PROOF_MARKER } from "../report/proof-comment.js";
 import { createApi } from "./api.js";
 import { decide } from "./autopilot.js";
+import { fakeBlockers } from "./blockers.fake.js";
 import { fakeRepo } from "./repo.fake.js";
 
 const web = "https://github.com/o/r";
@@ -40,9 +41,20 @@ let github: {
   labelled: { number: number; run?: number; usd?: number; whole?: boolean }[];
   config: string;
   answers: Record<string, unknown>;
+  closed: string[];
+  merged: string[];
 };
 beforeEach(() => {
-  github = { issues: [], runs: [], pulls: [], labelled: [], answers: {}, config: CLAUDE };
+  github = {
+    issues: [],
+    runs: [],
+    pulls: [],
+    labelled: [],
+    answers: {},
+    config: CLAUDE,
+    closed: [],
+    merged: [],
+  };
 });
 
 function next(change: Partial<Autopilot> = {}) {
@@ -64,7 +76,10 @@ function next(change: Partial<Autopilot> = {}) {
     const url = String(address);
     if (url.includes("/actions/runs?")) return Response.json({ workflow_runs: github.runs });
     if (!url.endsWith("/graphql")) return repo.send(address, init);
-    const { query } = JSON.parse(String(init?.body));
+    const { query, variables } = JSON.parse(String(init?.body));
+    if (query.includes("issueOrPullRequest")) {
+      return Response.json(fakeBlockers(variables, { ...github, open: ["o/r#21"] }));
+    }
     const nodes = github.labelled.map(({ number }) => ({
       ...{ number, title: `Story ${number}`, url: `${web}/issues/${number}`, state: "OPEN" },
       ...{ createdAt: "2026-01-01T00:00:00Z", comments: { nodes: [] } },
@@ -97,14 +112,10 @@ it("AC1 of #73 takes the first story of the goal that is not blocked", async () 
     issue(4, { body: after("#21", "o/other#22") }),
     issue(5),
   ];
-  github.answers = {
-    "issues/20": { state: "closed" },
-    "issues/21": { state: "open" },
-    "pulls?state=closed&head=o%3Aforge%2Fissue-21": [{ merged_at: null }],
-  };
+  github.closed = ["o/r#20"];
   expect(await next()).toMatchObject({ next: { number: 5, title: "Story 5" }, unapproved: [] });
   // A story whose PR is merged is done, although its issue is still open.
-  github.answers["pulls?state=closed&head=o%3Aforge%2Fissue-21"] = [{ merged_at: "2026-03-01" }];
+  github.merged = ["o/r#21"];
   expect((await next()).next?.number).toBe(3);
   github.issues = [issue(4, { body: after("#99") })];
   // Nobody knows if #99 is done.

@@ -11,6 +11,7 @@ import { ExplainedError, failureComment } from "../core/failure.js";
 import { fakeCatalog } from "../core/harness.fake.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
+import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
 import { proofComment } from "../report/proof-comment.js";
 import { startUi } from "./ui.js";
@@ -33,6 +34,8 @@ let github: {
   running: boolean;
   /** No story has started. */
   empty?: boolean;
+  /** With this, one more story waits for issue 29. */
+  blockers?: { open?: string[]; closed?: string[] };
   writes: string[];
   planned: object[];
   project: boolean;
@@ -158,7 +161,10 @@ const answer: typeof fetch = async (address, init) => {
     return Response.json({ workflow_runs: [run] });
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
-  const { query } = JSON.parse(String(init?.body));
+  const { query, variables } = JSON.parse(String(init?.body));
+  if (query.includes("issueOrPullRequest")) {
+    return Response.json(fakeBlockers(variables, github.blockers ?? {}));
+  }
   if (query.includes("expression: $p0")) return shop.send(address, init);
   if (query.includes("headRefOid")) {
     const pull = (number: number, title: string, head: string, base: string, state?: string) => ({
@@ -181,7 +187,13 @@ const answer: typeof fetch = async (address, init) => {
     return Response.json({ data: { repository } });
   }
   if (query.includes("states: OPEN")) {
-    const nodes = [WAITING, { ...WAITING, number: 4, title: "Only an idea", body: "Later" }];
+    const after = { ...WAITING, number: 5, title: "Pay the cart" };
+    after.body = "## Acceptance criteria\n\n- AC1: x\n\n## Blocked by\n\n- #29\n";
+    const nodes = [
+      ...(github.blockers ? [after] : []),
+      WAITING,
+      { ...WAITING, number: 4, title: "Only an idea", body: "Later" },
+    ];
     return Response.json({ data: { repository: { issues: { nodes } } } });
   }
   const issues = [issue(1, "Say when the cart is empty"), issue(2, TITLE, true)];
@@ -413,6 +425,30 @@ test("AC3 of #110 says why a story stopped, and which repo has an agent, without
   await expect(page.getByText("Only an idea")).toBeHidden();
   await page.getByText("1 issue is not ready").click();
   await expect(page.getByText("Only an idea")).toBeVisible();
+});
+
+test("AC1 of #198 shows what a story waits for, and lets nobody choose it before that is done", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo({
+    "forge.yml": "agent: { max_usd: 2 }\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+  });
+  github.running = false;
+  github.blockers = { open: ["o/shop#29"] };
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  const choose = page.getByRole("checkbox", { name: "Choose Pay the cart" });
+  await expect(choose).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: "Choose Show the price" })).toBeEnabled();
+  await expect(page.getByRole("checkbox").first()).toHaveAccessibleName("Choose Show the price");
+  await page.getByText("Waits for #29").click();
+  const link = page.getByRole("link", { name: "#29", exact: true });
+  await expect(link).toHaveAttribute("href", `${web}/issues/29`);
+  github.blockers = { closed: ["o/shop#29"] };
+  await page.reload();
+  await expect(choose).toBeEnabled();
+  await expect(page.getByText("Waits for")).toBeHidden();
 });
 
 test("AC4 of #110 says what is missing first, and copies the command", async ({

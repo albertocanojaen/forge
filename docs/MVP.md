@@ -245,9 +245,11 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 
 ### Work through the backlog
 
+An issue with something open under "Blocked by" cannot be chosen in the backlog. The page shows what it waits for, and the server checks it again before the start. A blocker is done when its issue is closed or its PR is merged. One that the login cannot see counts as open. The label `forge:ready`, added by hand on GitHub, does not check this.
+
 In the backlog of a repo, a person chooses a sprint, the most for 24 hours and the most open PRs of Forge. The service then looks every five minutes and adds `forge:ready` to at most one story, with the login of that person. The settings are under `autopilot` in `~/.config/forge/config.yaml`.
 
-- It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by". A blocker is done when its issue is closed or its PR is merged.
+- It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by".
 - Nothing starts while a run is going on in the repo, or while the workspace has no free run.
 - Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. Each attempt of a run counts with its exact cost, also when it failed; see "What a run costs". One whose whole cost is unknown, or that has not ended, counts with its full limit from `forge.yml`. With `review: true` that limit is twice as high. With OpenCode nothing starts by itself, because it has no limit in dollars.
 - Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again.
