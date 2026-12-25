@@ -271,6 +271,14 @@ test.afterEach(async () => {
 /** A story in the list of the screen, not in the sidebar. */
 const storyRow = (page: Page, text: string) =>
   page.getByRole("main").getByRole("listitem").filter({ hasText: text });
+/** A step of a plan, in the list above it. */
+const step = (page: Page, name: string) =>
+  page.getByRole("list", { name: "Steps" }).getByRole("button", { name, exact: true });
+/** Puts a plan of a person in the field and checks it. */
+const checkPlan = async (page: Page, text: string) => {
+  await page.getByLabel("Text of forge-plan.yaml").fill(text);
+  await page.getByRole("button", { name: "Check the plan" }).click();
+};
 const withShop = () => writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
 
 test("AC1 adds a repo from the list, which is still there after a reload", async ({ page }) => {
@@ -743,14 +751,13 @@ test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", 
   await expect(page.getByLabel("Create Show the cart")).toBeDisabled();
 
   await page.reload();
+  await expect(step(page, "Stories")).toBeDisabled();
   await text.fill(PLAN);
   await check.click();
   await expect(page.getByRole("button", { name: "Create 1 issue in o/shop" })).toBeVisible();
-  await page.getByText("Show the total", { exact: true }).click();
-  await expect(page.getByRole("link", { name: "Open issue #21" })).toHaveAttribute(
-    "href",
-    `${web}/issues/21`,
-  );
+  await step(page, "Build").click();
+  await expect(page.getByRole("link", { name: "#21" })).toHaveAttribute("href", `${web}/issues/21`);
+  await expect(page.getByRole("link", { name: "Choose what to start" })).toBeVisible();
 });
 
 test("AC1 to AC3 and AC5 of #114 talk to an agent, and review the plan that it writes", async ({
@@ -784,9 +791,16 @@ done
   await page.keyboard.type("Basket");
   await page.keyboard.press("Enter");
   await expect(screen).toContainText("You said Basket");
+  // The plan never takes the terminal away from a person who is writing.
+  await expect(page.getByText("The plan is ready: 3 stories.")).toBeVisible();
+  await page.getByRole("button", { name: "Review the plan" }).click();
   await expect(page.getByLabel("Create Basket")).toBeChecked();
+  await expect(screen).toBeHidden();
   expect(github.planned).toEqual([]);
 
+  await step(page, "Plan").click();
+  await expect(screen).toContainText("You said Basket");
+  await page.getByText("Write or paste the plan yourself").click();
   const text = page.getByLabel("Text of forge-plan.yaml");
   await text.fill("mine");
   await page.locator(".xterm").click();
@@ -795,6 +809,7 @@ done
   await expect(page.getByText("The agent changed its plan.")).toBeVisible();
   await expect(text).toHaveValue("mine");
   await page.getByRole("button", { name: "Use the plan of the agent" }).click();
+  await page.getByRole("button", { name: "Review the plan" }).click();
   await expect(page.getByLabel("Create Trolley")).toBeChecked();
 
   await page.reload();
@@ -829,10 +844,15 @@ while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
 
   await page.locator(".xterm").click();
   await page.keyboard.type("all\n");
+  await page.getByRole("button", { name: "Review the plan" }).click();
   await expect(page.getByRole("button", { name: /Create \d issues in o\/shop/ })).toBeVisible();
   expect([github.planned, github.writes]).toEqual([[], []]);
 
+  await step(page, "Plan").click();
+  await page.locator(".xterm").click();
   await page.keyboard.type("one\n");
+  await expect(step(page, "Replace")).toBeVisible();
+  await page.getByRole("button", { name: "Review the plan" }).click();
   const replace = page.getByRole("button", { name: "Replace the text of #3" });
   await expect(replace).toBeVisible();
   await expect(page.getByText("-- AC1: Given a cart, then it has a price.")).toBeVisible();
@@ -842,8 +862,11 @@ while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
   expect(github.writes).toEqual(["PATCH o/shop/issues/3"]);
   expect(github.patched?.title).toBe("Show the cart");
 
+  await step(page, "Plan").click();
   await page.locator(".xterm").click();
   await page.keyboard.type("all\n");
+  await expect(step(page, "Stories")).toBeVisible();
+  await page.getByRole("button", { name: "Review the plan" }).click();
   await page.getByRole("button", { name: /Create \d issues in o\/shop/ }).click();
   await expect(page.getByRole("status")).toContainText("issues created.");
   for (const made of github.planned) {
@@ -867,18 +890,22 @@ test("AC1 to AC3 of #72 create stories only from a spec that a person merged", a
   await page.getByRole("button", { name: "Check the plan" }).click();
   await page.getByText("specs/cart.md", { exact: true }).click();
   await expect(page.locator("pre", { hasText: "Which card?" })).toBeVisible();
+  await step(page, "Stories").click();
   await expect(page.getByText("No story yet for: pay")).toBeVisible();
   const create = page.getByRole("button", { name: "Create 3 issues in o/shop" });
   await expect(create).toHaveCount(0);
   expect(shop.writes).toEqual([]);
 
+  await step(page, "Spec").click();
   await page.getByRole("button", { name: "Open a pull request with the spec" }).click();
   await expect(page.getByRole("link", { name: "pull request #9" })).toBeVisible();
   await expect(create).toHaveCount(0);
+  await page.getByRole("button", { name: "I merged it" }).click();
+  await expect(page.getByRole("alert")).toContainText("not merged yet");
   const tree = shop.writes[0]?.body.tree;
   files["specs/cart.md"] = z.array(z.object({ content: z.string() })).parse(tree)[0]?.content ?? "";
-  await page.getByRole("button", { name: "Check the plan" }).click();
-  await expect(page.getByText("Merged", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "I merged it" }).click();
+  await expect(create).toBeVisible();
   await create.click();
   await expect(page.getByRole("status")).toContainText("3 issues created.");
   const link = "[see](https://github.com/o/shop/blob/main/specs/cart.md#see)";
@@ -936,6 +963,7 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
   await page.goto(`${url}`);
   await page.getByRole("link", { name: "A new idea" }).click();
+  await page.getByRole("button", { name: "Go on to the plan" }).click();
   await expect(page.getByLabel("Text of forge-plan.yaml")).toBeVisible();
   const text = page.getByLabel("Text of forge-plan.yaml");
   const check = page.getByRole("button", { name: "Check the plan" });
@@ -944,8 +972,12 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   await expect(page.getByRole("alert")).toContainText("with a name and a template");
   await text.fill(NEW_PLAN);
   await check.click();
-  await expect(page.getByText("npm install --ignore-scripts")).toBeVisible();
   await expect(page.getByText("Our delivery It is enough")).toBeVisible();
+  await page.getByRole("button", { name: "Go on to the stories" }).click();
+  await page.getByText("Show the cart", { exact: true }).click();
+  await expect(page.locator("pre", { hasText: "I want <b>a cart</b>." })).toBeVisible();
+  await page.getByRole("button", { name: "Go on to create it" }).click();
+  await expect(page.getByText("npm install --ignore-scripts")).toBeVisible();
   await expect(page.getByLabel("Private")).toBeChecked();
   await expect(page.getByLabel("Owner")).toHaveValue("ann");
   await page.getByLabel("Owner").selectOption("team");
@@ -967,8 +999,9 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
 
 test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {
   await page.goto(`${url}#/new/project`);
-  await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
-  await page.getByRole("button", { name: "Check the plan" }).click();
+  await step(page, "Plan").click();
+  await checkPlan(page, NEW_PLAN);
+  await step(page, "Create").click();
   await page.getByRole("button", { name: "Create ann/tea-shop" }).click();
   await expect(page.getByRole("alert")).toContainText("git ls-remote failed");
   execFileSync("git", ["init", "--quiet", "--bare", join(folder, "remote.git")]);
@@ -1006,8 +1039,9 @@ test("AC1 and AC2 of #127 add an own template, and warn before its commands run"
     (line, space, dash = "") => `${line}\n${space}${dash && "  "}repo: tea-api`,
   );
   await page.goto(`${url}#/new/project`);
-  await page.getByLabel("Text of forge-plan.yaml").fill(several);
-  await page.getByRole("button", { name: "Check the plan" }).click();
+  await step(page, "Plan").click();
+  await checkPlan(page, several);
+  await step(page, "Create").click();
   await expect(page.getByText("This template is not from Forge")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Create 2 repos" })).toBeVisible();
   await page.getByRole("link", { name: "A template" }).click();
@@ -1176,21 +1210,27 @@ test("starts a project from the template that a person chose", async ({ page }) 
   await expect(page.getByRole("heading", { name: "Product project" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Product" })).toBeChecked();
   await page.getByRole("checkbox", { name: "web" }).check();
+  await page.getByRole("button", { name: "Go on to the plan" }).click();
   await page.getByRole("button", { name: "Start Claude Code" }).click();
   const told = join(folder, "told");
   await expect
     .poll(() => existsSync(told) && readFileSync(told, "utf8"))
     .toContain("I chose the template product with these parts: web.");
+  await step(page, "Template").click();
   await expect(page.getByRole("radio", { name: "Web page" })).toBeDisabled();
+  await step(page, "Plan").click();
   await page.getByRole("button", { name: "Stop" }).click();
+  await step(page, "Template").click();
   await page.getByRole("radio", { name: "Let the agent recommend one" }).check();
   await page.reload();
   await expect(page.getByRole("radio", { name: "Let the agent recommend one" })).toBeChecked();
 
   // The plan of the agent can still say something else, and then the page warns.
   await page.getByRole("radio", { name: "Product" }).check();
-  await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
-  await page.getByRole("button", { name: "Check the plan" }).click();
+  await step(page, "Plan").click();
+  await page.getByText("Write or paste the plan yourself").click();
+  await checkPlan(page, NEW_PLAN);
+  await step(page, "Create").click();
   await expect(page.getByText("You chose the template Product")).toBeVisible();
 });
 
@@ -1242,6 +1282,7 @@ while read -r line; do echo "# $line" > docs/idea.md; echo "$line" > "$line.txt"
   );
   for (const [i, place] of ["w/o/shop/plans", "new/project"].entries()) {
     await page.goto(`${url}#/${place}`);
+    await step(page, "Plan").click();
     await page.getByRole("button", { name: "Start Claude Code" }).click();
     const file = page.getByRole("button", { name: "docs/idea.md" });
     await file.click();
@@ -1266,8 +1307,8 @@ for (const colorScheme of ["light", "dark"] as const) {
   }) => {
     await page.emulateMedia({ colorScheme });
     await page.goto(`${url}#/new/project`);
-    await page.getByLabel("Text of forge-plan.yaml").fill("a: b");
-    await page.getByRole("button", { name: "Check the plan" }).click();
+    await step(page, "Plan").click();
+    await checkPlan(page, "a: b");
     await expect(page.getByRole("alert")).toBeVisible();
     // As a text, because the types of a browser are not here.
     const found =
@@ -1328,15 +1369,11 @@ test("merges without checks after a second question, and refreshes the list", as
 
 test("AC2 of #143 shows the restrictions before the project is created", async ({ page }) => {
   await page.goto(`${url}#/new/project`);
-  await page.getByLabel("Text of forge-plan.yaml").fill(NEW_PLAN);
-  await page.getByRole("button", { name: "Check the plan" }).click();
+  await step(page, "Plan").click();
+  await checkPlan(page, NEW_PLAN);
   const rule = page.getByRole("listitem").filter({ hasText: "The page has no secret" });
   await expect(rule).toContainText("Forge checks it in every pull request.");
-  const [above, below] = await Promise.all([
-    rule.boundingBox(),
-    page.getByRole("button", { name: "Create ann/tea-shop" }).boundingBox(),
-  ]);
-  expect(above?.y).toBeLessThan(below?.y ?? 0);
+  await expect(page.getByRole("button", { name: "Create ann/tea-shop" })).toHaveCount(0);
 });
 
 test("AC1 AC2 AC4 of #145 starts the next sprint, and keeps the first one", async ({ page }) => {
@@ -1367,6 +1404,49 @@ test("AC1 AC2 AC4 of #145 starts the next sprint, and keeps the first one", asyn
   await expect(page.getByRole("alert")).toContainText("There is no such plan");
 });
 
+test("goes on where the work stopped, and plans the next sprint after the last story", async ({
+  page,
+}) => {
+  withShop();
+  const first = terminals.state("o/shop").folder;
+  mkdirSync(first, { recursive: true });
+  writeFileSync(
+    join(first, "forge-plan.yaml"),
+    `sprint: { name: Sprint 1, goal: A cart. }\n${PLAN}`,
+  );
+  await page.goto(`${url}#/w/o/shop/plans`);
+  await page.getByRole("button", { name: "Create 3 issues in o/shop" }).click();
+  await expect(page.getByRole("status")).toContainText("3 issues created.");
+  await page.getByRole("button", { name: "Go on to build" }).click();
+  await expect(page.getByRole("main").getByText("2 of 3 done")).not.toHaveCount(0);
+
+  await page.reload();
+  await expect(step(page, "Build")).toHaveAttribute("aria-current", "step");
+  await page.getByRole("button", { name: "Plan the next sprint" }).click();
+  await expect(page.getByRole("heading", { name: "Sprint 2" })).toBeVisible();
+  await expect(step(page, "Plan")).toHaveAttribute("aria-current", "step");
+  await expect(step(page, "Stories")).toBeDisabled();
+  await expect(page.getByText("Done (1)")).toBeVisible();
+});
+
+test("keeps a plan as wide as the screen when a file has a long line", async ({ page }) => {
+  withShop();
+  writeFileSync(join(folder, "codex"), "#!/bin/bash\nread -r line\n", { mode: 0o755 });
+  const first = terminals.state("o/shop").folder;
+  mkdirSync(first, { recursive: true });
+  writeFileSync(join(first, "notes.md"), "a long line ".repeat(100));
+  await page.goto(`${url}#/w/o/shop/plans`);
+  for (const width of [1920, 1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const file = page.getByRole("button", { name: "notes.md" });
+    if ((await file.getAttribute("aria-expanded")) === "false") await file.click();
+    await expect(page.getByRole("region", { name: "notes.md" })).toBeVisible();
+    const outside =
+      "document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth";
+    expect(await page.evaluate(outside)).toBe(0);
+  }
+});
+
 test("AC3 of #149 lets an agent write a template, and shows what is in it", async ({ page }) => {
   const manifest = [
     "name: Team shop",
@@ -1389,6 +1469,7 @@ test("AC3 of #149 lets an agent write a template, and shows what is in it", asyn
   await page.getByRole("button", { name: "Check the template" }).click();
   await expect(page.getByText("The data stays in the EU.")).toBeVisible();
   await expect(page.getByText("only its proxy opens ports")).toBeVisible();
+  await page.getByRole("button", { name: "Go on to create it" }).click();
   await expect(page.getByRole("button", { name: /^Create .+\/team-shop-template$/ })).toBeEnabled();
   expect(github.writes).toEqual([]);
 });

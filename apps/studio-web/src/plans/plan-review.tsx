@@ -1,9 +1,15 @@
 import { useState } from "react";
-import type { PlanResult, PlanReview, ReviewedStory } from "../../../../src/github/plan.js";
+import type {
+  PlanResult,
+  PlanReview,
+  Progress,
+  ReviewedStory,
+} from "../../../../src/github/plan.js";
 import type { RefineReview } from "../../../../src/github/refine.js";
-import { call, messageOf } from "../api.js";
+import { call, messageOf, refresh } from "../api.js";
+import { cn } from "../cn.js";
 import { Button } from "../components/button.js";
-import { Code, Done, Fold, LINK, Out, Plain, Problem, Section } from "../components/parts.js";
+import { Code, Done, Fold, LINK, Out, Plain, Problem } from "../components/parts.js";
 import { repoLink } from "../links.js";
 
 export const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`);
@@ -34,7 +40,7 @@ export function Replace({ repo, path, text, old }: ReplaceProps) {
     }
   };
   return (
-    <Section title="3. Replace the text of the issue">
+    <>
       <p className="mb-3 text-quiet">
         #{number} {title}. Lines with "-" go away, and lines with "+" are new.
       </p>
@@ -49,32 +55,42 @@ export function Replace({ repo, path, text, old }: ReplaceProps) {
           {state === "busy" ? "Replacing" : `Replace the text of #${number}`}
         </Button>
       )}
-    </Section>
+    </>
   );
 }
 
-type ReviewProps = { repo: string; path: string; review: PlanReview; text: string };
+export type Made = PlanResult["created"];
 
-export function Review({ repo, path, review, text }: ReviewProps) {
-  const [stories, setStories] = useState(review.stories);
-  const [keys, setKeys] = useState(
-    review.stories.filter(({ issue }) => !issue).map(({ key }) => key),
-  );
+type StoriesProps = {
+  repo: string;
+  path: string;
+  text: string;
+  review: PlanReview;
+  /** The stories with the issues that were created since the check. */
+  stories: ReviewedStory[];
+  onMade: (made: Made) => void;
+  onBuild: () => void;
+};
+
+/** Creates the issues that a person chose. */
+export function Stories(props: StoriesProps) {
+  const { repo, path, text, review, stories, onMade, onBuild } = props;
+  const [keys, setKeys] = useState(stories.filter(({ issue }) => !issue).map(({ key }) => key));
   const [made, setMade] = useState(0);
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const { spec, uncovered = [] } = review;
+  const { spec, brief, uncovered = [] } = review;
   const create = async () => {
     setBusy(true);
     setProblem(undefined);
     try {
-      const body = { text, keys };
-      const result = await call<PlanResult>(`${path}/create`, "POST", body);
-      const issueOf = (key: string) => result.created.find((one) => one.key === key);
-      setStories((old) => old.map((one) => ({ ...one, issue: issueOf(one.key) ?? one.issue })));
-      setKeys((old) => (result.error ? old.filter((key) => !issueOf(key)) : []));
-      setMade((old) => old + result.created.length);
-      setProblem(result.error);
+      const { created, error } = await call<PlanResult>(`${path}/create`, "POST", { text, keys });
+      onMade(created);
+      setKeys((old) => (error ? old.filter((key) => !created.some((one) => one.key === key)) : []));
+      setMade((old) => old + created.length);
+      setProblem(error);
+      // The first issue of a sprint makes its milestone, which says how far the sprint is.
+      refresh(`plans/${repo}`);
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
@@ -85,82 +101,88 @@ export function Review({ repo, path, review, text }: ReviewProps) {
     setKeys((old) => (on ? [...old, key] : old.filter((other) => other !== key)));
   return (
     <>
-      {spec && <Spec {...{ path, text, spec }} />}
-      <Section title={`${spec ? 4 : 3}. Create the issues`}>
-        {review.brief && <p className="type-body mb-2 whitespace-pre-line">{review.brief}</p>}
-        <p className="mb-3 text-quiet">
-          Read each story. An agent will work from this text, but only after you start it.
+      {brief && <p className="type-body mb-4 max-w-[780px] whitespace-pre-line">{brief}</p>}
+      <ul className="border-t border-ink">
+        {stories.map((story) => (
+          <li key={story.key} className="flex items-start gap-3 border-b border-line">
+            <input
+              type="checkbox"
+              className="mt-3.5"
+              aria-label={`Create ${story.title}`}
+              checked={keys.includes(story.key)}
+              disabled={busy || !!story.issue}
+              onChange={({ target }) => choose(story.key, target.checked)}
+            />
+            <PlannedStory story={story} />
+          </li>
+        ))}
+      </ul>
+      {uncovered.length > 0 && (
+        <p role="note" className="mt-4 border border-line px-4 py-3">
+          No story yet for: {uncovered.join(", ")}
         </p>
-        <ul className="border-t border-ink">
-          {stories.map((story) => (
-            <li key={story.key} className="flex items-start gap-3 border-b border-line">
-              <input
-                type="checkbox"
-                className="mt-3.5"
-                aria-label={`Create ${story.title}`}
-                checked={keys.includes(story.key)}
-                disabled={busy || !!story.issue}
-                onChange={({ target }) => choose(story.key, target.checked)}
-              />
-              <PlannedStory story={story} />
-            </li>
-          ))}
-        </ul>
-        {uncovered.length > 0 && (
-          <p role="note" className="mt-4 border border-line px-4 py-3">
-            No story yet for: {uncovered.join(", ")}
-          </p>
-        )}
-        {problem && <Problem text={problem} />}
-        {made > 0 && (
-          <Done>
-            {issues(made)} created. <SeeBacklog repo={repo} />
-          </Done>
-        )}
-        {spec && spec.state !== "merged" ? (
-          <p className="mt-4 text-quiet">You can create them after the spec is merged.</p>
-        ) : (
-          stories.some(({ issue }) => !issue) && (
-            <Button
-              variant="main"
-              className="mt-4"
-              disabled={busy || keys.length === 0}
-              onClick={create}
-            >
+      )}
+      {problem && <Problem text={problem} />}
+      {made > 0 && <Done>{issues(made)} created.</Done>}
+      {spec && spec.state !== "merged" ? (
+        <p className="mt-4 text-quiet">You can create them after the spec is merged.</p>
+      ) : (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {stories.some(({ issue }) => !issue) && (
+            <Button variant="main" disabled={busy || keys.length === 0} onClick={create}>
               {busy
                 ? "Creating"
                 : keys.length === 0
                   ? "Choose a story"
                   : `Create ${issues(keys.length)} in ${repo}`}
             </Button>
-          )
-        )}
-      </Section>
+          )}
+          {stories.some(({ issue }) => issue) && (
+            <Button
+              variant={stories.every(({ issue }) => issue) ? "main" : "plain"}
+              onClick={onBuild}
+            >
+              Go on to build
+            </Button>
+          )}
+        </div>
+      )}
     </>
   );
 }
 
-type SpecProps = { path: string; text: string; spec: NonNullable<PlanReview["spec"]> };
+type SpecProps = {
+  path: string;
+  text: string;
+  spec: NonNullable<PlanReview["spec"]>;
+  /** Looks again if the person merged it, and goes on when that is so. */
+  again: () => Promise<boolean>;
+};
 
 /** The goal goes in the repo first, and only a person can approve it. */
-function Spec({ path, text, spec }: SpecProps) {
+export function Spec({ path, text, spec, again }: SpecProps) {
   const [pull, setPull] = useState(spec.pull);
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const open = async () => {
+  const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setProblem(undefined);
     try {
-      setPull(await call<NonNullable<typeof pull>>(`${path}/spec`, "POST", { text }));
+      await work();
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
       setBusy(false);
     }
   };
+  const open = async () =>
+    setPull(await call<NonNullable<typeof pull>>(`${path}/spec`, "POST", { text }));
+  const look = async () => {
+    if (!(await again())) setProblem("GitHub says that it is not merged yet.");
+  };
   const merged = spec.state === "merged";
   return (
-    <Section title="3. Approve the spec">
+    <>
       <Fold
         className="border-t border-b border-line border-t-ink"
         title={
@@ -177,16 +199,77 @@ function Spec({ path, text, spec }: SpecProps) {
       {problem && <Problem text={problem} />}
       {!merged &&
         (pull ? (
-          <p role="status" className="mt-4">
-            Read and merge <Out href={pull.url}>pull request #{pull.number}</Out>. Then check the
-            plan again.
-          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-4">
+            <p role="status">
+              Read and merge <Out href={pull.url}>pull request #{pull.number}</Out>.
+            </p>
+            <Button disabled={busy} onClick={() => run(look)}>
+              {busy ? "Checking" : "I merged it"}
+            </Button>
+          </div>
         ) : (
-          <Button variant="main" className="mt-4" disabled={busy} onClick={open}>
+          <Button variant="main" className="mt-4" disabled={busy} onClick={() => run(open)}>
             {busy ? "Opening" : "Open a pull request with the spec"}
           </Button>
         ))}
-    </Section>
+    </>
+  );
+}
+
+type BuildProps = {
+  repo: string;
+  stories: ReviewedStory[];
+  progress: Progress | undefined;
+  /** Ends this plan and starts the one after it. */
+  next: () => void;
+  busy: boolean;
+};
+
+/** From the issues to the next plan. */
+export function Build({ repo, stories, progress, next, busy }: BuildProps) {
+  const finished = !!progress && progress.all > 0 && progress.done === progress.all;
+  return (
+    <>
+      {progress && progress.all > 0 && (
+        <p className="mb-5 flex items-center gap-3">
+          <span className="flex flex-1 gap-[3px]" aria-hidden="true">
+            {Array.from({ length: progress.all }, (_, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the places have no other name.
+              <i key={i} className={cn("h-1.5 flex-1", i < progress.done ? "bg-ink" : "bg-line")} />
+            ))}
+          </span>
+          <span className="flex-none text-quiet">
+            {progress.done} of {progress.all} done
+          </span>
+        </p>
+      )}
+      <ul className="border-t border-ink">
+        {stories.map(({ key, title, issue }) => (
+          <li
+            key={key}
+            className="flex min-h-11 items-center justify-between gap-4 border-b border-line"
+          >
+            <span className="min-w-0 font-semibold wrap-anywhere">{title}</span>
+            <span className="flex-none text-quiet">
+              {issue ? <Out href={issue.url}>#{issue.number}</Out> : "No issue yet"}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {!finished && (
+          <Button asChild variant="main">
+            <a href={repoLink(repo, "backlog")}>Choose what to start</a>
+          </Button>
+        )}
+        <Button asChild>
+          <a href={repoLink(repo)}>See the runs</a>
+        </Button>
+        <Button variant={finished ? "main" : "plain"} disabled={busy} onClick={next}>
+          {busy ? "Starting" : "Plan the next sprint"}
+        </Button>
+      </div>
+    </>
   );
 }
 

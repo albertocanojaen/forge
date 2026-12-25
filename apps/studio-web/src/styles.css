@@ -95,6 +95,14 @@
     /* biome-ignore lint/complexity/noImportantStyles: they set their own styles on the element. */
     display: none !important;
   }
+  /* Without columns, a grid is as wide as its longest line. One long line in a file or a command made
+     the whole screen wider than the window. */
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  fieldset {
+    min-width: 0;
+  }
   input:is([type="checkbox"], [type="radio"]) {
     width: 16px;
     height: 16px;
