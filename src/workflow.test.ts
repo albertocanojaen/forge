@@ -34,6 +34,7 @@ const jobSchema = z.strictObject({
   "timeout-minutes": z.number(),
   permissions: z.record(z.string(), z.string()),
   outputs: z.record(z.string(), z.string()).optional(),
+  env: z.record(z.string(), text).default({}),
   steps: z.array(
     z.strictObject({
       id: z.string().optional(),
@@ -57,11 +58,26 @@ const workflow = z
     jobs: z.record(z.string(), jobSchema),
   })
   .parse(raw);
-const jobs = Object.entries(workflow.jobs);
+const allJobs = Object.entries(workflow.jobs);
+/** Without the second and third round, which have the same steps. One test below proves that. */
+const jobs = allJobs.filter(([name]) => !/\d$/.test(name));
 const caller: unknown = parse(readFileSync(join(workflows, "forge-ready.yml"), "utf8"));
 /** Also when the gate gave no agent, so that a run never ends well without one. */
 const CLAUDE = "needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode'";
 const expression = (text: string) => `\u0024{{ ${text} }}`;
+/** Artifacts of one run cannot have the same name. */
+const named = (name: string) => `${name}${expression("env.ROUND")}`;
+/** What report takes of the later rounds, and in which folder. */
+const LATER = [2, 3].flatMap((round) => [
+  [`implement${round}`, `round-${round}`],
+  [`verify${round}`, `round-${round}/verify`],
+  [`review${round}`, `round-${round}/review`],
+]);
+/** The place of an earlier round, only in a later one. */
+const BEFORE = ["LAST_WORK", "LAST_ROUND"].map((name) => ({
+  "artifact-ids": expression(`env.${name}`),
+  path: "before",
+}));
 
 it("AC1 starts when the label forge:ready is added, and only report runs after a job that fails", () => {
   expect(caller).toMatchObject({ on: { issues: { types: ["labeled"] } } });
@@ -84,9 +100,18 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["verify", undefined, ["build", "gate", "publish"]],
     ["review", "needs.gate.outputs.review == 'true'", ["build", "gate", "publish", "verify"]],
     [
+      "judge",
+      expression("!cancelled() && needs.gate.outputs.budget && needs.verify.result == 'success'"),
+      ["build", "gate", "implement", "publish", "verify", "review"],
+    ],
+    [
       "report",
       expression("always() && github.event.label.name == 'forge:ready'"),
-      ["build", "gate", "implement", "publish", "verify", "review"],
+      [
+        ...["build", "gate", "implement", "publish", "verify", "review"],
+        ...["implement2", "publish2", "verify2", "review2"],
+        ...["implement3", "publish3", "verify3", "review3"],
+      ],
     ],
   ]);
   // Only the uploads that explain a failure and the last way to say it go on after a failure.
@@ -99,24 +124,34 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
   const forge = expression("needs.build.outputs.artifact");
   expect(conditions).toEqual([
     ["gate", "explain", "gate-failure", expression("failure()")],
+    ["implement", download, undefined, "env.LAST_WORK"],
+    ["implement", download, undefined, "env.LAST_ROUND"],
     ["implement", undefined, undefined, CLAUDE],
     ["implement", undefined, undefined, CLAUDE],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
-    ["implement", "save", "agent-run", expression("!cancelled()")],
-    ["publish", "explain", "publish-failure", expression("failure()")],
-    ["review", download, undefined, "needs.verify.outputs.screenshots"],
+    ["implement", "save", named("agent-run"), expression("!cancelled()")],
+    ["publish", "explain", named("publish-failure"), expression("failure()")],
+    ["review", download, undefined, "env.LAST_ROUND"],
+    ["review", download, undefined, "env.SCREENSHOTS"],
     ["review", undefined, undefined, CLAUDE],
     ["review", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["review", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
+    ["judge", download, undefined, "env.REVIEW"],
+    ["judge", download, undefined, "env.LAST_ROUND"],
+    ["judge", "save", named("round"), "steps.judge.outputs.again == 'true'"],
     ["report", download, undefined, expression("needs.gate.outputs.failure")],
     ["report", download, undefined, expression("needs.implement.outputs.artifact")],
     ["report", download, undefined, expression("needs.gate.outputs.artifact")],
     ["report", download, undefined, expression("needs.publish.outputs.failure")],
     ["report", download, undefined, expression("needs.verify.outputs.artifact")],
     ["report", download, undefined, expression("needs.review.outputs.artifact")],
+    ...LATER.map(([name]) => [
+      ...["report", download, undefined],
+      expression(`needs.${name}.outputs.artifact`),
+    ]),
     ["report", download, undefined, forge],
     ["report", undefined, undefined, forge],
     ["report", "report", undefined, forge],
@@ -195,7 +230,7 @@ it("AC2 publish puts the work item and Forge over the files of the agent", () =>
     uses?.startsWith("actions/download-artifact@"),
   );
   expect(downloads.map((step) => step.with)).toEqual([
-    { "artifact-ids": expect.stringContaining(" needs.implement.outputs.artifact ") },
+    { "artifact-ids": expression("env.WORK") },
     { "artifact-ids": expect.stringContaining(" needs.gate.outputs.artifact ") },
     {
       "artifact-ids": expect.stringContaining(" needs.build.outputs.artifact "),
@@ -208,7 +243,10 @@ it("AC1 verify tests the commit that publish pushed, with the config of the base
   const steps = workflow.jobs.verify?.steps ?? [];
   const inputs = (action: string) =>
     steps.filter(({ uses }) => uses?.startsWith(`${action}@`)).map((step) => step.with);
-  const commit = expression("needs.publish.outputs.commit");
+  const commit = expression("env.COMMIT");
+  expect(workflow.jobs.verify?.env).toEqual({
+    COMMIT: expression("needs.publish.outputs.commit"),
+  });
   expect(inputs("actions/checkout")).toEqual([
     {
       ref: expression("needs.gate.outputs.base_sha"),
@@ -233,11 +271,11 @@ it("AC1 verify tests the commit that publish pushed, with the config of the base
   ]);
   expect(inputs("actions/upload-artifact")).toEqual([
     {
-      name: "test-results",
+      name: named("test-results"),
       path: "test-results.json\nscreenshots.json\n",
       "if-no-files-found": "error",
     },
-    { name: "screenshots", path: "screenshots", "if-no-files-found": "ignore" },
+    { name: named("screenshots"), path: "screenshots", "if-no-files-found": "ignore" },
   ]);
 });
 
@@ -247,6 +285,7 @@ it("AC2 every job works from the commit that the gate fixed, and none from the c
     artifact: expression("steps.save.outputs.artifact-id"),
     base_branch: expression("steps.gate.outputs.base_branch"),
     base_sha: expression("steps.gate.outputs.base_sha"),
+    budget: expression("steps.gate.outputs.budget"),
     failure: expression("steps.explain.outputs.artifact-id"),
     review: expression("steps.gate.outputs.review"),
   });
@@ -259,9 +298,9 @@ it("AC2 every job works from the commit that the gate fixed, and none from the c
     ["build", expression("job.workflow_sha")],
     ["implement", expression("needs.gate.outputs.base_sha")],
     ["verify", expression("needs.gate.outputs.base_sha")],
-    ["verify", expression("needs.publish.outputs.commit")],
+    ["verify", expression("env.COMMIT")],
     ["review", expression("needs.gate.outputs.base_sha")],
-    ["review", expression("needs.publish.outputs.commit")],
+    ["review", expression("env.COMMIT")],
   ]);
   expect(source).not.toMatch(/github\.(sha|ref)|GITHUB_(SHA|REF)/);
 });
@@ -272,7 +311,7 @@ it("AC2 goes on after an error only in the upload of the screenshots", () => {
       step["continue-on-error"] ? [[name, step.uses?.split("@")[0], step.with.name]] : [],
     ),
   );
-  expect(steps).toEqual([["verify", "actions/upload-artifact", "screenshots"]]);
+  expect(steps).toEqual([["verify", "actions/upload-artifact", named("screenshots")]]);
   expect(source.match(/continue-on-error/g)).toHaveLength(1);
 });
 
@@ -287,6 +326,10 @@ it("AC4 report keeps the files of verify and of the agent away from the files of
     { "artifact-ids": expression("needs.publish.outputs.failure") },
     { "artifact-ids": expression("needs.verify.outputs.artifact"), path: "verify" },
     { "artifact-ids": expression("needs.review.outputs.artifact"), path: "review" },
+    ...LATER.map(([name, path]) => ({
+      "artifact-ids": expression(`needs.${name}.outputs.artifact`),
+      path,
+    })),
     {
       "artifact-ids": expression("needs.build.outputs.artifact"),
       path: `${expression("runner.temp")}/forge`,
@@ -303,6 +346,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     publish: { contents: "write", "pull-requests": "write" },
     verify: { contents: "read" },
     review: { contents: "read" },
+    judge: { contents: "read" },
     // Seen in a real run: without pull-requests, the proof on the pull request gets a 403.
     report: { issues: "write", "pull-requests": "write" },
   });
@@ -332,7 +376,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
   const checkouts = {
     FORGE_BASE: "base",
     FORGE_CHECKOUT: "checkout",
-    FORGE_COMMIT: expression("needs.publish.outputs.commit"),
+    FORGE_COMMIT: expression("env.COMMIT"),
   };
   const keyOf = (agent: string, name: string) =>
     expression(`needs.gate.outputs.agent == '${agent}' && secrets.${name} || ''`);
@@ -353,6 +397,20 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     FORGE_REVIEW: expression("needs.review.result"),
     FORGE_RESULTS: expression("needs.verify.outputs.artifact"),
     FORGE_SCREENSHOTS: expression("needs.verify.outputs.screenshots"),
+    ...Object.fromEntries(
+      [2, 3].map((round) => [
+        `FORGE_ROUND_${round}`,
+        [
+          ...["implement", "publish", "verify", "review"].map(
+            (name) => `${name}=${expression(`needs.${name}${round}.result`)}`,
+          ),
+          `commit=${expression(`needs.publish${round}.outputs.commit`)}`,
+          `pull=${expression(`needs.publish${round}.outputs.pull`)}`,
+          `results=${expression(`needs.verify${round}.outputs.artifact`)}`,
+          `screenshots=${expression(`needs.verify${round}.outputs.screenshots`)}`,
+        ].join(" "),
+      ]),
+    ),
   };
   const withEnv = jobs.flatMap(([name, job]) =>
     job.steps.filter(({ env }) => Object.keys(env).length > 0).map((s) => [name, s.run, s.env]),
@@ -371,11 +429,15 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["review", cli("review"), reviewer],
+    ["judge", cli("judge"), { FORGE_BUDGET: expression("needs.gate.outputs.budget") }],
     ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
     [
       "report",
       cli("board"),
-      { FORGE_JOBS: `${results} report=${expression("steps.report.outcome")}`, ...board },
+      {
+        FORGE_JOBS: `${results} report=${expression("steps.report.outputs.stopped && 'failure' || steps.report.outcome")}`,
+        ...board,
+      },
     ],
     ["report", expect.stringMatching(/^job=report\n/), fallback],
   ]);
@@ -496,8 +558,9 @@ it("AC1 AC4 of #17 the review gets nothing of the first agent, and its install s
   const downloads = steps.filter(({ uses }) => uses?.startsWith("actions/download-artifact@"));
   expect(downloads.map((step) => step.with)).toEqual([
     { "artifact-ids": expression("needs.gate.outputs.artifact") },
-    { "artifact-ids": expression("needs.verify.outputs.artifact"), path: "verify" },
-    { "artifact-ids": expression("needs.verify.outputs.screenshots"), path: "screenshots" },
+    ...BEFORE.slice(1), // only the money that is left
+    { "artifact-ids": expression("env.RESULTS"), path: "verify" },
+    { "artifact-ids": expression("env.SCREENSHOTS"), path: "screenshots" },
     {
       "artifact-ids": expression("needs.build.outputs.artifact"),
       path: `${expression("runner.temp")}/forge`,
@@ -535,6 +598,8 @@ type Scenario = {
   lose?: string;
   /** An artifact that cannot be uploaded. */
   refuse?: string;
+  /** Nobody pushes to the branch during the run. */
+  alone?: boolean;
 };
 
 const PNG = Buffer.from("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1").toString("base64");
@@ -554,6 +619,7 @@ async function runWorkflow(scenario: Scenario = {}) {
     pulls = [],
     lose,
     refuse,
+    alone,
   } = scenario;
   const root = mkdtempSync(join(tmpdir(), "forge-workflow-test-"));
   const at = (...path: string[]) => join(root, ...path);
@@ -564,6 +630,7 @@ async function runWorkflow(scenario: Scenario = {}) {
       stdio: "pipe",
     }).trim();
   const requests: { url: string; body: string }[] = [];
+  const opened: object[] = [];
   const server = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk: Buffer) => {
@@ -571,6 +638,10 @@ async function runWorkflow(scenario: Scenario = {}) {
     });
     request.on("end", () => {
       const post = request.method === "POST";
+      if (request.url?.endsWith("/pulls") && post) {
+        const { base } = JSON.parse(body);
+        opened.push({ number: 41, base: { ref: base }, head: OWN_HEAD });
+      }
       requests.push({ url: `${request.method} ${request.url}`, body });
       if (post)
         response
@@ -587,7 +658,8 @@ async function runWorkflow(scenario: Scenario = {}) {
         response.end(
           JSON.stringify({ ref: "refs/heads/staging", object: { type: "commit", sha } }),
         );
-      } else if (request.url?.includes("/pulls?")) response.end(JSON.stringify(pulls));
+      } else if (request.url?.includes("/pulls?"))
+        response.end(JSON.stringify([...pulls, ...opened]));
       else if (request.method === "GET" && request.url?.includes("/issues/9/comments?"))
         response.end("[]");
       else if (request.url?.includes("/issues/41/comments?"))
@@ -676,11 +748,13 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
     /** The names of the artifacts. GitHub gives each one a number as id. */
     const artifacts: string[] = [];
     const secrets = { token: "secret-token", key: "secret-key", copilot: "secret-copilot" };
-    for (const [name, job] of jobs) {
+    for (const [name, job] of allJobs) {
+      const env: Record<string, string> = {};
       const steps: Record<string, { outcome: string; outputs: Record<string, string> }> = {};
       let failed = [job.needs ?? []].flat().some((need) => needs[need]?.result !== "success");
       const evaluate = (code: string): unknown => {
         const context = {
+          env,
           needs,
           steps,
           runner: { temp: at(name, "temp") },
@@ -713,6 +787,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       mkdirSync(temp);
       const fill = (value: string) =>
         value.replace(/\$\{\{ (.+?) \}\}/g, (_, code: string) => String(evaluate(code) ?? ""));
+      for (const [key, value] of Object.entries(job.env)) env[key] = fill(value);
       const runStep = async (step: (typeof job.steps)[number], stepOutputs: object) => {
         const input = Object.fromEntries(Object.entries(step.with).map(([k, v]) => [k, fill(v)]));
         const target = join(folder, input.path ?? "");
@@ -771,6 +846,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
               GITHUB_SHA: sha,
               PATH: `${at("bin")}:${process.env.PATH}`,
               RUNNER_TEMP: temp,
+              ...env,
               ...Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, fill(v)])),
             },
           });
@@ -797,7 +873,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
         commit({ "forge.yml": "app: { test: exit 9 }\n", "AGENTS.md": "later rules\n" });
         git("-C", "work", "push", "--quiet", at("o/r.git"), "staging");
       }
-      if (name === "publish" && !failed) {
+      if (name === "publish" && !failed && !alone) {
         // Somebody pushes to the branch before the tests run.
         git("clone", "--quiet", "--branch=forge/issue-9", "o/r.git", "person");
         writeFileSync(at("person/a.txt"), "by a person\n");
@@ -821,7 +897,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       inReport: existsSync(reportFolder) ? readdirSync(reportFolder).sort() : undefined,
       // Without the review when the repo did not ask for one.
       results: Object.entries(needs).flatMap(([name, { result }]) =>
-        name === "review" && result === "skipped" ? [] : result,
+        /^(review|judge)$|\d$/.test(name) && result === "skipped" ? [] : result,
       ),
       writes: writes.map(({ url }) => url),
       bodies: writes.map(({ body }): unknown => (body ? JSON.parse(body) : undefined)),
@@ -880,7 +956,8 @@ console.log(JSON.stringify({ ...end, result }));`;
   result = JSON.stringify({ verdicts: [{ id: "AC1", verdict: "not_accepted", reason: "It checks <b>nothing</b>" }] });`;
   const run = (claude: string) =>
     runWorkflow({
-      config: "review: true\n",
+      // Two answers use up the money, so there is one round.
+      config: "review: true\nagent: { max_usd: 0.1 }\n",
       programs: { claude },
       screenshots: { "AC1.png": PNG },
     });
@@ -1041,6 +1118,115 @@ it.each<[string, Scenario, string, string]>([
   },
   60_000,
 );
+
+it("AC1 AC3 of #18 gives the later rounds the same steps, permissions and limits of time as the first one", () => {
+  const status = (name: string) => `needs.${name}.result == 'success'`;
+  for (const [round, last] of [
+    ["2", ""],
+    ["3", "2"],
+  ]) {
+    const conditions = {
+      implement: `needs.judge${last}.outputs.again == 'true'`,
+      publish: status(`implement${round}`),
+      verify: status(`publish${round}`),
+      review: `${status(`verify${round}`)} && needs.gate.outputs.review == 'true'`,
+      ...(round === "2" && { judge: status("verify2") }),
+    };
+    for (const [name, condition] of Object.entries(conditions)) {
+      const first = workflow.jobs[name];
+      const later = workflow.jobs[`${name}${round}`];
+      // Without "!cancelled()", GitHub would skip it after a review that was skipped.
+      expect(later?.if).toBe(expression(`!cancelled() && ${condition}`));
+      expect(later?.env.ROUND).toBe(`-${round}`);
+      // Without the reason of a failure, because then the proof is about the round before it.
+      expect(first?.outputs).toMatchObject(later?.outputs ?? {});
+      for (const key of ["steps", "permissions", "timeout-minutes"] as const) {
+        expect(later?.[key]).toEqual(first?.[key]);
+      }
+      // GitHub knows only the outputs of the jobs that are named here.
+      const used = JSON.stringify(later).matchAll(/needs\.(\w+)\./g);
+      expect(later?.needs).toEqual(expect.arrayContaining([...used].map(([, need]) => need)));
+    }
+  }
+  expect(allJobs).toHaveLength(17);
+});
+
+/** The first run writes a.txt, and later ones do what `next` says. The reviewer wants "fixed". */
+const inRounds = (next: string) => `const fs = require("node:fs");
+let result = "Done.";
+const prompt = fs.readFileSync(0, "utf8");
+if (fs.existsSync("criteria.json")) {
+  const isFixed = fs.readFileSync("changes.diff", "utf8").includes("+fixed");
+  const verdict = isFixed ? "accepted" : "not_accepted";
+  result = JSON.stringify({ verdicts: [{ id: "AC1", verdict, reason: "It must be fixed" }] });
+} else if (fs.readFileSync("a.txt", "utf8") === "old\\n") fs.writeFileSync("a.txt", "new\\n");
+else if (!prompt.includes("The reviewer did not accept AC1: It must be fixed")) process.exit(1);
+else { ${next} }
+const end = { type: "result", subtype: "success", is_error: false, total_cost_usd: 0.1 };
+console.log(JSON.stringify({ ...end, result }));`;
+const PROOF = "POST /repos/o/r/issues/41/comments";
+
+it.each<[string, string, Scenario, string[], number]>([
+  [
+    "the second round solves it",
+    'fs.writeFileSync("c.txt", "fixed\\n");',
+    {},
+    ["result of round 2.", "cost about $0.40.", "✅ accepted"],
+    11,
+  ],
+  [
+    "AC2 nothing solves it in three rounds",
+    'fs.appendFileSync("c.txt", "try\\n");',
+    {},
+    ["result of round 3.", "cost about $0.60.", "still open", "did not accept AC1"],
+    15,
+  ],
+  [
+    "AC3 the money ends after the first round",
+    'fs.appendFileSync("c.txt", "try\\n");',
+    { config: "review: true\nagent: { max_usd: 0.105 }\n" },
+    ["❌ not accepted", "Tested commit"],
+    6,
+  ],
+  [
+    "the agent crashes in the second round",
+    "process.exit(1);",
+    {},
+    ["result of round 1. Round 2 stopped", "cost at least $0.20.", "still open"],
+    7,
+  ],
+])(
+  "AC1 of #18 posts one proof when %s",
+  async (_name, next, scenario, texts, ran) => {
+    const { writes, bodies, results } = await runWorkflow({
+      config: "review: true\n",
+      programs: { claude: inRounds(next) },
+      alone: true,
+      ...scenario,
+    });
+    expect(writes).toEqual([
+      "POST /repos/o/r/pulls",
+      PROOF,
+      "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
+    ]);
+    const proof = JSON.stringify(bodies[1]);
+    for (const text of texts) expect(proof).toContain(text);
+    expect(results.filter((result) => result === "success").length).toBeGreaterThanOrEqual(ran);
+  },
+  60_000,
+);
+
+it("AC2 of #18 posts no old proof when the tests of a later round stop", async () => {
+  const { writes, bodies } = await runWorkflow({
+    config: "review: true\n",
+    programs: { claude: inRounds('fs.writeFileSync("c.txt", "fixed\\n");') },
+    alone: true,
+    cancel: "verify2",
+  });
+  expect(writes).not.toContain(PROOF);
+  expect(JSON.stringify(bodies)).toContain("Forge stopped in the job `verify2`");
+  expect(bodies).toContainEqual({ labels: ["forge:blocked"] });
+}, 60_000);
 
 it("the forge.yml of this repo points at files of the demo app", () => {
   const { app } = parseConfig(readFileSync(join(repo, "forge.yml"), "utf8"));

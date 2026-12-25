@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { ConfigError, parseConfig, type Runtime } from "./config.js";
+import { type Config, ConfigError, parseConfig, type Runtime } from "./config.js";
 import { type OpenPullRequest, openPullsProblem, workBranch } from "./open-pulls.js";
+import { budgetOf } from "./rounds.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
 export const READY_LABEL = "forge:ready";
@@ -29,10 +30,17 @@ export type GateInput = {
 /**
  * The run works from `workItem.baseSha`, a commit of `baseBranch`, and its PR goes to that branch.
  * `runtime` is the agent in the `forge.yml` of that commit, and `review` says if a second one judges
- * the result.
+ * the result. `budget` is in dollars for all rounds, when the agent has such a limit.
  */
 export type GateResult =
-  | { allowed: true; workItem: WorkItem; baseBranch: string; runtime: Runtime; review: boolean }
+  | {
+      allowed: true;
+      workItem: WorkItem;
+      baseBranch: string;
+      runtime: Runtime;
+      review: boolean;
+      budget?: number | undefined;
+    }
   | { allowed: false; reason: string };
 
 const labelEventSchema = z.object({
@@ -82,9 +90,10 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   let baseBranch: string;
   let runtime: Runtime;
   let review: boolean;
+  let budget: number | undefined;
   try {
     const base = await findBase(input);
-    ({ baseBranch, runtime, review } = base);
+    ({ baseBranch, runtime, review, budget } = base);
     workItem = parseWorkItem({
       issue: issue.number,
       title: issue.title,
@@ -112,15 +121,21 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   }
   const problem = openPullsProblem(pulls, branch, baseBranch);
   if (problem) return refuse(`Forge did not start. ${problem}`);
-  return { allowed: true, workItem, baseBranch, runtime, review };
+  return { allowed: true, workItem, baseBranch, runtime, review, budget };
 }
+
+const agentOf = ({ agent, review }: Config) => ({
+  runtime: agent.runtime,
+  review,
+  budget: agent.runtime === "claude-code" ? budgetOf(agent.max_usd, review) : undefined,
+});
 
 /** Looks up the base once, so that all jobs use the same commit when the branch moves later. */
 async function findBase({ baseSha, defaultBranch, github }: GateInput) {
   const config = parseConfig(await github.readFile("forge.yml", baseSha));
-  const { base_branch: branch, review } = config;
+  const { base_branch: branch } = config;
   if (!branch || branch === defaultBranch) {
-    return { baseSha, baseBranch: defaultBranch, runtime: config.agent.runtime, review };
+    return { baseSha, baseBranch: defaultBranch, ...agentOf(config) };
   }
 
   const tip = await github.branchTip(branch);
@@ -137,8 +152,7 @@ async function findBase({ baseSha, defaultBranch, github }: GateInput) {
     );
   }
   try {
-    const { agent, review } = parseConfig(source);
-    return { baseSha: tip, baseBranch: branch, runtime: agent.runtime, review };
+    return { baseSha: tip, baseBranch: branch, ...agentOf(parseConfig(source)) };
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     throw new ConfigError(`In the branch \`${branch}\`: ${error.message}`);
