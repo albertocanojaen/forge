@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { spentFields } from "./cost.js";
+import { usedSchema } from "./run-record.js";
 import type { WorkItem } from "./work-item.js";
 
 /** What the `review` job leaves for `report`. */
@@ -40,6 +41,8 @@ export const reviewSchema = z.strictObject({
   ]),
   /** Of all tries together. */
   ...spentFields,
+  /** Missing when no reviewer started. */
+  used: usedSchema.optional(),
 });
 export type Review = z.infer<typeof reviewSchema>;
 export type Verdict = z.infer<typeof verdictSchema>;

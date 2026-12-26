@@ -13,6 +13,7 @@ import {
   type Review,
   readVerdicts,
 } from "../core/review.js";
+import { addTokens, type Used } from "../core/run-record.js";
 import {
   SCREENSHOT_LIMITS,
   SCREENSHOTS_FILE,
@@ -79,6 +80,7 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), "forge-review-")));
   // Every try that started counts, also when it did not say what it cost.
   const costs: Cost[] = [];
+  const used: Used[] = [];
   const save = (result: Review["result"]) => {
     const { usd, whole } = addCosts(costs);
     const review: Review = {
@@ -86,6 +88,7 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
       costUsd: usd > 0 || whole ? usd : null,
       ...(usd > 0 && !whole && { costIncomplete: true }),
       attempt: attemptOf(environment),
+      ...(used[0] && { used: { ...used[0], tokens: addTokens(used.map(({ tokens }) => tokens)) } }),
     };
     // The reasons get to the pull request.
     let text = JSON.stringify(review);
@@ -133,6 +136,7 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
       });
       const run = readAgentExit(exit, limits);
       costs[index] = costOf(run);
+      if (run.used) used.push(run.used);
       if (run.status === "limit_reached") return save({ problem: "limit_reached" });
       const answer =
         run.status === "ok"

@@ -92,6 +92,15 @@ type AgentRun = {
   summary: string;
   costUsd: number | null;                      // an estimate reported by the agent; null when it reports none
   durationMs: number;
+  used?: Used;                                 // missing when the agent did not start
+};
+
+// Who did the work. `null` always means that nobody knows, and never 0.
+type Used = {
+  runtime: "claude-code" | "copilot" | "opencode";
+  model: string | null;                        // as `forge.yml` names it, such as "auto"
+  effort: string | null;                       // null as long as Forge leaves it to the agent
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
 };
 
 type TestReport = {
@@ -136,6 +145,8 @@ type CriterionResult = {
 - "about" is the whole cost. "at least" means that the agent was stopped in an answer, so it used more than it could say. "unknown" means that it said nothing, or guessed the price of a model that it does not know.
 - `max_usd` can be passed by one answer, because Claude Code checks it after each one. The cost that Forge shows and counts has that answer in it.
 - Each comment of Forge about a run ends with a line that people do not see, with the amounts without rounding. The proof also shows the sum of all runs of the story. An attempt counts once, also after "Re-run failed jobs".
+- The hidden line before it, `forge:runs`, has one entry for each run of an agent: the round, the agent, the model, the tokens, the cost, how it ended and how many criteria the tests proved. It has no text of the story or of the agent. Everybody who can read the comment can read it. `src/core/run-record.ts` has the format.
+- Only Claude Code gives tokens. For the others they are unknown. The comment keeps the newest 60 entries, or 10 when the proof is very long.
 
 The proof ends with the last words of the agent, for people. Nobody checked them, and the reviewer never gets them.
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Config, Runtime } from "./config.js";
 import { CREDITS_PER_USD, type Spent, spentFields } from "./cost.js";
+import { addTokens, type Tokens, usedBy, usedSchema } from "./run-record.js";
 import type { WorkItem } from "./work-item.js";
 
 export const agentRunSchema = z.strictObject({
@@ -8,6 +9,8 @@ export const agentRunSchema = z.strictObject({
   summary: z.string(),
   ...spentFields,
   durationMs: z.int().nonnegative(),
+  /** Missing when the agent did not start. */
+  used: usedSchema.optional(),
 });
 
 export type AgentRun = z.infer<typeof agentRunSchema>;
@@ -101,7 +104,18 @@ const resultSchema = z.object({
   errors: z.array(z.string()).optional(),
   total_cost_usd: z.number().nonnegative(),
   terminal_reason: z.string().optional(),
-  modelUsage: z.record(z.string(), z.object({ costBasis: z.string().optional() })).default({}),
+  modelUsage: z
+    .record(
+      z.string(),
+      z.object({
+        costBasis: z.string().optional(),
+        inputTokens: z.int().nonnegative().optional().catch(undefined),
+        outputTokens: z.int().nonnegative().optional().catch(undefined),
+        cacheReadInputTokens: z.int().nonnegative().optional().catch(undefined),
+        cacheCreationInputTokens: z.int().nonnegative().optional().catch(undefined),
+      }),
+    )
+    .default({}),
 });
 
 const LIMITS = new Map([
@@ -111,6 +125,29 @@ const LIMITS = new Map([
 
 /** Reads what the agent reported. "ok" still has to become "no_changes" when the patch is empty. */
 export function readAgentExit(exit: AgentExit, agent: Config["agent"]): Ended {
+  // The other agents print no number of tokens that Forge has checked.
+  const tokens = agent.runtime === "claude-code" ? claudeTokens(exit) : null;
+  return { ...readEnd(exit, agent), used: usedBy(agent, tokens) };
+}
+
+/** Of all models that worked, also those of helpers. */
+function claudeTokens({ stdout }: AgentExit): Tokens | null {
+  const models = Object.values(resultSchema.safeParse(parseJson(stdout)).data?.modelUsage ?? {});
+  return addTokens(
+    models.map((one) => {
+      const { inputTokens: input, outputTokens: output } = one;
+      const { cacheReadInputTokens: cacheRead, cacheCreationInputTokens: cacheWrite } = one;
+      const known =
+        input !== undefined &&
+        output !== undefined &&
+        cacheRead !== undefined &&
+        cacheWrite !== undefined;
+      return known ? { input, output, cacheRead, cacheWrite } : null;
+    }),
+  );
+}
+
+function readEnd(exit: AgentExit, agent: Config["agent"]): Ended {
   switch (agent.runtime) {
     case "claude-code":
       return readClaudeExit(exit);

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readCosts, writeCosts } from "../core/cost.js";
 import { ExplainedError } from "../core/failure.js";
+import { readRecords, usedBy } from "../core/run-record.js";
 import { PROOF_MARKER } from "../report/proof-comment.js";
 import type { Comment, ReportGitHub } from "./client.js";
 import { reportJob } from "./report-job.js";
@@ -141,6 +142,63 @@ it("AC2 AC3 of #179 adds up the runs of a story, each attempt once", async () =>
     [3, 0.5],
   ]);
   expect(calls[0]).toContain("**This story so far:** about $1.73 in 3 runs, with the reviews.");
+});
+
+it("records who worked in each round and what the tests proved, also from an earlier attempt", async () => {
+  const author = "github-actions[bot]";
+  const onIssue: Comment[] = [];
+  const listComments = async (issue: number) => (issue === 8 ? onIssue : comments);
+  const records = () => readRecords(calls[0]?.replace(/^\w+ \d+ /, "") ?? "");
+  const tokens = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 };
+  const used = usedBy({ runtime: "claude-code", model: "claude-haiku-5-5" }, tokens);
+  // The first attempt stopped, and the job of the agent left nothing.
+  await report(IMPLEMENT, { listComments });
+  const nothing = { used: null, status: null, usd: 0, whole: false, ms: null, proven: null };
+  const first = { run: 5, attempt: 1, round: 1, job: "implement", ...nothing, criteria: 1 };
+  expect(records()).toEqual([first]);
+  onIssue.push({ id: 1, author, body: calls[0]?.slice("comment 8 ".length) ?? "" });
+
+  // In the second one, the first round proved nothing and the next one all.
+  calls = [];
+  for (const path of ["review", "round-2/verify"])
+    mkdirSync(join(folder, path), { recursive: true });
+  save("run.json", { ...run("ok", "done"), costUsd: 0.2, attempt: 2, used });
+  save(RESULTS, passing);
+  save("review/review.json", { result: { problem: "bad_answer" }, costUsd: 0.1, attempt: 2, used });
+  save("round-2/run.json", { ...run("ok", "done"), costUsd: 0.3, attempt: 2, used });
+  const tests = [{ name: "AC1 total", status: "passed", criteria: ["AC1"] }];
+  save(`round-2/${RESULTS}`, { report: { ...passing.report, tests } });
+  const later = `implement=success publish=success verify=success review=skipped commit=${COMMIT} pull=41`;
+  const environment = { GITHUB_RUN_ATTEMPT: "2", FORGE_REVIEW: "success", FORGE_ROUND_2: later };
+  await report(GOOD, { listComments }, environment);
+  const second = { run: 5, attempt: 2, used, whole: true };
+  const work = { job: "implement", status: "ok", ms: 1, criteria: 1 };
+  expect(records()).toEqual([
+    first,
+    { ...second, ...work, round: 1, usd: 0.2, proven: 0 },
+    {
+      ...{ ...second, round: 1, job: "review", status: "failed", usd: 0.1 },
+      ...{ ms: null, proven: null, criteria: null },
+    },
+    { ...second, ...work, round: 2, usd: 0.3, proven: 1 },
+  ]);
+  expect(readCosts(calls[0] ?? "").at(-1)?.usd).toBe(0.6);
+});
+
+it("adds what the tests prove when only they run again, and counts the cost once", async () => {
+  const onIssue: Comment[] = [];
+  const listComments = async (issue: number) => (issue === 8 ? onIssue : comments);
+  save("run.json", { ...run("ok", "done"), costUsd: 0.2, attempt: 1 });
+  await report("build=success implement=success verify=failure", { listComments });
+  const body = calls[0]?.slice("comment 8 ".length) ?? "";
+  expect(readRecords(body)).toMatchObject([{ attempt: 1, usd: 0.2, proven: null }]);
+  onIssue.push({ id: 1, author: "github-actions[bot]", body });
+  calls = [];
+  const tests = [{ name: "AC1 total", status: "passed", criteria: ["AC1"] }];
+  save(RESULTS, { report: { ...passing.report, tests } });
+  await report(GOOD, { listComments }, { GITHUB_RUN_ATTEMPT: "2" });
+  expect(readRecords(calls[0] ?? "")).toMatchObject([{ attempt: 1, usd: 0.2, proven: 1 }]);
+  expect(readCosts(calls[0] ?? "").map(({ usd }) => usd)).toEqual([0.2, 0]);
 });
 
 it("AC2 of #179 says unknown when the agent ran and left nothing", async () => {
