@@ -7,13 +7,22 @@
 
 Forge turns a GitHub issue into a reviewed pull request that proves it is done. You write the acceptance criteria and add a label. Forge runs a coding agent in your own CI, opens a draft PR, and posts one comment that shows each criterion next to the test and screenshot that prove it. A human always merges.
 
-**Status:** pre-alpha. We are building the MVP described in [docs/MVP.md](docs/MVP.md). Nothing here is ready for production use.
+**Status:** alpha, on the way to version 0.1. It works on GitHub with Claude Code, GitHub Copilot or OpenCode. Read the [known limits](#known-limits) before you use it on something that matters.
+
+## Install
+
+You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. Forge is not on npm yet, so take the command from the newest of the [releases](https://github.com/albertocanojaen/forge/releases). It looks like this:
+
+```sh
+npm install --global https://github.com/albertocanojaen/forge/releases/download/vVERSION/forge.tgz
+forge --help
+```
 
 ## Use Forge in another repo
 
 **Use it only where you trust everyone who can edit issues, and read an issue before you label it.** Its text goes to the agent, and a manipulated agent could leak the key of the agent.
 
-Run `forge init` in the root of your repo (see [how to get the package](#make-a-trial-version)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
+Run `forge init` in the root of your repo (see [Install](#install)). It finds your package manager and tests, writes the workflow, `forge.yml` and a story template, and lists what is left to do. It never overwrites a file without your yes.
 
 Run `forge ui` to open the local page of Forge in your browser. It uses the login of the [GitHub CLI](https://cli.github.com). Only this computer can reach it, and only with the address that the command prints. There you can:
 
@@ -128,77 +137,21 @@ commands:
 
 Without `extends` and `base/`, all files of the repo are the template. It needs a `package.json` with tests that pass without a network, Docker or a secret. [The template `product`](templates/product) is a full example.
 
-## Make a trial version
+## Known limits
 
-Forge is not on npm yet. To make a GitHub pre-release with the package:
+- **The agent can reach the network.** Text in an issue could trick it into sending away its key. Use a separate key with a low spending limit, and use Forge only where you trust everyone who can edit issues.
+- **A passing test is not always a good one.** Forge shows that a test for each criterion exists and passes. With `review: true` a second agent judges it too, but a person decides.
+- **More rounds only with Claude Code.** The other agents have no limit in dollars, so they get one.
+- **Costs are what the agent reports**, at list prices. Your bill can be different.
+- **Only GitHub on github.com.** There is no GitHub Enterprise Server, GitLab or Jira.
+- **Your tests run on Node 24**, on a Linux runner of GitHub, and must write a JUnit file.
+- **Blockers in other repos** are checked on the local page, but not when a person adds the label by hand.
+- **Node itself crashes sometimes** in tests with PGlite, which the template `product` uses. It is [a bug without a fix](https://github.com/nodejs/node/issues/67556). Run the tests again.
+- **After an update**, run `forge daemon install` again if you use the service. It goes on with the old version until then. The workflow in your repo also keeps its version until you run `forge init` again.
 
-1. Set `version` in `package.json`, for example `0.1.0-alpha.1`, and merge that to `main`.
-2. Push a tag with the same version: `git fetch origin && git tag v0.1.0-alpha.1 origin/main && git push origin v0.1.0-alpha.1`
+## Help and problems
 
-The pre-release shows the command that installs it. After an update, run `forge daemon install` again if you use the service, because it goes on with the old version until then.
-
-## Set up the project (once)
-
-You need Node 24, pnpm, Git, the [GitHub CLI](https://cli.github.com) and Claude Code or Codex.
-
-1. Create an empty GitHub repo with the Apache-2.0 license and the Node `.gitignore`, and clone it.
-2. Let the GitHub CLI manage projects: `gh auth refresh -s project`
-3. Open Claude Code or Codex in the folder and paste prompt 1 from [planning/KICKOFF.md](planning/KICKOFF.md). It adds the files and shows you the plan. After your yes, it creates the labels, milestones, issues and project board, and starts on the first issue.
-4. Open the project and add a Board view to follow the work.
-
-You can also do step 3 by hand with `node scripts/plan.mjs --repo OWNER/REPO` (add `--dry-run` to look first). The script is safe to run again: it skips what already exists. From then on **the issues are the plan**, and `planning/BACKLOG.md` is only the seed they came from.
-
-## Build the MVP
-
-Prompt 1 goes on by itself: it takes one issue at a time, moves the card, and stops when it needs you. [planning/RUN.md](planning/RUN.md) holds those rules and the merge policy. To continue in a new session, paste:
-
-```text
-Follow planning/RUN.md. Continue from what the board says.
-```
-
-`node scripts/board.mjs status` shows the progress at any time.
-
-### Or steer each issue yourself
-
-Start a **new** agent session for every issue and paste prompt 2 from [planning/KICKOFF.md](planning/KICKOFF.md) with the issue number.
-
-Then:
-
-1. **You read the plan.** Correcting a plan costs a sentence; correcting a PR costs a session.
-2. **The agent implements** and opens a PR.
-3. **Review.** For issues labelled `security`, ask the *other* agent (Codex if Claude wrote it, and the reverse) to review the PR with prompt 3. For the rest, your own review is enough.
-4. **Merge, close the session, take the next issue.**
-
-Work on one issue at a time until milestone M1 is done, because each issue builds on the previous one. After that, two agents can work in parallel if each has its own `git worktree`.
-
-## Spend tokens where they matter
-
-- A fresh session or subagent per issue is the biggest saving: long sessions pay for their whole history on every turn. Start a new coordinator session at each milestone too.
-- Use a mid-size model for issues of size S. Keep the strongest model for size M and `security` issues.
-- If an agent fails twice on the same problem, stop it. Rewrite the issue or split it; a third attempt rarely helps.
-- Do not ask for summaries, reports or extra documentation. The PR description is the record.
-
-## Iterate until it is worth shipping
-
-Each milestone ends in something you can use, followed by a decision to go on, change or stop.
-
-| Milestone | You can | Go on when |
-| --- | --- | --- |
-| M0 Foundations | Build, test and lint with one command | CI is green |
-| M1 First PR | Label an issue and get a draft PR | It works three times in a row on the demo app |
-| M2 Proof of done | See each criterion with its test and screenshot | **Gate A:** see [docs/MVP.md](docs/MVP.md#gate-a-is-it-worth-continuing) |
-| M3 Version 0.1 | Install Forge in another repo, choose the agent, use a local page, and get specs and an AI review | **Gate B:** at least half of the PRs can be merged |
-| Later | Everything else | Someone asks for it |
-
-## Where things are
-
-| File | For | Read it when |
-| --- | --- | --- |
-| [AGENTS.md](AGENTS.md) | Agents | Always; agents load it automatically |
-| [docs/MVP.md](docs/MVP.md) | Everyone | Before the first issue, then only the section an issue names |
-| [planning/KICKOFF.md](planning/KICKOFF.md) | You | At the start of each session, to copy a prompt |
-| [planning/RUN.md](planning/RUN.md) | The coordinating agent | On every run |
-| [planning/BACKLOG.md](planning/BACKLOG.md) | You | Before you create the issues |
+Open an [issue](https://github.com/albertocanojaen/forge/issues) for a bug or a question. Report a security problem [in private](SECURITY.md). [CONTRIBUTING.md](CONTRIBUTING.md) says how to change Forge.
 
 ## License
 

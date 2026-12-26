@@ -1,0 +1,66 @@
+# How Forge is planned and built
+
+For the maintainer. Those who only use Forge need the [README](../README.md).
+
+## Set up the project (once)
+
+You need Node 24, pnpm, Git, the [GitHub CLI](https://cli.github.com) and Claude Code or Codex.
+
+1. Create an empty GitHub repo with the Apache-2.0 license and the Node `.gitignore`, and clone it.
+2. Let the GitHub CLI manage projects: `gh auth refresh -s project`
+3. Open Claude Code or Codex in the folder and paste prompt 1 from [planning/KICKOFF.md](KICKOFF.md). It adds the files and shows you the plan. After your yes, it creates the labels, milestones, issues and project board, and starts on the first issue.
+4. Open the project and add a Board view to follow the work.
+
+You can also do step 3 by hand with `node scripts/plan.mjs --repo OWNER/REPO` (add `--dry-run` to look first). The script is safe to run again: it skips what already exists. From then on **the issues are the plan**, and `planning/BACKLOG.md` is only the seed they came from.
+
+## Build the MVP
+
+Prompt 1 goes on by itself: it takes one issue at a time, moves the card, and stops when it needs you. [planning/RUN.md](RUN.md) holds those rules and the merge policy. To continue in a new session, paste:
+
+```text
+Follow planning/RUN.md. Continue from what the board says.
+```
+
+`node scripts/board.mjs status` shows the progress at any time.
+
+### Or steer each issue yourself
+
+Start a **new** agent session for every issue and paste prompt 2 from [planning/KICKOFF.md](KICKOFF.md) with the issue number.
+
+Then:
+
+1. **You read the plan.** Correcting a plan costs a sentence; correcting a PR costs a session.
+2. **The agent implements** and opens a PR.
+3. **Review.** For issues labelled `security`, ask the *other* agent (Codex if Claude wrote it, and the reverse) to review the PR with prompt 3. For the rest, your own review is enough.
+4. **Merge, close the session, take the next issue.**
+
+Work on one issue at a time until milestone M1 is done, because each issue builds on the previous one. After that, two agents can work in parallel if each has its own `git worktree`.
+
+## Spend tokens where they matter
+
+- A fresh session or subagent per issue is the biggest saving: long sessions pay for their whole history on every turn. Start a new coordinator session at each milestone too.
+- Use a mid-size model for issues of size S. Keep the strongest model for size M and `security` issues.
+- If an agent fails twice on the same problem, stop it. Rewrite the issue or split it; a third attempt rarely helps.
+- Do not ask for summaries, reports or extra documentation. The PR description is the record.
+
+## Iterate until it is worth shipping
+
+Each milestone ends in something you can use, followed by a decision to go on, change or stop.
+
+| Milestone | You can | Go on when |
+| --- | --- | --- |
+| M0 Foundations | Build, test and lint with one command | CI is green |
+| M1 First PR | Label an issue and get a draft PR | It works three times in a row on the demo app |
+| M2 Proof of done | See each criterion with its test and screenshot | **Gate A:** see [docs/MVP.md](../docs/MVP.md#gate-a-is-it-worth-continuing) |
+| M3 Version 0.1 | Install Forge in another repo, choose the agent, use a local page, and get specs and an AI review | **Gate B:** at least half of the PRs can be merged |
+| Later | Everything else | Someone asks for it |
+
+## Where things are
+
+| File | For | Read it when |
+| --- | --- | --- |
+| [AGENTS.md](../AGENTS.md) | Agents | Always; agents load it automatically |
+| [docs/MVP.md](../docs/MVP.md) | Everyone | Before the first issue, then only the section an issue names |
+| [planning/KICKOFF.md](KICKOFF.md) | You | At the start of each session, to copy a prompt |
+| [planning/RUN.md](RUN.md) | The coordinating agent | On every run |
+| [planning/BACKLOG.md](BACKLOG.md) | You | Before you create the issues |
