@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Creates the labels, milestones, issues and project board from planning/BACKLOG.md.
-// Usage: node scripts/plan.mjs --repo OWNER/REPO [--title "Forge MVP"] [--dry-run] [--no-project]
+// Usage: node scripts/plan.mjs --repo OWNER/REPO [--title "Forge"] [--dry-run] [--no-project]
 // Safe to run again: it skips what exists and never edits or deletes an issue.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
