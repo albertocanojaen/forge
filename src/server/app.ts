@@ -27,6 +27,7 @@ import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.
 import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
+import { readChanged, readSteps } from "../github/session.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
 import { createStarter } from "../github/starter.js";
@@ -315,6 +316,18 @@ export function createApp({
     await starter.stop(repoOf(c), number.data);
     return c.json({});
   });
+
+  const idIn = (c: Context, name: string) => {
+    const id = z.coerce.number().int().positive().safeParse(c.req.param(name));
+    if (id.success) return id.data;
+    throw new ExplainedError("The address of this page is not right. Open the story again.");
+  };
+  app.get("/:token/api/repos/:owner/:name/runs/:run/steps", async (c) =>
+    c.json({ steps: await readSteps(api, repoOf(c), idIn(c, "run")) }),
+  );
+  app.get("/:token/api/repos/:owner/:name/pulls/:pull/files", async (c) =>
+    c.json(await readChanged(api, repoOf(c), idIn(c, "pull"))),
+  );
 
   app.get("/:token/api/daemon", async (c) => {
     const state = await service.state();
