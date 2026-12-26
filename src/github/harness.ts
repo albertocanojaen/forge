@@ -10,6 +10,7 @@ import {
   type HarnessChange,
   type HarnessIndex,
   INDEX_FILE,
+  isNewest,
   LOCK_FILE,
   parseChoice,
   parseIndex,
@@ -79,6 +80,8 @@ export type HarnessState = {
   >[];
 };
 
+const isFolder = (source: string) => /^\.{0,2}\//.test(source);
+
 async function readInstalled(api: Api, repo: string, base: Base) {
   const [choice, lock] = await readTexts(api, repo, base.sha, [CHOICE_FILE, LOCK_FILE]);
   return {
@@ -97,7 +100,7 @@ export async function readHarness(api: Api, repo: string, from?: string): Promis
     listFolder(api, repo, base.sha, ".vscode"),
   ]);
   const source = from ?? choice?.source ?? HARNESS_SOURCE;
-  if (/^\.{0,2}\//.test(source)) {
+  if (isFolder(source)) {
     throw new ExplainedError(
       `This repo takes the harness from the folder ${source}, which this page cannot read. Use \`forge harness\` in a terminal.`,
     );
@@ -112,13 +115,28 @@ export async function readHarness(api: Api, repo: string, from?: string): Promis
     ...{ base, source, commit, version: index.version },
     installed: choice && {
       ...{ choice, version: lock?.version ?? "" },
-      newest: lock?.commit === commit && choice.source === source,
+      newest: isNewest({ choice, lock }, { source, version: index.version }),
     },
     found: findEnvironments((path) => paths.includes(path)),
     bundles: index.bundles.map(({ id, step, description, conflicts, mcps }) => ({
       ...{ id, step, description, conflicts, mcps },
     })),
   };
+}
+
+/** The versions, when the repo has bundles and there are newer ones. */
+export async function findUpdate(
+  api: Api,
+  repo: string,
+): Promise<{ has: string; version: string } | undefined> {
+  const { base } = await readSettings(api, repo);
+  const { choice, lock } = await readInstalled(api, repo, base);
+  // A folder is on the computer of somebody, so this cannot read it.
+  if (!choice || isFolder(choice.source)) return undefined;
+  const { index } = await openCatalog(api, choice.source);
+  const { version } = index;
+  if (isNewest({ choice, lock }, { source: choice.source, version })) return undefined;
+  return { has: lock?.version ?? "", version };
 }
 
 /** What a person chose, and the commits that they saw. */
