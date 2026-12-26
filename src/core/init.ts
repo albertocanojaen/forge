@@ -1,4 +1,4 @@
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { BLOCKED_LABEL } from "./failure.js";
 import { READY_LABEL } from "./gate.js";
@@ -23,6 +23,8 @@ export type RepoFacts = {
   yarnLock?: string | undefined;
   /** The packages in the repo, when it has several. */
   packages?: PackageFacts[];
+  /** The text of the workflow that is there already. */
+  workflow?: string | undefined;
 };
 
 export type InitPlan = {
@@ -113,6 +115,11 @@ export function planInit(options: {
   if (!/^[0-9a-f]{64}$/.test(commit)) {
     throw new Error(
       `This build of Forge does not know its commit, so the workflow cannot name a fixed version. Install a release, or run "forge init --commit SHA" with a full commit id (64 characters) from the main branch of https://github.com/${FORGE_REPO}.`,
+    );
+  }
+  if (isShared(facts.workflow ?? "")) {
+    throw new Error(
+      `${INIT_PATHS.workflow} has "workflow_call", so other repos can run it, and the workflow of Forge would break them. Nothing was changed. This is the repo of Forge itself, or a copy of it. In any other repo, give that file another name and run again.`,
     );
   }
   const project = readPackage(facts.packageJson);
@@ -335,6 +342,19 @@ function toolOf(script: string): Tool | undefined {
     script.includes("NODE_OPTIONS=") || parts.some((part) => /^(cd|pushd)\s/.test(part));
   if (moved && /^(node|tsx) /.test(last)) return undefined;
   return TOOL_NAMES.find((name) => TOOLS[name].script.test(last));
+}
+
+/** If other repos can call this workflow, as they do with the one of Forge itself. */
+function isShared(source: string): boolean {
+  try {
+    const on: unknown = parse(source)?.on;
+    if (typeof on === "string") return on === "workflow_call";
+    if (Array.isArray(on)) return on.includes("workflow_call");
+    return typeof on === "object" && on !== null && "workflow_call" in on;
+  } catch {
+    // Then GitHub cannot run it either.
+    return false;
+  }
 }
 
 function workflow(commit: string): string {

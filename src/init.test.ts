@@ -115,3 +115,36 @@ it("AC2 shows no control characters of package.json in an error", async () => {
   expect(code).toBe(1);
   expect(output).toContain("scripts.a\uFFFD[2J");
 });
+
+it.each([
+  "on:\n  workflow_call:\n    secrets: {}\n",
+  "on: [push, workflow_call]\r\n",
+  "on: workflow_call\n",
+])("changes nothing, also after a yes, where other repos call the workflow: %j", async (shared) => {
+  mkdirSync(join(folder, ".github/workflows"), { recursive: true });
+  writeFileSync(join(folder, paths[0] ?? ""), shared);
+  writeFileSync(join(folder, "forge.yml"), "mine: true\n");
+  const ask = vi.fn(async () => true);
+  const { code, output } = await run(ask);
+  expect(code).toBe(1);
+  expect(output).toContain("other repos can run it");
+  expect(ask).not.toHaveBeenCalled();
+  expect([read(paths[0] ?? ""), read("forge.yml")]).toEqual([shared, "mine: true\n"]);
+  expect(existsSync(join(folder, paths[2] ?? ""))).toBe(false);
+});
+
+it("still updates its own workflow, and one that only names workflow_call in a comment", async () => {
+  await run();
+  const old = read(paths[0] ?? "").replace(commit, "f".repeat(64));
+  writeFileSync(join(folder, paths[0] ?? ""), `# not a workflow_call\n${old}`);
+  expect((await run(async () => true)).code).toBe(0);
+  expect(read(paths[0] ?? "")).toContain(`forge.yml@${commit}\n`);
+});
+
+it("does not run in the repo of Forge itself", async () => {
+  const own = readFileSync(join(import.meta.dirname, "..", paths[0] ?? ""), "utf8");
+  mkdirSync(join(folder, ".github/workflows"), { recursive: true });
+  writeFileSync(join(folder, paths[0] ?? ""), own);
+  expect((await run(async () => true)).code).toBe(1);
+  expect(read(paths[0] ?? "")).toBe(own);
+});
