@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { parseConfig } from "../core/config.js";
+import { fakeCatalog } from "../core/harness.fake.js";
 import { createApi } from "./api.js";
 import { readChecks } from "./checks.js";
 import { fixCheck } from "./more-checks.js";
@@ -106,4 +107,26 @@ it("adds the missing JUnit files in a pull request", async () => {
     "apps/api/junit.xml",
     "apps/web/junit.xml",
   ]);
+});
+
+it("says that the harness of a repo is outdated, and stops nothing for it", async () => {
+  const choice = "environments: [claude-code]\nbundles: { review: { mcps: [] } }\n";
+  const lock = `commit: ${"b".repeat(40)}\nversion: 1.0.0\nchoice: ${"c".repeat(64)}\nfiles: []\n`;
+  const own = { ".forge/harness.yml": choice, ".forge/harness.lock": lock };
+  const look = async (version: string, more: object = own) => {
+    const checks = await setUp({}, "free", {
+      ...files,
+      ...fakeCatalog({ version }),
+      ...more,
+    }).read();
+    return checks.filter(({ area }) => area === "Harness");
+  };
+  expect(await look("2.0.0")).toMatchObject([
+    {
+      name: "Version 2.0.0 of the harness is there. This repo has 1.0.0",
+      ...{ state: "look", page: "config/harness" },
+    },
+  ]);
+  expect(await look("1.0.0")).toEqual([]);
+  expect(await look("2.0.0", {})).toEqual([]);
 });

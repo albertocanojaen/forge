@@ -2,7 +2,7 @@ import { Icon } from "./components/icon.js";
 import { Problem } from "./components/parts.js";
 import { Computer, PlusRow, SidebarFrame, Signal, Space } from "./components/sidebar.js";
 import { ThemeMenu } from "./components/theme-menu.js";
-import { useChecks } from "./health/checks.js";
+import { hasHarnessUpdate, useChecks } from "./health/checks.js";
 import { ADD_REPO, BACKGROUND, groupLink, NEW_GROUP, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
 import { isWorking, needsYou, STATES, useStories } from "./repo/state.js";
@@ -77,7 +77,9 @@ type RepoProps = { repo: string; twice: boolean; open: boolean; first: boolean; 
 function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
   const stories = useStories(repo, open).data?.stories ?? [];
   const waiting = stories.filter(needsYou).length;
-  const missing = useMissing(repo, open);
+  // Asked only for the open repo, because one look is many questions to GitHub.
+  const checks = useChecks(repo, open).data?.checks ?? [];
+  const missing = checks.filter(({ state }) => state === "missing").length;
   const link = (view = "") => repoLink(repo, view);
   return (
     <Space
@@ -109,8 +111,13 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
         {
           name: "Configuration",
           href: link("config"),
-          note: missing > 0 ? `${missing} missing` : undefined,
-          bad: true,
+          note:
+            missing > 0
+              ? `${missing} missing`
+              : hasHarnessUpdate(checks)
+                ? "Harness update"
+                : undefined,
+          bad: missing > 0,
         },
       ]}
       sessions={stories
@@ -129,10 +136,4 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
       }
     />
   );
-}
-
-/** Asked only for the open repo, because one look is many questions to GitHub. */
-function useMissing(repo: string, open: boolean) {
-  const { data } = useChecks(repo, open);
-  return data?.checks.filter(({ state }) => state === "missing").length ?? 0;
 }

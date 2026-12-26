@@ -147,6 +147,7 @@ Without `extends` and `base/`, all files of the repo are the template. It needs 
 - **Your tests run on Node 24**, on a Linux runner of GitHub, and must write a JUnit file.
 - **Blockers in other repos** are checked on the local page, but not when a person adds the label by hand.
 - **Node itself crashes sometimes** in tests with PGlite, which the template `product` uses. It is [a bug without a fix](https://github.com/nodejs/node/issues/67556). Run the tests again.
+- **Other tools have a command `forge` too**, such as Foundry and the one of Atlassian. The first one in your `PATH` runs.
 - **After an update**, run `forge daemon install` again if you use the service. It goes on with the old version until then. The workflow in your repo also keeps its version until you run `forge init` again.
 
 ## Help and problems
