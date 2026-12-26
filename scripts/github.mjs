@@ -1,7 +1,7 @@
 // Shared helpers for plan.mjs and board.mjs. They call the GitHub CLI, so they use your own login.
 import { execFileSync } from "node:child_process";
 
-export const PROJECT_TITLE = "Forge MVP";
+export const PROJECT_TITLE = "Forge";
 // Name, color and meaning of each column, in the order a task moves through them.
 export const STATUSES = [
   ["Todo", "GRAY", "Not started"],
