@@ -25,6 +25,8 @@ export type StoryProof = {
   /** The same for the AI review, when there was one. */
   reviewCost?: string | undefined;
   duration: string;
+  /** What the agent said at the end. Nobody checked it. */
+  answer?: string | undefined;
 };
 
 export type StoryRun = { url: string; active: boolean; good: boolean };

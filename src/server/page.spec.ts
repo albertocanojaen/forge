@@ -82,6 +82,7 @@ const issue = (number: number, title: string, blocked = false) => ({
 });
 const passed = { name: "AC1 x", status: "passed" as const, criteria: ["AC1"] };
 const proof = proofComment({
+  answer: "I used the name <b>cart</b>.",
   criteria: [{ id: "AC1", text: "Given a cart, when it is empty, then the page says so." }],
   results: { report: { passed: 1, failed: 0, skipped: 0, tests: [passed] } },
   screenshots: { saved: ["AC1-cart.png"], skipped: [], complete: true },
@@ -421,6 +422,7 @@ test("adds a message to the story while a run works, and starts a new run after 
   github.running = false;
   await page.clock.runFor(9_000);
   await expect(page.getByText("It uses up to about $2.00.")).toBeVisible();
+  await expect(page.getByText("I used the name <b>cart</b>.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start a new run" })).toBeEnabled();
   await field.fill("And larger.");
   await page.getByRole("button", { name: "Send and start a new run" }).click();

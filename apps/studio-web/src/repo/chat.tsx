@@ -58,6 +58,12 @@ export function Chat({ repo, story, onStart }: Props) {
               ))}
             </ol>
           )}
+          {story.proof?.answer && !works && (
+            <div className="mb-6 max-w-[80%]">
+              <p className="text-[13px] text-quiet">The agent, after its last run</p>
+              <p className="type-body whitespace-pre-line wrap-anywhere">{story.proof.answer}</p>
+            </div>
+          )}
           <Field
             label="What should change?"
             hint={

@@ -945,14 +945,15 @@ console.log("Done.");`;
 }, 60_000);
 
 it("AC1 AC2 of #17 puts the verdict of the second agent in the proof, and goes on without one", async () => {
-  // The first run changes a file. The second one has no checkout, and gives verdicts if it sees all.
+  // The first run changes a file. The second one has no checkout, and gives verdicts if it sees all
+  // but the words of the first one, which are only for people.
   const script = (review: string) => `const fs = require("node:fs");
 let result = "SAID-BY-THE-FIRST-AGENT";
 if (fs.existsSync("a.txt")) fs.writeFileSync("a.txt", "new\\n");
 else ${review}
 const end = { type: "result", subtype: "success", is_error: false, total_cost_usd: 0.1 };
 console.log(JSON.stringify({ ...end, result }));`;
-  const good = `if (fs.readFileSync("changes.diff", "utf8").includes("+new") && fs.readdirSync("screenshots")[0] === "AC1-1.png")
+  const good = `if (![0, ...fs.readdirSync(".", { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => one.parentPath + "/" + one.name)].some((one) => fs.readFileSync(one, "utf8").includes("SAID-BY")) && fs.readFileSync("changes.diff", "utf8").includes("+new") && fs.readdirSync("screenshots")[0] === "AC1-1.png")
   result = JSON.stringify({ verdicts: [{ id: "AC1", verdict: "not_accepted", reason: "It checks <b>nothing</b>" }] });`;
   const run = (claude: string) =>
     runWorkflow({
@@ -970,7 +971,7 @@ console.log(JSON.stringify({ ...end, result }));`;
   expect(proof).toContain(
     "❌ not accepted<br><code>It checks &lt;b&gt;nothing&lt;/b&gt;</code></td>",
   );
-  expect(proof).not.toContain("SAID-BY");
+  expect(proof).toContain("SAID-BY-THE-FIRST-AGENT");
   expect(JSON.stringify(bad.bodies)).toContain("👤 needs a person");
 }, 60_000);
 
