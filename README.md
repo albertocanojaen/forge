@@ -28,7 +28,7 @@ Run `forge ui` to open the local page of Forge in your browser. It uses the logi
 
 - **Plan.** Talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, and create its stories as issues. The agent knows the process, the architecture, the restrictions and the stories so far. Each repo has several plans, one for each sprint, and you can go on with an older one at any time.
 - **Start a project.** Without a repo, you decide the architecture and the restrictions with your agent first, and then the stories. Choose a [template](#templates-for-new-projects) first, or let the agent recommend one. Forge creates the repo from it, with tests that pass and your stories as issues. A project can also get several repos.
-- **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of their group.
+- **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of their group. The page of a story shows its steps on GitHub and the changed files. Write there what should change: Forge adds it to the story and starts a new run on the same pull request.
 - **Pull requests.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button is there after the checks passed. When no check has run, it asks you once more.
 - **Configure.** Group your repos and read the files of a repo. Under Configuration, a checklist says what a repo still needs and does some of it after a click, and tabs have its agent, its harness and its keys. Changes of files go into a pull request.
 
