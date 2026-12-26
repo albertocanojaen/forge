@@ -58,7 +58,7 @@ export function HealthPage({ repo }: { repo: string }) {
 }
 
 function lineOf(repo: string, check: Check): CheckLine {
-  const { area, name, state, help, command, url, fix } = check;
+  const { area, name, state, help, command, url, page, fix } = check;
   if (state === "ok") return { id: name, area, state: "passed", message: name };
   return {
     id: name,
@@ -70,6 +70,11 @@ function lineOf(repo: string, check: Check): CheckLine {
       <>
         {fix && state === "missing" && <FixButton repo={repo} fix={fix} />}
         {command && <CopyButton text={command}>Copy the command</CopyButton>}
+        {page && (
+          <Button asChild>
+            <a href={repoLink(repo, page)}>Show the update</a>
+          </Button>
+        )}
         {url && (
           <Button asChild>
             <Out href={url} className="no-underline">

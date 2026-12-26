@@ -1547,4 +1547,23 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   await page.reload();
   await expect(page.getByText("Version 2.0.0 is there. This repo has 1.0.0.")).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Review Review a change" })).toBeChecked();
+
+  // The checklist says it too, for those who do not open this tab.
+  await page.getByRole("link", { name: "Checklist" }).click();
+  const line = page.getByRole("listitem").filter({ hasText: "Version 2.0.0 of the harness" });
+  await expect(line).toContainText("This repo has 1.0.0");
+  await expect(line).toContainText("Warning");
+  await line.getByRole("link", { name: "Show the update" }).click();
+  await expect(page.getByRole("heading", { name: "Harness", exact: true })).toBeVisible();
+
+  // The sidebar says it on every screen, after what is missing.
+  const note = page.getByRole("link", { name: /^Configuration/ });
+  await expect(note).toContainText("missing");
+  await page.route("**/repos/o/shop/checks", async (route) => {
+    const response = await route.fetch();
+    const { checks } = (await response.json()) as { checks: { state: string }[] };
+    await route.fulfill({ json: { checks: checks.filter(({ state }) => state !== "missing") } });
+  });
+  await page.reload();
+  await expect(note).toContainText("Harness update");
 });
