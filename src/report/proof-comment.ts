@@ -1,6 +1,7 @@
 import type { AgentRun } from "../core/agent-run.js";
 import { addCosts, type Cost, costOf, costText, type RunCost, writeCosts } from "../core/cost.js";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
+import { codeBlock } from "../core/failure.js";
 import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
 import { type Screenshots, SKIP_REASONS } from "../core/screenshots.js";
 import { TEST_PROBLEMS, type TestResults } from "../core/test-report.js";
@@ -8,6 +9,8 @@ import type { WorkItem } from "../core/work-item.js";
 
 /** The last line of the comment. People do not see it, and Forge finds its comment by it. */
 export const PROOF_MARKER = "<!-- forge:proof -->";
+/** Everything of Forge that a program reads back is before this line, except the costs at the end. */
+export const ANSWER = "**The agent says, and Forge did not check it:**";
 /** GitHub takes 65,536 characters. */
 const MAX_COMMENT = 60_000;
 
@@ -18,6 +21,8 @@ export type Proof = {
   screenshots: Screenshots | undefined;
   /** `undefined` when `run.json` is missing or broken. */
   run: Pick<AgentRun, "costUsd" | "costIncomplete" | "durationMs"> | undefined;
+  /** The last words of the agent, already cleaned and short. Untrusted text. */
+  answer?: string | undefined;
   /** `undefined` when the repo did not ask for one. */
   review?: Review | undefined;
   /** Of all runs of this story, with this one. */
@@ -106,6 +111,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutStory(proof.costs),
     `Tested commit: ${commit}`,
     links.join(" · "),
+    proof.answer && `${ANSWER}\n\n${codeBlock(proof.answer)}`,
     proof.costs && writeCosts(proof.costs),
     PROOF_MARKER,
   ]

@@ -85,6 +85,14 @@ it("AC1 AC4 AC5 posts the proof on the pull request after a good run", async () 
   expect(calls[0]).toContain(`(${actions}/artifacts/62)`);
 });
 
+it("shows people the last words of the agent, without the values of the environment", async () => {
+  save("run.json", run("ok", `I kept the old name. @ana ${HOME} secret-token`));
+  expect((await report(GOOD)).code).toBe(0);
+  expect(calls[0]).toContain(
+    "Forge did not check it:**\n\n```text\nI kept the old name. @ana [HOME] [GITHUB_TOKEN]\n```",
+  );
+});
+
 it("AC2 updates its own comment and never the comment of somebody else", async () => {
   const bot = "github-actions[bot]";
   comments = [

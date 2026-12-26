@@ -150,7 +150,7 @@ export async function reportJob(options: ReportOptions): Promise<number> {
   const cost = costOfRun(env, rounds);
   if (!job) {
     try {
-      await postProof(github, { folder, issue, runUrl, cost, rounds, last });
+      await postProof(github, { environment, folder, issue, runUrl, cost, rounds, last });
     } catch (error) {
       // Without the proof the run did not do its work, so the issue has to say that.
       log(`Error: ${messageOf(error)}`);
@@ -189,6 +189,7 @@ export async function reportJob(options: ReportOptions): Promise<number> {
 async function postProof(
   github: ReportGitHub,
   run: {
+    environment: NodeJS.ProcessEnv;
     folder: string;
     issue: number;
     runUrl: string;
@@ -197,7 +198,7 @@ async function postProof(
     last: Round;
   },
 ) {
-  const { folder, issue, runUrl, cost, rounds, last } = run;
+  const { environment, folder, issue, runUrl, cost, rounds, last } = run;
   const { commit, pull } = last;
   const workItem = readFile(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
   if (!commit || !pull || workItem?.issue !== issue) {
@@ -226,7 +227,9 @@ async function postProof(
   );
   // Code of the agent ran in `verify`, so a file that is not exactly right does not count.
   const tested = readFile(last.folder, results, MAX_RESULTS_BYTES, testResultsSchema);
+  const worked = readFile(last.folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema);
   const body = proofComment({
+    answer: worked && cleanReason(worked.summary, environment),
     ...(rounds.length > 1 && {
       rounds: {
         shown: last.number,
@@ -240,7 +243,7 @@ async function postProof(
     criteria: workItem.criteria,
     results: tested ?? { problem: "bad_results" },
     screenshots: readFile(last.folder, screenshots, MAX_LIST_BYTES, screenshotsSchema),
-    run: readFile(last.folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema),
+    run: worked,
     commit,
     runUrl,
     resultsUrl: artifact(last.results),

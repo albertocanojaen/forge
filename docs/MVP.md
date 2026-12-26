@@ -137,6 +137,8 @@ type CriterionResult = {
 - `max_usd` can be passed by one answer, because Claude Code checks it after each one. The cost that Forge shows and counts has that answer in it.
 - Each comment of Forge about a run ends with a line that people do not see, with the amounts without rounding. The proof also shows the sum of all runs of the story. An attempt counts once, also after "Re-run failed jobs".
 
+The proof ends with the last words of the agent, for people. Nobody checked them, and the reviewer never gets them.
+
 ### The review
 
 With `review: true` in `forge.yml`, a second run of the same agent says for each criterion if it accepts it, and why.

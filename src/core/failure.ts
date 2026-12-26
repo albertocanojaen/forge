@@ -71,7 +71,7 @@ export function cleanReason(source: string, environment: NodeJS.ProcessEnv = {})
 }
 
 /** In a code block GitHub does not act on mentions, links or Markdown. */
-function codeBlock(text: string): string {
+export function codeBlock(text: string): string {
   const wrapped = text.replace(/(?=.{101})(.{1,100}) /g, "$1\n");
   const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
