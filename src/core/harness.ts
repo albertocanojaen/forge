@@ -147,6 +147,15 @@ const choiceHash = ({ source, environments, bundles }: Choice) =>
   );
 export const isFor = (lock: Lock, choice: Choice): boolean => lock.choice === choiceHash(choice);
 
+/**
+ * If a repo has the newest version of a catalog. By its number and not by the commit, because a
+ * commit can change something that no repo gets.
+ */
+export const isNewest = (
+  { choice, lock }: { choice: Choice; lock: Lock | undefined },
+  { source, version }: { source: string; version: string },
+): boolean => choice.source === source && lock?.version === version;
+
 /** The files of the catalog that a choice needs, each one once. */
 export function sourcesOf(index: HarnessIndex, choice: Choice): SourceFile[] {
   const names = Object.keys(choice.bundles);
