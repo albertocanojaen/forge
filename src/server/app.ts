@@ -7,6 +7,7 @@ import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
+import { MAX_MESSAGE } from "../core/messages.js";
 import {
   issueForAgent,
   PLAN_PROMPT,
@@ -27,7 +28,7 @@ import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.
 import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
-import { readChanged, readSteps } from "../github/session.js";
+import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
 import { createStarter } from "../github/starter.js";
@@ -146,6 +147,12 @@ const startSchema = z.strictObject({
     )
     .min(1)
     .max(20),
+});
+
+const messageSchema = z.strictObject({
+  text: z.string().trim().max(MAX_MESSAGE, `Use at most ${MAX_MESSAGE} characters.`),
+  digest,
+  start: z.boolean(),
 });
 
 const autopilotChoice = autopilotSchema.pick({
@@ -328,6 +335,18 @@ export function createApp({
   app.get("/:token/api/repos/:owner/:name/pulls/:pull/files", async (c) =>
     c.json(await readChanged(api, repoOf(c), idIn(c, "pull"))),
   );
+
+  const chatPath = "/:token/api/repos/:owner/:name/stories/:number/messages";
+  app.get(chatPath, async (c) => c.json(await readChat(api, repoOf(c), idIn(c, "number"))));
+  /** Without a text, it only starts the next run. */
+  app.post(chatPath, async (c) => {
+    const [repo, number] = [repoOf(c), idIn(c, "number")];
+    const { text, digest: seen, start } = await bodyOf(c, messageSchema);
+    const digest = text ? await writeMessage(api, repo, number, { text, digest: seen }) : seen;
+    if (!start) return c.json({});
+    const [result] = await starter.start([{ repo, number, digest }], repos.groupOf);
+    return c.json({ error: result?.error });
+  });
 
   app.get("/:token/api/daemon", async (c) => {
     const state = await service.state();

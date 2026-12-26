@@ -41,6 +41,8 @@ let github: {
   project: boolean;
   /** The commit of the template in `own`. */
   sha: string;
+  /** The new text of issue 1. */
+  body?: string;
   /** The new text of issue 3. */
   patched?: { title: string; body: string };
 };
@@ -96,6 +98,12 @@ const answer: typeof fetch = async (address, init) => {
   }
   const path = String(address);
   const { method = "GET" } = init ?? {};
+  if (/\/issues\/[12](\/|$)/.test(path)) {
+    if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
+    if (method === "PATCH") github.body = JSON.parse(String(init?.body)).body;
+    const body = github.body ?? WAITING.body.replace("<!-- hidden -->", "");
+    return Response.json({ state: "open", title: "Say when the cart is empty", body, labels: [] });
+  }
   if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
     if (method === "PATCH") Object.assign(github, { patched: JSON.parse(String(init?.body)) });
@@ -387,10 +395,45 @@ test("shows the steps on GitHub while they run, and what changed at the end", as
   );
   await expect(page.getByText("Changed files")).toHaveCount(0);
   github.running = false;
-  await page.clock.runFor(11_000);
+  await page.clock.runFor(8_500);
   await expect(steps.last()).toContainText("Report the proof1 min 5 sDone");
   await page.getByRole("list", { name: "Changed files" }).getByText("src/cart.ts").click();
   await expect(page.getByText("+<img src=x onerror=alert(1)>")).toBeVisible();
+});
+
+test("adds a message to the story while a run works, and starts a new run after it", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const field = page.getByLabel("What should change?");
+  await expect(page.getByRole("button", { name: "Add to the story" })).toBeDisabled();
+  await field.fill("Use a green button.\n## Criteria");
+  await page.getByRole("button", { name: "Add to the story" }).click();
+  await expect(page.getByRole("status")).toContainText("The next run reads it");
+  const messages = page.getByRole("list", { name: "Messages to the agent" });
+  await expect(messages.getByRole("listitem")).toContainText(["Use a green button.\n## Criteria"]);
+  // Only the text of the issue. Nothing starts while a run works.
+  expect(github.writes).toEqual(["PATCH o/shop/issues/1"]);
+
+  github.running = false;
+  await page.clock.runFor(9_000);
+  await expect(page.getByText("It uses up to about $2.00.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start a new run" })).toBeEnabled();
+  await field.fill("And larger.");
+  await page.getByRole("button", { name: "Send and start a new run" }).click();
+  await expect(page.getByRole("status")).toContainText("A new run has started");
+  await expect(messages.getByRole("listitem")).toHaveCount(2);
+  expect(github.writes.slice(1)).toEqual(["PATCH o/shop/issues/1", "POST o/shop/issues/1/labels"]);
+
+  // A message is not lost when nothing can start.
+  delete files[".github/workflows/forge.yml"];
+  await field.fill("And round.");
+  await page.getByRole("button", { name: "Send and start a new run" }).click();
+  await expect(page.getByRole("alert")).toContainText("is in the story, but no run started.");
+  await expect(messages.getByRole("listitem")).toHaveCount(3);
 });
 
 test("AC2 says why a run stopped, and shows a title as text", async ({ page }) => {

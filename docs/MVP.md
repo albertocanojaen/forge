@@ -28,6 +28,7 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | Use in other repos | A small workflow that calls Forge at a fixed version, `forge init`, a trial package | No, Gate A runs with it |
 | More agents | GitHub Copilot, then OpenCode, chosen in `forge.yml` | No |
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
+| Messages to the agent | On the page of a story, a person says what should change. Forge adds it to the story in the issue as a quote, because a run reads only that, and starts a new run. A run that works cannot get a message | No |
 | Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
 | New project | From the plan, the local page creates a repo from a template and its parts, with passing tests, the decisions about the architecture, and the issues. It can have several repos, and a person can add own templates | No |
 | Restrictions | Agreed when the project is created, kept in `forge.yml`, and checked in every change | No |

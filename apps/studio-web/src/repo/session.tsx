@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { RunStep, StepState } from "../../../../src/core/run-steps.js";
 import type { Changed } from "../../../../src/github/session.js";
 import { useLoad } from "../api.js";
@@ -25,6 +26,10 @@ export function Workflow({ repo, run, active }: { repo: string; run: string; act
     (found) => (active || found?.steps.some(isActive) ? 10 : 300),
     id !== undefined,
   );
+  // The story knows first that the run ended.
+  useEffect(() => {
+    if (!active && id) reload();
+  }, [active, id, reload]);
   if (!id) return null;
   const rounds = new Set(data?.steps.map(({ round }) => round)).size;
   return (

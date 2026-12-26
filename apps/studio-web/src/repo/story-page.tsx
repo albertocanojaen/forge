@@ -19,6 +19,7 @@ import { Signal } from "../components/sidebar.js";
 import { repoLink } from "../links.js";
 import { MergeButton } from "../pulls/merge-button.js";
 import { useMergeActions, useMerges } from "../pulls/merges.js";
+import { Chat } from "./chat.js";
 import { ChangedFiles, Workflow } from "./session.js";
 import { isWorking, needsYou, STATES, useStories } from "./state.js";
 import { provenOf } from "./stories-view.js";
@@ -65,6 +66,9 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
           </Section>
         )}
         {proof && proof.criteria.length > 0 && <Criteria criteria={proof.criteria} />}
+        {state !== "merged" && state !== "closed" && (
+          <Chat repo={repo} story={story} onStart={reload} />
+        )}
         {run && <Workflow repo={repo} run={run.url} active={isWorking(story)} />}
         {/* A run that ends can have changed them. */}
         {pull && <ChangedFiles key={state} repo={repo} pull={pull.number} />}
