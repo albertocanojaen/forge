@@ -2,11 +2,17 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Unreleased
+## 0.1.0-beta.1
+
+To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.
 
 ### New
 
 - The package has the name `getforge`. The command is still `forge`. If you have an earlier version, run `npm uninstall --global forge` before you install this one.
+- The page of a story shows its steps on GitHub and the changed files.
+- On that page you can write what should change. Forge adds it to the story and starts a new run on the same pull request. The agent goes on from its earlier work, and commits of people stay.
+- The proof on the pull request ends with what the agent said. Forge does not check that text, and says so.
+- Every screen of the local page says when the harness of a repo is outdated.
 - A story that waits for another one does not start: not on the local page, and not with the label added by hand.
 - When Node itself crashes in the tests, they run once more. A crash does not count as a failed test, and starts no further round.
 - `SECURITY.md` with a private way to report a problem, `CONTRIBUTING.md`, and a list of known limits.
