@@ -126,6 +126,7 @@ type CriterionResult = {
 - A screenshot belongs to a criterion when its file name starts with the id: `AC1-cart.png`.
 - Only PNG, JPEG, GIF and WebP files of up to 5 MB that the tests wrote in this run count, at most 50 files and 50 MB. Others are skipped and named with the reason.
 - `proven` needs at least one passing test and no failing test with that id. Without a test the result is `no_proof`, never `proven`.
+- When Node itself crashes in the test command, which is [rare and not a mistake of the tests](https://github.com/nodejs/node/issues/67556), the command runs once more. After a second crash there are no results, and the agent does not work on it again for that.
 - This shows that a test exists and passes, not that the test is a good one. A person checks that, and with `review: true` a second agent too.
 
 ### What a run costs
