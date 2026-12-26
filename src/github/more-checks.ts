@@ -5,6 +5,7 @@ import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { type Api, NoAccessError } from "./api.js";
 import type { Check } from "./checks.js";
+import { findUpdate } from "./harness.js";
 import { createLabels } from "./new-repo.js";
 import { readText } from "./repo-files.js";
 import { openSettings, packagesAt, readSettings } from "./setup.js";
@@ -24,6 +25,7 @@ export async function readMoreChecks(
     () => checkNode(api, repo.name),
     () => checkPlan(api, repo),
     () => checkPeople(api, repo),
+    () => checkHarness(api, repo.name),
   ];
   const all = await Promise.all(
     looks.map((look) =>
@@ -178,6 +180,20 @@ async function checkPeople(api: Api, { name: repo, hidden }: Repo): Promise<Chec
     state: "look",
     help: `The text of an issue goes to the agent, and could make it leak the model key. Read an issue before you start it. With write access: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`,
     url: `https://github.com/${repo}/settings/access`,
+  };
+}
+
+/** A repo without bundles does not need any, so it says nothing there. */
+async function checkHarness(api: Api, repo: string): Promise<Check | undefined> {
+  const update = await findUpdate(api, repo);
+  if (!update) return undefined;
+  const { has, version } = update;
+  return {
+    area: "Harness",
+    name: `Version ${version} of the harness is there. This repo has ${has || "another one"}`,
+    state: "look",
+    help: "Your agents work with the older skills and rules until you take it. Look at each file first, and then open a pull request.",
+    page: "config/harness",
   };
 }
 
