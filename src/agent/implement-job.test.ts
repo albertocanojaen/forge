@@ -162,6 +162,27 @@ it("AC1 AC3 of #18 goes on from the earlier patch, with only the findings and th
   expect(await later(report())).toMatchObject({ code: 1, run: { status: "failed", costUsd: 0 } });
 });
 
+it("goes on from the earlier work after a message, with the limits of a first round", async () => {
+  await implement(`fs.writeFileSync("a.txt", "first\\n"); ${report()}`);
+  mkdirSync(inRoot("before"));
+  writeFileSync(inRoot("before/changes.patch"), readFileSync(inRoot("changes.patch")));
+  const again = (script: string) => {
+    git("reset", "--quiet", "--hard");
+    git("clean", "--quiet", "-fd");
+    return implement(script);
+  };
+  const { code, seen } = await again(
+    `fs.writeFileSync("b.txt", fs.readFileSync("a.txt")); ${report()}`,
+  );
+  expect(code).toBe(0);
+  expect(seen.prompt).toContain("A person looked at it and wrote what should change");
+  expect(seen.prompt).not.toContain("findings");
+  expect(seen.args[seen.args.indexOf("--max-budget-usd") + 1]).toBe("2.5");
+  expect(readFileSync(inRoot("changes.patch"), "utf8").match(/^\+first$/gm)).toHaveLength(2);
+  // The tests can run again, and the agent says why it changed nothing.
+  expect(await again(report())).toMatchObject({ code: 0, run: { status: "ok" }, hasPatch: true });
+});
+
 it("AC1 refuses a checkout that differs from the base commit", async () => {
   writeFileSync(inCheckout("AGENTS.md"), "Changed rules\n");
   const { code, run, seen } = await implement(report());

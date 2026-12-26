@@ -132,6 +132,11 @@ export function createGit(folder: string, url: string, token: string) {
       git("apply", "--cached", "--whitespace=nowarn", file);
       return git("write-tree").trim();
     },
+    /** The other way around. Git writes the file itself, because a patch can hold any bytes. */
+    writePatch(from: string, to: string, file: string) {
+      const format = ["--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv"];
+      git("diff", ...format, `--output=${file}`, from, to);
+    },
     changes(from: string, to: string): Change[] {
       const output = parts(git("diff-tree", "-r", "-z", "--raw", "--no-renames", from, to));
       const changes: Change[] = [];

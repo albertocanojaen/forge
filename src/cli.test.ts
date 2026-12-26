@@ -178,6 +178,7 @@ describe("the built CLI", () => {
         GITHUB_OUTPUT: join(outDir, "output"),
         GITHUB_REF_NAME: "main",
         GITHUB_REPOSITORY: "o/r",
+        GITHUB_SERVER_URL: "https://github.test",
         GITHUB_SHA: sha,
         GITHUB_TOKEN: token,
       };

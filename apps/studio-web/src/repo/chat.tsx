@@ -69,7 +69,7 @@ export function Chat({ repo, story, onStart }: Props) {
             hint={
               works
                 ? "The agent cannot read messages while it works. Add yours to the story now, and start again when this run ends."
-                : `A new run builds the story again with all messages, and updates the same pull request.${cost ? ` It uses up to about ${cost}.` : ""}`
+                : `${story.pull?.state === "OPEN" ? "A new run goes on from the last code and updates the same pull request." : "A new run builds the story with all messages."}${cost ? ` It uses up to about ${cost}.` : ""}`
             }
           >
             <TextArea

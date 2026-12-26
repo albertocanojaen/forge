@@ -28,7 +28,7 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | Use in other repos | A small workflow that calls Forge at a fixed version, `forge init`, a trial package | No, Gate A runs with it |
 | More agents | GitHub Copilot, then OpenCode, chosen in `forge.yml` | No |
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
-| Messages to the agent | On the page of a story, a person says what should change. Forge adds it to the story in the issue as a quote, because a run reads only that, and starts a new run. A run that works cannot get a message | No |
+| Messages to the agent | On the page of a story, a person says what should change. Forge adds it to the story in the issue as a quote, because a run reads only that, and starts a new run. The agent goes on from its last work on the open PR, without the commits of people, which `publish` keeps. When that work does not fit the base any more, it starts over. To start over on purpose, close the PR first. A run that works cannot get a message | No |
 | Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
 | New project | From the plan, the local page creates a repo from a template and its parts, with passing tests, the decisions about the architecture, and the issues. It can have several repos, and a person can add own templates | No |
 | Restrictions | Agreed when the project is created, kept in `forge.yml`, and checked in every change | No |
@@ -52,7 +52,7 @@ One workflow with six jobs, and a seventh that a repo can turn on. Each job is o
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
-| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue and what it waits for, writes `work-item.json` | Read contents and pull requests, write issues | The project token, only in its last step |
+| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue and what it waits for, writes `work-item.json`, and the earlier work as a patch when a person sent a message about it | Read contents and pull requests, write issues | The project token, only in its last step |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |

@@ -51,6 +51,16 @@ it.each(["admin", "write"])("AC1 gives the work item to a person with %s access"
   });
 });
 
+it("goes on from the earlier work only after a message, and with an open pull request", async () => {
+  const message = `**Message of 2026-01-02.** x\n\n> Make it green.\n\n${body}`;
+  const on = async (text: string, pulls: { number: number; base: string }[]) =>
+    (await gate(eventWith({ body: text }), { openPullRequests: async () => pulls })).result;
+  const pull = { number: 1, base: "main" };
+  expect(await on(message, [pull])).toMatchObject({ allowed: true, goOn: true });
+  expect(await on(message, [])).toMatchObject({ allowed: true, goOn: false });
+  expect(await on(body, [pull])).toMatchObject({ allowed: true, goOn: false });
+});
+
 it.each([
   [undefined, "claude-code"],
   ["agent: { runtime: copilot }", "copilot"],
