@@ -2,6 +2,12 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## Next
+
+### New
+
+- Each comment of Forge about a run keeps, in a hidden line, which agent and model worked in each round, its tokens, its cost and how many criteria the tests proved. Runs from before this version do not have it.
+
 ## 0.1.0-beta.1
 
 To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.

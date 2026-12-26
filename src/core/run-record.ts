@@ -1,0 +1,97 @@
+import { z } from "zod";
+import type { Runtime } from "./config.js";
+
+const count = z.int().nonnegative();
+const tokensSchema = z.strictObject({
+  input: count,
+  output: count,
+  cacheRead: count,
+  cacheWrite: count,
+});
+export type Tokens = z.infer<typeof tokensSchema>;
+
+/** The name of a model. Without ">" it cannot end the hidden line that it is written in. */
+const modelName = z.string().regex(/^[\w.:/@#[\]-]{1,100}$/);
+
+/** Who did the work, in `run.json` and `review.json`. `null` always means that nobody knows. */
+export const usedSchema = z.strictObject({
+  runtime: z.enum(["claude-code", "copilot", "opencode"]),
+  /** As `forge.yml` names it, so it can be "auto". */
+  model: modelName.nullable(),
+  /** `null` as long as Forge leaves it to the agent. */
+  effort: z
+    .string()
+    .regex(/^[a-z]{1,20}$/)
+    .nullable(),
+  tokens: tokensSchema.nullable(),
+});
+export type Used = z.infer<typeof usedSchema>;
+
+export const usedBy = (
+  { runtime, model }: { runtime: Runtime; model: string },
+  tokens: Tokens | null,
+): Used => ({ runtime, model: modelName.safeParse(model).data ?? null, effort: null, tokens });
+
+/** `null` when one part is not known, because a sum without it would look like the whole. */
+export function addTokens(all: (Tokens | null)[]): Tokens | null {
+  let sum: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const one of all) {
+    if (!one) return null;
+    sum = {
+      input: sum.input + one.input,
+      output: sum.output + one.output,
+      cacheRead: sum.cacheRead + one.cacheRead,
+      cacheWrite: sum.cacheWrite + one.cacheWrite,
+    };
+  }
+  return all.length > 0 ? sum : null;
+}
+
+const recordSchema = z.strictObject({
+  run: z.int().positive(),
+  attempt: z.int().positive(),
+  round: z.int().min(1).max(3),
+  job: z.enum(["implement", "review"]),
+  used: usedSchema.nullable(),
+  /** How it ended. A review is "ok" when it gave verdicts. */
+  status: z.enum(["ok", "no_changes", "limit_reached", "failed"]).nullable(),
+  usd: z.number().nonnegative().max(1_000_000),
+  /** `false` when it cost more than `usd`, or nobody knows. */
+  whole: z.boolean(),
+  ms: count.nullable(),
+  /** Criteria that the tests of this round proved, and all of the story. Not for a review. */
+  proven: count.nullable(),
+  criteria: count.nullable(),
+});
+/** One run of an agent for a story. It has no text of the story or of the agent. */
+export type RunRecord = z.infer<typeof recordSchema>;
+
+/** One entry for each run of an agent, the oldest first. The last one of the same run counts. */
+export function mergeRecords(records: RunRecord[]): RunRecord[] {
+  const byRun = new Map(
+    records.map((one) => [`${one.run}/${one.attempt}/${one.round}/${one.job}`, one]),
+  );
+  return [...byRun.values()].sort(
+    (a, b) =>
+      a.run - b.run || a.attempt - b.attempt || a.round - b.round || a.job.localeCompare(b.job),
+  );
+}
+
+export const MAX_RECORDS = 60;
+
+/** A line that people do not see. It is right before the line with the costs. */
+export const writeRecords = (records: RunRecord[], max = MAX_RECORDS) =>
+  `<!-- forge:runs ${JSON.stringify(mergeRecords(records).slice(-max))} -->`;
+
+/** Only right before the costs at the end, because the text before that can hold words of an agent. */
+export function readRecords(body: string): RunRecord[] {
+  const [, list = ""] =
+    /(?:^|\n)<!-- forge:runs (\[.*\]) -->\s*<!-- forge:costs \[.*\] -->\s*(?:<!-- forge:proof -->\s*)?$/.exec(
+      body,
+    ) ?? [];
+  try {
+    return z.array(recordSchema).max(MAX_RECORDS).parse(JSON.parse(list));
+  } catch {
+    return [];
+  }
+}

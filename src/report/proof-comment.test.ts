@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { readRecords, usedBy } from "../core/run-record.js";
 import { PROOF_MARKER, type Proof, proofComment } from "./proof-comment.js";
 
 const test = (name: string, criteria: string[], status: "passed" | "failed" = "passed") => ({
@@ -152,7 +153,15 @@ it.each([
       criteria,
       results: report(...all),
       screenshots: { saved: [], skipped, complete: false },
+      costs: [{ run: 100, attempt: 1, usd: 1, whole: true }],
+      records: Array.from({ length: 100 }, (_, i) => ({
+        ...{ run: i + 1, attempt: 1, round: 1, job: "implement", status: "ok" },
+        ...{ usd: 1, whole: true, ms: 1, proven: 1, criteria: 1 },
+        used: usedBy({ runtime: "claude-code", model: "m".repeat(100) }, null),
+      })),
     });
+    // The newest ones always stay.
+    expect(readRecords(text).at(-1)?.run).toBe(100);
     expect(text.length).toBeLessThanOrEqual(65_536);
     expect(rows(text)).toHaveLength(Math.min(criterions, 250));
     expect(text).toMatch(/\d+ more/);

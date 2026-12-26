@@ -111,6 +111,7 @@ it("AC2 works in the checkout with the same prompt and instructions, and leaves 
     summary: "Done.",
     // 12 credits of $0.01.
     costUsd: 0.12,
+    used: { runtime: "copilot", model: "m", effort: null, tokens: null },
     durationMs: expect.any(Number),
   });
   expect(patch).toContain("+new");

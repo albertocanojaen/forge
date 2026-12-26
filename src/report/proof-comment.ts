@@ -3,6 +3,7 @@ import { addCosts, type Cost, costOf, costText, type RunCost, writeCosts } from 
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
 import { codeBlock } from "../core/failure.js";
 import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
+import { MAX_RECORDS, type RunRecord, writeRecords } from "../core/run-record.js";
 import { type Screenshots, SKIP_REASONS } from "../core/screenshots.js";
 import { TEST_PROBLEMS, type TestResults } from "../core/test-report.js";
 import type { WorkItem } from "../core/work-item.js";
@@ -27,6 +28,8 @@ export type Proof = {
   review?: Review | undefined;
   /** Of all runs of this story, with this one. */
   costs?: RunCost[];
+  /** What each agent of those runs did. Only together with `costs`. */
+  records?: RunRecord[];
   /** Only when the agent worked on it more than once. */
   rounds?: {
     /** The one that this proof is about. */
@@ -46,15 +49,15 @@ export type Proof = {
   screenshotsUrl: string | undefined;
 };
 
-/** How much to show: names in one list, characters in one text, and rows. */
-type Limit = { names: number; characters: number; rows: number };
+/** How much to show: names in one list, characters in one text, rows, and runs in the hidden line. */
+type Limit = { names: number; characters: number; rows: number; records: number };
 
 // The first one that fits is used. The last one always fits.
 const LIMITS: Limit[] = [
-  { names: 20, characters: 300, rows: 300 },
-  { names: 5, characters: 150, rows: 300 },
-  { names: 1, characters: 80, rows: 300 },
-  { names: 0, characters: 20, rows: 250 },
+  { names: 20, characters: 300, rows: 300, records: MAX_RECORDS },
+  { names: 5, characters: 150, rows: 300, records: MAX_RECORDS },
+  { names: 1, characters: 80, rows: 300, records: MAX_RECORDS },
+  { names: 0, characters: 20, rows: 250, records: 10 },
 ];
 
 const STATUS = { proven: "✅ proven", failed: "❌ failed", no_proof: "⚠️ no proof" };
@@ -112,6 +115,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     `Tested commit: ${commit}`,
     links.join(" · "),
     proof.answer && `${ANSWER}\n\n${codeBlock(proof.answer)}`,
+    proof.costs && writeRecords(proof.records ?? [], limit.records),
     proof.costs && writeCosts(proof.costs),
     PROOF_MARKER,
   ]

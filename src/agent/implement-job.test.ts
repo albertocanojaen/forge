@@ -269,7 +269,8 @@ it("AC3 writes every change to changes.patch and the result to run.json", async 
     fs.symlinkSync("/etc/hostname", "link");
     ${report()}`);
   expect(code).toBe(0);
-  expect(run).toEqual({ status: "ok", summary: "Done.", costUsd: 0.5, durationMs: 250 });
+  const used = { runtime: "claude-code", model: "some-model", effort: null, tokens: null };
+  expect(run).toEqual({ status: "ok", summary: "Done.", costUsd: 0.5, durationMs: 250, used });
   expect(log).not.toContain("Done.");
 
   const work = git("stash", "create");

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { costText, type RunCost, writeCosts } from "./cost.js";
 import { READY_LABEL } from "./gate.js";
+import { type RunRecord, writeRecords } from "./run-record.js";
 
 export const BLOCKED_LABEL = "forge:blocked";
 
@@ -25,8 +26,10 @@ export function failureComment(input: {
   reason: string | undefined;
   runUrl: string;
   cost?: RunCost | undefined;
+  /** What each agent of this run did. Only together with `cost`. */
+  records?: RunRecord[];
 }): string {
-  const { job, cancelled, runUrl, cost } = input;
+  const { job, cancelled, runUrl, cost, records = [] } = input;
   const again = `remove the label \`${READY_LABEL}\` from this issue and add it again`;
   const reason = cancelled ? undefined : input.reason;
   const why = cancelled
@@ -38,7 +41,7 @@ export function failureComment(input: {
 
 **Next step:** ${reason ? "Solve this" : `Read the log of \`${job}\` in the run`}, then ${again}.
 ${cost ? `\n**Estimated cost:** ${costText(cost)}.\n` : ""}
-[Open the run](${runUrl})${cost ? `\n\n${writeCosts([cost])}` : ""}`;
+[Open the run](${runUrl})${cost ? `\n\n${writeRecords(records)}\n\n${writeCosts([cost])}` : ""}`;
 }
 
 // A line of a stack trace of Node, Java or Python, also when it is inside a JSON string.
