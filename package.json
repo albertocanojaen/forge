@@ -1,6 +1,6 @@
 {
   "name": "getforge",
-  "version": "0.1.0-alpha.10",
+  "version": "0.1.0-beta.1",
   "description": "Turns a labelled GitHub issue into a draft PR with proof for each acceptance criterion",
   "license": "Apache-2.0",
   "homepage": "https://github.com/albertocanojaen/forge#readme",

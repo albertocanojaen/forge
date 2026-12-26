@@ -7,16 +7,18 @@
 
 Forge turns a GitHub issue into a reviewed pull request that proves it is done. You write the acceptance criteria and add a label. Forge runs a coding agent in your own CI, opens a draft PR, and posts one comment that shows each criterion next to the test and screenshot that prove it. A human always merges.
 
-**Status:** alpha, on the way to version 0.1. It works on GitHub with Claude Code, GitHub Copilot or OpenCode. Read the [known limits](#known-limits) before you use it on something that matters.
+**Status:** beta, on the way to version 0.1. It works on GitHub with Claude Code, GitHub Copilot or OpenCode. Read the [known limits](#known-limits) before you use it on something that matters.
 
 ## Install
 
-You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. Forge is not on npm yet, so take the command from the newest of the [releases](https://github.com/albertocanojaen/forge/releases). It looks like this:
+You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. The package has the name `getforge`, and the command is `forge`:
 
 ```sh
-npm install --global https://github.com/albertocanojaen/forge/releases/download/vVERSION/forge.tgz
+npm install --global getforge@beta
 forge --help
 ```
+
+Each of the [releases](https://github.com/albertocanojaen/forge/releases) also has the package as a file, with the command to install it.
 
 ## Use Forge in another repo
 
