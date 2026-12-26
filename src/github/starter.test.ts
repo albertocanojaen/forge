@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { createApi } from "./api.js";
+import { fakeBlockers } from "./blockers.fake.js";
 import { fakeRepo } from "./repo.fake.js";
 import { createStarter, type Group } from "./starter.js";
 
@@ -33,7 +34,15 @@ function setUp(
       comments: { nodes: [] },
     }));
     if (url.endsWith("/graphql")) {
-      const { query } = JSON.parse(String(init?.body));
+      const { query, variables } = JSON.parse(String(init?.body));
+      if (query.includes("issueOrPullRequest")) {
+        const named = (closed: boolean) =>
+          Object.entries(issues).flatMap(([number, { state }]) =>
+            (state === "closed") === closed ? [`o/r#${number}`] : [],
+          );
+        const known = { open: named(false), closed: named(true) };
+        return Response.json(fakeBlockers(variables, known));
+      }
       if (query.includes("states: OPEN"))
         return Response.json({ data: { repository: { issues: { nodes } } } });
       const known = late ? [] : nodes.filter(({ labels }) => labels.nodes.length > 0);
@@ -183,6 +192,22 @@ it.each<[string, Record<string, string>, string]>([
   expect((await starter.backlog(group)).repos[0]?.error).toContain(text);
   expect(await (await start(1)).go()).toMatchObject([{ error: expect.stringContaining(text) }]);
   expect(calls).toEqual([]);
+});
+
+it("AC2 of #198 shows what a story waits for, and does not start it before that is done", async () => {
+  const { starter, group, start, issues, calls } = setUp({
+    1: story("one"),
+    2: story("two", [], `${STORY}\n\n## Blocked by\n\n- #1\n`),
+  });
+  const waits = async () =>
+    (await starter.backlog(group)).repos[0]?.issues.map(({ waitsFor }) => waitsFor);
+  expect(await waits()).toEqual([[], ["#1"]]);
+  const { go } = await start(2);
+  expect(await go()).toMatchObject([{ error: expect.stringContaining("It waits for #1.") }]);
+  expect(calls).toEqual([]);
+  issues[1] = { ...story("one"), state: "closed" };
+  expect((await waits())?.[1]).toEqual([]);
+  expect(await go()).toEqual([{ repo: "o/r", number: 2 }]);
 });
 
 it("AC2 gives the limit of the branch that the run works from", async () => {

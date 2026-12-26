@@ -6,6 +6,7 @@ import { READY_LABEL } from "../core/gate.js";
 import { INIT_PATHS } from "../core/init.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
+import { openBlockers } from "./blockers.js";
 import { hasWorkflow } from "./checks.js";
 import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
@@ -24,6 +25,8 @@ export type BacklogIssue = {
   criteria: WorkItem["criteria"];
   /** What is missing before a run can start. */
   problem?: string | undefined;
+  /** What must be done first, as the issue names it: "#4" or "owner/repo#4". */
+  waitsFor: string[];
   /** An earlier run stopped. */
   stopped: boolean;
 };
@@ -114,17 +117,25 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
       const issues = answer.data?.repository?.issues.nodes;
       if (!issues)
         throw new ExplainedError("GitHub has no such repo, or your login cannot see it.");
+      const open = await openBlockers(
+        api,
+        repo,
+        issues.map(({ body }) => body),
+      );
       return {
         repo,
         ...setup,
-        issues: issues.flatMap((issue) => {
+        issues: issues.flatMap((issue, i) => {
           const labels = issue.labels.nodes.map((label) => label.name);
           const stopped = labels.includes(BLOCKED_LABEL);
           // The page shows these as stories.
           if (labels.includes(READY_LABEL) && !stopped) return [];
           const { number, title, url, body } = issue;
           const digest = digestOf(title, body);
-          return [{ number, title, url, text: body, digest, stopped, ...judge(title, body) }];
+          const waitsFor = open[i] ?? [];
+          return [
+            { number, title, url, text: body, digest, stopped, waitsFor, ...judge(title, body) },
+          ];
         }),
       };
     } catch (error) {
@@ -153,6 +164,12 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
     }
     const { problem } = judge(issue.title, issue.body ?? "");
     if (problem) throw new ExplainedError(problem);
+    const [waitsFor = []] = await openBlockers(api, repo, [issue.body ?? ""]);
+    if (waitsFor.length > 0) {
+      throw new ExplainedError(
+        `It waits for ${waitsFor.join(", ")}. Finish that first, or correct "Blocked by" in the issue.`,
+      );
+    }
     // GitHub starts a run only when the label is new.
     for (const label of [READY_LABEL, BLOCKED_LABEL]) {
       if (issue.labels.some(({ name }) => name === label)) {
