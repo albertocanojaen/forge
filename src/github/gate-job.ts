@@ -2,6 +2,8 @@ import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { FAILURE_FILE } from "../core/failure.js";
 import { runGate } from "../core/gate.js";
+import { createApi } from "./api.js";
+import { openBlockersHere } from "./blockers.js";
 import { createGitHubClient, tokenSchema } from "./client.js";
 
 const envSchema = z.object({
@@ -42,15 +44,19 @@ export async function gateJob(
     return 1;
   }
 
+  const api = createApi({ token: async () => data.GITHUB_TOKEN });
   const result = await runGate({
     event,
     baseSha: data.GITHUB_SHA,
     defaultBranch: data.GITHUB_REF_NAME,
-    github: createGitHubClient({
-      apiUrl: data.GITHUB_API_URL,
-      repo: data.GITHUB_REPOSITORY,
-      token: data.GITHUB_TOKEN,
-    }),
+    github: {
+      ...createGitHubClient({
+        apiUrl: data.GITHUB_API_URL,
+        repo: data.GITHUB_REPOSITORY,
+        token: data.GITHUB_TOKEN,
+      }),
+      openBlockers: (body) => openBlockersHere(api, data.GITHUB_REPOSITORY, body),
+    },
   });
   if (!result.allowed) {
     log(result.reason);
