@@ -147,6 +147,23 @@ const answer: typeof fetch = async (address, init) => {
       { full_name: "o/site", private: false, archived: false },
     ]);
   }
+  if (/\/runs\/7[01]\/jobs\?/.test(path)) {
+    const job = (name: string, status = "completed", conclusion: string | null = "success") => ({
+      ...{ name: `forge / ${name}`, status, conclusion },
+      html_url: `${web}/actions/runs/71/job/${name.length}`,
+      started_at: "2026-01-03T00:00:00Z",
+      completed_at: status === "completed" ? "2026-01-03T00:01:05Z" : null,
+    });
+    const first = [job("build"), job("gate")];
+    const jobs = github.running
+      ? [...first, job("implement", "in_progress", null)]
+      : [...first, job("implement"), job("publish"), job("verify"), job("report")];
+    return Response.json({ jobs });
+  }
+  if (path.includes("/pulls/12/files")) {
+    const file = { filename: "src/cart.ts", status: "added", additions: 2, deletions: 0 };
+    return Response.json([{ ...file, patch: "+<img src=x onerror=alert(1)>" }]);
+  }
   if (path.includes("/actions/runs?")) {
     const run = {
       html_url: `${web}/actions/runs/71`,
@@ -353,6 +370,27 @@ test("AC2 AC3 shows a run that ends, with its proof and links, without a reload"
     "href",
     `${web}/actions/runs/71`,
   );
+});
+
+test("shows the steps on GitHub while they run, and what changed at the end", async ({ page }) => {
+  withShop();
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const steps = page.getByRole("list", { name: "Steps on GitHub" }).getByRole("listitem");
+  await expect(steps).toHaveCount(6);
+  await expect(steps.nth(1)).toContainText("Check the story1 min 5 sDone");
+  await expect(steps.nth(2)).toContainText("Running");
+  await expect(steps.nth(3)).toContainText("Waiting");
+  await expect(page.getByRole("link", { name: "Log of Write the code" })).toHaveAttribute(
+    "href",
+    `${web}/actions/runs/71/job/9`,
+  );
+  await expect(page.getByText("Changed files")).toHaveCount(0);
+  github.running = false;
+  await page.clock.runFor(11_000);
+  await expect(steps.last()).toContainText("Report the proof1 min 5 sDone");
+  await page.getByRole("list", { name: "Changed files" }).getByText("src/cart.ts").click();
+  await expect(page.getByText("+<img src=x onerror=alert(1)>")).toBeVisible();
 });
 
 test("AC2 says why a run stopped, and shows a title as text", async ({ page }) => {

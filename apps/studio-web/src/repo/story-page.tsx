@@ -19,7 +19,8 @@ import { Signal } from "../components/sidebar.js";
 import { repoLink } from "../links.js";
 import { MergeButton } from "../pulls/merge-button.js";
 import { useMergeActions, useMerges } from "../pulls/merges.js";
-import { needsYou, STATES, useStories } from "./state.js";
+import { ChangedFiles, Workflow } from "./session.js";
+import { isWorking, needsYou, STATES, useStories } from "./state.js";
 import { provenOf } from "./stories-view.js";
 
 /** One story: what it had to do, what proves it, and what the person can do now. */
@@ -44,7 +45,7 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
       </Page>
     );
   }
-  const { title, state, pull, reason, proof } = story;
+  const { title, state, pull, run, reason, proof } = story;
   return (
     <div className="flex flex-1 @max-lg:flex-col">
       <Page className="min-w-0 @max-lg:flex-none">
@@ -64,6 +65,9 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
           </Section>
         )}
         {proof && proof.criteria.length > 0 && <Criteria criteria={proof.criteria} />}
+        {run && <Workflow repo={repo} run={run.url} active={isWorking(story)} />}
+        {/* A run that ends can have changed them. */}
+        {pull && <ChangedFiles key={state} repo={repo} pull={pull.number} />}
       </Page>
       <Decision repo={repo} story={story} onStop={reload} />
     </div>
