@@ -16,6 +16,11 @@ export type GateGitHub = {
   branchTip(branch: string): Promise<string | undefined>;
   /** The open PRs of a branch in this repo. */
   openPullRequests(branch: string): Promise<OpenPullRequest[]>;
+  /**
+   * What the text of an issue names under "Blocked by" and is still open, such as "#4". Only in this
+   * repo, because the token of the job cannot see other private ones.
+   */
+  openBlockers(body: string): Promise<string[]>;
 };
 
 export type GateInput = {
@@ -106,6 +111,20 @@ export async function runGate(input: GateInput): Promise<GateResult> {
     }
     return refuse(
       `Forge did not start, because it could not read \`forge.yml\` or this issue. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
+    );
+  }
+
+  let waitsFor: string[];
+  try {
+    waitsFor = await github.openBlockers(issue.body ?? "");
+  } catch {
+    return refuse(
+      `Forge did not start, because it could not check what this issue waits for. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
+    );
+  }
+  if (waitsFor.length > 0) {
+    return refuse(
+      `Forge did not start, because this issue waits for ${waitsFor.join(", ")}. Finish that first, or correct "Blocked by" in the issue. Then remove the label \`${READY_LABEL}\` and add it again.`,
     );
   }
 

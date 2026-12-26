@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:f
 import { dirname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
+import { watchForCrash } from "./core/crash.js";
 import { ExplainedError } from "./core/failure.js";
 import { INIT_PATHS, planInit, restrictionsWorkflow } from "./core/init.js";
 import { mcpFiles, mcpRules } from "./core/mcp.js";
@@ -107,7 +108,14 @@ export async function scaffold(options: ScaffoldOptions): Promise<string> {
     })
     .parse(parse(config));
   // The command of `forge.yml`, as a run starts it. It has no text of the plan.
-  await run("sh", ["-c", app.test], folder);
+  const test = () => run("sh", ["-c", app.test], folder);
+  try {
+    await test();
+  } catch (error) {
+    if (!(error instanceof CrashError)) throw error;
+    onStep("Running its tests once more, because Node itself crashed");
+    await test();
+  }
   for (const path of [app.junit].flat()) {
     const xml = text(path);
     const report = xml === undefined ? undefined : parseJUnit(xml);
@@ -157,6 +165,9 @@ async function initFiles(folder: string, own: Package, text: (path: string) => s
 
 const TIME_LIMIT = 300_000;
 
+/** Node itself crashed, so another try can go well. */
+export class CrashError extends ExplainedError {}
+
 export const runProgram: Run = (program, args, cwd) =>
   new Promise((resolve, reject) => {
     const child = spawn(program, args, {
@@ -165,9 +176,11 @@ export const runProgram: Run = (program, args, cwd) =>
       timeout: TIME_LIMIT,
     });
     let output = "";
+    const watch = watchForCrash();
     for (const stream of [child.stdout, child.stderr]) {
       stream.setEncoding("utf8").on("data", (text: string) => {
         output = (output + text).slice(-2_000);
+        watch.read(text);
       });
     }
     const fail = (reason: string) =>
@@ -177,5 +190,14 @@ export const runProgram: Run = (program, args, cwd) =>
         ),
       );
     child.on("error", ({ message }) => fail(`could not start: ${message}.`));
-    child.on("close", (code) => (code === 0 ? resolve() : fail(`failed: ${output.trim()}\n`)));
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else if (watch.crashed()) {
+        reject(
+          new CrashError(
+            `Node itself crashed in \`${program}\`, which says nothing about the project. Try again.`,
+          ),
+        );
+      } else fail(`failed: ${output.trim()}\n`);
+    });
   });

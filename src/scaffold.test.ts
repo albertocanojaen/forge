@@ -130,6 +130,27 @@ it("AC5 of #115 says which program failed, and why", async () => {
   await expect(make(run)).rejects.toThrow(/failed: broken/);
 });
 
+it("runs the tests of the project once more when Node itself crashed, and not a third time", async () => {
+  const crash = "echo '# Fatal error in , line 0'; echo '# Check failed: x'; exit 1";
+  const { run: works } = fakes({ "reports/junit.xml": PASSED });
+  const crashing = (times: number) => {
+    let tests = 0;
+    const run: Run = async (program, args, folder) => {
+      if (program === "sh" && ++tests <= times) await runProgram("sh", ["-c", crash], folder);
+      else await works(program, args, folder);
+    };
+    return { run, tests: () => tests };
+  };
+  const once = crashing(1);
+  const steps: string[] = [];
+  await make(once.run, "web", [], (step) => steps.push(step));
+  expect(once.tests()).toBe(2);
+  expect(steps.at(-1)).toContain("once more");
+  const always = crashing(9);
+  await expect(make(always.run)).rejects.toThrow("Node itself crashed");
+  expect(always.tests()).toBe(2);
+});
+
 const productFiles = (parts: string[]) =>
   Object.fromEntries(
     ["apps/api", "packages/db", ...(parts.includes("web") ? ["apps/web", "tests"] : [])].map(

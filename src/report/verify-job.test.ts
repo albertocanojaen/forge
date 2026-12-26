@@ -130,6 +130,37 @@ it.each([
   expect(await verify(app)).toMatchObject({ code: 0, results: { problem } });
 });
 
+const CRASH = "echo '# Fatal error in , line 0'; echo '# Check failed: jit_page.has_value().'";
+
+it("runs the tests once more when Node itself crashed, and counts only the second time", async () => {
+  // The crash also makes a test fail in the first file, as the test runner of Node does.
+  const test = `[ -e again ] && { ${save("good.xml")}; exit 0; }; touch again; ${save("bad.xml")}; ${CRASH}; exit 1`;
+  const result = await verify({ test });
+  expect(result).toMatchObject({ code: 0, results: { report: good } });
+  expect(result.log).toContain("They run once more");
+});
+
+it("names no failed test after two crashes, so that no agent works on it, and does not try again", async () => {
+  const test = `echo x >> count; ${save("bad.xml")}; ${CRASH} >&2; exit 1`;
+  expect(await verify({ test })).toMatchObject({ code: 0, results: { problem: "crashed" } });
+  expect(readFileSync(at("checkout/count"), "utf8")).toBe("x\nx\n");
+});
+
+it("shows a test that fails after a crash, and runs nothing again without one", async () => {
+  const later = `[ -e again ] || { touch again; ${CRASH}; exit 1; }; ${save("bad.xml")}; exit 1`;
+  expect((await verify({ test: later })).results).toMatchObject({ report: { failed: 1 } });
+  const fails = `echo x >> count; ${save("bad.xml")}; exit 1`;
+  expect((await verify({ test: fails })).results).toMatchObject({ report: { failed: 1 } });
+  expect(readFileSync(at("checkout/count"), "utf8")).toBe("x\n");
+});
+
+it("does not wait for a process that left the group and keeps the output open", async () => {
+  const start = Date.now();
+  const result = await verify({ test: `setsid sleep 8 & ${save("good.xml")}` });
+  expect(result.results).toEqual({ report: expect.objectContaining(good) });
+  expect(Date.now() - start).toBeLessThan(6_000);
+});
+
 const PACKAGES = { junit: "{apps,packages}/*/j.xml" };
 const both = "cp good.xml packages/a/j.xml; cp bad.xml apps/b/j.xml";
 
