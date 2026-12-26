@@ -6,6 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import { AGENT_SECRETS } from "../core/agent-run.js";
 import { type Config, parseConfig } from "../core/config.js";
+import { watchForCrash } from "../core/crash.js";
 import {
   SCREENSHOT_LIMITS,
   SCREENSHOTS_FILE,
@@ -33,6 +34,8 @@ const SECRETS = [...Object.values(AGENT_SECRETS), "GITHUB_TOKEN", "GH_TOKEN"];
 /** How many paths one line of the log names. */
 const MAX_LISTED = 20;
 const MINUTE = 60_000;
+/** How long the last output of a command can take after its end. */
+const REST_MS = 1_000;
 
 export type VerifyOptions = {
   environment: NodeJS.ProcessEnv;
@@ -86,7 +89,7 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     const ended = await runCommand(command, checkout, commandEnvironment(environment), timeoutMs);
     toRunner(`\n::${pause}::`);
     log(`The command ${ended.ok ? "went well" : ended.reason}.`);
-    return ended.ok;
+    return ended;
   };
   const collect = (testsOk: boolean, since: number, expected: string[]): TestResults => {
     let files: JUnitFiles;
@@ -120,13 +123,24 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   let results: TestResults;
   /** When the tests started, or `undefined` when they did not. */
   let since: number | undefined;
-  if (await run(app.install, limits.installMs)) {
+  const test = async (timeoutMs: number): Promise<TestResults> => {
     // The branch can hold old or made-up files, which would count when the tests write none.
     const expected = removeJUnitFiles({ checkout, junit: app.junit });
     // The clock of the file system is a few milliseconds behind, so leave a gap around this moment.
     since = Date.now() + 10;
     await wait(30);
-    results = collect(await run(app.test, limits.testMs), since, expected);
+    const { ok, crashed } = await run(app.test, timeoutMs);
+    return !ok && crashed ? problem("crashed") : collect(ok, since, expected);
+  };
+  if ((await run(app.install, limits.installMs)).ok) {
+    const end = Date.now() + limits.testMs;
+    results = await test(limits.testMs);
+    const left = end - Date.now();
+    // Else a story would fail, or the agent would work on it again, for a mistake of Node.
+    if ("problem" in results && results.problem === "crashed" && left > 0) {
+      log("Node itself crashed, which says nothing about the tests. They run once more.");
+      results = await test(left);
+    }
   } else {
     results = problem("install_failed");
   }
@@ -220,15 +234,22 @@ function runCommand(
   cwd: string,
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
-): Promise<{ ok: boolean; reason: string }> {
+): Promise<{ ok: boolean; reason: string; crashed: boolean }> {
   return new Promise((resolve) => {
     // Its own process group, so that everything it starts can be stopped with it.
     const child = spawn("bash", ["-e", "-o", "pipefail", "-c", command], {
       cwd,
       env,
       detached: true,
-      stdio: ["ignore", 2, 2],
+      stdio: ["ignore", "pipe", "pipe"],
     });
+    const watch = watchForCrash();
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on("data", (part: Buffer) => {
+        process.stderr.write(part);
+        watch.read(part.toString("latin1"));
+      });
+    }
     const stop = () => {
       try {
         if (child.pid) process.kill(-child.pid, "SIGKILL");
@@ -236,15 +257,21 @@ function runCommand(
         // The group is already gone.
       }
     };
+    const closed = new Promise((done) => child.once("close", done));
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
     }, timeoutMs);
-    const end = (ok: boolean, reason: string) => {
+    const end = async (ok: boolean, reason: string) => {
       clearTimeout(timer);
       stop();
-      resolve({ ok, reason });
+      // A process that left the group can keep the output open, so do not wait long for the rest.
+      await Promise.race([closed, wait(REST_MS)]);
+      // Nothing may come later, when the runner reads the output as commands again.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      resolve({ ok, reason, crashed: watch.crashed() });
     };
     child.on("error", (error) => end(false, `could not start: ${error.message}`));
     child.on("exit", (code) =>
