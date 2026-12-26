@@ -76,7 +76,7 @@ jobs:
   gate:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write
@@ -85,6 +85,8 @@ jobs:
       # From forge.yml of the base commit, never from the issue.
       agent: ${{ steps.gate.outputs.agent }}
       artifact: ${{ steps.save.outputs.artifact-id }}
+      # The earlier work of the agent, when a person sent a message about it. Otherwise empty.
+      earlier: ${{ steps.earlier.outputs.artifact-id }}
       # The branch that the run works from, and one commit of it for all jobs, also when it moves.
       base_branch: ${{ steps.gate.outputs.base_branch }}
       base_sha: ${{ steps.gate.outputs.base_sha }}
@@ -116,6 +118,12 @@ jobs:
           name: work-item
           path: work-item.json
           if-no-files-found: error
+      - id: earlier
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: earlier-work
+          path: changes.patch
+          if-no-files-found: ignore
       - id: explain
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -132,6 +140,8 @@ jobs:
       contents: read
     outputs:
       artifact: ${{ steps.save.outputs.artifact-id }}
+    env:
+      LAST_WORK: ${{ needs.gate.outputs.earlier }}
     steps: &implement
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -146,7 +156,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.gate.outputs.artifact }}
-      # Only in a later round. In their own folder, so that they cannot replace the work item.
+      # Only in a later round, or after a message of a person. In their own folder, so that they
+      # cannot replace the work item.
       - if: env.LAST_WORK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

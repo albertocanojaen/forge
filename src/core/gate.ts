@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type Config, ConfigError, parseConfig, type Runtime } from "./config.js";
+import { messagesIn } from "./messages.js";
 import { type OpenPullRequest, openPullsProblem, workBranch } from "./open-pulls.js";
 import { budgetOf } from "./rounds.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
@@ -35,7 +36,8 @@ export type GateInput = {
 /**
  * The run works from `workItem.baseSha`, a commit of `baseBranch`, and its PR goes to that branch.
  * `runtime` is the agent in the `forge.yml` of that commit, and `review` says if a second one judges
- * the result. `budget` is in dollars for all rounds, when the agent has such a limit.
+ * the result. `budget` is in dollars for all rounds, when the agent has such a limit. `goOn` when a
+ * person sent a message about the work on the open PR, so the agent starts from that work.
  */
 export type GateResult =
   | {
@@ -45,6 +47,7 @@ export type GateResult =
       runtime: Runtime;
       review: boolean;
       budget?: number | undefined;
+      goOn: boolean;
     }
   | { allowed: false; reason: string };
 
@@ -140,7 +143,8 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   }
   const problem = openPullsProblem(pulls, branch, baseBranch);
   if (problem) return refuse(`Forge did not start. ${problem}`);
-  return { allowed: true, workItem, baseBranch, runtime, review, budget };
+  const goOn = pulls.length > 0 && messagesIn(issue.body ?? "").length > 0;
+  return { allowed: true, workItem, baseBranch, runtime, review, budget, goOn };
 }
 
 const agentOf = ({ agent, review }: Config) => ({

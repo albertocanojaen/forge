@@ -21,6 +21,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { parseConfig } from "./core/config.js";
+import { addMessage } from "./core/messages.js";
 import { PROOF_MARKER } from "./report/proof-comment.js";
 
 const repo = join(import.meta.dirname, "..");
@@ -286,6 +287,8 @@ it("AC2 every job works from the commit that the gate fixed, and none from the c
     base_branch: expression("steps.gate.outputs.base_branch"),
     base_sha: expression("steps.gate.outputs.base_sha"),
     budget: expression("steps.gate.outputs.budget"),
+    // An artifact with a patch of Forge on the base commit, and no other commit.
+    earlier: expression("steps.earlier.outputs.artifact-id"),
     failure: expression("steps.explain.outputs.artifact-id"),
     review: expression("steps.gate.outputs.review"),
   });
@@ -600,6 +603,8 @@ type Scenario = {
   refuse?: string;
   /** Nobody pushes to the branch during the run. */
   alone?: boolean;
+  /** What a person wants after an earlier run, whose work is on an open pull request. */
+  message?: string;
 };
 
 const PNG = Buffer.from("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1").toString("base64");
@@ -620,6 +625,7 @@ async function runWorkflow(scenario: Scenario = {}) {
     lose,
     refuse,
     alone,
+    message,
   } = scenario;
   const root = mkdtempSync(join(tmpdir(), "forge-workflow-test-"));
   const at = (...path: string[]) => join(root, ...path);
@@ -686,6 +692,21 @@ async function runWorkflow(scenario: Scenario = {}) {
       commit({ "forge.yml": staging, "AGENTS.md": "rules of staging\n" });
     }
     git("clone", "--quiet", "--bare", "work", "o/r.git");
+    if (message) {
+      const { name, email } = {
+        name: "github-actions[bot]",
+        email: "41898282+github-actions[bot]@users.noreply.github.com",
+      };
+      git("clone", "--quiet", "o/r.git", "earlier");
+      writeFileSync(at("earlier/a.txt"), "first\n");
+      const who = ["-c", `user.name=${name}`, "-c", `user.email=${email}`];
+      git(...who, "-C", "earlier", "commit", "--quiet", "--all", "-m", "x\n\nForge-Issue: 9");
+      writeFileSync(at("earlier/person.txt"), "mine\n");
+      git("-C", "earlier", "add", "--all");
+      git("-C", "earlier", "commit", "--quiet", "--message", "by a person");
+      git("-C", "earlier", "push", "--quiet", "origin", "HEAD:refs/heads/forge/issue-9");
+      opened.push({ number: 41, base: { ref: "main" }, head: OWN_HEAD });
+    }
     // The repo of Forge, which is another one.
     git("init", "--quiet", "--initial-branch=main", "forge");
     git("-C", "forge", "commit", "--quiet", "--allow-empty", "--message", "forge");
@@ -698,6 +719,7 @@ async function runWorkflow(scenario: Scenario = {}) {
       title: code,
       body: `## Story\n${code}\n## Acceptance criteria\n- AC1: ${code}`,
     };
+    if (message) issue.body = addMessage(issue, message, new Date());
     const label = { name: "forge:ready" };
     const event = { action: "labeled", label, issue, sender: { id: 7, login: "ana" } };
     writeFileSync(at("event.json"), JSON.stringify(event));
@@ -901,6 +923,9 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       ),
       writes: writes.map(({ url }) => url),
       bodies: writes.map(({ body }): unknown => (body ? JSON.parse(body) : undefined)),
+      files: pushed
+        ? git("--git-dir", "o/r.git", "ls-tree", "--name-only", "forge/issue-9").split("\n")
+        : undefined,
       text: pushed ? git("--git-dir", "o/r.git", "show", "forge/issue-9~1:a.txt") : undefined,
     };
   } finally {
@@ -991,6 +1016,27 @@ console.log('{"type":"result","subtype":"success","is_error":false,"total_cost_u
   expect(bodies[0]).toMatchObject({ base: "staging", body: expect.stringContaining("by hand") });
   // Only the tests of the fixed commit pass.
   expect(JSON.stringify(bodies[1])).toContain("0 failed, 1 passed");
+}, 60_000);
+
+it("goes on from the earlier work after a message, and keeps the commits of people", async () => {
+  const claude = `const fs = require("node:fs");
+const prompt = fs.readFileSync(0, "utf8");
+if (fs.readFileSync("a.txt", "utf8") !== "first\\n" || fs.existsSync("person.txt")) process.exit(1);
+if (!prompt.includes("Make it new") || !prompt.includes("Your earlier work")) process.exit(1);
+fs.writeFileSync("a.txt", "new\\n");
+console.log('{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0,"result":"It is new now."}');`;
+  const { errors, writes, bodies, text, files } = await runWorkflow({
+    message: "Make it new.",
+    programs: { claude },
+  });
+  expect(errors).toEqual([]);
+  expect(text).toBe("new");
+  expect(files).toEqual(["a.txt", "person.txt"]);
+  expect(writes).toEqual([
+    "POST /repos/o/r/issues/41/comments",
+    "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
+  ]);
+  expect(JSON.stringify(bodies[0])).toContain("It is new now.");
 }, 60_000);
 
 it("AC1 AC2 AC4 AC5 updates the proof of an earlier run on the pull request", async () => {
