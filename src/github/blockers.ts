@@ -49,6 +49,13 @@ export async function openBlockers(api: Api, repo: string, bodies: string[]): Pr
   return named.map((links) => links.filter((link) => !done.has(keyOf(link))));
 }
 
+/** Only the blockers in the same repo, for a token that cannot see other private repos. */
+export async function openBlockersHere(api: Api, repo: string, body: string): Promise<string[]> {
+  const own = `${repo}#`.toLowerCase();
+  const [open = []] = await openBlockers(api, repo, [body]);
+  return open.filter((link) => link.startsWith("#") || link.toLowerCase().startsWith(own));
+}
+
 /** The names come from the text of an issue, so they are only in the variables. */
 function queryFor(count: number): string {
   const all = Array.from({ length: count }, (_, i) => i);

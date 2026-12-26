@@ -51,7 +51,7 @@ One workflow with six jobs, and a seventh that a repo can turn on. Each job is o
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
-| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue, writes `work-item.json` | Read contents and pull requests, write issues | The project token, only in its last step |
+| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue and what it waits for, writes `work-item.json` | Read contents and pull requests, write issues | The project token, only in its last step |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
@@ -245,7 +245,7 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 
 ### Work through the backlog
 
-An issue with something open under "Blocked by" cannot be chosen in the backlog. The page shows what it waits for, and the server checks it again before the start. A blocker is done when its issue is closed or its PR is merged. One that the login cannot see counts as open. The label `forge:ready`, added by hand on GitHub, does not check this.
+An issue with something open under "Blocked by" cannot be chosen in the backlog. The page shows what it waits for, and the server checks it again before the start. A blocker is done when its issue is closed or its PR is merged. One that the login cannot see counts as open. When a person adds the label `forge:ready` by hand on GitHub, the `gate` job checks it too, but only for blockers in the same repo, because its token cannot see other private ones.
 
 In the backlog of a repo, a person chooses a sprint, the most for 24 hours and the most open PRs of Forge. The service then looks every five minutes and adds `forge:ready` to at most one story, with the login of that person. The settings are under `autopilot` in `~/.config/forge/config.yaml`.
 

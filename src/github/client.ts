@@ -76,7 +76,7 @@ const PAGE = 100;
 
 export function createGitHubClient(
   options: ClientOptions,
-): GateGitHub & PublishGitHub & ReportGitHub {
+): Omit<GateGitHub, "openBlockers"> & PublishGitHub & ReportGitHub {
   const { apiUrl, repo, token, fetch: send = fetch, timeoutMs = 10_000 } = options;
 
   /** Gives the status and text, or rejects on a network error, a redirect or a timeout. */

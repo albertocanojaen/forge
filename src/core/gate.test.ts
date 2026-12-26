@@ -36,6 +36,7 @@ async function gate(event: unknown, github: Partial<GateGitHub> = {}) {
         calls.push(`pulls ${branch}`);
         return [];
       },
+      openBlockers: async () => [],
       ...github,
     },
   });
@@ -98,6 +99,28 @@ it("AC3 refuses an issue without criteria and shows how to write them", async ()
   expect(result.allowed).toBe(false);
   expect(reason).toContain("no acceptance criteria");
   expect(reason).toContain("## Acceptance criteria\n\n- AC1: Given");
+});
+
+it("refuses an issue that waits for another one, also when a person added the label by hand", async () => {
+  const asked: string[] = [];
+  const text = `${body}\n\n## Blocked by\n\n- #4\n- #5`;
+  const { result, calls, reason } = await gate(eventWith({ body: text }), {
+    openBlockers: async (given) => {
+      asked.push(given);
+      return ["#4", "#5"];
+    },
+  });
+  expect(result.allowed).toBe(false);
+  expect(asked).toEqual([text]);
+  expect(reason).toContain("waits for #4, #5. Finish that first");
+  expect(calls).not.toContain("pulls forge/issue-6");
+});
+
+it("does not start when nobody can say if a blocker is done", async () => {
+  const { result, reason } = await gate(eventWith(), { openBlockers: fail });
+  expect(result.allowed).toBe(false);
+  expect(reason).toContain("could not check what this issue waits for");
+  expect(reason).not.toContain("secret");
 });
 
 const fail = async () => {

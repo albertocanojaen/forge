@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { createApi } from "./api.js";
 import { fakeBlockers } from "./blockers.fake.js";
-import { openBlockers } from "./blockers.js";
+import { openBlockers, openBlockersHere } from "./blockers.js";
 
 const after = (...links: string[]) =>
   `## Blocked by\n\n${links.map((one) => `- ${one}`).join("\n")}\n`;
@@ -46,4 +46,10 @@ it("asks nothing without blockers, and at most for 50 at once", async () => {
 it("does not guess when GitHub gives no answer", async () => {
   const { api } = setUp({}, { data: null, errors: [{ message: "x" }] });
   await expect(openBlockers(api, "o/r", [after("#1")])).rejects.toThrow("did not say");
+});
+
+it("leaves out other repos for a job, which cannot see the private ones", async () => {
+  const { api } = setUp({ open: ["o/r#1", "o/r#2"], closed: ["o/r#3"] });
+  const body = after("#1", "O/r#2", "#3", "x/private#4", "o/r-two#5");
+  expect(await openBlockersHere(api, "o/r", body)).toEqual(["#1", "O/r#2"]);
 });
