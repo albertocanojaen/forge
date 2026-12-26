@@ -31,9 +31,25 @@ Your contribution gets the license of this repo, [Apache-2.0](LICENSE).
 
 ## Make a release
 
-Forge is not on npm yet. To make a GitHub pre-release with the package:
+For the maintainer. What people get is on GitHub and on npm, as `getforge`.
 
-1. Set `version` in `package.json`, for example `0.1.0-alpha.1`, and merge that to `main`.
-2. Push a tag with the same version: `git fetch origin && git tag v0.1.0-alpha.1 origin/main && git push origin v0.1.0-alpha.1`
+1. In `CHANGELOG.md`, change "Unreleased" to the version, for example `0.1.0-beta.1`. Set the same `version` in `package.json`, and merge both to `develop` and then to `main`.
+2. Push a tag with that version: `git fetch origin && git tag v0.1.0-beta.1 origin/main && git push origin v0.1.0-beta.1`
+3. The workflow Release makes the GitHub release and stages the package on npm. Look at it on npmjs.com under "Staged Packages", and approve it with your second factor. Nobody can install it from npm before that.
 
-The pre-release shows the command that installs it.
+A version such as `0.1.0-beta.1` gets the tag `beta` on npm, so people install it with `getforge@beta`. Only a version without such an ending gets `latest`.
+
+### Connect npm (once)
+
+You need an account on npmjs.com with two-factor login, and npm 11.15 or newer. No token goes to GitHub.
+
+1. Take `forge.tgz` from a run of the workflow, or make it with `pnpm pack --out forge.tgz`, and run `npm login`.
+2. Reserve the name: `npm stage publish ./forge.tgz --tag beta`. This makes a public placeholder with the version `0.0.0-stage`. Reject the staged version on npmjs.com, because the real one must come from GitHub.
+3. Allow the workflow to stage, and nothing else:
+
+   ```sh
+   npm trust github getforge --repo albertocanojaen/forge --file release.yml --allow-stage-publish
+   ```
+
+4. Push the tag of a release within two days. After that npm forgets a connection that was never used, and step 3 is needed again.
+5. When it worked, choose "Require two-factor authentication and disallow tokens" in the settings of the package, under "Publishing access".

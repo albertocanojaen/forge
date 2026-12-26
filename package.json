@@ -1,9 +1,14 @@
 {
-  "name": "forge",
+  "name": "getforge",
   "version": "0.1.0-alpha.10",
-  "private": true,
   "description": "Turns a labelled GitHub issue into a draft PR with proof for each acceptance criterion",
   "license": "Apache-2.0",
+  "homepage": "https://github.com/albertocanojaen/forge#readme",
+  "bugs": "https://github.com/albertocanojaen/forge/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/albertocanojaen/forge.git"
+  },
   "type": "module",
   "packageManager": "pnpm@12.30.1",
   "engines": {
