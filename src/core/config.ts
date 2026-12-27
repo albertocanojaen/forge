@@ -52,6 +52,7 @@ const junitPath = text.superRefine((path, context) => {
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 const effortNames = EFFORTS.map((name) => `"${name}"`).join(", ");
+const NO_EFFORT = `only for "runtime: claude-code", where it can be ${effortNames}. Remove it`;
 
 const timeout = z.int().positive().default(30);
 /** Each agent has only the limits that it can enforce, so none is ignored without a word. */
@@ -98,7 +99,13 @@ const agentSchema = z.discriminatedUnion(
   },
 );
 
-const configSchema = z.strictObject({
+/** What the reviewer has of its own. The rest, also its limits, comes from `agent`. */
+const reviewerSchema = z.strictObject({
+  model: text.optional(),
+  effort: z.enum(EFFORTS).optional(),
+});
+
+const fileSchema = z.strictObject({
   version: z.literal(1).default(1),
   /** Counts only in the `forge.yml` of the default branch. The gate is the only one that reads it. */
   base_branch: branchName.optional(),
@@ -120,16 +127,31 @@ const configSchema = z.strictObject({
     })
     .prefault({}),
   /** A second agent run that judges each criterion. Off by default, because it costs money too. */
-  review: z.boolean().default(false),
+  review: z
+    .union([z.boolean(), reviewerSchema], {
+      error: `use true, false, or only "model" and "effort", where effort is one of ${effortNames}`,
+    })
+    .default(false),
   /** What always holds in this project. A change that breaks one is not published. */
   restrictions: restrictionsSchema.default([]),
+});
+
+const withReviewer = ({ agent, review }: Pick<z.infer<typeof fileSchema>, "agent" | "review">) =>
+  agentSchema.safeParse({ ...agent, ...(typeof review === "object" && review) });
+
+/** The reviewer must be right for the same agent, because it runs with the same program and key. */
+const configSchema = fileSchema.superRefine((config, context) => {
+  for (const issue of withReviewer(config).error?.issues ?? []) {
+    const isKey = issue.code === "unrecognized_keys";
+    const path = ["review", ...(isKey ? issue.keys : issue.path)];
+    context.addIssue({ code: "custom", path, message: isKey ? NO_EFFORT : issue.message });
+  }
 });
 
 export type Config = z.infer<typeof configSchema>;
 export type Runtime = Config["agent"]["runtime"];
 export const RUNTIMES: Runtime[] = ["claude-code", "copilot", "opencode", "codex"];
 
-const NO_EFFORT = `only for "runtime: claude-code", where it can be ${effortNames}. Remove it`;
 /** Settings that only another agent has, and what to do about it. */
 const OTHER_SETTINGS = new Map([
   ...RUNTIMES.filter((name) => name !== "claude-code").map(
@@ -152,6 +174,11 @@ const OTHER_SETTINGS = new Map([
   ["codex max_steps", 'only for "runtime: opencode". Use max_tokens'],
 ]);
 
+/** The agent of the review: the one that writes, with what `review` changes. */
+export function reviewerOf(config: Pick<Config, "agent" | "review">): Config["agent"] {
+  return withReviewer(config).data ?? config.agent;
+}
+
 export class ConfigError extends Error {
   override name = "ConfigError";
 }
@@ -169,6 +196,7 @@ export function parseConfig(source: string | undefined): Config {
   const example = {
     ...configSchema.parse({ agent: { runtime, ...effort } }),
     guardrails: { protected_paths: ["infra/**"] },
+    review: runtime !== "claude-code" || { model: "claude-haiku-5-5", effort: "medium" },
     restrictions: [
       {
         id: "web-without-database",

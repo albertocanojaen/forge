@@ -83,3 +83,12 @@ it.each([
 it("AC2 does not write over a file that is not valid", () => {
   expect(() => editConfig("a: 1", valuesOf(""))).toThrow("a: unknown key");
 });
+
+it("keeps the model of the reviewer, but not for another agent", () => {
+  const source = "agent:\n  max_usd: 2\nreview: { model: claude-haiku-5-5 } # cheap\n";
+  const { agent, app } = parseConfig(source);
+  const same = editConfig(source, { agent: { ...agent, model: "claude-opus-5-6" }, app });
+  expect(same).toContain("review: { model: claude-haiku-5-5 } # cheap");
+  const { agent: codex } = parseConfig("agent: { runtime: codex }");
+  expect(parseConfig(editConfig(source, { agent: codex, app })).review).toBe(true);
+});

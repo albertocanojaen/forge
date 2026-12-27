@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { BUILT_IN_PROTECTED_PATHS, ConfigError, parseConfig } from "./config.js";
+import { BUILT_IN_PROTECTED_PATHS, ConfigError, parseConfig, reviewerOf } from "./config.js";
 
 const builtIn = [
   ".github/**",
@@ -240,5 +240,44 @@ describe("base_branch", () => {
     const message = errorFor(`base_branch: "${name}"`);
     expect(message).toContain("- base_branch: ");
     expect(message).toContain("base_branch: staging");
+  });
+});
+
+describe("the reviewer", () => {
+  const reviewer = (source: string) => reviewerOf(parseConfig(source));
+
+  it.each(["true", "false"])("AC2 of #230 reads review: %s as before", (value) => {
+    const config = parseConfig(`agent: { effort: high }\nreview: ${value}`);
+    expect(config.review).toBe(value === "true");
+    expect(reviewerOf(config)).toEqual(config.agent);
+  });
+
+  it("AC1 of #230 takes what is missing from the agent", () => {
+    const agent = "agent: { model: big, effort: high, max_usd: 3 }\n";
+    const both = { effort: "high", max_usd: 3 };
+    expect(reviewer(`${agent}review: { model: small }`)).toMatchObject({ ...both, model: "small" });
+    expect(reviewer(`${agent}review: { effort: low }`)).toMatchObject({
+      model: "big",
+      effort: "low",
+    });
+    expect(reviewer("agent: { runtime: copilot }\nreview: { model: x }")).toMatchObject({
+      ...{ runtime: "copilot", model: "x", max_credits: 500 },
+    });
+  });
+
+  it.each([
+    ["review: { effort: extreme }", 'review: use true, false, or only "model" and "effort"'],
+    ["review: { max_usd: 1 }", "review.max_usd: unknown key"],
+    ["review: sometimes", "model: claude-haiku-5-5"],
+    [
+      "agent: { runtime: codex }\nreview: { effort: low }",
+      'review.effort: only for "runtime: claude-code"',
+    ],
+    [
+      "agent: { runtime: opencode }\nreview: { model: small }",
+      "review.model: write the provider and the model",
+    ],
+  ])("says what is wrong with %j", (source, problem) => {
+    expect(() => parseConfig(source)).toThrow(problem);
   });
 });

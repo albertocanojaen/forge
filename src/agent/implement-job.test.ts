@@ -449,3 +449,12 @@ it("AC5 refuses to write its results into the checkout", async () => {
   expect(code).toBe(1);
   expect(lines.join()).toContain("outside");
 });
+
+it("AC1 of #230 keeps the model and effort of the agent when the reviewer has others", async () => {
+  const agent = "agent: { model: some-model, effort: high }\n";
+  writeFileSync(inCheckout("forge.yml"), `${agent}review: { model: small-model, effort: low }\n`);
+  commit();
+  const { seen } = await implement(report());
+  expect(seen.args.join(" ")).toContain("--model some-model --effort high ");
+  expect(seen.args).not.toContain("small-model");
+});

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { AGENT_SECRETS, readAgentExit } from "../core/agent-run.js";
-import { type Config, parseConfig } from "../core/config.js";
+import { type Config, parseConfig, reviewerOf } from "../core/config.js";
 import { addCosts, type Cost, costOf } from "../core/cost.js";
 import {
   buildReviewPrompt,
@@ -123,7 +123,7 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
 
     const instructionsFile = join(temp, "rules.md");
     writeFileSync(instructionsFile, REVIEW_RULES);
-    const limits = halfOf(limitsOf(config, round));
+    const limits = halfOf(limitsOf({ ...config, agent: reviewerOf(config) }, round));
     let problem: string | undefined;
     for (const attempt of [1, 2]) {
       const home = join(temp, `home-${attempt}`);

@@ -249,3 +249,11 @@ describe("the open pull requests of the issue", () => {
     expect(reason).not.toContain("secret");
   });
 });
+
+it("AC3 of #230 gives a story the same budget when the reviewer has its own model", async () => {
+  const on = async (review: string) =>
+    (await gate(eventWith(), files(`agent: { max_usd: 3 }\nreview: ${review}`))).result;
+  expect(await on("true")).toMatchObject({ review: true, budget: 6 });
+  expect(await on("{ model: claude-opus-5-6 }")).toMatchObject({ review: true, budget: 6 });
+  expect(await on("false")).toMatchObject({ review: false, budget: 3 });
+});
