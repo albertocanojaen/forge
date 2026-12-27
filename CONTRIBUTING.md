@@ -31,13 +31,13 @@ Your contribution gets the license of this repo, [Apache-2.0](LICENSE).
 
 ## Make a release
 
-For the maintainer. What people get is on GitHub and on npm, as `getforge`.
+For the maintainer. What people get is on GitHub and on npm, as `forgeai`.
 
 1. In `CHANGELOG.md`, change "Next" to the version, for example `0.1.0-beta.1`. Set the same `version` in `package.json`, and merge both to `develop` and then to `main`.
 2. Push a tag with that version: `git fetch origin && git tag v0.1.0-beta.1 origin/main && git push origin v0.1.0-beta.1`
 3. The workflow Release makes the GitHub release and stages the package on npm. Look at it on npmjs.com under "Staged Packages", and approve it with your second factor. Nobody can install it from npm before that.
 
-A version such as `0.1.0-beta.1` gets the tag `beta` on npm, so people install it with `getforge@beta`. Only a version without such an ending gets `latest`.
+A version such as `0.1.0-beta.1` gets the tag `beta` on npm, so people install it with `forgeai@beta`. Only a version without such an ending gets `latest`.
 
 ### Connect npm (once)
 
@@ -47,7 +47,7 @@ You need an account on npmjs.com with two-factor login, and npm 11.15 or newer. 
 2. Reserve the name with an empty version, from a new folder:
 
    ```sh
-   echo '{ "name": "getforge", "version": "0.0.1-reserve.0" }' > package.json
+   echo '{ "name": "forgeai", "version": "0.0.1-reserve.0" }' > package.json
    npm stage publish --tag reserve
    ```
 
@@ -55,7 +55,7 @@ You need an account on npmjs.com with two-factor login, and npm 11.15 or newer. 
 3. Allow the workflow to stage, and nothing else:
 
    ```sh
-   npm trust github getforge --repo albertocanojaen/forge --file release.yml --allow-stage-publish
+   npm trust github forgeai --repo albertocanojaen/forge --file release.yml --allow-stage-publish
    ```
 
 4. Push the tag of a release within two days. After that npm forgets a connection that was never used, and step 3 is needed again.

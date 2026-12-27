@@ -1,5 +1,5 @@
 {
-  "name": "getforge",
+  "name": "forgeai",
   "version": "0.1.0-beta.2",
   "description": "Turns a labelled GitHub issue into a draft PR with proof for each acceptance criterion",
   "license": "Apache-2.0",

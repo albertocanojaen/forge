@@ -250,7 +250,7 @@ it("AC1 of #23 takes the notes of the version from the changelog, and stops with
 it("AC1 of #23 has the name and the repo that npm checks for the provenance", () => {
   const json = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
   expect(json).toMatchObject({
-    name: "getforge",
+    name: "forgeai",
     bin: { forge: "dist/cli.js" },
     repository: { url: "git+https://github.com/albertocanojaen/forge.git" },
   });
