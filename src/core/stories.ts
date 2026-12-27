@@ -1,6 +1,7 @@
 import type { RunCost } from "./cost.js";
 import type { CriterionResult } from "./criteria.js";
 import { BLOCKED_LABEL } from "./failure.js";
+import type { Kind } from "./kind.js";
 
 export type StoryState =
   /** The label is there, but no run is known. */
@@ -41,6 +42,7 @@ export type Story = {
   number: number;
   title: string;
   url: string;
+  kind: Kind;
   state: StoryState;
   pull?: StoryPull | undefined;
   run?: { url: string } | undefined;

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { mergeCosts, readCosts } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
+import { kindOf } from "../core/kind.js";
 import { type Story, type StoryPull, type StoryRun, storyState } from "../core/stories.js";
 import { readFailure, readProof, readRunUrl } from "../report/read-comments.js";
 import type { Api } from "./api.js";
@@ -136,6 +137,7 @@ export async function readStories(api: Api, repo: string): Promise<Story[]> {
       number: issue.number,
       title: issue.title,
       url: issue.url,
+      kind: kindOf({ title: issue.title, labels }),
       state,
       pull,
       proof,
