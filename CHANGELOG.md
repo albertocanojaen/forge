@@ -2,6 +2,12 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## Next
+
+### New
+
+- **Effort.** `agent: { effort: low }` in `forge.yml` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. Without it nothing changes.
+
 ## 0.1.0-beta.1
 
 To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.

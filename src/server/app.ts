@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
-import { ConfigError } from "../core/config.js";
+import { ConfigError, EFFORTS } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
 import { MAX_MESSAGE } from "../core/messages.js";
@@ -83,6 +83,7 @@ const settingsSchema = z.strictObject({
       z.strictObject({
         runtime: z.literal("claude-code"),
         model: z.string(),
+        effort: z.enum(EFFORTS).optional(),
         max_turns: z.number(),
         max_usd: z.number(),
         timeout_minutes: z.number(),

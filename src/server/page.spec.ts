@@ -806,6 +806,18 @@ test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong wit
   await expect(page.getByRole("alert")).toContainText(/The branch .?gone.? of .?base_branch/);
 });
 
+test("AC1 of #228 keeps the effort that a person wrote in the file", async ({ page }) => {
+  withShop();
+  files["forge.yml"] = "agent:\n  effort: low # cheap\n  max_usd: 2\n";
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await expect(page.getByRole("button", { name: "Nothing changed" })).toBeDisabled();
+  await page.getByRole("spinbutton", { name: "US dollars" }).fill("3");
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["effort: low # cheap", "max_usd: 3"]) expect(text).toContain(part);
+});
+
 test("changes the agent, with the limits that this agent has", async ({ page }) => {
   withShop();
   await page.goto(`${url}#/w/o/shop/config/agent`);

@@ -52,6 +52,16 @@ it("changes the agent, and removes the limits that only the other one has", () =
   expect(parseConfig(back)).toEqual(parseConfig(SOURCE));
 });
 
+it("AC1 of #228 keeps the effort, and removes it for an agent without one", () => {
+  const source = "agent:\n  effort: low # cheap\n  max_usd: 2\n";
+  const { agent, app } = parseConfig(source);
+  expect(editConfig(source, { agent: { ...agent, max_usd: 3 } as typeof agent, app })).toBe(
+    "agent:\n  effort: low # cheap\n  max_usd: 3\n",
+  );
+  const { agent: copilot } = parseConfig("agent: { runtime: copilot }");
+  expect(editConfig(source, { agent: copilot, app })).not.toContain("effort");
+});
+
 it("AC2 makes a file with only the changes when there is none", () => {
   const values = valuesOf(undefined);
   Object.assign(values.agent, { max_turns: 20 });

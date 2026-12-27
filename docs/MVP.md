@@ -99,7 +99,7 @@ type AgentRun = {
 type Used = {
   runtime: "claude-code" | "copilot" | "opencode" | "codex";
   model: string | null;                        // as `forge.yml` names it, such as "auto"
-  effort: string | null;                       // null as long as Forge leaves it to the agent
+  effort: string | null;                       // null when `forge.yml` has none
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
 };
 
@@ -190,6 +190,8 @@ guardrails:
 review: false                     # true: a second agent judges each criterion; costs money too
 restrictions: []                  # what always holds; see "Restrictions"
 ```
+
+`agent.effort` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. It changes the cost more than most settings. Without it, Claude Code uses what it has for the model. The reviewer gets the same. The other agents do not have it.
 
 To use GitHub Copilot, set the runtime. It has its own limits, and the ones of Claude Code are an error:
 

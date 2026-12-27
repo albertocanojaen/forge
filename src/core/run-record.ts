@@ -18,7 +18,7 @@ export const usedSchema = z.strictObject({
   runtime: z.enum(["claude-code", "copilot", "opencode", "codex"]),
   /** As `forge.yml` names it, so it can be "auto". */
   model: modelName.nullable(),
-  /** `null` as long as Forge leaves it to the agent. */
+  /** `null` when `forge.yml` has none, so the agent used what it has for the model. */
   effort: z
     .string()
     .regex(/^[a-z]{1,20}$/)
@@ -28,9 +28,12 @@ export const usedSchema = z.strictObject({
 export type Used = z.infer<typeof usedSchema>;
 
 export const usedBy = (
-  { runtime, model }: { runtime: Runtime; model: string },
+  { runtime, model, ...agent }: { runtime: Runtime; model: string; effort?: string | undefined },
   tokens: Tokens | null,
-): Used => ({ runtime, model: modelName.safeParse(model).data ?? null, effort: null, tokens });
+): Used => ({
+  ...{ runtime, model: modelName.safeParse(model).data ?? null },
+  ...{ effort: agent.effort ?? null, tokens },
+});
 
 /** `null` when one part is not known, because a sum without it would look like the whole. */
 export function addTokens(all: (Tokens | null)[]): Tokens | null {

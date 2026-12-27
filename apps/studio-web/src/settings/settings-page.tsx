@@ -71,6 +71,8 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
     agent: {
       runtime,
       model: draft.model,
+      // A person wrote it in the file, and it must stay there.
+      ...(draft.effort && { effort: draft.effort }),
       ...Object.fromEntries(limits.map(({ key }) => [key, Number(draft[key])])),
     },
     app: { ...commands, junit: one ?? files },
