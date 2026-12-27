@@ -7,6 +7,7 @@ import { z } from "zod";
 import { AGENT_SECRETS } from "../core/agent-run.js";
 import { type Config, parseConfig } from "../core/config.js";
 import { watchForCrash } from "../core/crash.js";
+import { cleanMessage } from "../core/failure.js";
 import {
   SCREENSHOT_LIMITS,
   SCREENSHOTS_FILE,
@@ -19,6 +20,7 @@ import {
   RESULTS_FILE,
   type TestProblem,
   type TestResults,
+  withoutMessages,
 } from "../core/test-report.js";
 import { type JUnitFiles, readJUnitFiles, removeJUnitFiles } from "./junit-files.js";
 import { collectScreenshots } from "./screenshots.js";
@@ -94,7 +96,9 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   const collect = (testsOk: boolean, since: number, expected: string[]): TestResults => {
     let files: JUnitFiles;
     try {
-      files = readJUnitFiles({ checkout, junit: app.junit, since, expected });
+      // A later job passes these messages on, and does not know the values of this one.
+      const clean = (message: string) => cleanMessage(message, environment);
+      files = readJUnitFiles({ checkout, junit: app.junit, since, expected, clean });
     } catch (error) {
       log(`The JUnit file cannot be used: ${inLog(messageOf(error))}`);
       return problem("bad_junit");
@@ -145,6 +149,10 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     results = problem("install_failed");
   }
   let text = JSON.stringify(results);
+  if ("report" in results && Buffer.byteLength(text) > MAX_RESULTS_BYTES) {
+    results = { report: withoutMessages(results.report) };
+    text = JSON.stringify(results);
+  }
   if (Buffer.byteLength(text) > MAX_RESULTS_BYTES) {
     results = problem("bad_junit");
     text = JSON.stringify(results);

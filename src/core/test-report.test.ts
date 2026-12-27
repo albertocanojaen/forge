@@ -25,7 +25,10 @@ it("AC2 counts the tests of nested suites and gives one entry per test", () => {
     skipped: 1,
     tests: [
       { name: "AC1 shows the total", status: "passed", criteria: ["AC1"] },
-      { name: "AC1 AC10 <b> é😀", status: "failed", criteria: ["AC1", "AC10"] },
+      {
+        ...{ name: "AC1 AC10 <b> é😀", status: "failed", criteria: ["AC1", "AC10"] },
+        message: "a < b",
+      },
       { name: 'says "hi"', status: "failed", criteria: [] },
       { name: "later", status: "skipped", criteria: [] },
       { name: "last", status: "passed", criteria: [] },
@@ -131,4 +134,24 @@ it("AC4 refuses a saved report with totals that do not match its tests", () => {
   expect(check({ passed: 0, failed: 1, skipped: 0 })).toBe(true);
   expect(check({ passed: 1, failed: 0, skipped: 0 })).toBe(false);
   expect(check({ passed: 1, failed: 1, skipped: 0 })).toBe(false);
+});
+
+it.each([
+  ["the attribute", '<failure message="1 &lt; 2">at x.ts</failure>', "1 < 2"],
+  ["the text without one", "<failure>1 &lt; 2 <![CDATA[<b> & c]]></failure>", "1 < 2 <b> & c"],
+  ["the text when it is empty", '<error message=" ">boom</error>', "boom"],
+  ["the first one", '<failure message="one"/><failure message="two"/>', "one"],
+  ["a wrong entity as it is", "<failure>a &nbsp; b</failure>", "a &nbsp; b"],
+  ["at most 1,000 characters", `<failure>${"x".repeat(5_000)}</failure>`, "x".repeat(1_000)],
+  ["nothing", "<failure/>", undefined],
+])("AC1 of #232 takes as the message of a failed test %s", (_name, failure, message) => {
+  const report = parseJUnit(suite(`<testcase name="a">${failure}</testcase>`));
+  expect(report.tests[0]?.message).toBe(message);
+  expect(testReportSchema.parse(report)).toEqual(report);
+});
+
+it("AC1 of #232 gives no message of a test that did not fail", () => {
+  const tests =
+    '<testcase name="a"><skipped message="later">x</skipped></testcase><testcase name="b"><system-out>hi</system-out></testcase>';
+  for (const test of parseJUnit(suite(tests)).tests) expect(test).not.toHaveProperty("message");
 });

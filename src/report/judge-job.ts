@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
 import { costOf } from "../core/cost.js";
+import { cleanMessage } from "../core/failure.js";
 import { REVIEW_FILE, reviewSchema } from "../core/review.js";
 import { BEFORE, findingsOf, nextRound, ROUND_FILE, roundSchema } from "../core/rounds.js";
 import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
@@ -57,7 +58,7 @@ export function judgeJob({ environment, folder, log }: JudgeOptions): number {
     budget,
     left: left ?? 0,
     costs: [costOf(run), ...(FORGE_REVIEW === "skipped" ? [] : [costOf(review)])],
-    findings: findingsOf(results, review),
+    findings: findingsOf(results, review, cleanMessage),
     stronger: FORGE_STRONGER === "true",
   });
   // Without the file of the round before, nobody knows what is left.

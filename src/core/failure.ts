@@ -2,6 +2,7 @@ import { z } from "zod";
 import { costText, type RunCost, writeCosts } from "./cost.js";
 import { READY_LABEL } from "./gate.js";
 import { type RunRecord, writeRecords } from "./run-record.js";
+import { MAX_TEST_MESSAGE } from "./test-report.js";
 
 export const BLOCKED_LABEL = "forge:blocked";
 
@@ -48,11 +49,8 @@ ${cost ? `\n**Estimated cost:** ${costText(cost)}.\n` : ""}
 const TRACE =
   /(^|\\n)[ \t]*at [^\n]*[:(]|Traceback \(most|^[ \t]*File "[^\n]+", line \d|\.[a-z]\w*:\d+(:\d+)?\)?:?$/m;
 
-/**
- * Untrusted text without stack traces, invisible characters and the values of `environment`, and
- * not too long. Empty when nothing is left.
- */
-export function cleanReason(source: string, environment: NodeJS.ProcessEnv = {}): string {
+/** Untrusted text without invisible characters and the values of `environment`. */
+function hideValues(source: string, environment: NodeJS.ProcessEnv): string {
   let text = source.replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]/gu, "");
   const values = Object.entries(environment)
     .flatMap(([name, value]) => (value ? [{ name, value }] : []))
@@ -63,8 +61,25 @@ export function cleanReason(source: string, environment: NodeJS.ProcessEnv = {})
     )
     .sort((a, b) => b.value.length - a.value.length);
   for (const { name, value } of values) text = text.replaceAll(value, `[${name}]`);
+  return text;
+}
 
-  const kept = text
+/**
+ * What a failed test said, for the agent of the next round: without the values of `environment`,
+ * colors and commands for the runner, and not longer than the results may have it.
+ */
+export function cleanMessage(source: string, environment: NodeJS.ProcessEnv = {}): string {
+  const plain = source.replace(/\p{Cc}\[[\d;]*m/gu, "");
+  const text = withoutCommands(hideValues(plain, environment)).trim();
+  return text.length > MAX_TEST_MESSAGE ? `${text.slice(0, MAX_TEST_MESSAGE - 1)}…` : text;
+}
+
+/**
+ * Untrusted text without stack traces, invisible characters and the values of `environment`, and
+ * not too long. Empty when nothing is left.
+ */
+export function cleanReason(source: string, environment: NodeJS.ProcessEnv = {}): string {
+  const kept = hideValues(source, environment)
     .slice(0, 20_000)
     .split(/\n[ \t]*\n/)
     .filter((paragraph) => paragraph.trim() && !TRACE.test(paragraph))

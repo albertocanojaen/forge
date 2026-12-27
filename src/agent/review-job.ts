@@ -20,7 +20,12 @@ import {
   SCREENSHOTS_FOLDER,
   screenshotsSchema,
 } from "../core/screenshots.js";
-import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
+import {
+  MAX_RESULTS_BYTES,
+  RESULTS_FILE,
+  testResultsSchema,
+  withoutMessages,
+} from "../core/test-report.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { readUntrustedBytes, readUntrustedFile } from "../report/untrusted-file.js";
 import {
@@ -167,7 +172,8 @@ function prepare(input: string, folder: string, { criteria }: WorkItem, diff: Bu
     writeFileSync(join(input, name), content);
   write(REVIEW_INPUT.criteria, JSON.stringify(criteria, null, 2));
   write(REVIEW_INPUT.diff, diff);
-  write(REVIEW_INPUT.results, JSON.stringify(results.report, null, 2));
+  // The first agent wrote the tests, so what they say could be a message for the reviewer.
+  write(REVIEW_INPUT.results, JSON.stringify(withoutMessages(results.report), null, 2));
   const saved = screenshotsSchema.safeParse(read(SCREENSHOTS_FILE)).data?.saved ?? [];
   for (const [index, path] of saved.entries()) {
     const image = readUntrustedBytes(
