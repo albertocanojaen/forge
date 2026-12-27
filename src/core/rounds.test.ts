@@ -89,3 +89,17 @@ it("AC1 AC3 of #232 says why each test failed, and the same message only once", 
   expect(huge[0]).toMatch(/- and \d+ more$/);
   expect(roundSchema.safeParse({ left: 1, findings: huge }).success).toBe(true);
 });
+
+it("AC2 of #288 gives the next round each command that failed, with what it said", () => {
+  const checks = [
+    { command: "npm run lint", status: "passed" as const },
+    { command: "npm run build", status: "failed" as const, message: "Cannot find node:crypto" },
+    { command: "npm run e2e", status: "unfinished" as const },
+  ];
+  const report = { passed: 1, failed: 0, skipped: 0, tests: [test("AC1 a", "passed")] };
+  const said = "This command failed: npm run build\nIts output ends with: Cannot find node:crypto";
+  expect(findingsOf({ report, checks }, undefined, cleanMessage)).toEqual([said]);
+  expect(findingsOf({ problem: "no_junit", checks }, undefined)).toEqual([
+    "This command failed: npm run build",
+  ]);
+});

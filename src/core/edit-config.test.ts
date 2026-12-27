@@ -101,3 +101,12 @@ it("AC4 of #231 keeps the stronger setup, but not for an agent with one round", 
   const { agent: codex } = parseConfig("agent: { runtime: codex }");
   expect(editConfig(source, { agent: codex, app })).not.toContain("later_rounds");
 });
+
+it("AC5 of #288 changes only the checks", () => {
+  const values = valuesOf(SOURCE);
+  values.app.checks = ["npm run build"];
+  const text = editConfig(SOURCE, values);
+  const added = text.split("\n").filter((line) => !SOURCE.split("\n").includes(line));
+  expect(added.join("\n")).toMatch(/^ {2}checks:\s+(- |\[)"?npm run build"?\]?$/);
+  expect(parseConfig(text).app.checks).toEqual(["npm run build"]);
+});

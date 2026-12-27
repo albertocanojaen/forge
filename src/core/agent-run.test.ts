@@ -15,3 +15,9 @@ it("AC3 of #146 gives the agent the restrictions with its task", () => {
   expect(prompt).toContain("  - page-apart: The page never uses \\u0040app/db.\n- End with");
   expect(buildPrompt(task, parseConfig(""))).not.toContain("restrictions");
 });
+
+it("AC6 of #288 names the checks of the project, and only when there are some", () => {
+  const config = parseConfig(JSON.stringify({ app: { checks: ["pnpm --filter @app/web build"] } }));
+  expect(buildPrompt(task, config)).toContain("--filter \\u0040app/web build");
+  expect(buildPrompt(task, parseConfig(""))).not.toContain("After the tests");
+});

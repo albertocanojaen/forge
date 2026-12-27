@@ -2,6 +2,7 @@ import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
 import { junitPathProblem } from "./junit-paths.js";
 import { restrictionsSchema } from "./restrictions.js";
+import { MAX_CHECK_COMMAND, MAX_CHECKS } from "./test-report.js";
 
 /** Paths the agent may never change. A config file can add to this list, never remove from it. */
 export const BUILT_IN_PROTECTED_PATHS = [
@@ -114,6 +115,8 @@ const fileSchema = z.strictObject({
     .strictObject({
       install: text.default("pnpm install --frozen-lockfile"),
       test: text.default("pnpm test"),
+      /** Commands that must go well too, such as a build. They run after the tests. */
+      checks: z.array(text.max(MAX_CHECK_COMMAND)).max(MAX_CHECKS).default([]),
       junit: z.union([junitPath, z.array(junitPath).min(1)]).default("reports/junit.xml"),
       screenshots: text.default("evidence/"),
     })

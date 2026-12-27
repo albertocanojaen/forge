@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { matchCriteria } from "../core/criteria.js";
 import { screenshotsSchema } from "../core/screenshots.js";
+import { testResultsSchema } from "../core/test-report.js";
 import { verifyJob } from "./verify-job.js";
 
 let root: string;
@@ -388,4 +389,52 @@ it("AC3 of #232 keeps the results without the messages when they are too large t
   const { results } = await verify({ test: `${save("large.xml")}; exit 1` });
   expect(results).toMatchObject({ report: { failed: 6_000 } });
   expect(JSON.stringify(results)).not.toContain("message");
+});
+
+it("AC1 AC2 of #288 runs the checks after the tests, and keeps the end of the output of one that fails", async () => {
+  const bad = `for i in $(seq 900); do echo line-$i; done; echo "no types" >&2; exit 2`;
+  const { code, results, log } = await verify({
+    test: `${save("good.xml")}; touch tested`,
+    checks: ["test -f tested", bad, "true"],
+  });
+  expect(code).toBe(0);
+  const { checks, ...tests } = testResultsSchema.parse(results);
+  expect(tests).toMatchObject({ report: good });
+  expect(checks?.map(({ status }) => status)).toEqual(["passed", "failed", "passed"]);
+  const [, failed] = checks ?? [];
+  expect(failed?.message).toHaveLength(1_000);
+  expect(failed?.message).toMatch(/^…[\s\S]*line-900\nno types$/);
+  expect(log).toContain('Check "true": passed.');
+});
+
+it("AC1 of #288 calls a check unfinished when the time is over or Node crashes twice", async () => {
+  const crash = 'printf "# Fatal error in x\\n# Check failed: y\\n" >&2; echo x >> tries; exit 133';
+  const { results } = await verify({
+    test: save("good.xml"),
+    checks: [crash, "sleep 9", "touch late"],
+  });
+  const status = "unfinished";
+  expect(results).toMatchObject({
+    checks: [{ status }, { command: "sleep 9", status }, { command: "touch late", status }],
+  });
+  expect(readFileSync(at("checkout/tries"), "utf8")).toBe("x\nx\n");
+  expect(existsSync(at("checkout/late"))).toBe(false);
+});
+
+it("AC3 of #288 passes on no secret and no command for the runner from a check", async () => {
+  const result = await verify(
+    { test: save("good.xml"), checks: ['echo "::error::$NPM_TOKEN ##[x]"; exit 1'] },
+    { NPM_TOKEN: "top-secret-1" },
+  );
+  expect(result.results).toMatchObject({
+    checks: [{ message: ": :error::[NPM_TOKEN] # #[x]" }],
+  });
+  expect(JSON.stringify(result)).not.toContain("top-secret-1");
+});
+
+it("AC6 of #288 leaves the same results without checks, and runs none after a failed install", async () => {
+  const none = await verify({ test: save("good.xml") });
+  expect(none.results).not.toHaveProperty("checks");
+  const { results } = await verify({ install: "false", test: "true", checks: ["true"] });
+  expect(results).toEqual({ problem: "install_failed" });
 });

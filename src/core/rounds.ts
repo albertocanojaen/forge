@@ -35,8 +35,8 @@ export const budgetOf = (maxUsd: number, review: boolean) => (review ? 2 * maxUs
 export const shareOf = (left: number, review: boolean) => (review ? left / 2 : left);
 
 /**
- * The tests that failed and the criteria that the reviewer did not accept. With `clean`, also why the
- * tests failed. Tests that say the same are one finding.
+ * The tests and checks that failed, and the criteria that the reviewer did not accept. With `clean`,
+ * also why they failed. Tests that say the same are one finding.
  */
 export function findingsOf(
   results: TestResults | undefined,
@@ -52,6 +52,12 @@ export function findingsOf(
     }));
   const verdicts = review && "verdicts" in review.result ? review.result.verdicts : [];
   return [
+    // First, because the next round gets only the first findings, and one check can explain many.
+    ...(results?.checks ?? []).flatMap(({ command, status, message }) => {
+      if (status !== "failed") return [];
+      const said = clean && message && clean(message);
+      return [`This command failed: ${command}${said ? `\nIts output ends with: ${said}` : ""}`];
+    }),
     ...[...Map.groupBy(failed, (one) => one.message || one)].map(([, same]) => testFinding(same)),
     ...verdicts.flatMap(({ id, verdict, reason }) =>
       verdict === "not_accepted" ? [`The reviewer did not accept ${id}: ${reason}`] : [],

@@ -810,6 +810,17 @@ test("starts from a preset, and moves a slider from there", async ({ page }) => 
     expect(text).toContain(part);
 });
 
+test("AC5 of #288 changes the checks in the settings", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await page.getByText("Advanced: commands and files").click();
+  await page.getByLabel("Checks after the tests").fill("npm run lint\n\nnpm run build ");
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  expect(text).toMatch(/checks:[^:]*npm run lint[^:]*npm run build\W/);
+});
+
 test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong with it", async ({
   page,
 }) => {
