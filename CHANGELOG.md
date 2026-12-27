@@ -2,6 +2,12 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## Next
+
+### New
+
+- **Your own sessions.** Insights can count the tokens of your sessions of Claude Code for a repo, by model and week. It is off until you switch it on. Forge then reads their logs on this computer, and takes only numbers, models and times.
+
 ## 0.1.0-beta.1
 
 To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.
