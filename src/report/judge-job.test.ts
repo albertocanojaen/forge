@@ -61,3 +61,14 @@ it("AC3 of #231 says when too little money is left for a stronger round", () => 
   // Without the file of the round before, nobody knows what is left.
   expect(judge({ ...stronger, ROUND: "-2" }).output).toBe("again=false\n");
 });
+
+it("AC1 AC2 of #232 passes the message on, and cleans it again because the file is not trusted", () => {
+  const tests = [{ name: "AC1 x", status: "failed", criteria: ["AC1"], message: "a\n::error::b" }];
+  save("verify", "test-results.json", { report: { passed: 0, failed: 1, skipped: 0, tests } });
+  expect(judge().round.findings).toEqual(["This test failed: AC1 x\nIt said: a\n: :error::b"]);
+  const long = [{ ...tests[0], message: "x".repeat(1_001) }];
+  save("verify", "test-results.json", {
+    report: { passed: 0, failed: 1, skipped: 0, tests: long },
+  });
+  expect(judge().output).toBe("again=false\n");
+});

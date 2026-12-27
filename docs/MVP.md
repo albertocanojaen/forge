@@ -163,7 +163,7 @@ With `review: true` in `forge.yml`, a second run of the same agent says for each
 
 When tests fail or the reviewer does not accept a criterion, the agent works on the story again, up to two more times.
 
-- It starts from its own earlier changes, and gets the story and only what is still open.
+- It starts from its own earlier changes, and gets the story and only what is still open: the tests that failed with the first 1,000 characters of what they said, and what the reviewer did not accept.
 - All rounds share one budget: `max_usd`, or twice that with a review. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
 - With `later_rounds: { model: claude-opus-5-6, effort: high }` the first round can be a cheap one, and only what it did not solve goes to the stronger model. The reviewer stays the same. Such a round starts only when at least as much money is left as the round before it cost. Otherwise the proof says so.
 - There is no further round when the cost of one is not known completely, when less than a tenth of the budget is left, or when there are no test results. Only Claude Code has a limit in dollars, so the other agents get one round.

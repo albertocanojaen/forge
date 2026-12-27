@@ -371,3 +371,21 @@ it("AC2 records an incomplete list when the screenshots cannot be collected at a
   expect(result.screenshots).toEqual({ saved: [], skipped, complete: false });
   expect(result.log).toContain("The screenshots cannot be collected");
 });
+
+it("AC2 of #232 hides values of this job in the message of a failed test", async () => {
+  write("checkout/secret.xml", xml('<failure message="got top-secret-1 ::x"/>'));
+  const result = await verify(
+    { test: `${save("secret.xml")}; exit 1` },
+    { NPM_TOKEN: "top-secret-1" },
+  );
+  expect(result.results).toMatchObject({ report: { tests: [{ message: "got [NPM_TOKEN] ::x" }] } });
+  expect(JSON.stringify(result)).not.toContain("top-secret-1");
+});
+
+it("AC3 of #232 keeps the results without the messages when they are too large together", async () => {
+  const failure = `<testcase name="t"><failure>${"x".repeat(1_000)}</failure></testcase>`;
+  write("checkout/large.xml", `<testsuite>${failure.repeat(6_000)}</testsuite>`);
+  const { results } = await verify({ test: `${save("large.xml")}; exit 1` });
+  expect(results).toMatchObject({ report: { failed: 6_000 } });
+  expect(JSON.stringify(results)).not.toContain("message");
+});

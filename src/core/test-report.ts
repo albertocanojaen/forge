@@ -1,11 +1,16 @@
 import { z } from "zod";
 import { criteriaIn } from "./criteria.js";
 
+/** In characters. */
+export const MAX_TEST_MESSAGE = 1_000;
+
 const testSchema = z.strictObject({
   name: z.string(),
   status: z.enum(["passed", "failed", "skipped"]),
   /** The criteria that the name of the test mentions, such as "AC1". */
   criteria: z.array(z.string().regex(/^AC[1-9]\d*$/)),
+  /** Why it failed, when the file says it. Untrusted text. */
+  message: z.string().min(1).max(MAX_TEST_MESSAGE).optional(),
 });
 
 export const testReportSchema = z
@@ -39,6 +44,10 @@ type OpenTag = {
   before: Totals;
   marksBefore: Marks;
   status: Status;
+  /** Of a failure: what is in the tag. */
+  text: string;
+  /** Of a test: the first thing that a failure in it says. */
+  message: string;
 };
 
 const NAME = "[A-Za-z_][\\w:.-]*";
@@ -48,10 +57,13 @@ const END_TAG = new RegExp(`</(${NAME})\\s*>`, "y");
 
 /**
  * Reads a JUnit file. The file is untrusted: this throws on everything that is not plain, complete
- * XML, and there are no entities except the ones that XML itself has. The messages hold no text
- * from the file.
+ * XML, and there are no entities except the ones that XML itself has. The errors hold no text from
+ * the file. `clean` gets the whole message of a failed test and makes it short.
  */
-export function parseJUnit(xml: string): TestReport {
+export function parseJUnit(
+  xml: string,
+  clean = (message: string) => message.slice(0, MAX_TEST_MESSAGE),
+): TestReport {
   const tests: TestReport["tests"] = [];
   const totals: Totals = { passed: 0, failed: 0, skipped: 0 };
   const marks: Marks = { failed: 0, skipped: 0 };
@@ -75,10 +87,15 @@ export function parseJUnit(xml: string): TestReport {
     if (element.tag === "testcase") {
       const name = element.attributes.get("name");
       if (name === undefined) throw new Error("A test has no name.");
-      tests.push({ name, status: element.status, criteria: criteriaIn(name) });
+      const { status, message } = element;
+      tests.push({ name, status, criteria: criteriaIn(name), ...(message && { message }) });
       totals[element.status]++;
     } else if (isSuite(element.tag)) {
       checkCounts(element, totals, marks);
+    } else if (isFailure(element.tag)) {
+      const parent = open.at(-1);
+      const said = element.attributes.get("message")?.trim() || element.text;
+      if (parent?.tag === "testcase" && !parent.message) parent.message = clean(said);
     }
   };
 
@@ -88,6 +105,9 @@ export function parseJUnit(xml: string): TestReport {
       throw new Error("There is text outside the XML.");
     }
     if (next === -1) break;
+    const inside = open.at(-1);
+    const isSaid = inside !== undefined && isFailure(inside.tag);
+    if (isSaid) inside.text += decodeOrKeep(xml.slice(at, next));
     at = next;
     if (xml.startsWith("<!--", at)) {
       at += 4;
@@ -96,6 +116,7 @@ export function parseJUnit(xml: string): TestReport {
       skipTo("?>");
     } else if (open.length > 0 && xml.startsWith("<![CDATA[", at)) {
       skipTo("]]>");
+      if (isSaid) inside.text += xml.slice(next + "<![CDATA[".length, at - "]]>".length);
     } else if (xml.startsWith("<!", at)) {
       throw new Error("The XML has a DOCTYPE or another declaration, which is not allowed.");
     } else if (xml.startsWith("</", at)) {
@@ -114,7 +135,7 @@ export function parseJUnit(xml: string): TestReport {
         throw new Error("A test or suite is in a place where it does not belong.");
       }
       if (parent?.tag === "testcase") {
-        if (tag === "failure" || tag === "error") {
+        if (isFailure(tag)) {
           parent.status = "failed";
           marks.failed++;
         } else if (tag === "skipped") {
@@ -129,7 +150,7 @@ export function parseJUnit(xml: string): TestReport {
       );
       const status = ran ? "passed" : "skipped";
       const before = { before: { ...totals }, marksBefore: { ...marks } };
-      const element: OpenTag = { tag, attributes, ...before, status };
+      const element: OpenTag = { tag, attributes, ...before, status, text: "", message: "" };
       if (selfClosing) close(element);
       else open.push(element);
     }
@@ -138,6 +159,12 @@ export function parseJUnit(xml: string): TestReport {
   if (tests.length === 0) throw new Error("The file has no tests.");
   return { ...totals, tests };
 }
+
+/** For those who only need to know what failed. */
+export const withoutMessages = (report: TestReport): TestReport => ({
+  ...report,
+  tests: report.tests.map(({ message: _, ...test }) => test),
+});
 
 /** All tests of several reports as one. */
 export function joinReports(reports: TestReport[]): TestReport {
@@ -151,6 +178,8 @@ export function joinReports(reports: TestReport[]): TestReport {
 function isSuite(tag: string): boolean {
   return tag === "testsuites" || tag === "testsuite";
 }
+
+const isFailure = (tag: string) => tag === "failure" || tag === "error";
 
 /**
  * A suite that names more tests or problems than it lists is not complete. Only pytest counts each
@@ -200,6 +229,15 @@ function decode(text: string): string {
       return String.fromCodePoint(code);
     },
   );
+}
+
+/** For text that nothing depends on, so a wrong entity in it does not make the file useless. */
+function decodeOrKeep(text: string): string {
+  try {
+    return decode(text);
+  } catch {
+    return text;
+  }
 }
 
 /** What `verify` leaves for the jobs after it. */
