@@ -5,9 +5,11 @@ import type {
   RunLimit,
   StartResult,
 } from "../../../../src/github/starter.js";
+import type { GroupBudget } from "../../../../src/server/app.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Done, Fold, LINK, Loading, Out, Plain, Problem, Section } from "../components/parts.js";
+import { BudgetWarning } from "../insights/budget.js";
 import { repoLink } from "../links.js";
 import { costOf } from "./cost.js";
 import { Refine } from "./refine.js";
@@ -21,12 +23,15 @@ const costOfAll = (chosen: Choice[]) => costOf(chosen.map(({ limit }) => limit))
 type Props = {
   /** A repo or a workspace of the server. */
   path: string;
+  /** Where the server says what is left of the budget. */
+  budget: string;
   /** The address of the stories that started. */
   stories: string;
 };
 
 /** The issues that no run has taken yet. */
-export function BacklogView({ path, stories }: Props) {
+export function BacklogView({ path, budget, stories }: Props) {
+  const money = useLoad<GroupBudget>(budget);
   const { data, error, reload } = useLoad<Backlog>(path, () => 120);
   const [picked, setPicked] = useState<Choice[]>([]);
   const [reading, setReading] = useState(false);
@@ -88,8 +93,15 @@ export function BacklogView({ path, stories }: Props) {
           This can cost up to about <strong className="font-[650]">{costOfAll(picked)}</strong>{" "}
           together. A run can go a little over its limit.
         </p>
-        <div className="flex gap-2">
-          <Button variant="main" disabled={busy} onClick={start}>
+        {money.error && <Problem text={money.error} retry={money.reload} />}
+        <BudgetWarning budget={money.data?.budget} />
+        <div className="mt-4 flex gap-2">
+          <Button
+            variant="main"
+            // Not before it is known what is left.
+            disabled={busy || (!money.data && !money.error)}
+            onClick={start}
+          >
             {busy ? "Starting" : `Start ${runs(picked.length)}`}
           </Button>
           <Button disabled={busy} onClick={() => setReading(false)}>

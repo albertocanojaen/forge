@@ -41,6 +41,7 @@ function Form({ group, repos, groups }: FormProps) {
   const [name, setName] = useState(group?.name ?? "");
   const [chosen, setChosen] = useState(group?.repos ?? []);
   const [parallel, setParallel] = useState(String(group?.parallel ?? 2));
+  const [budget, setBudget] = useState(String(group?.budget ?? ""));
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -60,7 +61,10 @@ function Form({ group, repos, groups }: FormProps) {
       className="mt-7 grid max-w-[760px] gap-8"
       onSubmit={(event) => {
         event.preventDefault();
-        const saved = { name: name.trim(), repos: chosen, parallel: Number(parallel) };
+        const saved = {
+          ...{ name: name.trim(), repos: chosen, parallel: Number(parallel) },
+          ...(budget && { budget: Number(budget) }),
+        };
         send("PUT", { workspace: saved, was: group?.name }, groupLink(saved.name));
       }}
     >
@@ -83,6 +87,19 @@ function Form({ group, repos, groups }: FormProps) {
             required
             value={parallel}
             onChange={(event) => setParallel(event.target.value)}
+          />
+        </Field>
+        <Field
+          label="Budget for a month, in dollars"
+          hint="Can stay empty. When it is spent, no story starts by itself."
+        >
+          <Input
+            type="number"
+            min={0.01}
+            max={1_000_000}
+            step="any"
+            value={budget}
+            onChange={(event) => setBudget(event.target.value)}
           />
         </Field>
       </div>
