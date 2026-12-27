@@ -286,6 +286,8 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 
 ### Work through the backlog
 
+Before a story starts, the backlog shows the setup that ForgeDev suggests, with one reason and the largest cost, next to the one of `forge.yml`. ForgeDev uses fixed rules and no model. When nothing says what kind of work the story is, the page asks. A person can take the suggestion, the setup of `forge.yml`, or another model with the same limits. This needs a workflow with a Forge that can read the choice.
+
 An issue with something open under "Blocked by" cannot be chosen in the backlog. The page shows what it waits for, and the server checks it again before the start. A blocker is done when its issue is closed or its PR is merged. One that the login cannot see counts as open. When a person adds the label `forge:ready` by hand on GitHub, the `gate` job checks it too, but only for blockers in the same repo, because its token cannot see other private ones.
 
 In the backlog of a repo, a person chooses a sprint, the most for 24 hours and the most open PRs of Forge. The service then looks every five minutes and adds `forge:ready` to at most one story, with the login of that person. The settings are under `autopilot` in `~/.config/forge/config.yaml`.

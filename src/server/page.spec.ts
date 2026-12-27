@@ -722,6 +722,45 @@ test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit,
   expect(github.writes[1]).toBe("POST o/shop/actions/runs/71/cancel");
 });
 
+test("AC1 AC2 of #243 shows what ForgeDev suggests, and lets a person change it", async ({
+  page,
+}) => {
+  const files = {
+    "forge.yml": "agent: { max_usd: 2 }\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+  };
+  const open = async () => {
+    await page.goto(`${url}#/w/o/shop/backlog`);
+    await page.reload();
+    await page.getByLabel("Choose Show the price").check();
+    await page.getByRole("button", { name: "Read and start" }).click();
+  };
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\nparallel: 3\n");
+  github.running = false;
+  shop = fakeRepo(files);
+  await open();
+  await expect(page.getByText("This repo uses a Forge from before")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+
+  shop = fakeRepo({ ...files, "src/core/start-setup.ts": "x" });
+  await open();
+  await expect(page.getByLabel(/ForgeDev suggests Claude Sonnet 5.6/)).toBeChecked();
+  await page.getByLabel("What kind of work is it?").selectOption("Something new");
+  const suggested = page.getByLabel(/ForgeDev suggests Claude Haiku 5.5, medium effort/);
+  await expect(suggested).toBeChecked();
+  await expect(page.getByText("The story is small and clear")).toContainText("Up to about $1.00.");
+  await expect(page.getByText("This can cost up to about $1.00")).toBeVisible();
+  await page.getByLabel(/As in forge.yml: Claude Sonnet 5.6/).check();
+  await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
+  await page.getByLabel(/Another model/).check();
+  await page.getByRole("combobox", { name: /^Model/ }).selectOption("claude-opus-5-6");
+  await page.getByRole("combobox", { name: /^Effort/ }).selectOption("high");
+  await suggested.check();
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  expect(github.writes).toEqual(["POST o/shop/issues/3/comments", "POST o/shop/issues/3/labels"]);
+});
+
 test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {
   withShop();
   await page.clock.install();

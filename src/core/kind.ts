@@ -14,7 +14,7 @@ const WORDS = {
 } as const;
 
 export type Kind = keyof typeof WORDS | "unknown";
-const KINDS = Object.keys(WORDS) as (keyof typeof WORDS)[];
+export const KINDS = Object.keys(WORDS) as (keyof typeof WORDS)[];
 
 /** Only verbs that say one kind. "Add" can be a page, a test or a text, so it says nothing. */
 const VERBS = new Map<string, Kind>([
