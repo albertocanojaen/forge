@@ -58,7 +58,7 @@ jobs:
     needs: version
     if: needs.version.outputs.changed != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -76,6 +76,11 @@ jobs:
           VERSION: ${{ needs.version.outputs.changed }}
       # Fails without a key, as in a PR from a fork: the test did not run, so it must not be green.
       - run: pnpm test src/agent/isolation.test.ts
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORGE_PAID_TEST: "1"
+      # The same version also reviews. It has to refuse a test that proves nothing.
+      - run: pnpm test src/agent/review-job.test.ts
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FORGE_PAID_TEST: "1"

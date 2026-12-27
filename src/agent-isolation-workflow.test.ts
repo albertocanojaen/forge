@@ -72,10 +72,12 @@ it("AC4 runs only on pull requests, can only read, and gives each key only to it
     "version",
     "needs.version.outputs.changed != ''",
   ]);
-  expect(realAgent.steps.at(-1)).toEqual({
-    run: "pnpm test src/agent/isolation.test.ts",
+  // AC3 of #17: the version that judges a criterion is tried too.
+  const paid = ["isolation", "review-job"].map((name) => ({
+    run: `pnpm test src/agent/${name}.test.ts`,
     env: { ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY"), FORGE_PAID_TEST: "1" },
-  });
+  }));
+  expect(realAgent.steps.slice(-2)).toEqual(paid);
   expect([realCopilot.needs, realCopilot.if]).toEqual([
     "version",
     "needs.version.outputs.copilot != ''",
@@ -101,7 +103,7 @@ it("AC4 runs only on pull requests, can only read, and gives each key only to it
       { VERSION: expression("needs.version.outputs.copilot") },
     ],
   ]);
-  expect(source.match(/secrets\b|github\.token/g)).toEqual(["secrets", "secrets"]);
+  expect(source.match(/secrets\b|github\.token/g)).toEqual(["secrets", "secrets", "secrets"]);
 });
 
 it.each([
