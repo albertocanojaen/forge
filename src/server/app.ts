@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
+import type { Budget } from "../core/budget.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
@@ -20,6 +21,7 @@ import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { canWrite, type Decision, decide } from "../github/autopilot.js";
+import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
@@ -33,7 +35,7 @@ import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github
 import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
-import { createStarter } from "../github/starter.js";
+import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
@@ -142,6 +144,8 @@ export type AutopilotState = Partial<Decision> & {
   /** Why Forge cannot say more. */
   error?: string;
 };
+/** Without `budget` the group has none. */
+export type GroupBudget = { budget?: Budget | undefined };
 /** Without `numbers` it is off. */
 export type OwnSessions = { numbers?: SessionNumbers & { skipped: number } };
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
@@ -332,6 +336,12 @@ export function createApp({
     c.json(await readInsights(api, [repoOf(c)], daysOf(c), Date.now())),
   );
 
+  const budgetOf = async (group: Group) =>
+    ({ budget: await readBudget(api, group, Date.now()) }) satisfies GroupBudget;
+  app.get("/:token/api/budget", async (c) => c.json(await budgetOf(spaceOf(c))));
+  app.get("/:token/api/repos/:owner/:name/budget", async (c) =>
+    c.json(await budgetOf(repos.groupOf(repoOf(c)))),
+  );
   app.get("/:token/api/repos/:owner/:name/sessions", async (c) => {
     const repo = repoOf(c);
     if (!repos.countsSessions(repo)) return c.json({} satisfies OwnSessions);
@@ -466,7 +476,7 @@ export function createApp({
     };
     if (!settings) return c.json(known satisfies AutopilotState);
     try {
-      const decision = await decide(api, settings, Date.now());
+      const decision = await decide(api, settings, Date.now(), repos.groupOf(repo));
       return c.json({ ...known, ...decision } satisfies AutopilotState);
     } catch (error) {
       if (!(error instanceof ExplainedError || error instanceof ConfigError)) throw error;

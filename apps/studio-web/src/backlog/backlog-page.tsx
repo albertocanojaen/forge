@@ -1,5 +1,6 @@
 import { Button } from "../components/button.js";
 import { Out, Page, PageHeader } from "../components/parts.js";
+import { budgetPath } from "../insights/budget.js";
 import { repoLink } from "../links.js";
 import { AutopilotView } from "./autopilot.js";
 import { BacklogView } from "./backlog-view.js";
@@ -13,7 +14,11 @@ export const BacklogPage = ({ repo }: { repo: string }) => (
         </Out>
       </Button>
     </PageHeader>
-    <BacklogView path={`repos/${repo}/backlog`} stories={repoLink(repo)} />
+    <BacklogView
+      path={`repos/${repo}/backlog`}
+      budget={budgetPath({ repo })}
+      stories={repoLink(repo)}
+    />
     <AutopilotView repo={repo} />
   </Page>
 );
