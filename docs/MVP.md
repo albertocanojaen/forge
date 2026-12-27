@@ -11,7 +11,7 @@ The MVP exists to answer one question: **do people merge these PRs?** Anything t
 | In the MVP | Not in the MVP | Why it waits |
 | --- | --- | --- |
 | Trigger by label on a GitHub issue | Trigger by moving a card on the board | Board events do not start GitHub Actions; they need a GitHub App and a server to receive them |
-| Claude Code as the agent in CI | Codex, Aider and others in CI | One agent is enough to answer the question. Codex still helps you build Forge locally |
+| Claude Code as the agent in CI | Aider and others in CI | One agent is enough to answer the question |
 | Tests, screenshots, one PR comment | Visual diffs, video, thumbnails in the comment | Links to the files are enough to judge a PR |
 | Config file with defaults | Setup wizard, Forge Studio | The first users are you and the pilot repo |
 | Hand-written `AGENTS.md` and `CLAUDE.md` | `forge env sync`, `forge doctor`, MCP management | Two short files do not drift enough to need a tool |
@@ -26,7 +26,7 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | Part | How | Waits for Gate A |
 | --- | --- | --- |
 | Use in other repos | A small workflow that calls Forge at a fixed version, `forge init`, a trial package | No, Gate A runs with it |
-| More agents | GitHub Copilot, then OpenCode, chosen in `forge.yml` | No |
+| More agents | GitHub Copilot, OpenCode, then Codex, chosen in `forge.yml` | No |
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
 | Messages to the agent | On the page of a story, a person says what should change. Forge adds it to the story in the issue as a quote, because a run reads only that, and starts a new run. The agent goes on from its last work on the open PR, without the commits of people, which `publish` keeps. When that work does not fit the base any more, it starts over. To start over on purpose, close the PR first. A run that works cannot get a message | No |
 | Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
@@ -97,7 +97,7 @@ type AgentRun = {
 
 // Who did the work. `null` always means that nobody knows, and never 0.
 type Used = {
-  runtime: "claude-code" | "copilot" | "opencode";
+  runtime: "claude-code" | "copilot" | "opencode" | "codex";
   model: string | null;                        // as `forge.yml` names it, such as "auto"
   effort: string | null;                       // null as long as Forge leaves it to the agent
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
@@ -217,6 +217,21 @@ agent:
 - OpenCode has no limit in dollars, so set one at the provider. For a model without a known price, the proof says that the cost is unknown.
 - It gets only the tools to read, search and edit files. The settings, plugins, agents, skills and MCP servers of the repo are off.
 - It has no switch for the `AGENTS.md` files in subfolders. Forge takes them out of the checkout for the run and puts them back after it, so OpenCode cannot follow or change them.
+
+Codex needs a key of the API of OpenAI. A repo that has Forge already also has to pass on `OPENAI_API_KEY` in its own workflow, as in the README:
+
+```yaml
+agent:
+  runtime: codex                  # needs the secret OPENAI_API_KEY
+  model: gpt-6.2-sol
+  max_tokens: 500000              # input that is not from the cache, and output
+  timeout_minutes: 30
+```
+
+- Codex has no limit in dollars and says no price, so the proof says that the cost is unknown. `max_tokens` uses the setting `rollout_budget` of Codex, which OpenAI calls "under development". The last answer can go over it. Set a limit at OpenAI too.
+- It has no shell. It reads with the tools of Forge in `src/agent/file-tools.ts`, which know only the checkout, and changes files with its own `apply_patch` in its sandbox.
+- The newer models call these tools from small JavaScript programs. They run inside Codex, without files, network, modules or programs of the machine.
+- The settings, skills, hooks, MCP servers and `AGENTS.md` files of the repo are off. It gets the `AGENTS.md` of the base commit from Forge.
 
 ### Another base branch
 

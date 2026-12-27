@@ -73,9 +73,9 @@ export async function decide(
     readRuns(api, repo, Math.min(dayBefore(now), Date.parse(since))),
     api.get(`repos/${repo}/pulls?state=open&per_page=${PAGE}`, pullsSchema),
   ]);
-  if ("steps" in limit) {
+  if ("steps" in limit || "tokens" in limit) {
     return no(
-      "OpenCode has no limit in dollars, so Forge cannot keep to your limit for a day. Start its stories by hand, or choose another agent in the Settings.",
+      `${"steps" in limit ? "OpenCode" : "Codex"} has no limit in dollars, so Forge cannot keep to your limit for a day. Start its stories by hand, or choose another agent in the Settings.`,
     );
   }
   const inDollars = "usd" in limit;

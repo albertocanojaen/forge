@@ -29,6 +29,8 @@ const copilot = (max_credits: number, timeout_minutes: number) =>
   ({ runtime: "copilot", model: "auto", max_credits, timeout_minutes }) as const;
 const opencode = (model: string, max_steps: number, timeout_minutes: number) =>
   ({ runtime: "opencode", model: `anthropic/${model}`, max_steps, timeout_minutes }) as const;
+const codex = (model: string, max_tokens: number, timeout_minutes: number) =>
+  ({ runtime: "codex", model, max_tokens, timeout_minutes }) as const;
 
 export const AGENT_GUIDE: AgentGuide = {
   "claude-code": {
@@ -46,5 +48,22 @@ export const AGENT_GUIDE: AgentGuide = {
   opencode: {
     models: CLAUDE.map((one) => ({ ...one, id: `anthropic/${one.id}` })),
     presets: presets(opencode(HAIKU, 40, 20), opencode(SONNET, 60, 30), opencode(OPUS, 120, 60)),
+  },
+  codex: {
+    // As the catalog of Codex describes them.
+    models: [
+      { id: "gpt-6-luna", name: "GPT-6 Luna", about: "Fast and cheap, for easier tasks" },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", about: "Good for most stories" },
+      {
+        id: "gpt-6.3-astra",
+        name: "GPT-6.3 Astra",
+        about: "The most capable, for difficult stories",
+      },
+    ],
+    presets: presets(
+      codex("gpt-6-luna", 300_000, 20),
+      codex("gpt-6.2-sol", 500_000, 30),
+      codex("gpt-6.3-astra", 1_000_000, 60),
+    ),
   },
 };

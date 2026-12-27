@@ -22,6 +22,7 @@ import { type Config, parseConfig, type Runtime } from "../core/config.js";
 import { BEFORE, ROUND_FILE, type Round, roundSchema, shareOf } from "../core/rounds.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
+import { runCodex } from "./codex.js";
 import { runCopilot } from "./copilot.js";
 import { runOpenCode } from "./opencode.js";
 import type { AgentOptions } from "./program.js";
@@ -57,6 +58,8 @@ export function startAgent(options: AgentOptions): Promise<AgentExit> {
       return runCopilot({ ...options, limits });
     case "opencode":
       return runOpenCode({ ...options, limits });
+    case "codex":
+      return runCodex({ ...options, limits });
   }
 }
 

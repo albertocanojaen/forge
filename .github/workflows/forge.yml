@@ -14,6 +14,9 @@ on:
       OPENCODE_API_KEY:
         description: The key of the provider that OpenCode uses. Only the job that runs the agent gets it.
         required: false
+      OPENAI_API_KEY:
+        description: The key for Codex. Only the job that runs the agent gets it.
+        required: false
       FORGE_PROJECT_TOKEN:
         description: A token that can change projects, to move the card of the issue. Optional.
         required: false
@@ -173,12 +176,12 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           path: ${{ runner.temp }}/forge
       - run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
-      # One of the three conditions is always true, so this job cannot end well without an agent. Forge
+      # One of the four conditions is always true, so this job cannot end well without an agent. Forge
       # reads forge.yml again and stops when it got the key of another agent.
       - &claude
-        if: needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode'
+        if: needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode' && needs.gate.outputs.agent != 'codex'
         run: npm install --global @anthropic-ai/claude-code@2.1.356
-      - if: needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode'
+      - if: needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode' && needs.gate.outputs.agent != 'codex'
         run: node "$RUNNER_TEMP/forge/dist/cli.js" implement
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -198,6 +201,14 @@ jobs:
         run: node "$RUNNER_TEMP/forge/dist/cli.js" implement
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          FORGE_CHECKOUT: checkout
+      - &codex
+        if: needs.gate.outputs.agent == 'codex'
+        run: npm install --global @openai/codex@0.180.0
+      - if: needs.gate.outputs.agent == 'codex'
+        run: node "$RUNNER_TEMP/forge/dist/cli.js" implement
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           FORGE_CHECKOUT: checkout
       - id: save
         # run.json says why a run failed. A failed job still stops the next ones.
@@ -371,12 +382,14 @@ jobs:
       - *claude
       - *copilot
       - *opencode
+      - *codex
       # `gate` gives the agent, so only one of these keys gets a value.
       - run: node "$RUNNER_TEMP/forge/dist/cli.js" review
         env:
           ANTHROPIC_API_KEY: ${{ needs.gate.outputs.agent == 'claude-code' && secrets.ANTHROPIC_API_KEY || '' }}
           COPILOT_GITHUB_TOKEN: ${{ needs.gate.outputs.agent == 'copilot' && secrets.COPILOT_GITHUB_TOKEN || '' }}
           OPENCODE_API_KEY: ${{ needs.gate.outputs.agent == 'opencode' && secrets.OPENCODE_API_KEY || '' }}
+          OPENAI_API_KEY: ${{ needs.gate.outputs.agent == 'codex' && secrets.OPENAI_API_KEY || '' }}
           FORGE_BASE: base
           FORGE_CHECKOUT: checkout
       - id: save

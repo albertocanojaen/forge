@@ -64,7 +64,9 @@ const allJobs = Object.entries(workflow.jobs);
 const jobs = allJobs.filter(([name]) => !/\d$/.test(name));
 const caller: unknown = parse(readFileSync(join(workflows, "forge-ready.yml"), "utf8"));
 /** Also when the gate gave no agent, so that a run never ends well without one. */
-const CLAUDE = "needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode'";
+const CLAUDE = ["copilot", "opencode", "codex"]
+  .map((name) => `needs.gate.outputs.agent != '${name}'`)
+  .join(" && ");
 const expression = (text: string) => `\u0024{{ ${text} }}`;
 /** Artifacts of one run cannot have the same name. */
 const named = (name: string) => `${name}${expression("env.ROUND")}`;
@@ -89,6 +91,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
         ANTHROPIC_API_KEY: { description: expect.any(String), required: false },
         COPILOT_GITHUB_TOKEN: { description: expect.any(String), required: false },
         OPENCODE_API_KEY: { description: expect.any(String), required: false },
+        OPENAI_API_KEY: { description: expect.any(String), required: false },
         FORGE_PROJECT_TOKEN: { description: expect.any(String), required: false },
       },
     },
@@ -133,6 +136,8 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent == 'codex'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent == 'codex'"],
     ["implement", "save", named("agent-run"), expression("!cancelled()")],
     ["publish", "explain", named("publish-failure"), expression("failure()")],
     ["review", download, undefined, "env.LAST_ROUND"],
@@ -140,6 +145,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["review", undefined, undefined, CLAUDE],
     ["review", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["review", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
+    ["review", undefined, undefined, "needs.gate.outputs.agent == 'codex'"],
     ["judge", download, undefined, "env.REVIEW"],
     ["judge", download, undefined, "env.LAST_ROUND"],
     ["judge", "save", named("round"), "steps.judge.outputs.again == 'true'"],
@@ -178,6 +184,7 @@ it("AC1 AC3 AC4 this repo and the README call the jobs with only the secrets of 
           ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY"),
           COPILOT_GITHUB_TOKEN: expression("secrets.COPILOT_GITHUB_TOKEN"),
           OPENCODE_API_KEY: expression("secrets.OPENCODE_API_KEY"),
+          OPENAI_API_KEY: expression("secrets.OPENAI_API_KEY"),
           FORGE_PROJECT_TOKEN: expression("secrets.FORGE_PROJECT_TOKEN"),
         },
       },
@@ -365,6 +372,10 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     OPENCODE_API_KEY: expression("secrets.OPENCODE_API_KEY"),
     FORGE_CHECKOUT: "checkout",
   };
+  const codex = {
+    OPENAI_API_KEY: expression("secrets.OPENAI_API_KEY"),
+    FORGE_CHECKOUT: "checkout",
+  };
   const token = { GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ github\.token \}\}$/) };
   const board = { FORGE_PROJECT_TOKEN: expression("secrets.FORGE_PROJECT_TOKEN") };
   const cli = (name: string) => `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`;
@@ -387,6 +398,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ANTHROPIC_API_KEY: keyOf("claude-code", "ANTHROPIC_API_KEY"),
     COPILOT_GITHUB_TOKEN: keyOf("copilot", "COPILOT_GITHUB_TOKEN"),
     OPENCODE_API_KEY: keyOf("opencode", "OPENCODE_API_KEY"),
+    OPENAI_API_KEY: keyOf("codex", "OPENAI_API_KEY"),
     FORGE_BASE: "base",
     FORGE_CHECKOUT: "checkout",
   };
@@ -429,6 +441,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["implement", cli("implement"), key],
     ["implement", cli("implement"), copilot],
     ["implement", cli("implement"), opencode],
+    ["implement", cli("implement"), codex],
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["review", cli("review"), reviewer],
@@ -454,7 +467,9 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
       "secrets",
       "secrets",
       "secrets",
+      "secrets",
       "github.token",
+      "secrets",
       "secrets",
       "secrets",
       "secrets",
@@ -552,6 +567,10 @@ it("AC5 installs only the chosen agent, at one exact version", () => {
       "needs.gate.outputs.agent == 'opencode'",
       expect.stringMatching(/^npm install --global @opencode\/cli@\d+\.\d+\.\d+$/),
     ],
+    [
+      "needs.gate.outputs.agent == 'codex'",
+      expect.stringMatching(/^npm install --global @openai\/codex@\d+\.\d+\.\d+$/),
+    ],
   ]);
   expect(workflow.jobs.gate?.outputs?.agent).toBe(expression("steps.gate.outputs.agent"));
 });
@@ -571,7 +590,7 @@ it("AC1 AC4 of #17 the review gets nothing of the first agent, and its install s
   ]);
   const installs = (name: string) =>
     workflow.jobs[name]?.steps.filter(({ run }) => run?.startsWith("npm "));
-  expect(installs("review")).toHaveLength(3);
+  expect(installs("review")).toHaveLength(4);
   expect(installs("review")).toEqual(installs("implement"));
   expect(steps.flatMap(({ run }) => (run?.startsWith("npm ") ? [] : (run ?? [])))).toEqual([
     'tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"',
