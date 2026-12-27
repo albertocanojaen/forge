@@ -2,20 +2,15 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Next
-
-### New
-
-- **Codex.** `agent: { runtime: codex }` with the secret `OPENAI_API_KEY`. The workflow of your repo has to pass this secret on. Codex has no shell here, and one round, like Copilot and OpenCode.
-- **Insights.** A page for each repo and each group shows what was merged, what one merged story cost and how much was proven in the first round, by kind of work and by model. It reads only GitHub, and sends nothing.
-- Each comment of Forge about a run keeps, in a hidden line, which agent and model worked in each round, its tokens, its cost and how many criteria the tests proved. Runs from before this version do not have it.
-
 ## 0.1.0-beta.1
 
 To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.
 
 ### New
 
+- **Codex.** `agent: { runtime: codex }` with the secret `OPENAI_API_KEY`. The workflow of your repo has to pass this secret on. Codex has no shell here, and one round, like Copilot and OpenCode.
+- **Insights.** A page for each repo and each group shows what was merged, what one merged story cost and how much was proven in the first round, by kind of work and by model. It reads only GitHub, and sends nothing.
+- Each comment of Forge about a run keeps, in a hidden line, which agent and model worked in each round, its tokens, its cost and how many criteria the tests proved. Runs from before this version do not have it.
 - The package has the name `getforge`. The command is still `forge`. If you have an earlier version, run `npm uninstall --global forge` before you install this one.
 - The page of a story shows its steps on GitHub and the changed files.
 - On that page you can write what should change. Forge adds it to the story and starts a new run on the same pull request. The agent goes on from its earlier work, and commits of people stay.

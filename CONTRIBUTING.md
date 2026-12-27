@@ -33,7 +33,7 @@ Your contribution gets the license of this repo, [Apache-2.0](LICENSE).
 
 For the maintainer. What people get is on GitHub and on npm, as `getforge`.
 
-1. In `CHANGELOG.md`, change "Unreleased" to the version, for example `0.1.0-beta.1`. Set the same `version` in `package.json`, and merge both to `develop` and then to `main`.
+1. In `CHANGELOG.md`, change "Next" to the version, for example `0.1.0-beta.1`. Set the same `version` in `package.json`, and merge both to `develop` and then to `main`.
 2. Push a tag with that version: `git fetch origin && git tag v0.1.0-beta.1 origin/main && git push origin v0.1.0-beta.1`
 3. The workflow Release makes the GitHub release and stages the package on npm. Look at it on npmjs.com under "Staged Packages", and approve it with your second factor. Nobody can install it from npm before that.
 
