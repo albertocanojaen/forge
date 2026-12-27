@@ -1,11 +1,13 @@
 import { AGENT_GUIDE, type AgentGuide } from "../core/agent-guide.js";
 import type { Config, Runtime, StartSetup } from "../core/config.js";
+import { type Try, triesOf } from "../core/experience.js";
 import { KINDS, type Kind } from "../core/kind.js";
 import { type Choice, chooseSetup } from "../core/route.js";
 import { withSetupOf } from "../core/start-setup.js";
 import type { WorkItem } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import type { ForgeSource } from "./checks.js";
+import { readHistory } from "./history.js";
 import { readText } from "./repo-files.js";
 
 /** The most that one run may use, together with its AI review when that is on. */
@@ -30,9 +32,9 @@ export function repoSetup({ agent, later_rounds }: Config, takesChoice: boolean)
   return { file, takesChoice, models, efforts };
 }
 
-export function suggest(story: WorkItem, kind: Kind, config: Config): Suggestions {
+export function suggest(story: WorkItem, kind: Kind, config: Config, tries: Try[]): Suggestions {
   const one = (each: Kind): Suggestion => {
-    const choice = chooseSetup({ ...story, kind: each }, config);
+    const choice = chooseSetup({ ...story, kind: each }, config, tries);
     return { ...choice, limit: limitOf(withSetupOf(config, { ...choice.setup, by: "forgedev" })) };
   };
   const kinds: Kind[] = kind === "unknown" ? [kind, ...KINDS] : [kind];
@@ -71,6 +73,29 @@ export function createVersions(api: Api) {
       // Without an answer, a run still starts with the setup of the file.
       return false;
     }
+  };
+}
+
+const LEARN_MS = 90 * 24 * 60 * 60 * 1_000;
+const KEEP_MS = 10 * 60_000;
+
+/** How the finished stories of these repos went. The page asks often, so an answer is kept a while. */
+export function createExperience(api: Api, now: () => number) {
+  const kept = new Map<string, { at: number; tries: Promise<Try[]> }>();
+  return (repos: string[]): Promise<Try[]> => {
+    const key = repos.join(" ").toLowerCase();
+    const before = kept.get(key);
+    if (before && now() - before.at < KEEP_MS) return before.tries;
+    const since = new Date(now() - LEARN_MS);
+    const read = (repo: string) =>
+      readHistory(api, repo, since).then(
+        ({ stories }) => stories,
+        // The fixed rules need no history, so a problem with it stops nothing.
+        () => [],
+      );
+    const tries = Promise.all(repos.map(read)).then((all) => triesOf(all.flat()));
+    kept.set(key, { at: now(), tries });
+    return tries;
   };
 }
 

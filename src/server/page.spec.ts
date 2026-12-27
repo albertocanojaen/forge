@@ -758,7 +758,9 @@ test("AC1 AC2 of #243 shows what ForgeDev suggests, and lets a person change it"
   await suggested.check();
   await page.getByRole("button", { name: "Start 1 run" }).click();
   await expect(page.getByRole("status")).toContainText("1 run started");
-  expect(github.writes).toEqual(["POST o/shop/issues/3/comments", "POST o/shop/issues/3/labels"]);
+  // The kind, the choice and the start, in this order.
+  const writes = ["labels", "comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`);
+  expect(github.writes).toEqual(writes);
 });
 
 test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {

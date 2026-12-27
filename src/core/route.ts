@@ -1,5 +1,13 @@
 import { AGENT_GUIDE } from "./agent-guide.js";
 import { type Config, laterAgentOf } from "./config.js";
+import {
+  compare,
+  ENOUGH_TO_LEARN,
+  FAILS,
+  keepsFailing,
+  type Try,
+  triesWith,
+} from "./experience.js";
 import type { Kind } from "./kind.js";
 import { protectedMatcher } from "./protected-paths.js";
 import { withLimits } from "./start-setup.js";
@@ -41,8 +49,11 @@ const CAREFUL: [about: string, words: RegExp][] = [
   ["migrations", /\b(migrations?|migrat(e|es|ed|ing)|schemas?)\b/i],
 ];
 
-/** Chooses with plain rules, so the same story and settings always give the same answer. */
-export function chooseSetup(story: RoutedStory, settings: Settings): Choice {
+/**
+ * Chooses with plain rules, or with what the finished stories of these repos say when there are
+ * enough. The same story, settings and stories always give the same answer.
+ */
+export function chooseSetup(story: RoutedStory, settings: Settings, tries: Try[] = []): Choice {
   const { agent, later_rounds } = settings;
   const { models, presets } = AGENT_GUIDE[agent.runtime];
   const [economy, balanced] = presets.map(({ values }) => values);
@@ -54,10 +65,7 @@ export function chooseSetup(story: RoutedStory, settings: Settings): Choice {
   if (!economy || !balanced) return file("Forge has no other setup for this agent.");
   // Copilot has only one name for all its models.
   const isCheapest = models.length > 1 && agent.model === economy.model;
-
-  const careful = whyCareful(story, settings);
-  if (careful) {
-    const start = `${careful} So it never starts with the cheapest model.`;
+  const careful = (reason: string): Choice => {
     const isWeaker = models.length > 1 && later_rounds?.model === economy.model;
     const later = isWeaker ? undefined : later_rounds;
     return {
@@ -66,39 +74,69 @@ export function chooseSetup(story: RoutedStory, settings: Settings): Choice {
         agent: isCheapest ? withLimits(balanced, agent, (_, limit) => limit) : agent,
         ...(later && { later_rounds: later }),
       },
-      reason: start,
+      reason: `${reason} So it never starts with the cheapest model.`,
     };
-  }
+  };
+
+  // Before all numbers, because no statistics may change it.
+  const sensitive = whyCareful(story, settings);
+  if (sensitive) return careful(sensitive);
   if (story.kind === "unknown") return file("Nothing says what kind of work this is.");
   if (!models.some(({ id }) => id === agent.model)) {
     return file("Forge does not know the model there, so it cannot say what is cheaper.");
   }
-  if (isCheapest) return file("The model there is the cheapest one already.");
-  const hard = HARD[story.kind];
-  if (hard) return file(hard);
-  const { criteria } = story;
-  const files = pathsIn(story.readFirst).length;
-  const characters = [story.story, ...criteria.map(({ text }) => text)].join("").length;
+  const current = triesWith(tries, story.kind, agent);
+  const failing = `The last ${FAILS} stories of this kind with the cheaper setup all needed another round.`;
+  if (isCheapest) {
+    return keepsFailing(current)
+      ? careful(failing)
+      : file("The model there is the cheapest one already.");
+  }
+
+  const cheap = withLimits(economy, agent, Math.min);
+  const cheapTries = triesWith(tries, story.kind, cheap);
+  if (keepsFailing(cheapTries)) return file(failing);
+  const start = (reason: string): Choice => {
+    // Only Claude Code gets more than one round.
+    if (agent.runtime !== "claude-code") {
+      return { level: "economy", setup: { agent: cheap }, reason: `${reason} So it starts cheap.` };
+    }
+    const later = laterAgentOf(settings);
+    const effort = "effort" in later ? later.effort : undefined;
+    return {
+      level: "economy",
+      setup: { agent: cheap, later_rounds: { model: later.model, ...(effort && { effort }) } },
+      reason: `${reason} So it starts cheap, and a stronger setup solves what is left.`,
+    };
+  };
+  const learned = compare(cheapTries, current);
+  // Small stories say nothing about a larger one.
+  if (learned.enough && learned.better && story.criteria.length <= learned.size) {
+    return start(`Of the finished stories of this kind, ${learned.numbers}.`);
+  }
+  const { small, why } = judgeSize(story);
+  const choice = small ? start(why) : file(why);
+  if (learned.enough) return choice;
+  const note = `Fixed rules decided, because a comparison needs ${ENOUGH_TO_LEARN} finished stories of this kind for each setup, and there are ${learned.cheap} and ${learned.current}.`;
+  return { ...choice, reason: `${choice.reason} ${note}` };
+}
+
+/** If the text says that a story is small and clear, and why. */
+function judgeSize({ kind, story, criteria, readFirst }: RoutedStory) {
+  const hard = HARD[kind];
+  if (hard) return { small: false, why: hard };
+  const files = pathsIn(readFirst).length;
+  const characters = [story, ...criteria.map(({ text }) => text)].join("").length;
   const large = [
     ...(criteria.length > SMALL.criteria ? [`${criteria.length} criteria`] : []),
     ...(files > SMALL.files ? [`${files} named files`] : []),
     ...(characters > SMALL.characters ? ["a long text"] : []),
   ];
-  if (large.length > 0) return file(`The story is not small: it has ${large.join(" and ")}.`);
-
-  const start = `The story is small and clear, with ${count(criteria.length, "criterion", "criteria")} and ${count(files, "named file", "named files")}. So it starts cheap`;
-  const cheap = withLimits(economy, agent, Math.min);
-  // Only Claude Code gets more than one round.
-  if (agent.runtime !== "claude-code") {
-    return { level: "economy", setup: { agent: cheap }, reason: `${start}.` };
+  if (large.length > 0) {
+    return { small: false, why: `The story is not small: it has ${large.join(" and ")}.` };
   }
-  const later = laterAgentOf(settings);
-  const effort = "effort" in later ? later.effort : undefined;
-  return {
-    level: "economy",
-    setup: { agent: cheap, later_rounds: { model: later.model, ...(effort && { effort }) } },
-    reason: `${start}, and a stronger setup solves what is left.`,
-  };
+  const has = `${count(criteria.length, "criterion", "criteria")} and ${count(files, "named file", "named files")}`;
+  return { small: true, why: `The story is small and clear, with ${has}.` };
 }
 
 function whyCareful(

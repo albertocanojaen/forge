@@ -16,6 +16,12 @@ const WORDS = {
 export type Kind = keyof typeof WORDS | "unknown";
 export const KINDS = Object.keys(WORDS) as (keyof typeof WORDS)[];
 
+/** The label for a kind that a person names. The first three are in every new repo of GitHub. */
+export const KIND_LABELS: Record<Exclude<Kind, "unknown">, string> = {
+  ...{ bug: "bug", feature: "enhancement", docs: "documentation" },
+  ...{ performance: "performance", refactor: "refactor", tests: "tests", chore: "chore" },
+};
+
 /** Only verbs that say one kind. "Add" can be a page, a test or a text, so it says nothing. */
 const VERBS = new Map<string, Kind>([
   ["fix", "bug"],

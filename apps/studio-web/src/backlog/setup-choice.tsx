@@ -43,7 +43,7 @@ export function startOf(story: Story, pick: Pick = {}): Start {
   const { limit, repoSetup } = story;
   const suggestion = suggestionOf(story, pick);
   const { kind, from = "forgedev" } = pick;
-  if (!suggestion || !repoSetup || from === "file") return { limit };
+  if (!suggestion || !repoSetup || from === "file") return { kind, limit };
   if (from === "own") return { kind, setup: ownSetup(repoSetup, pick), limit };
   return { kind, setup: suggestion.setup, limit: suggestion.limit };
 }
@@ -100,7 +100,11 @@ export function SetupChoice(props: {
   return (
     <div className="mt-4 grid gap-4">
       {asks && (
-        <Field label="What kind of work is it?" className="max-w-[372px]">
+        <Field
+          label="What kind of work is it?"
+          hint="The issue gets a label for it."
+          className="max-w-[372px]"
+        >
           <Select
             value={pick.kind ?? "unknown"}
             onChange={({ target }) => {

@@ -26,7 +26,7 @@ it("AC1 of #242 starts a small and clear story cheap, with a stronger setup for 
       later_rounds: { model: SONNET },
     },
     reason:
-      "The story is small and clear, with 1 criterion and 1 named file. So it starts cheap, and a stronger setup solves what is left.",
+      "The story is small and clear, with 1 criterion and 1 named file. So it starts cheap, and a stronger setup solves what is left. Fixed rules decided, because a comparison needs 10 finished stories of this kind for each setup, and there are 0 and 0.",
   });
   const later_rounds = { model: "claude-opus-5-6", effort: "high" };
   expect(choose({}, { later_rounds }).setup.later_rounds).toEqual(later_rounds);

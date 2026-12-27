@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { type Config, ConfigError, parseConfig } from "../core/config.js";
+import type { Try } from "../core/experience.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import { INIT_PATHS } from "../core/init.js";
-import { type Kind, kindOf } from "../core/kind.js";
+import { KIND_LABELS, type Kind, kindOf } from "../core/kind.js";
 import { setupProblem, writeStartSetup } from "../core/start-setup.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
@@ -15,6 +16,7 @@ import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
 import {
   type ChosenSetup,
+  createExperience,
   createVersions,
   limitOf,
   type RepoSetup,
@@ -117,6 +119,7 @@ const REMEMBER_MS = 120_000;
 export function createStarter({ api, now = Date.now }: { api: Api; now?: () => number }) {
   const started = new Map<string, number>();
   const takesChoice = createVersions(api);
+  const experience = createExperience(api, now);
   const keyOf = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`;
 
   /** The stories that a run works on, or will. Rejects when GitHub does not say it for a repo. */
@@ -134,15 +137,16 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
     return new Set([...found.flat(), ...own]);
   }
 
-  async function readRepo(repo: string): Promise<RepoBacklog> {
+  async function readRepo(repo: string, repos: string[]): Promise<RepoBacklog> {
     try {
       const [owner, name] = repo.split("/");
-      const [answer, setup] = await Promise.all([
+      const [answer, setup, tries] = await Promise.all([
         api.query(ISSUES, { owner, name }, issuesSchema),
         readRun(api, repo).then(
           async ({ config, forge }) => ({ config, takes: await takesChoice(forge) }),
           (error) => ({ error: explain(error) }),
         ),
+        experience(repos),
       ]);
       const issues = answer.data?.repository?.issues.nodes;
       if (!issues)
@@ -169,7 +173,7 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
           const judged = judge(title, body);
           const suggestions =
             config && !judged.problem
-              ? suggest(workItemOf(title, body), kindOf({ title, labels }), config)
+              ? suggest(workItemOf(title, body), kindOf({ title, labels }), config, tries)
               : undefined;
           return [
             { number, title, url, text: body, digest, stopped, waitsFor, suggestions, ...judged },
@@ -209,7 +213,7 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
         `It waits for ${waitsFor.join(", ")}. Finish that first, or correct "Blocked by" in the issue.`,
       );
     }
-    const comment = commentFor(request, issue, config);
+    const comment = commentFor(request, issue, config, await experience(group.repos));
     if (comment && !(await takesChoice(forge))) {
       throw new ExplainedError(
         "This repo uses a Forge that takes no setup from here. Update the commit in its workflow, or start with the setup of `forge.yml`.",
@@ -220,6 +224,11 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
       if (issue.labels.some(({ name }) => name === label)) {
         await api.remove(`${at}/labels/${encodeURIComponent(label)}`);
       }
+    }
+    const { kind } = request;
+    if (kind && kind !== "unknown" && kindIn(issue) === "unknown") {
+      // So that this story counts for its kind later. The workflow does nothing with this label.
+      await api.post(`${at}/labels`, z.unknown(), { labels: [KIND_LABELS[kind]] });
     }
     // Right before the label, because the gate takes only a new one.
     if (comment) await api.post(`${at}/comments`, z.unknown(), { body: comment });
@@ -239,7 +248,7 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
   return {
     async backlog(group: Group): Promise<Backlog> {
       const [repos, busy] = await Promise.all([
-        Promise.all(group.repos.map(readRepo)),
+        Promise.all(group.repos.map((repo) => readRepo(repo, group.repos))),
         // A repo with a problem already says so in its own part.
         working(group.repos).catch(() => new Set()),
       ]);
@@ -281,16 +290,22 @@ export const digestOf = (title: string, body: string) =>
 const workItemOf = (title: string, body: string) =>
   parseWorkItem({ issue: 1, title, body, baseSha: "0".repeat(40) });
 
+const kindIn = ({ title, labels }: z.infer<typeof issueSchema>) =>
+  kindOf({ title, labels: labels.map(({ name }) => name) });
+
 /** What tells the gate the setup of a person, or `undefined` when it is the one of the file. */
 function commentFor(
   { setup, kind: said = "unknown" }: StartRequest,
-  { title, body, labels }: z.infer<typeof issueSchema>,
+  issue: z.infer<typeof issueSchema>,
   config: Config,
+  tries: Try[],
 ): string | undefined {
   if (!setup || isDeepStrictEqual(setup, repoSetup(config, true).file)) return undefined;
-  const named = kindOf({ title, labels: labels.map(({ name }) => name) });
+  const named = kindIn(issue);
   const kind = named === "unknown" ? said : named;
-  const suggested = suggest(workItemOf(title, body ?? ""), kind, config).byKind[kind];
+  const suggested = suggest(workItemOf(issue.title, issue.body ?? ""), kind, config, tries).byKind[
+    kind
+  ];
   const by = isDeepStrictEqual(setup, suggested?.setup) ? "forgedev" : "person";
   const start = { ...setup, by } as const;
   const problem = setupProblem(start, config);
