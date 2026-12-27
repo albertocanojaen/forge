@@ -41,7 +41,10 @@ const raw = (line: string) => process.stderr.write(`${line}\n`);
 /** The jobs log text of issues, agents and repos. */
 const log = (line: string) => raw(withoutCommands(line));
 
-if (command === "--help" || command === "-h") {
+const isHelp = (word: string | undefined) => word === "--help" || word === "-h";
+
+// The harness has a help of its own.
+if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   process.stdout.write(HELP);
 } else if (command === "init") {
   process.exitCode = await init({

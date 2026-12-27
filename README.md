@@ -147,6 +147,7 @@ Without `extends` and `base/`, all files of the repo are the template. It needs 
 - **The agent can reach the network.** Text in an issue could trick it into sending away its key. Use a separate key with a low spending limit, and use Forge only where you trust everyone who can edit issues.
 - **A passing test is not always a good one.** Forge shows that a test for each criterion exists and passes. With `review: true` a second agent judges it too, but a person decides.
 - **More rounds only with Claude Code.** The other agents have no limit in dollars, so they get one.
+- **Codex is new.** Its isolation is tested with the real program, but no run with a paid OpenAI model has been made yet.
 - **Costs are what the agent reports**, at list prices. Your bill can be different.
 - **Only GitHub on github.com.** There is no GitHub Enterprise Server, GitLab or Jira.
 - **Your tests run on Node 24**, on a Linux runner of GitHub, and must write a JUnit file.
