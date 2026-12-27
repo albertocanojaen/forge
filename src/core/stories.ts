@@ -2,6 +2,7 @@ import type { RunCost } from "./cost.js";
 import type { CriterionResult } from "./criteria.js";
 import { BLOCKED_LABEL } from "./failure.js";
 import type { Kind } from "./kind.js";
+import type { RunRecord } from "./run-record.js";
 
 export type StoryState =
   /** The label is there, but no run is known. */
@@ -49,6 +50,8 @@ export type Story = {
   proof?: StoryProof | undefined;
   /** What each run of it cost, also those that failed. */
   costs: RunCost[];
+  /** What each agent of those runs did. Runs from before Forge wrote this down have none. */
+  records: RunRecord[];
   /** Why the last run stopped. */
   reason?: string | undefined;
 };

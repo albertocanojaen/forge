@@ -9,6 +9,7 @@ const story = (number: number, state: StoryState): Story => ({
   title: "text of a person",
   url: "u",
   costs: [],
+  records: [],
   kind: "unknown",
 });
 
