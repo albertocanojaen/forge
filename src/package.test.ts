@@ -250,8 +250,10 @@ it("AC1 of #23 takes the notes of the version from the changelog, and stops with
 it("AC1 of #23 has the name and the repo that npm checks for the provenance", () => {
   const json = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
   expect(json).toMatchObject({
-    name: "forgeai",
+    name: "@albertocanojaen/forge",
     bin: { forge: "dist/cli.js" },
+    // Without it, npm takes a name with an account for a private package.
+    publishConfig: { access: "public" },
     repository: { url: "git+https://github.com/albertocanojaen/forge.git" },
   });
   expect(json).not.toHaveProperty("private");
