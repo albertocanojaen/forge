@@ -8,6 +8,7 @@ import { Button } from "../components/button.js";
 import { Empty, Loading, Page, PageHeader, Problem, Section } from "../components/parts.js";
 import { groupLink, repoLink } from "../links.js";
 import { Figure } from "../repo/stories-view.js";
+import { OwnSessionsView } from "./own-sessions.js";
 
 const PERIODS = [30, 90, 365];
 const TOO_FEW = "Too few";
@@ -15,7 +16,13 @@ const TOO_FEW = "Too few";
 export const InsightsPage = ({ repo }: { repo: string }) => (
   <Page>
     <PageHeader title="Insights" intro="What was delivered, and what it cost." />
-    <InsightsView path={`repos/${repo}/insights?`} link={repoLink} of={repo} setup={repo} />
+    <InsightsView
+      path={`repos/${repo}/insights?`}
+      link={repoLink}
+      of={repo}
+      setup={repo}
+      own={repo}
+    />
   </Page>
 );
 
@@ -35,9 +42,11 @@ type Props = {
   of: string;
   /** The repo whose setup can be out of date. */
   setup: string;
+  /** The repo to count the sessions of this person for. A group has none. */
+  own?: string;
 };
 
-function InsightsView({ path, link, of, setup }: Props) {
+function InsightsView({ path, link, of, setup, own }: Props) {
   const { days: asked }: { days?: unknown } = useSearch({ strict: false });
   const days = PERIODS.find((one) => one === asked) ?? 30;
   const { data, error, reload } = useLoad<Insights>(`${path}days=${days}`);
@@ -62,6 +71,7 @@ function InsightsView({ path, link, of, setup }: Props) {
         <Problem key={repo} text={`${repo}: ${error}`} />
       ))}
       {data && <Numbers data={data} backlog={link(of, "backlog")} setup={setup} />}
+      {own && <OwnSessionsView repo={own} days={days} />}
     </>
   );
 }

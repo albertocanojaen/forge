@@ -15,6 +15,7 @@ import {
   startSchema as projectStart,
   refinePrompt,
 } from "../core/plan.js";
+import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
@@ -57,6 +58,8 @@ export type AppOptions = {
   terminals: Terminals;
   projects: Projects;
   maker: TemplateMaker;
+  /** Reads the sessions of Claude Code on this computer, only for a repo where that is on. */
+  sessions: (repo: string, since: number) => Promise<SessionNumbers & { skipped: number }>;
   /** The variables of this computer. The page gets only if one is there. */
   environment: NodeJS.ProcessEnv;
   log: (line: string) => void;
@@ -140,6 +143,8 @@ export type AutopilotState = Partial<Decision> & {
   /** Why Forge cannot say more. */
   error?: string;
 };
+/** Without `numbers` it is off. */
+export type OwnSessions = { numbers?: SessionNumbers & { skipped: number } };
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
 const daysSchema = z.coerce.number().int().min(1).max(365);
@@ -234,6 +239,7 @@ export function createApp({
   terminals,
   projects,
   maker,
+  sessions,
   environment,
   log,
 }: AppOptions) {
@@ -326,6 +332,23 @@ export function createApp({
   app.get("/:token/api/repos/:owner/:name/insights", async (c) =>
     c.json(await readInsights(api, [repoOf(c)], daysOf(c), Date.now())),
   );
+
+  app.get("/:token/api/repos/:owner/:name/sessions", async (c) => {
+    const repo = repoOf(c);
+    if (!repos.countsSessions(repo)) return c.json({} satisfies OwnSessions);
+    const numbers = await sessions(repo, Date.now() - daysOf(c) * 24 * 60 * 60 * 1_000);
+    return c.json({ numbers } satisfies OwnSessions);
+  });
+  app.put("/:token/api/repos/:owner/:name/sessions", (c) => {
+    const repo = repoOf(c);
+    repos.groupOf(repo); // Says it when the repo is not in the list.
+    repos.setSessions(repo, true);
+    return c.json({});
+  });
+  app.delete("/:token/api/repos/:owner/:name/sessions", (c) => {
+    repos.setSessions(repoOf(c), false);
+    return c.json({});
+  });
 
   app.get("/:token/api/backlog", async (c) => c.json(await starter.backlog(spaceOf(c))));
   app.get("/:token/api/repos/:owner/:name/backlog", async (c) => {

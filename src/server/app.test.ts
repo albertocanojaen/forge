@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
 import { createTerminals } from "../agent/terminal.js";
+import { countCalls } from "../core/sessions.js";
 import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { createApp } from "./app.js";
@@ -18,16 +19,23 @@ const noProjects = {} as Projects;
 let folder: string;
 let file: string;
 let logged: string[];
+/** The repos whose sessions the server read. */
+let opened: string[];
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "forge-app-"));
   file = join(folder, "forge/config.yaml");
   logged = [];
+  opened = [];
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 type Fakes = { body?: unknown; token?: () => Promise<string>; github?: typeof fetch };
 async function call(path: string, method = "GET", { token, github, body: sent }: Fakes = {}) {
   const app = createApp({
+    sessions: async (repo) => {
+      opened.push(repo);
+      return { ...countCalls([]), skipped: 0 };
+    },
     token: "T",
     port: () => 1,
     page: new Map(),
@@ -209,6 +217,10 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     write: spy("write"),
   };
   const app = createApp({
+    sessions: async (repo) => {
+      opened.push(repo);
+      return { ...countCalls([]), skipped: 0 };
+    },
     token: "T",
     port: () => 1,
     page: new Map(),
@@ -269,4 +281,25 @@ it("AC1 AC3 AC5 of #73 switch it on, start it again and approve a text, for one 
   }
   await call(path, "DELETE");
   expect(saved()).toEqual([]);
+});
+
+it("AC3 of #216 opens no session until a person switches it on for this repo", async () => {
+  await save({ name: "Shop", repos: ["o/api", "o/web"] });
+  const path = (repo: string) => `repos/${repo}/sessions`;
+  expect((await call(`${path("o/api")}?days=30`)).body).toEqual({});
+  expect((await call(path("o/other"), "PUT")).body.error).toContain("not in your list");
+  await call(path("o/web"), "PUT");
+  expect((await call(`${path("o/api")}?days=30`)).body).toEqual({});
+  expect(opened).toEqual([]);
+  expect((await call(`${path("o/WEB")}?days=30`)).body).toMatchObject({ numbers: { calls: 0 } });
+  expect(opened).toEqual(["o/WEB"]);
+
+  await call(path("o/web"), "DELETE");
+  expect((await call(`${path("o/web")}?days=30`)).body).toEqual({});
+  // A repo that comes back later starts with "off" again.
+  await call(path("o/web"), "PUT");
+  await call("repos/o/web", "DELETE");
+  await call("repos/o/web", "PUT");
+  expect((await call(`${path("o/web")}?days=30`)).body).toEqual({});
+  expect(opened).toHaveLength(1);
 });
