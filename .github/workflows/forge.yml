@@ -180,7 +180,7 @@ jobs:
       # reads forge.yml again and stops when it got the key of another agent.
       - &claude
         if: needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode' && needs.gate.outputs.agent != 'codex'
-        run: npm install --global @anthropic-ai/claude-code@2.1.356
+        run: npm install --global @anthropic-ai/claude-code@2.1.358
       - if: needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode' && needs.gate.outputs.agent != 'codex'
         run: node "$RUNNER_TEMP/forge/dist/cli.js" implement
         env:
