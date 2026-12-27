@@ -80,6 +80,18 @@ describe("invalid files", () => {
       "agent.max_turns: Invalid input: expected number, received string",
       "agent:\n      max_turns: 60",
     ],
+    [
+      "an effort that does not exist",
+      "agent: { effort: extreme }",
+      'agent.effort: use one of "low", "medium", "high", "xhigh", "max"',
+      "agent:\n      effort: medium",
+    ],
+    ...["copilot", "opencode", "codex"].map((runtime) => [
+      `an effort for ${runtime}`,
+      `agent: { runtime: ${runtime}, effort: low }`,
+      'agent.effort: only for "runtime: claude-code", where it can be "low", "medium", "high", "xhigh", "max"',
+      `runtime: ${runtime}`,
+    ]),
     ["a limit of zero", "agent: { max_usd: 0 }", "agent.max_usd: Too small", "max_usd: 5"],
     ["an endless limit", "agent: { max_usd: .inf }", "agent.max_usd: Invalid input", "max_usd: 5"],
     [

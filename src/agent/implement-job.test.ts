@@ -210,6 +210,21 @@ it("AC2 passes the limits of the config and no shell, web or settings", async ()
   expect(flags).toContain("--permission-mode acceptEdits --permission-prompts none");
 });
 
+it("AC1 of #228 gives the agent the effort of the config, and the record has it", async () => {
+  const config = "agent: { model: some-model, effort: low }\n";
+  writeFileSync(inCheckout("forge.yml"), config);
+  commit();
+  const { seen, run } = await implement(report());
+  expect(seen.args.join(" ")).toContain("--model some-model --effort low --max-turns 60");
+  expect(run.used).toMatchObject({ model: "some-model", effort: "low" });
+});
+
+it("AC2 of #228 says nothing about the effort without one, and the record has null", async () => {
+  const { seen, run } = await implement(report());
+  expect(seen.args).not.toContain("--effort");
+  expect(run.used).toMatchObject({ effort: null });
+});
+
 it.each([
   ["error_max_turns", "max_turns"],
   ["error_max_budget_usd", "max_usd"],

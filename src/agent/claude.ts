@@ -17,6 +17,7 @@ export function runClaude(options: AgentOptions<Limits>): Promise<AgentExit> {
     ...["--permission-mode", "acceptEdits", "--permission-prompts", "none"],
     ...["--append-system-prompt-file", options.instructionsFile],
     ...["--model", limits.model],
+    ...(limits.effort ? ["--effort", limits.effort] : []),
     ...["--max-turns", String(limits.max_turns)],
     ...["--max-budget-usd", String(limits.max_usd)],
     ...["--output-format", "json", "--no-session-persistence"],

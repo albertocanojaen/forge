@@ -48,6 +48,10 @@ const junitPath = text.superRefine((path, context) => {
   if (message) context.addIssue({ code: "custom", message });
 });
 
+/** How much Claude Code thinks, from little to much. It only warns about another value, and ignores it. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const effortNames = EFFORTS.map((name) => `"${name}"`).join(", ");
+
 const timeout = z.int().positive().default(30);
 /** Each agent has only the limits that it can enforce, so none is ignored without a word. */
 const agentSchema = z.discriminatedUnion(
@@ -56,6 +60,8 @@ const agentSchema = z.discriminatedUnion(
     z.strictObject({
       runtime: z.literal("claude-code").default("claude-code"),
       model: text.default("claude-sonnet-5-6"),
+      /** Without it, Claude Code uses what it has for the model. */
+      effort: z.enum(EFFORTS, { error: `use one of ${effortNames}` }).optional(),
       max_turns: z.int().positive().default(60),
       max_usd: z.number().positive().default(5),
       timeout_minutes: timeout,
@@ -122,8 +128,12 @@ export type Config = z.infer<typeof configSchema>;
 export type Runtime = Config["agent"]["runtime"];
 export const RUNTIMES: Runtime[] = ["claude-code", "copilot", "opencode", "codex"];
 
-/** Limits that only another agent has, and what to do about it. */
-const OTHER_LIMITS = new Map([
+const NO_EFFORT = `only for "runtime: claude-code", where it can be ${effortNames}. Remove it`;
+/** Settings that only another agent has, and what to do about it. */
+const OTHER_SETTINGS = new Map([
+  ...RUNTIMES.filter((name) => name !== "claude-code").map(
+    (name) => [`${name} effort`, NO_EFFORT] as const,
+  ),
   ["copilot max_turns", "Copilot CLI has no limit on turns. Use max_credits and timeout_minutes"],
   ["copilot max_usd", "Copilot CLI has no limit in dollars. Use max_credits; 1 credit is $0.01"],
   ["copilot max_steps", 'only for "runtime: opencode". Use max_credits'],
@@ -154,8 +164,9 @@ export function parseConfig(source: string | undefined): Config {
   const agent = isRecord(file) && isRecord(file.agent) ? file.agent : {};
   const runtime = RUNTIMES.find((name) => name === agent.runtime) ?? "claude-code";
   // Without `base_branch`, because a person who copies the example would send the PRs elsewhere.
+  const effort = runtime === "claude-code" ? { effort: "medium" } : {};
   const example = {
-    ...configSchema.parse({ agent: { runtime } }),
+    ...configSchema.parse({ agent: { runtime, ...effort } }),
     guardrails: { protected_paths: ["infra/**"] },
     restrictions: [
       {
@@ -168,7 +179,7 @@ export function parseConfig(source: string | undefined): Config {
   const problems = result.error.issues.flatMap((issue) =>
     issue.code === "unrecognized_keys"
       ? issue.keys.map((key) => {
-          const other = issue.path[0] === "agent" && OTHER_LIMITS.get(`${runtime} ${key}`);
+          const other = issue.path[0] === "agent" && OTHER_SETTINGS.get(`${runtime} ${key}`);
           return describe([...issue.path, key], other || "unknown key", example);
         })
       : [describe(issue.path, issue.message, example)],
