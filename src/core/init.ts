@@ -51,6 +51,8 @@ const MANAGERS = {
   bun: { locks: ["bun.lock", "bun.lockb"], test: "bun run test", args: "" },
 } as const;
 type Manager = keyof typeof MANAGERS;
+/** The scripts that a CI often runs next to the tests. */
+const CHECKS = ["lint", "typecheck", "build"];
 const EXEC = { npm: "npx", pnpm: "pnpm exec", yarn: "yarn", bun: "bunx" } as const;
 const ADD = {
   npm: "npm install --save-dev",
@@ -127,12 +129,20 @@ export function planInit(options: {
   const tests =
     findPackageTests(project.scripts.test, manager.name, facts.packages ?? []) ??
     findTests(project, manager.name);
+  const checks = CHECKS.flatMap((name) => {
+    const script = project.scripts[name];
+    // One that watches the files never ends.
+    return script?.trim() && !/ (--watch|-w)(?!\S)/.test(script)
+      ? `${manager.name} run ${name}`
+      : [];
+  });
   const config = {
     version: 1,
     ...(baseBranch && { base_branch: baseBranch }),
     app: {
       install: manager.install + tests.install,
       test: tests.command,
+      ...(checks.length > 0 && { checks }),
       junit: tests.junit ?? JUNIT,
     },
   };
@@ -146,7 +156,16 @@ export function planInit(options: {
       },
       { path: INIT_PATHS.story, content: story },
     ],
-    todo: [...manager.todo, ...tests.todo, ...STEPS],
+    todo: [
+      ...manager.todo,
+      ...tests.todo,
+      ...(checks.length > 0
+        ? [
+            `Try these once: ${checks.join(", ")}. Forge runs them after the tests of each story. Remove those from app.checks in forge.yml that fail now or need a secret, or the agent is paid to solve that.`,
+          ]
+        : []),
+      ...STEPS,
+    ],
   };
 }
 
