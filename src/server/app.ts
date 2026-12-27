@@ -4,12 +4,8 @@ import { z } from "zod";
 import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
-<<<<<<< HEAD
-import { ConfigError, EFFORTS } from "../core/config.js";
-=======
 import type { Budget } from "../core/budget.js";
-import { ConfigError } from "../core/config.js";
->>>>>>> origin/develop
+import { ConfigError, EFFORTS } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
 import { MAX_MESSAGE } from "../core/messages.js";
