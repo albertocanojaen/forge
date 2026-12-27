@@ -1,5 +1,5 @@
 {
-  "name": "getforge",
+  "name": "@albertocanojaen/forge",
   "version": "0.1.0-beta.2",
   "description": "Turns a labelled GitHub issue into a draft PR with proof for each acceptance criterion",
   "license": "Apache-2.0",
@@ -8,6 +8,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/albertocanojaen/forge.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "type": "module",
   "packageManager": "pnpm@12.30.1",

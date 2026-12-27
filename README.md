@@ -11,10 +11,10 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 ## Install
 
-You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. The package has the name `getforge`, and the command is `forge`:
+You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. The package has the name `@albertocanojaen/forge`, and the command is `forge`:
 
 ```sh
-npm install --global getforge@beta
+npm install --global @albertocanojaen/forge@beta
 forge --help
 ```
 
