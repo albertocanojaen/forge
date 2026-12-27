@@ -1,10 +1,15 @@
-import type { Config, Runtime } from "./config.js";
+import type { Config, Effort, Runtime } from "./config.js";
 
 type Agent = Config["agent"];
 export type AgentModel = { id: string; name: string; about: string };
+/** `id` is empty for no effort in the file. */
+export type AgentEffort = { id: Effort | ""; name: string; about: string };
 export type AgentPreset = { name: string; about: string; values: Agent };
 /** What a person can choose from. Every other value that `forge.yml` accepts is fine too. */
-export type AgentGuide = Record<Runtime, { models: AgentModel[]; presets: AgentPreset[] }>;
+export type AgentGuide = Record<
+  Runtime,
+  { models: AgentModel[]; efforts: AgentEffort[]; presets: AgentPreset[] }
+>;
 
 const CLAUDE: AgentModel[] = [
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", about: "The fastest and cheapest" },
@@ -13,6 +18,16 @@ const CLAUDE: AgentModel[] = [
   { id: "claude-fable-5-2", name: "Claude Fable 5.2", about: "The strongest and most expensive" },
 ];
 const [HAIKU, SONNET, OPUS] = ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"] as const;
+
+/** As the documentation of Anthropic recommends them for its models of today. */
+const CLAUDE_EFFORTS: AgentEffort[] = [
+  { id: "", name: "Automatic", about: "Claude Code takes what it has for the model" },
+  { id: "low", name: "Low", about: "Small and clear changes. The cheapest, but it checks less" },
+  { id: "medium", name: "Medium", about: "Most stories" },
+  { id: "high", name: "High", about: "Difficult stories, when a better result is worth the cost" },
+  { id: "xhigh", name: "Very high", about: "Long and hard work. Costs clearly more" },
+  { id: "max", name: "Maximum", about: "Almost never. Costs the most, often for a small gain" },
+];
 
 const presets = (
   economy: Agent,
@@ -23,8 +38,19 @@ const presets = (
   { name: "Balanced", about: "The defaults of Forge", values: balanced },
   { name: "Thorough", about: "Large or difficult stories", values: thorough },
 ];
-const claude = (model: string, max_usd: number, max_turns: number, timeout_minutes: number) =>
-  ({ runtime: "claude-code", model, max_usd, max_turns, timeout_minutes }) as const;
+const claude = (
+  model: string,
+  effort: Effort | undefined,
+  [max_usd, max_turns, timeout_minutes]: [number, number, number],
+) =>
+  ({
+    ...(effort && { effort }),
+    runtime: "claude-code",
+    model,
+    max_usd,
+    max_turns,
+    timeout_minutes,
+  }) as const;
 const copilot = (max_credits: number, timeout_minutes: number) =>
   ({ runtime: "copilot", model: "auto", max_credits, timeout_minutes }) as const;
 const opencode = (model: string, max_steps: number, timeout_minutes: number) =>
@@ -35,18 +61,22 @@ const codex = (model: string, max_tokens: number, timeout_minutes: number) =>
 export const AGENT_GUIDE: AgentGuide = {
   "claude-code": {
     models: CLAUDE,
+    efforts: CLAUDE_EFFORTS,
     presets: presets(
-      claude(HAIKU, 1, 40, 20),
-      claude(SONNET, 5, 60, 30),
-      claude(OPUS, 15, 120, 60),
+      // Not "low", with which a small model stops early and skips checks more often.
+      claude(HAIKU, "medium", [1, 40, 20]),
+      claude(SONNET, undefined, [5, 60, 30]),
+      claude(OPUS, "high", [15, 120, 60]),
     ),
   },
   copilot: {
     models: [{ id: "auto", name: "Automatic", about: "Copilot chooses for each task" }],
+    efforts: [],
     presets: presets(copilot(100, 20), copilot(500, 30), copilot(1500, 60)),
   },
   opencode: {
     models: CLAUDE.map((one) => ({ ...one, id: `anthropic/${one.id}` })),
+    efforts: [],
     presets: presets(opencode(HAIKU, 40, 20), opencode(SONNET, 60, 30), opencode(OPUS, 120, 60)),
   },
   codex: {
@@ -60,6 +90,7 @@ export const AGENT_GUIDE: AgentGuide = {
         about: "The most capable, for difficult stories",
       },
     ],
+    efforts: [],
     presets: presets(
       codex("gpt-6-luna", 300_000, 20),
       codex("gpt-6.2-sol", 500_000, 30),

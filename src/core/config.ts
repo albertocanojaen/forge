@@ -50,6 +50,7 @@ const junitPath = text.superRefine((path, context) => {
 
 /** How much Claude Code thinks, from little to much. It only warns about another value, and ignores it. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
 const effortNames = EFFORTS.map((name) => `"${name}"`).join(", ");
 
 const timeout = z.int().positive().default(30);
