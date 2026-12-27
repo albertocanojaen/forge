@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 import type { GateGitHub } from "../core/gate.js";
 import { type OpenPullRequest, refusesDrafts, withoutDraft } from "../core/open-pulls.js";
+import { START_WINDOW_MS, type StartComment } from "../core/start-setup.js";
 
 /** What `publish` needs from GitHub. */
 export type PublishGitHub = {
@@ -70,6 +71,14 @@ const commentsSchema = z.array(
     id: z.int().positive(),
     user: z.object({ login: z.string() }).nullable(),
     body: z.string().nullish(),
+  }),
+);
+const datedCommentsSchema = z.array(
+  z.object({
+    user: z.object({ id: z.int().positive() }).nullable(),
+    body: z.string().nullish(),
+    created_at: z.iso.datetime(),
+    updated_at: z.iso.datetime(),
   }),
 );
 const PAGE = 100;
@@ -157,6 +166,22 @@ export function createGitHubClient(
         const found = commentsSchema.parse(JSON.parse(text));
         for (const { id, user, body } of found) {
           comments.push({ id, author: user?.login, body: body ?? "" });
+        }
+        if (found.length < PAGE) return comments;
+      }
+    },
+
+    async commentsBefore(issue, at) {
+      const since = new Date(Date.parse(at) - START_WINDOW_MS).toISOString();
+      const comments: StartComment[] = [];
+      for (let page = 1; ; page += 1) {
+        const path = `issues/${issue}/comments?since=${since}&per_page=${PAGE}&page=${page}`;
+        const { status, text } = await request(path, JSON_TYPE);
+        expectStatus(status, 200, `read the comments of #${issue}`);
+        const found = datedCommentsSchema.parse(JSON.parse(text));
+        for (const { user, body, created_at, updated_at } of found) {
+          const dates = { createdAt: created_at, updatedAt: updated_at };
+          comments.push({ author: user?.id, body: body ?? "", ...dates });
         }
         if (found.length < PAGE) return comments;
       }

@@ -65,6 +65,8 @@ const recordSchema = z.strictObject({
   /** Criteria that the tests of this round proved, and all of the story. Not for a review. */
   proven: count.nullable(),
   criteria: count.nullable(),
+  /** Who chose the setup. Missing when it was the one of `forge.yml`, and for a review. */
+  by: z.enum(["forgedev", "person"]).optional(),
 });
 /** One run of an agent for a story. It has no text of the story or of the agent. */
 export type RunRecord = z.infer<typeof recordSchema>;

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { parseConfig } from "../core/config.js";
 import { readCosts, writeCosts } from "../core/cost.js";
 import { ExplainedError } from "../core/failure.js";
 import { readRecords, usedBy } from "../core/run-record.js";
@@ -318,4 +319,15 @@ it("AC4 takes no reason from the job that ran the code of the agent", async () =
   await report("build=success verify=failure");
   expect(calls[0]).toContain("Forge stopped in the job `verify`");
   expect(calls[0]).not.toContain("from the agent");
+});
+
+it("AC2 of #243 records who chose the setup", async () => {
+  save("run.json", { ...run("ok", "done"), costUsd: 0.2 });
+  save(RESULTS, passing);
+  const text = { title: "x", story: "", readFirst: "", outOfScope: "", baseSha: "0".repeat(40) };
+  const criteria = [{ id: "AC1", text: "The total" }];
+  const { agent } = parseConfig("");
+  save("work-item.json", { issue: 8, ...text, criteria, setup: { agent, by: "forgedev" } });
+  await report(GOOD);
+  expect(readRecords(calls[0] ?? "")).toMatchObject([{ job: "implement", by: "forgedev" }]);
 });

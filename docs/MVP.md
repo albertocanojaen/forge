@@ -85,6 +85,7 @@ type WorkItem = {
   readFirst: string;                           // "" when the issue has no such section
   outOfScope: string;                          // "" when the issue has no such section
   baseSha: string;                             // the commit that every job works from
+  setup?: { agent; later_rounds?; by: "forgedev" | "person" };  // chosen for this run, never from the issue
 };
 
 type AgentRun = {
@@ -360,7 +361,7 @@ restrictions:
 
 ## Rules that do not bend
 
-1. A run starts only when the person who added the label has write access to the repo.
+1. A run starts only when the person who added the label has write access to the repo. That person can choose another setup for the run with a comment in the form of Forge, written at most 5 minutes before the label and never changed. It cannot name another agent or go above the limits in `forge.yml`. A setup in the issue or in a comment of somebody else has no effect.
 2. The agent of a run never sees a token that can write. The agent on the local page has what its person has.
 3. A patch that touches a protected path is not published.
 4. No job of Forge merges or approves a PR. On the local page, a person can merge one with their own login, and only after the checks passed.

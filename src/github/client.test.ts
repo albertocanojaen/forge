@@ -220,3 +220,27 @@ describe("pull requests", () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+it("AC2 of #243 reads the comments of the last minutes, with who wrote them and when", async () => {
+  const at = "2026-01-02T03:04:05Z";
+  const urls: unknown[] = [];
+  const dates = { created_at: at, updated_at: at };
+  const github = client(async (url) => {
+    urls.push(url);
+    return new Response(
+      JSON.stringify([
+        { user: { id: 7 }, body: "x", ...dates },
+        { user: null, body: null, ...dates },
+      ]),
+    );
+  });
+  const same = { createdAt: at, updatedAt: at };
+  expect(await github.commentsBefore(6, at)).toEqual([
+    { author: 7, body: "x", ...same },
+    { author: undefined, body: "", ...same },
+  ]);
+  expect(urls).toEqual([
+    "https://api.test/repos/o/r/issues/6/comments?since=2026-01-02T02:59:05.000Z&per_page=100&page=1",
+  ]);
+  await expect(answer(500, "[]").commentsBefore(6, at)).rejects.toThrow("answered 500");
+});

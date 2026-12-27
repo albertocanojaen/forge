@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { parseConfig, type StartSetup } from "../core/config.js";
 import { implementJob, startAgent } from "./implement-job.js";
 
 const KEY = "sk-model-key";
@@ -59,7 +60,10 @@ beforeEach(() => {
   commit();
 });
 
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  setup = undefined;
+  rmSync(root, { recursive: true, force: true });
+});
 
 const issueData = {
   title: "A title",
@@ -68,7 +72,8 @@ const issueData = {
   readFirst: "docs/one.md",
   outOfScope: "no payments",
 };
-const workItem = () => JSON.stringify({ issue: 7, ...issueData, baseSha });
+let setup: StartSetup | undefined;
+const workItem = () => JSON.stringify({ issue: 7, ...issueData, baseSha, setup });
 
 /** Runs the job with a fake `claude` that executes `script` in the checkout. */
 async function implement(
@@ -474,4 +479,14 @@ it("AC1 AC4 of #231 gives only a later round the stronger setup, with its limits
   expect(seen.args[seen.args.indexOf("--max-budget-usd") + 1]).toBe("3");
   expect(run.used).toMatchObject({ model: "big", effort: "high" });
   expect(readFileSync(inCheckout("a.txt"), "utf8")).toBe("first\n");
+});
+
+it("AC2 of #243 works with the setup that a person chose, and the agent does not read about it", async () => {
+  const agent = parseConfig("agent: { model: claude-haiku-5-5, max_usd: 1, max_turns: 7 }").agent;
+  setup = { agent, later_rounds: { model: "claude-opus-5-6" }, by: "forgedev" };
+  const { run, seen } = await implement(report());
+  expect(run.used.model).toBe("claude-haiku-5-5");
+  expect(seen.args.join(" ")).toMatch(/--max-turns 7\b/);
+  expect(seen.args.join(" ")).toMatch(/--max-budget-usd 1\b/);
+  expect(seen.prompt).not.toMatch(/claude-|forgedev/);
 });

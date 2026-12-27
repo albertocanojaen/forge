@@ -37,6 +37,7 @@ async function gate(event: unknown, github: Partial<GateGitHub> = {}) {
         return [];
       },
       openBlockers: async () => [],
+      commentsBefore: async () => [],
       ...github,
     },
   });
