@@ -188,7 +188,7 @@ export function limitsOf({ agent, review }: Config, round: Round | undefined): C
   if (agent.runtime !== "claude-code") {
     throw new Error(`The agent "${agent.runtime}" has no limit in dollars, so it gets one round.`);
   }
-  return { ...agent, max_usd: Math.min(agent.max_usd, shareOf(round.left, review)) };
+  return { ...agent, max_usd: Math.min(agent.max_usd, shareOf(round.left, review !== false)) };
 }
 
 /** Which attempt of the workflow run this is, or `undefined` outside GitHub Actions. */

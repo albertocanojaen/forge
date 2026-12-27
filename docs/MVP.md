@@ -56,7 +56,7 @@ One workflow with six jobs, and a seventh that a repo can turn on. Each job is o
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
-| `review` | Only with `review: true`. A second agent judges each criterion from the changes, the tests and the screenshots, writes `review.json` | Read contents | Only the key of the chosen agent |
+| `review` | Only when `review` is on. A second agent judges each criterion from the changes, the tests and the screenshots, writes `review.json` | Read contents | Only the key of the chosen agent |
 | `judge` | Reads what is still open and what it cost, and says if the agent works on it once more, writes `round.json` | Read contents | None |
 | `report` | Combines the files into one PR comment | Write pull requests and issues | The project token, only in the step after the comment |
 
@@ -155,7 +155,8 @@ The proof ends with the last words of the agent, for people. Nobody checked them
 With `review: true` in `forge.yml`, a second run of the same agent says for each criterion if it accepts it, and why.
 
 - It gets the changes, the criteria, the test results and the screenshots, and never what the first agent said. It can only read those files.
-- It has two tries with half of the limits of `agent` each, so a review costs at most as much as the work. After that the proof says "needs a person".
+- It can have its own model and effort, because reading a change costs less than writing it: `review: { model: claude-haiku-5-5, effort: medium }`. What is not there comes from `agent`. It is always the same agent with the same key.
+- It has two tries with half of the limits of `agent` each, so a review costs at most as much as the work, whatever its model is. After that the proof says "needs a person".
 - It does not change the status that the tests give, and it does not stop the run. Its answer is in the column "Review" of the proof.
 
 ### More rounds
@@ -163,7 +164,7 @@ With `review: true` in `forge.yml`, a second run of the same agent says for each
 When tests fail or the reviewer does not accept a criterion, the agent works on the story again, up to two more times.
 
 - It starts from its own earlier changes, and gets the story and only what is still open.
-- All rounds share one budget: `max_usd`, or twice that with `review: true`. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
+- All rounds share one budget: `max_usd`, or twice that with a review. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
 - There is no further round when the cost of one is not known completely, when less than a tenth of the budget is left, or when there are no test results. Only Claude Code has a limit in dollars, so the other agents get one round.
 - The jobs of a later round are `implement2`, `publish2` and so on, with the same steps, permissions and keys. When one stops before it pushes, the proof is about the round before it and says so.
 - After the last round the proof lists what is still open, and a person decides.
@@ -187,11 +188,11 @@ app:
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
   protected_paths: []             # added to the built-in list
-review: false                     # true: a second agent judges each criterion; costs money too
+review: false                     # true, or a model and effort: a second agent judges each criterion; costs money too
 restrictions: []                  # what always holds; see "Restrictions"
 ```
 
-`agent.effort` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. It changes the cost more than most settings. Without it, Claude Code uses what it has for the model. The reviewer gets the same. The other agents do not have it.
+`agent.effort` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. It changes the cost more than most settings. Without it, Claude Code uses what it has for the model. The other agents do not have it.
 
 To use GitHub Copilot, set the runtime. It has its own limits, and the ones of Claude Code are an error:
 
@@ -283,7 +284,7 @@ In the backlog of a repo, a person chooses a sprint, the most for 24 hours and t
 
 - It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by".
 - Nothing starts while a run is going on in the repo, or while the workspace has no free run.
-- Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. Each attempt of a run counts with its exact cost, also when it failed; see "What a run costs". One whose whole cost is unknown, or that has not ended, counts with its full limit from `forge.yml`. With `review: true` that limit is twice as high. With OpenCode nothing starts by itself, because it has no limit in dollars.
+- Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. Each attempt of a run counts with its exact cost, also when it failed; see "What a run costs". One whose whole cost is unknown, or that has not ended, counts with its full limit from `forge.yml`. With a review that limit is twice as high. With OpenCode nothing starts by itself, because it has no limit in dollars.
 - Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again.
 - A story of somebody without write access waits until a person with write access has read and approved it on the page. The approval is for that text: after a change, it waits again.
 - The page says why nothing starts, and the log of the service too. It never merges.

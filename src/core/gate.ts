@@ -149,8 +149,8 @@ export async function runGate(input: GateInput): Promise<GateResult> {
 
 const agentOf = ({ agent, review }: Config) => ({
   runtime: agent.runtime,
-  review,
-  budget: agent.runtime === "claude-code" ? budgetOf(agent.max_usd, review) : undefined,
+  review: review !== false,
+  budget: agent.runtime === "claude-code" ? budgetOf(agent.max_usd, review !== false) : undefined,
 });
 
 /** Looks up the base once, so that all jobs use the same commit when the branch moves later. */
