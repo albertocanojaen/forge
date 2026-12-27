@@ -147,16 +147,16 @@ function Groups({ title, first, groups, names }: GroupsProps) {
           <thead>
             <tr className="h-10 border-b border-line text-quiet">
               <Head className="w-[30%]">{first}</Head>
-              <Head className="w-[12%]">Merged</Head>
-              <Head className="w-[29%]">One merged story</Head>
+              <Head className="w-[11%]">Merged</Head>
+              <Head className="w-[26%]">One merged story</Head>
               <Head>Proven in the first round</Head>
-              <Head className="w-[9%]">Rounds</Head>
+              <Head className="w-[10%]">Rounds</Head>
             </tr>
           </thead>
           <tbody>
             {groups.map(({ name, merged, finished, enough, costOfMerged, firstRound, rounds }) => (
               <tr key={name} className="h-11 border-b border-line">
-                <th scope="row" className="py-2 pr-6 font-[650] wrap-anywhere">
+                <th scope="row" className="py-2 pr-4 font-[650] wrap-anywhere">
                   {names[name] ?? name}
                 </th>
                 <Cell>
@@ -194,12 +194,12 @@ function Groups({ title, first, groups, names }: GroupsProps) {
 }
 
 const Head = ({ className, children }: { className?: string; children: ReactNode }) => (
-  <th scope="col" className={cn("pr-6 font-normal", className)}>
+  <th scope="col" className={cn("pr-4 font-normal", className)}>
     {children}
   </th>
 );
 const Cell = ({ children }: { children: ReactNode }) => (
-  <td className="py-2 pr-6 tabular-nums">{children}</td>
+  <td className="py-2 pr-4 tabular-nums">{children}</td>
 );
 const None = ({ children }: { children: ReactNode }) => (
   <span className="text-quiet">{children}</span>
