@@ -1709,6 +1709,47 @@ test("AC1 of #233 keeps the level that a person chose in a terminal", async ({ p
   for (const part of ["level: economy", "model: small"]) expect(text).toContain(part);
 });
 
+test("AC1 AC2 of #234 explains each level, and shows which agent gets which model", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo({ ...fakeCatalog({ levels: true }), "CLAUDE.md": "x" });
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  const levels = page.getByRole("group", { name: "What the agents may cost" });
+  await expect(levels.getByRole("radio")).toHaveCount(3);
+  await expect(levels.getByRole("radio", { name: "Balanced Most work" })).toBeChecked();
+  await expect(levels.getByRole("radio", { name: /^Economy Small and clear work/ })).toBeVisible();
+  await expect(levels.getByRole("radio", { name: /^Thorough Difficult work/ })).toBeVisible();
+
+  await levels.getByText("Which agent gets which model").click();
+  await expect(levels).toContainText("Nothing that you chose has an agent of its own");
+  await page.getByRole("checkbox", { name: /^Review/ }).check();
+  const cells = levels.getByRole("row", { name: "reader" }).getByRole("cell");
+  await expect(cells).toHaveText(["Claude Code", "middle", "medium"]);
+  await levels.getByRole("radio", { name: /^Economy/ }).check();
+  await expect(cells).toHaveText(["Claude Code", "small", "low"]);
+
+  await page.getByRole("button", { name: "Show the files" }).click();
+  await expect(page.getByText(".claude/agents/reader.md")).toBeVisible();
+  // Another level has other files, so they must be shown again.
+  await levels.getByRole("radio", { name: /^Thorough/ }).check();
+  await page.getByRole("button", { name: "Show the files" }).click();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes.find(({ path }) => path === "git/trees")?.body);
+  for (const part of ["level: thorough", "model: big"]) expect(text).toContain(part);
+});
+
+test("AC1 of #234 says when a repo has no level yet", async ({ page }) => {
+  withShop();
+  Object.assign(files, fakeCatalog({ levels: true }));
+  files[".forge/harness.yml"] =
+    "source: o/shop\nenvironments: [claude-code]\nbundles: { build: { mcps: [] } }\n";
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  await expect(page.getByRole("radio", { name: /^Balanced/ })).toBeChecked();
+  await expect(page.getByText("This repo has no level yet")).toBeVisible();
+});
+
 test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({
   page,
 }) => {
@@ -1719,6 +1760,8 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   await page.goto(`${url}#/w/o/shop/config/harness`);
   await expect(page.getByRole("checkbox", { name: "Claude Code" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Show the files" })).toBeDisabled();
+  // AC3 of #234: this catalog has no levels.
+  await expect(page.getByText("What the agents may cost")).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Review Review a change" }).check();
   await page.getByRole("checkbox", { name: "With docs" }).check();
   await page.getByRole("button", { name: "Show the files" }).click();
@@ -1734,6 +1777,7 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   const tree = shop.writes.find(({ path }) => path === "git/trees")?.body.tree;
   const files = tree as { path: string; content: string }[];
   expect(files.find(({ path }) => path === skill)?.content).toBe("one\n");
+  expect(files.find(({ path }) => path === ".forge/harness.yml")?.content).not.toContain("level");
 
   // The same repo after the merge, when the catalog has gone on.
   const merged = Object.fromEntries(files.map(({ path, content }) => [path, content]));

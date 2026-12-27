@@ -1,5 +1,6 @@
 import { ExplainedError } from "../core/failure.js";
 import {
+  type AgentSetup,
   CHOICE_FILE,
   type Choice,
   checked,
@@ -9,8 +10,11 @@ import {
   HARNESS_SOURCE,
   type HarnessChange,
   type HarnessIndex,
+  hasLevels,
   INDEX_FILE,
   isNewest,
+  LEVELS,
+  type Level,
   LOCK_FILE,
   parseChoice,
   parseIndex,
@@ -74,10 +78,12 @@ export type HarnessState = {
   installed?: { version: string; choice: Choice; newest: boolean } | undefined;
   /** The programs that the repo seems to be for. */
   found: Environment[];
-  bundles: Pick<
+  /** What the agents can cost. Empty when the catalog has no levels. */
+  levels: { id: Level; name: string; about: string }[];
+  bundles: (Pick<
     HarnessIndex["bundles"][number],
     "id" | "step" | "description" | "conflicts" | "mcps"
-  >[];
+  > & { agents: Partial<Record<Environment, AgentSetup[]>> })[];
 };
 
 const isFolder = (source: string) => /^\.{0,2}\//.test(source);
@@ -118,8 +124,14 @@ export async function readHarness(api: Api, repo: string, from?: string): Promis
       newest: isNewest({ choice, lock }, { source, version: index.version }),
     },
     found: findEnvironments((path) => paths.includes(path)),
-    bundles: index.bundles.map(({ id, step, description, conflicts, mcps }) => ({
+    levels: hasLevels(index)
+      ? (Object.keys(LEVELS) as Level[]).map((id) => ({ id, ...LEVELS[id] }))
+      : [],
+    bundles: index.bundles.map(({ id, step, description, conflicts, mcps, environments }) => ({
       ...{ id, step, description, conflicts, mcps },
+      agents: Object.fromEntries(
+        Object.entries(environments).map(([name, { agents }]) => [name, agents]),
+      ),
     })),
   };
 }

@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { Choice, Environment, HarnessChange } from "../../../../src/core/harness.js";
+import type { Choice, Environment, HarnessChange, Level } from "../../../../src/core/harness.js";
 import type { HarnessPreview, HarnessState } from "../../../../src/github/harness.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
-import { Field, Group, Input, Choice as Tick } from "../components/form.js";
+import { Card, Field, Group, Input, Choice as Tick } from "../components/form.js";
 import {
   Code,
   Fold,
@@ -81,7 +81,7 @@ const toggled = <T,>(all: T[], one: T, on: boolean) =>
   on ? [...all, one] : all.filter((other) => other !== one);
 
 function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
-  const { base, bundles, commit, found, installed, source, version } = state;
+  const { base, bundles, commit, found, installed, levels, source, version } = state;
   const [programs, setPrograms] = useState<Environment[]>(
     installed?.choice.environments ?? (found.length > 0 ? found : ["claude-code"]),
   );
@@ -89,16 +89,20 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
   const [preview, setPreview] = useState<{ busy?: boolean; data?: HarnessPreview; error?: string }>(
     {},
   );
+  const [level, setLevel] = useState<Level>(installed?.choice.level ?? "balanced");
   const names = Object.keys(chosen);
   const change = (next: Choice["bundles"]) => {
     setChosen(next);
     setPreview({});
   };
-  // Only the terminal and the file can change it, so it must not get lost here.
-  const level = installed?.choice.source === source ? installed.choice.level : undefined;
   const wish = {
     ...{ base, commit },
-    choice: { source, environments: programs, bundles: chosen, ...(level && { level }) },
+    choice: {
+      source,
+      environments: programs,
+      bundles: chosen,
+      ...(levels.length > 0 && { level }),
+    },
   };
   const show = async () => {
     setPreview({ busy: true });
@@ -185,6 +189,37 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
           })}
         </ul>
       </Group>
+      {levels.length > 0 && (
+        <Group title="What the agents may cost">
+          <div className="grid grid-cols-3 gap-4 @max-md:grid-cols-1">
+            {levels.map(({ id, name, about }) => (
+              <Card
+                key={id}
+                name="level"
+                title={name}
+                about={about}
+                checked={level === id}
+                onChange={() => {
+                  setLevel(id);
+                  setPreview({});
+                }}
+              />
+            ))}
+          </div>
+          {installed && !installed.choice.level && (
+            <p className="text-quiet">
+              This repo has no level yet, so its agents use the model of each session. A pull
+              request from here sets one.
+            </p>
+          )}
+          <Fold title="Which agent gets which model">
+            <Setups
+              bundles={bundles.filter(({ id }) => names.includes(id))}
+              {...{ level, programs }}
+            />
+          </Fold>
+        </Group>
+      )}
       {preview.error && <Problem text={preview.error} />}
       {preview.data ? (
         <Changes repo={repo} wish={wish} preview={preview.data} />
@@ -200,6 +235,58 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
         </div>
       )}
     </div>
+  );
+}
+
+type SetupsProps = { bundles: HarnessState["bundles"]; level: Level; programs: Environment[] };
+
+/** A row for each agent of the chosen bundles, in each chosen program. */
+function Setups({ bundles, level, programs }: SetupsProps) {
+  const rows = programs.flatMap((program) =>
+    bundles.flatMap(({ agents }) =>
+      (agents[program] ?? []).map(({ id, levels }) => ({ program, id, setup: levels[level] })),
+    ),
+  );
+  if (rows.length === 0) {
+    return (
+      <p className="text-quiet">
+        Nothing that you chose has an agent of its own, so the level changes nothing there.
+      </p>
+    );
+  }
+  return (
+    <section className="overflow-x-auto" aria-label="Models of the agents">
+      <table className="w-full min-w-[640px] table-fixed border-t border-ink text-left">
+        <thead>
+          <tr className="h-10 border-b border-line text-quiet">
+            <th scope="col" className="pr-4 font-normal">
+              Agent
+            </th>
+            <th scope="col" className="pr-4 font-normal">
+              Program
+            </th>
+            <th scope="col" className="w-[42%] pr-4 font-normal">
+              Model
+            </th>
+            <th scope="col" className="w-[14%] pr-4 font-normal">
+              Effort
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ program, id, setup }) => (
+            <tr key={`${program} ${id}`} className="h-11 border-b border-line">
+              <th scope="row" className="py-2 pr-4 font-[650] wrap-anywhere">
+                {id}
+              </th>
+              <td className="pr-4">{PROGRAMS[program]}</td>
+              <td className="pr-4">{setup ? <Code>{setup.model}</Code> : "As the session"}</td>
+              <td className="pr-4">{setup?.effort ?? "As the session"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
