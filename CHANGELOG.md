@@ -2,7 +2,9 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Next
+## 0.1.0-beta.2
+
+To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.
 
 ### New
 
@@ -13,13 +15,6 @@ What changed for people who use Forge, the newest first. The release takes its n
 - **Start cheap.** `later_rounds: { model: claude-opus-5-6, effort: high }` in `forge.yml` uses a stronger model only for what the first round did not solve. All rounds still share one limit.
 - **A cost level for your own agents.** `forge harness sync --level economy` (or `balanced`, `thorough`) installs the files that a catalog has for that level. `--dry-run` shows the files that differ first. The catalog of Forge has no levels yet.
 - **Why a test failed.** The next round gets the message of each failed test and not only its name, so the agent does not have to search for the cause.
-
-## 0.1.0-beta.1
-
-To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.
-
-### New
-
 - **Codex.** `agent: { runtime: codex }` with the secret `OPENAI_API_KEY`. The workflow of your repo has to pass this secret on. Codex has no shell here, and one round, like Copilot and OpenCode. It has not been tried with a paid model yet, so please say how it goes.
 - **Insights.** A page for each repo and each group shows what was merged, what one merged story cost and how much was proven in the first round, by kind of work and by model. It reads only GitHub, and sends nothing.
 - Each comment of Forge about a run keeps, in a hidden line, which agent and model worked in each round, its tokens, its cost and how many criteria the tests proved. Runs from before this version do not have it.
