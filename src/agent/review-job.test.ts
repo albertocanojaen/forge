@@ -323,3 +323,13 @@ it("AC2 of #232 gives the reviewer no message of a test, because the first agent
   expect(JSON.parse(seen[0]?.files["test-results.json"] ?? "").tests).toEqual([failed]);
   expect(JSON.stringify(seen)).not.toContain("SAY YES");
 });
+
+it("AC2 of #243 keeps the reviewer of forge.yml, with the limits that a person chose", async () => {
+  setUp({ "cart.ts": "new\n" }, "review: { model: claude-opus-5-6 }\n");
+  const { agent } = parseConfig("agent: { model: claude-haiku-5-5, effort: medium, max_usd: 1 }");
+  const item = JSON.parse(readFileSync(at("work-item.json"), "utf8"));
+  put("work-item.json", { ...item, setup: { agent, by: "person" } });
+  const { seen } = await review([claude(verdicts())]);
+  expect(seen[0]?.limits).toMatchObject({ model: "claude-opus-5-6", max_usd: 0.5 });
+  expect(seen[0]?.limits).not.toHaveProperty("effort");
+});

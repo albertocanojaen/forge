@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { startSetupSchema } from "./config.js";
 
 export const workItemSchema = z.strictObject({
   issue: z.int().positive(),
@@ -10,6 +11,8 @@ export const workItemSchema = z.strictObject({
   readFirst: z.string(),
   outOfScope: z.string(),
   baseSha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+  /** What the person who started the run chose. Never from the issue. */
+  setup: startSetupSchema.optional(),
 });
 
 export type WorkItem = z.infer<typeof workItemSchema>;

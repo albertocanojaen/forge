@@ -1,10 +1,10 @@
 import { AGENT_GUIDE } from "./agent-guide.js";
-import { type Config, laterAgentOf, parseConfig } from "./config.js";
+import { type Config, laterAgentOf } from "./config.js";
 import type { Kind } from "./kind.js";
 import { protectedMatcher } from "./protected-paths.js";
+import { withLimits } from "./start-setup.js";
 import type { WorkItem } from "./work-item.js";
 
-type Agent = Config["agent"];
 type Settings = Pick<Config, "agent" | "later_rounds" | "guardrails" | "restrictions">;
 export type RoutedStory = { kind: Kind } & Pick<
   WorkItem,
@@ -125,23 +125,6 @@ function pathsIn(text: string): string[] {
   const words = text.replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, " ").split(/[\s`"'<>(),;:]+/);
   const paths = words.map((word) => word.replace(/^(\.?\/)+|[.!?/]+$/g, ""));
   return [...new Set(paths.filter((path) => /[^/]\/[^/]|^\.\w|\w\.[a-z]\w{0,5}$/i.test(path)))];
-}
-
-/** The values with other limits. Each number of them has the same name in the file. */
-function withLimits(
-  values: Agent,
-  file: Agent,
-  choose: (value: number, limit: number) => number,
-): Agent {
-  const limits = new Map<string, unknown>(Object.entries(file));
-  const agent = Object.entries(values).map(([key, value]) => {
-    const limit = limits.get(key);
-    return [
-      key,
-      typeof value === "number" && typeof limit === "number" ? choose(value, limit) : value,
-    ];
-  });
-  return parseConfig(JSON.stringify({ agent: Object.fromEntries(agent) })).agent;
 }
 
 const count = (number: number, one: string, more: string) =>

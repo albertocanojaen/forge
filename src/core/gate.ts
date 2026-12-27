@@ -1,8 +1,15 @@
 import { z } from "zod";
-import { type Config, ConfigError, parseConfig, type Runtime } from "./config.js";
+import { type Config, ConfigError, parseConfig, type Runtime, type StartSetup } from "./config.js";
 import { messagesIn } from "./messages.js";
 import { type OpenPullRequest, openPullsProblem, workBranch } from "./open-pulls.js";
 import { budgetOf } from "./rounds.js";
+import {
+  readStartSetup,
+  type StartComment,
+  StartSetupError,
+  setupProblem,
+  withSetupOf,
+} from "./start-setup.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "./work-item.js";
 
 export const READY_LABEL = "forge:ready";
@@ -22,6 +29,8 @@ export type GateGitHub = {
    * repo, because the token of the job cannot see other private ones.
    */
   openBlockers(body: string): Promise<string[]>;
+  /** The comments of an issue that were written or changed shortly before this time, or later. */
+  commentsBefore(issue: number, at: string): Promise<StartComment[]>;
 };
 
 export type GateInput = {
@@ -57,7 +66,13 @@ const labelEventSchema = z.object({
   action: z.literal("labeled"),
   label: z.object({ name: z.literal(READY_LABEL) }),
   // The text as it was when the label was added, so a later edit cannot get into the run.
-  issue: z.object({ number: z.int().positive(), title: z.string(), body: z.string().nullable() }),
+  issue: z.object({
+    number: z.int().positive(),
+    title: z.string(),
+    body: z.string().nullable(),
+    /** When the label was added. */
+    updated_at: z.iso.datetime().optional(),
+  }),
   sender: z.object({
     id: z.int().positive(),
     login: z.string().regex(/^[A-Za-z0-9_-]+(\[bot\])?$/),
@@ -98,13 +113,10 @@ export async function runGate(input: GateInput): Promise<GateResult> {
 
   let workItem: WorkItem;
   let baseBranch: string;
-  let runtime: Runtime;
-  let review: boolean;
-  let budget: number | undefined;
-  let stronger: boolean;
+  let file: Config;
   try {
     const base = await findBase(input);
-    ({ baseBranch, runtime, review, budget, stronger } = base);
+    ({ baseBranch, config: file } = base);
     workItem = parseWorkItem({
       issue: issue.number,
       title: issue.title,
@@ -118,6 +130,28 @@ export async function runGate(input: GateInput): Promise<GateResult> {
     return refuse(
       `Forge did not start, because it could not read \`forge.yml\` or this issue. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
     );
+  }
+
+  let setup: StartSetup | undefined;
+  if (issue.updated_at) {
+    const at = issue.updated_at;
+    try {
+      const comments = await github.commentsBefore(issue.number, at);
+      setup = readStartSetup(comments, { sender: sender.id, at });
+    } catch (error) {
+      const why =
+        error instanceof StartSetupError ? error.message : "It could not read the comments.";
+      return refuse(
+        `Forge did not start, because it does not know which setup you chose. ${why} Start the story again from \`forge ui\`, or wait 5 minutes, remove the label \`${READY_LABEL}\` and add it again to use the setup of \`forge.yml\`.`,
+      );
+    }
+    const wrong = setup && setupProblem(setup, file);
+    if (wrong) {
+      return refuse(
+        `Forge did not start, because the chosen setup is not allowed. ${wrong} Choose another one, or change \`forge.yml\`, and start the story again.`,
+      );
+    }
+    if (setup) workItem = { ...workItem, setup };
   }
 
   let waitsFor: string[];
@@ -147,7 +181,7 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   const problem = openPullsProblem(pulls, branch, baseBranch);
   if (problem) return refuse(`Forge did not start. ${problem}`);
   const goOn = pulls.length > 0 && messagesIn(issue.body ?? "").length > 0;
-  return { allowed: true, workItem, baseBranch, runtime, review, budget, stronger, goOn };
+  return { allowed: true, workItem, baseBranch, ...agentOf(withSetupOf(file, setup)), goOn };
 }
 
 const agentOf = ({ agent, review, later_rounds }: Config) => ({
@@ -162,7 +196,7 @@ async function findBase({ baseSha, defaultBranch, github }: GateInput) {
   const config = parseConfig(await github.readFile("forge.yml", baseSha));
   const { base_branch: branch } = config;
   if (!branch || branch === defaultBranch) {
-    return { baseSha, baseBranch: defaultBranch, ...agentOf(config) };
+    return { baseSha, baseBranch: defaultBranch, config };
   }
 
   const tip = await github.branchTip(branch);
@@ -179,7 +213,7 @@ async function findBase({ baseSha, defaultBranch, github }: GateInput) {
     );
   }
   try {
-    return { baseSha: tip, baseBranch: branch, ...agentOf(parseConfig(source)) };
+    return { baseSha: tip, baseBranch: branch, config: parseConfig(source) };
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     throw new ConfigError(`In the branch \`${branch}\`: ${error.message}`);

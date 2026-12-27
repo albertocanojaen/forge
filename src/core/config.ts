@@ -106,6 +106,15 @@ const setupSchema = z.strictObject({
   effort: z.enum(EFFORTS, { error: `use one of ${effortNames}` }).optional(),
 });
 
+/** What a person chose for one run, instead of these parts of `forge.yml`. */
+export const startSetupSchema = z.strictObject({
+  agent: agentSchema,
+  later_rounds: setupSchema.optional(),
+  /** "person" when it is not exactly what ForgeDev suggested. */
+  by: z.enum(["forgedev", "person"]),
+});
+export type StartSetup = z.infer<typeof startSetupSchema>;
+
 const fileSchema = z.strictObject({
   version: z.literal(1).default(1),
   /** Counts only in the `forge.yml` of the default branch. The gate is the only one that reads it. */
