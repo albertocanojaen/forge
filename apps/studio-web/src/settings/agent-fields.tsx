@@ -117,7 +117,7 @@ export function AgentFields({
       {efforts.length > 0 && (
         <Group title="Effort">
           <p className="text-quiet">
-            How much the agent thinks. After the model, this changes the cost the most.
+            How much the agent thinks. This can change the cost of a run a lot.
           </p>
           <div className="border-t border-line">
             {efforts.map(({ id, name, about }) => (
