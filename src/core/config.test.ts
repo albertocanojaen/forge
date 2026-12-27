@@ -84,8 +84,8 @@ describe("invalid files", () => {
     ["an endless limit", "agent: { max_usd: .inf }", "agent.max_usd: Invalid input", "max_usd: 5"],
     [
       "an unknown agent",
-      "agent: { runtime: codex }",
-      'agent.runtime: use "claude-code", "copilot" or "opencode"',
+      "agent: { runtime: aider }",
+      'agent.runtime: use "claude-code", "copilot", "opencode" or "codex"',
       "runtime: claude-code",
     ],
     [
@@ -117,6 +117,12 @@ describe("invalid files", () => {
       "agent: { runtime: opencode, max_usd: 9 }",
       "agent.max_usd: OpenCode has no limit in dollars",
       "max_steps: 60",
+    ],
+    [
+      "a limit in dollars for Codex",
+      "agent: { runtime: codex, max_usd: 9 }",
+      "agent.max_usd: Codex has no limit in dollars",
+      "max_tokens: 500000",
     ],
     [
       "a model without its provider",

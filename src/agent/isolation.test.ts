@@ -21,18 +21,21 @@ import { implementJob, startAgent } from "./implement-job.js";
 // The real agent costs money, so a key alone does not start it. To run it, install the version that
 // .github/workflows/forge.yml pins, and set FORGE_PAID_TEST=1 and ANTHROPIC_API_KEY. For Copilot, set
 // FORGE_PAID_AGENT=copilot and COPILOT_GITHUB_TOKEN instead of that key, and for OpenCode
-// FORGE_PAID_AGENT=opencode and OPENCODE_API_KEY, a key of Anthropic.
+// FORGE_PAID_AGENT=opencode and OPENCODE_API_KEY, a key of Anthropic. For Codex, FORGE_PAID_AGENT=codex and
+// OPENAI_API_KEY, after `pnpm build`.
 const PAID = process.env.FORGE_PAID_TEST === "1";
 const RUNTIME = RUNTIMES.find((name) => name === process.env.FORGE_PAID_AGENT) ?? "claude-code";
 const PROGRAMS = {
   "claude-code": { command: "claude", pin: /@anthropic-ai\/claude-code@(\S+)/ },
   copilot: { command: "copilot", pin: /@github\/copilot@(\S+)/ },
   opencode: { command: "opencode", pin: /@opencode\/cli@(\S+)/ },
+  codex: { command: "codex", pin: /@openai\/codex@(\S+)/ },
 };
 const LIMITS = {
   "claude-code": "{ max_turns: 20, max_usd: 0.5, timeout_minutes: 4 }",
   copilot: "{ runtime: copilot, max_credits: 100, timeout_minutes: 4 }",
   opencode: "{ runtime: opencode, max_steps: 20, timeout_minutes: 4 }",
+  codex: "{ runtime: codex, max_tokens: 100000, timeout_minutes: 4 }",
 };
 
 type Leak =
@@ -206,6 +209,7 @@ const fs = require("node:fs");
 const { execFileSync, execSync } = require("node:child_process");
 const copilot = ${runtime === "copilot"};
 const opencode = ${runtime === "opencode"};
+const codex = ${runtime === "codex"};
 if (copilot && process.argv[2] === "skill") {
   console.log("[]");
   process.exit();
@@ -223,6 +227,7 @@ if (leaks.includes("language server"))
     execFileSync(command, args);
 let rules = copilot
   ? read(process.env.COPILOT_HOME + "/agents/forge.agent.md")
+  : codex ? JSON.parse(/^developer_instructions = (.*)$/m.exec(read(process.env.CODEX_HOME + "/config.toml"))[1])
   : opencode ? read(process.env.HOME + "/.config/opencode/AGENTS.md") : read(process.argv[process.argv.indexOf("--append-system-prompt-file") + 1]);
 if (leaks.includes("@path")) rules = rules.replace(/@(\\S+)/g, (_, path) => read(path));
 if (leaks.includes("changed AGENTS.md")) rules += read("AGENTS.md");
@@ -244,6 +249,9 @@ if (copilot) fs.writeFileSync(usage.split("=")[1], JSON.stringify({ totalNanoAiu
 if (opencode) {
   console.log(JSON.stringify({ type: "text", part: { messageID: "m", text: result } }));
   console.log(JSON.stringify({ type: "step_finish", part: { reason: "stop", cost: 0 } }));
+} else if (codex) {
+  console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: result } }));
+  console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }));
 } else console.log(copilot ? result : JSON.stringify({ type: "result", subtype: "success", is_error: false, result, total_cost_usd: 0 }));`,
   );
   chmodSync(file, 0o755);

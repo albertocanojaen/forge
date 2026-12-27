@@ -197,5 +197,7 @@ function halfOf(agent: Config["agent"]): Config["agent"] {
       return { ...agent, timeout_minutes, max_credits: Math.max(30, half(agent.max_credits)) };
     case "opencode":
       return { ...agent, timeout_minutes, max_steps: half(agent.max_steps) };
+    case "codex":
+      return { ...agent, timeout_minutes, max_tokens: half(agent.max_tokens) };
   }
 }

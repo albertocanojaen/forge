@@ -36,6 +36,7 @@ const workflow = z
       "real-agent": jobSchema,
       "real-copilot": jobSchema,
       "real-opencode": jobSchema,
+      "real-codex": jobSchema,
     }),
   })
   .parse(parse(source));
@@ -44,17 +45,21 @@ const {
   "real-agent": realAgent,
   "real-copilot": realCopilot,
   "real-opencode": realOpenCode,
+  "real-codex": realCodex,
 } = workflow.jobs;
 const expression = (code: string) => `\u0024{{ ${code} }}`;
 
 it("AC4 runs only on pull requests, can only read, and gives each key only to its test", () => {
   expect(workflow.on).toEqual({
     pull_request: {
-      paths: [".github/workflows/forge.yml", "src/agent/opencode.ts"],
+      paths: [
+        ".github/workflows/forge.yml",
+        ...["opencode", "codex", "file-tools"].map((name) => `src/agent/${name}.ts`),
+      ],
     },
   });
   expect(workflow.permissions).toEqual({});
-  for (const job of [version, realAgent, realCopilot, realOpenCode]) {
+  for (const job of [version, realAgent, realCopilot, realOpenCode, realCodex]) {
     expect(job.permissions).toEqual({ contents: "read" });
     const checkouts = job.steps.filter(({ uses }) => uses?.startsWith("actions/checkout@"));
     expect(checkouts.map((step) => step.with?.["persist-credentials"])).toEqual([false]);
@@ -99,18 +104,19 @@ it("AC4 runs only on pull requests, can only read, and gives each key only to it
   expect(source.match(/secrets\b|github\.token/g)).toEqual(["secrets", "secrets"]);
 });
 
-it("AC3 of #67 runs the real OpenCode for free, at the version of forge.yml", () => {
-  expect([realOpenCode.needs, realOpenCode.if]).toEqual([undefined, undefined]);
-  const [install, test] = realOpenCode.steps.slice(-2);
+it.each([
+  ["AC3 of #67", "opencode", realOpenCode, /^@opencode\/cli@\d+\.\d+\.\d+\n$/],
+  ["AC1 of #25", "codex", realCodex, /^@openai\/codex@\d+\.\d+\.\d+\n$/],
+])("%s runs the real %s for free, at the version of forge.yml", (_id, name, job, version) => {
+  expect([job.needs, job.if]).toEqual([undefined, undefined]);
+  const [install, test] = job.steps.slice(-2);
   expect(test).toEqual({
-    run: "pnpm test src/agent/opencode.test.ts",
-    env: { FORGE_REAL_OPENCODE: "1" },
+    run: `pnpm test src/agent/${name}.test.ts`,
+    env: { [`FORGE_REAL_${name.toUpperCase()}`]: "1" },
   });
   const script = install?.run?.replace("npm install --global", "echo") ?? "";
   const cwd = join(workflows, "../..");
-  expect(execFileSync("bash", ["-c", script], { cwd, encoding: "utf8" })).toMatch(
-    /^@opencode\/cli@\d+\.\d+\.\d+\n$/,
-  );
+  expect(execFileSync("bash", ["-c", script], { cwd, encoding: "utf8" })).toMatch(version);
 });
 
 const PIN = "      - run: npm install --global @anthropic-ai/claude-code";

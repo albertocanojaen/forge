@@ -15,7 +15,7 @@ const modelName = z.string().regex(/^[\w.:/@#[\]-]{1,100}$/);
 
 /** Who did the work, in `run.json` and `review.json`. `null` always means that nobody knows. */
 export const usedSchema = z.strictObject({
-  runtime: z.enum(["claude-code", "copilot", "opencode"]),
+  runtime: z.enum(["claude-code", "copilot", "opencode", "codex"]),
   /** As `forge.yml` names it, so it can be "auto". */
   model: modelName.nullable(),
   /** `null` as long as Forge leaves it to the agent. */

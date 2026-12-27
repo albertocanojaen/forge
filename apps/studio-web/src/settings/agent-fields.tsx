@@ -39,6 +39,16 @@ export const AGENTS: Record<Runtime, { name: string; limits: Limit[] }> = {
       MINUTES,
     ],
   },
+  codex: {
+    name: "Codex",
+    limits: [
+      {
+        ...{ key: "max_tokens", label: "Tokens, without those from the cache" },
+        ...{ min: 10_000, range: [100_000, 3_000_000, 100_000] },
+      },
+      MINUTES,
+    ],
+  },
 };
 
 /** As text, so that a field can be empty while a person types. */

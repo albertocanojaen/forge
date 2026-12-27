@@ -6,6 +6,7 @@ What changed for people who use Forge, the newest first. The release takes its n
 
 ### New
 
+- **Codex.** `agent: { runtime: codex }` with the secret `OPENAI_API_KEY`. The workflow of your repo has to pass this secret on. Codex has no shell here, and one round, like Copilot and OpenCode.
 - Each comment of Forge about a run keeps, in a hidden line, which agent and model worked in each round, its tokens, its cost and how many criteria the tests proved. Runs from before this version do not have it.
 
 ## 0.1.0-beta.1

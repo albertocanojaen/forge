@@ -223,6 +223,8 @@ it("AC2 gives the limit of the branch that the run works from", async () => {
   // The review has two tries, with half of each limit.
   expect((await read(`${steps}review: true\n`))?.limit).toEqual({ steps: 17 });
   expect((await read(`${credits}review: true\n`))?.limit).toEqual({ credits: 100 });
+  const tokens = "agent: { runtime: codex, max_tokens: 20000 }\nreview: true\n";
+  expect((await read(tokens))?.limit).toEqual({ tokens: 40_000 });
   expect((await read())?.error).toContain("branch `staging` does not exist or has no");
 });
 
