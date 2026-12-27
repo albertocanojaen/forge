@@ -263,3 +263,68 @@ describe("AC7 without a command", () => {
     expect((await run("list")).text).toMatch(/\* review .*\n {2}build/);
   });
 });
+
+describe("the levels of #233", () => {
+  const AGENT = ".claude/agents/reader.md";
+  const withLevels = () => put(join(root, "catalog"), fakeCatalog({ levels: true }));
+
+  it("AC1 installs the files of the level, and keeps the choice", async () => {
+    withLevels();
+    expect((await add("--for claude-code --level economy")).code).toBe(0);
+    expect(read(AGENT)).toBe("model: small\n");
+    expect(read(".forge/harness.yml")).toContain("level: economy");
+    // Another command and a change by hand keep to it.
+    await run("add build");
+    expect(read(AGENT)).toBe("model: small\n");
+    put(repo, { ".forge/harness.yml": read(".forge/harness.yml").replace("economy", "thorough") });
+    expect((await run("check")).text).toContain("was changed, but the files are not made yet");
+    expect((await run("sync")).code).toBe(0);
+    expect(read(AGENT)).toBe("model: big\n");
+    expect((await run("check")).code).toBe(0);
+    // The catalog has nothing special for this one.
+    await run("sync --level balanced");
+    expect(read(AGENT)).toBe("model: middle\n");
+  });
+
+  it("AC1 asks for the level only when the catalog has them", async () => {
+    const answers = () => [true, false, false, false];
+    const about = ({ questions }: { questions: string[] }) =>
+      questions.filter((one) => /Economy|Balanced|Thorough/.test(one));
+    expect(about(await run(`--for claude-code ${FROM}`, answers()))).toEqual([]);
+    withLevels();
+    const all = await run(`--for claude-code ${FROM}`, [...answers().slice(0, 3), false, true]);
+    expect(about(all)).toHaveLength(2);
+    expect(read(".forge/harness.yml")).toContain("level: balanced");
+  });
+
+  it("AC2 needs no level, and says it when the catalog has none", async () => {
+    await add();
+    const lock = read(".forge/harness.lock");
+    const choice = read(".forge/harness.yml");
+    expect(choice).not.toContain("level");
+    const { code, text } = await run("sync --level economy");
+    expect([code, text]).toEqual([1, expect.stringContaining("has no levels")]);
+    expect([read(".forge/harness.lock"), read(".forge/harness.yml")]).toEqual([lock, choice]);
+    expect((await run("sync --level cheap")).text).toContain("economy, balanced, thorough");
+    withLevels();
+    await run("sync");
+    expect(read(AGENT)).toBe("model: middle\n");
+  });
+
+  it("AC3 shows only the files that differ, and asks before it replaces one of a person", async () => {
+    withLevels();
+    await add();
+    const before = all().map(read);
+    const look = await run("sync --level thorough --dry-run");
+    expect(look.text).toBe(
+      `Changes: ${AGENT}\n\n${"-model: middle\n+model: big\n "}\n\n\nNothing was changed.`,
+    );
+    expect(all().map(read)).toEqual(before);
+    put(repo, { [AGENT]: "mine\n" });
+    expect((await run("sync --level thorough --dry-run")).text).toContain(`asks you: ${AGENT}`);
+    expect((await run("sync --level thorough")).text).toContain("Nothing was changed");
+    expect(read(AGENT)).toBe("mine\n");
+    expect((await run("sync --level thorough", [false])).questions).toEqual([`Replace ${AGENT}?`]);
+    expect(read(AGENT)).toBe("mine\n");
+  });
+});

@@ -17,8 +17,12 @@ import {
   type Environment,
   findEnvironments,
   HARNESS_SOURCE,
+  type HarnessChange,
+  hasLevels,
   INDEX_FILE,
   isNewest,
+  LEVELS,
+  type Level,
   LOCK_FILE,
   parseChoice,
   parseLock,
@@ -43,6 +47,8 @@ const USAGE = `Usage: forge harness [COMMAND] [OPTIONS]
 Options:
   --for A,B           For which programs: ${Object.keys(ENVIRONMENTS).join(", ")}
   --with A,B          With these optional MCP servers. With "add"
+  --level LEVEL       What the agents may cost: ${Object.keys(LEVELS).join(", ")}
+  --dry-run           Show the files that differ, and change nothing
   --from PLACE        Another catalog: OWNER/NAME, or a folder such as ../my-harness
   --keep, --replace   Keep or replace every file that you changed, without a question`;
 
@@ -55,6 +61,15 @@ export type HarnessOptions = {
   ask?: ((question: string) => Promise<boolean>) | undefined;
 };
 
+const DRY: Record<HarnessChange["state"], string> = {
+  new: "New",
+  update: "Changes",
+  remove: "Goes away",
+  yours: "Yours, so Forge asks you",
+  left: "Stays, because it was changed",
+  same: "Right",
+  kept: "Yours stays",
+};
 const listOf = (text: string | undefined) => text?.split(",").map((one) => one.trim());
 
 /** `forge harness`: gives the agents of a person the bundles of a catalog. */
@@ -68,6 +83,8 @@ export async function harness(options: HarnessOptions): Promise<number> {
         for: { type: "string" },
         with: { type: "string" },
         from: { type: "string" },
+        level: { type: "string" },
+        "dry-run": { type: "boolean" },
         keep: { type: "boolean" },
         replace: { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -145,6 +162,12 @@ export async function harness(options: HarnessOptions): Promise<number> {
     const found = findEnvironments((path) => existsSync(join(root, path)));
     let environments = (listOf(values.for) as Environment[] | undefined) ?? old?.environments;
     const bundles: Choice["bundles"] = { ...old?.bundles };
+    if (values.level && !Object.hasOwn(LEVELS, values.level)) {
+      throw new Error(
+        `There is no level "${values.level}". You can use: ${Object.keys(LEVELS).join(", ")}.`,
+      );
+    }
+    let level = (values.level as Level | undefined) ?? old?.level;
     if (command === undefined && ask) {
       const yes = async <T extends string>(all: T[], question: (one: T) => string) => {
         const chosen: T[] = [];
@@ -170,6 +193,15 @@ export async function harness(options: HarnessOptions): Promise<number> {
         bundles[id] = {
           mcps: await yes(optional, (one) => `    With the MCP server ${one}: ${about.get(one)}?`),
         };
+      }
+      if (!values.level && hasLevels(index)) {
+        log("\nWhat may the agents cost? Without an answer it stays as it is.");
+        for (const one of Object.keys(LEVELS) as Level[]) {
+          const has = one === level ? " (you have it)" : "";
+          if (!(await ask(`  ${LEVELS[one].name}: ${LEVELS[one].about}${has}?`))) continue;
+          level = one;
+          break;
+        }
       }
       if (Object.keys(bundles).length === 0 && !old)
         throw new Error("Nothing was changed. You chose no bundle.");
@@ -203,7 +235,10 @@ export async function harness(options: HarnessOptions): Promise<number> {
         `Found here: ${found.map((one) => ENVIRONMENTS[one]).join(", ")}. "--for" chooses others.`,
       );
     }
-    const parsed = choiceSchema.safeParse({ source, environments, bundles });
+    const parsed = choiceSchema.safeParse({
+      ...{ source, environments, bundles },
+      ...(level && { level }),
+    });
     if (!parsed.success) {
       const known = Object.keys(ENVIRONMENTS).join(", ");
       throw new Error(`A name is not right. After "--for" you can use: ${known}.`);
@@ -214,6 +249,14 @@ export async function harness(options: HarnessOptions): Promise<number> {
       files: await fetchFiles(catalog, choice),
       ...{ choice, lock, readFile, commit: catalog.commit, version: index.version },
     });
+    if (values["dry-run"]) {
+      const open = plan.steps.filter(({ state }) => state !== "same" && state !== "kept");
+      for (const { name, state, diff } of open) {
+        log(`${DRY[state]}: ${name}${diff ? `\n\n${diff}\n` : ""}`);
+      }
+      log(open.length > 0 ? "\nNothing was changed." : "No file differs.");
+      return 0;
+    }
     const replace: string[] = [];
     for (const { name, diff } of plan.steps.filter(({ state }) => state === "yours")) {
       if (values.keep) continue;
