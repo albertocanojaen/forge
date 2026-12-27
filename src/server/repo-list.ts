@@ -31,6 +31,8 @@ const schema = z.looseObject({
   workspaces: z.array(workspaceSchema).optional(),
   /** The repos where a person let the service start stories by itself. */
   autopilot: z.array(autopilotSchema).optional(),
+  /** The repos where a person lets Forge count the tokens of their own sessions of Claude Code. */
+  sessions: z.array(repoName).optional(),
   /** Repos to make new projects from, at the commit that the person saw. */
   templates: z
     .array(z.object({ repo: repoName, sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/) }))
@@ -94,8 +96,9 @@ export function createRepoList(file: string) {
     add: (repo: string) =>
       change(({ repos }) => ({ repos: [...without(repos, [repo]), repo] })).repos,
     remove: (repo: string) =>
-      change(({ repos, workspaces, autopilot }) => ({
+      change(({ repos, workspaces, autopilot, sessions }) => ({
         repos: without(repos, [repo]),
+        ...(sessions && { sessions: without(sessions, [repo]) }),
         ...(autopilot && { autopilot: autopilot.filter((one) => !isSame(one.repo, repo)) }),
         ...(workspaces && {
           workspaces: workspaces.map((one) => ({ ...one, repos: without(one.repos, [repo]) })),
@@ -113,6 +116,11 @@ export function createRepoList(file: string) {
         const others = autopilot.filter((one) => !isSame(one.repo, repo));
         return { autopilot: next ? [...others, next] : others };
       }),
+    countsSessions: (repo: string) => (read().sessions ?? []).some((one) => isSame(one, repo)),
+    setSessions: (repo: string, on: boolean) =>
+      change(({ sessions = [] }) => ({
+        sessions: [...without(sessions, [repo]), ...(on ? [repo] : [])],
+      })),
     /** The repos that share a limit with this one. A repo without a workspace has its own. */
     groupOf(repo: string): Group {
       const { repos, workspaces = [] } = read();

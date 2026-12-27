@@ -323,6 +323,7 @@ test.beforeEach(async () => {
     port: 0,
     folder: join(import.meta.dirname, "../../dist/ui"),
     config: join(folder, "config.yaml"),
+    sessions: { folder: join(folder, "sessions"), repoOf: async () => "o/shop" },
     api: createApi({ token, fetch: answer }),
     service: createService(
       async (program, args) => {
@@ -1768,4 +1769,39 @@ test("AC3 of #215 says why there are no numbers, and what to do", async ({ page 
   await expect(main).toContainText("No run of these stories wrote down what it cost");
   await main.getByRole("link", { name: "Open the setup" }).click();
   await expect(page).toHaveURL(/#\/w\/o\/shop\/config$/);
+});
+
+test("AC1 AC3 AC4 of #216 counts the own sessions only after a yes", async ({ page }) => {
+  withShop();
+  const usage = {
+    ...{ input_tokens: 2_000, cache_creation_input_tokens: 38_000, output_tokens: 500 },
+    cache_read_input_tokens: 1_200_000,
+  };
+  const line = (id: string, model: string) =>
+    JSON.stringify({
+      ...{ type: "assistant", timestamp: new Date().toISOString(), cwd: "/a/private/place" },
+      message: { id, model, usage, content: "PRIVATE" },
+    });
+  mkdirSync(join(folder, "sessions/a"), { recursive: true });
+  const lines = [line("1", "large"), line("1", "large"), line("2", "large"), line("3", "small")];
+  writeFileSync(join(folder, "sessions/a/1.jsonl"), [...lines, "\0"].join("\n"));
+
+  await page.goto(`${url}#/w/o/shop/insights`);
+  const models = page.getByRole("region", { name: "Tokens by model" });
+  await page.getByRole("button", { name: "Count my sessions" }).click();
+  await expect(models.getByRole("row", { name: "large" }).getByRole("cell")).toHaveText([
+    ...["2", "4K", "76K", "2.4M", "1K"],
+  ]);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("1.2Mtokens to read for an answer, in the median");
+  await expect(page.getByRole("region", { name: "Tokens by week" }).getByRole("row")).toHaveCount(
+    2,
+  );
+  await expect(main).toContainText("Forge could not read 1 line");
+  await expect(main).not.toContainText(/private/i);
+  await page.reload();
+  await expect(models).toBeVisible();
+  await page.getByRole("button", { name: "Switch off" }).click();
+  await expect(page.getByRole("button", { name: "Count my sessions" })).toBeVisible();
+  await expect(models).toHaveCount(0);
 });
