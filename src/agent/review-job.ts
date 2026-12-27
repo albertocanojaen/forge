@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { AGENT_SECRETS, readAgentExit } from "../core/agent-run.js";
-import { type Config, parseConfig } from "../core/config.js";
+import { type Config, parseConfig, reviewerOf } from "../core/config.js";
 import { addCosts, type Cost, costOf } from "../core/cost.js";
 import {
   buildReviewPrompt,
@@ -20,7 +20,12 @@ import {
   SCREENSHOTS_FOLDER,
   screenshotsSchema,
 } from "../core/screenshots.js";
-import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
+import {
+  MAX_RESULTS_BYTES,
+  RESULTS_FILE,
+  testResultsSchema,
+  withoutMessages,
+} from "../core/test-report.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { readUntrustedBytes, readUntrustedFile } from "../report/untrusted-file.js";
 import {
@@ -123,7 +128,7 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
 
     const instructionsFile = join(temp, "rules.md");
     writeFileSync(instructionsFile, REVIEW_RULES);
-    const limits = halfOf(limitsOf(config, round));
+    const limits = halfOf(limitsOf({ ...config, agent: reviewerOf(config) }, round));
     let problem: string | undefined;
     for (const attempt of [1, 2]) {
       const home = join(temp, `home-${attempt}`);
@@ -167,7 +172,8 @@ function prepare(input: string, folder: string, { criteria }: WorkItem, diff: Bu
     writeFileSync(join(input, name), content);
   write(REVIEW_INPUT.criteria, JSON.stringify(criteria, null, 2));
   write(REVIEW_INPUT.diff, diff);
-  write(REVIEW_INPUT.results, JSON.stringify(results.report, null, 2));
+  // The first agent wrote the tests, so what they say could be a message for the reviewer.
+  write(REVIEW_INPUT.results, JSON.stringify(withoutMessages(results.report), null, 2));
   const saved = screenshotsSchema.safeParse(read(SCREENSHOTS_FILE)).data?.saved ?? [];
   for (const [index, path] of saved.entries()) {
     const image = readUntrustedBytes(

@@ -52,6 +52,16 @@ it("changes the agent, and removes the limits that only the other one has", () =
   expect(parseConfig(back)).toEqual(parseConfig(SOURCE));
 });
 
+it("AC1 of #228 keeps the effort, and removes it for an agent without one", () => {
+  const source = "agent:\n  effort: low # cheap\n  max_usd: 2\n";
+  const { agent, app } = parseConfig(source);
+  expect(editConfig(source, { agent: { ...agent, max_usd: 3 } as typeof agent, app })).toBe(
+    "agent:\n  effort: low # cheap\n  max_usd: 3\n",
+  );
+  const { agent: copilot } = parseConfig("agent: { runtime: copilot }");
+  expect(editConfig(source, { agent: copilot, app })).not.toContain("effort");
+});
+
 it("AC2 makes a file with only the changes when there is none", () => {
   const values = valuesOf(undefined);
   Object.assign(values.agent, { max_turns: 20 });
@@ -72,4 +82,22 @@ it.each([
 
 it("AC2 does not write over a file that is not valid", () => {
   expect(() => editConfig("a: 1", valuesOf(""))).toThrow("a: unknown key");
+});
+
+it("keeps the model of the reviewer, but not for another agent", () => {
+  const source = "agent:\n  max_usd: 2\nreview: { model: claude-haiku-5-5 } # cheap\n";
+  const { agent, app } = parseConfig(source);
+  const same = editConfig(source, { agent: { ...agent, model: "claude-opus-5-6" }, app });
+  expect(same).toContain("review: { model: claude-haiku-5-5 } # cheap");
+  const { agent: codex } = parseConfig("agent: { runtime: codex }");
+  expect(parseConfig(editConfig(source, { agent: codex, app })).review).toBe(true);
+});
+
+it("AC4 of #231 keeps the stronger setup, but not for an agent with one round", () => {
+  const source = "agent:\n  max_usd: 2\nlater_rounds: { effort: high } # hard ones\n";
+  const { agent, app } = parseConfig(source);
+  const same = editConfig(source, { agent: { ...agent, model: "claude-haiku-5-5" }, app });
+  expect(same).toContain("later_rounds: { effort: high } # hard ones");
+  const { agent: codex } = parseConfig("agent: { runtime: codex }");
+  expect(editConfig(source, { agent: codex, app })).not.toContain("later_rounds");
 });

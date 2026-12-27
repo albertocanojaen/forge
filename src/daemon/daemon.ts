@@ -212,7 +212,7 @@ async function watchForever(
   const starter = createStarter({ api });
   const startNext = createAutopilot({
     settings: list.autopilots,
-    decide: (settings) => decide(api, settings, Date.now()),
+    decide: (settings) => decide(api, settings, Date.now(), list.groupOf(settings.repo)),
     start: async (repo, { number, digest }) =>
       (await starter.start([{ repo, number, digest }], list.groupOf))[0],
     stop: (repo) => list.setAutopilot(repo, (old) => old && { ...old, stopped: true }),

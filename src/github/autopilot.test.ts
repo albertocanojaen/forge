@@ -6,6 +6,7 @@ import { createApi } from "./api.js";
 import { decide } from "./autopilot.js";
 import { fakeBlockers } from "./blockers.fake.js";
 import { fakeRepo } from "./repo.fake.js";
+import type { Group } from "./starter.js";
 
 const web = "https://github.com/o/r";
 const now = Date.parse("2026-03-02T12:00:00Z");
@@ -57,7 +58,7 @@ beforeEach(() => {
   };
 });
 
-function next(change: Partial<Autopilot> = {}) {
+function next(change: Partial<Autopilot> = {}, group: Partial<Group> = {}) {
   const repo = fakeRepo(
     {
       ".github/workflows/forge.yml": `jobs:\n  forge:\n    uses: x/forge/.github/workflows/forge.yml@${"a".repeat(64)}\n`,
@@ -77,30 +78,32 @@ function next(change: Partial<Autopilot> = {}) {
     if (url.includes("/actions/runs?")) return Response.json({ workflow_runs: github.runs });
     if (!url.endsWith("/graphql")) return repo.send(address, init);
     const { query, variables } = JSON.parse(String(init?.body));
+    if (variables.name === "gone") return Response.json({ data: { repository: null } });
     if (query.includes("issueOrPullRequest")) {
       return Response.json(fakeBlockers(variables, { ...github, open: ["o/r#21"] }));
     }
     const nodes = github.labelled.map(({ number }) => ({
       ...{ number, title: `Story ${number}`, url: `${web}/issues/${number}`, state: "OPEN" },
-      ...{ createdAt: "2026-01-01T00:00:00Z", comments: { nodes: [] } },
-      labels: { nodes: [{ name: "forge:ready" }] },
+      ...{ createdAt: "2026-01-01T00:00:00Z", comments: { nodes: [], totalCount: 0 } },
+      ...{ labels: { nodes: [{ name: "forge:ready" }] }, timelineItems: { nodes: [] } },
     }));
     const pulls = github.labelled.map(({ number, run = 0, usd = 0, whole = true }) => {
       const body = `x\n\n${writeCosts([{ run, attempt: 1, usd, whole }])}\n\n${PROOF_MARKER}`;
       const author = { login: "github-actions", __typename: "Bot" };
       const pull = {
         ...{ number: number + 50, url: `${web}/pull/${number + 50}`, state: "OPEN" },
-        ...{ isCrossRepository: false, comments: { nodes: [{ author, body }] } },
+        ...{ isCrossRepository: false, comments: { nodes: [{ author, body }], totalCount: 1 } },
+        mergedAt: null,
       };
       return [`i${number}`, { nodes: run ? [pull] : [] }];
     });
     const repository = query.includes("issues(")
-      ? { issues: { nodes } }
+      ? { issues: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } }
       : Object.fromEntries(pulls);
     return Response.json({ data: { repository } });
   };
   const api = createApi({ token: async () => "t", fetch: send });
-  return decide(api, { ...settings, ...change }, now);
+  return decide(api, { ...settings, ...change }, now, { repos: ["o/r"], parallel: 2, ...group });
 }
 
 it("AC1 of #73 takes the first story of the goal that is not blocked", async () => {
@@ -224,4 +227,24 @@ it("AC5 of #73 skips a story of a person without write access until its text is 
     next: { number: 5 },
     unapproved: [{ number: 4 }],
   });
+});
+
+it("AC3 of #217 starts nothing when the budget of the group is spent, and says why", async () => {
+  github.issues = [issue(5)];
+  // The money of all repos of the group counts. The fake gives each repo the same runs.
+  github.runs = [run(8, 9)];
+  github.labelled = [{ number: 8, run: 8, usd: 3 }];
+  const group = { name: "Shop", repos: ["o/r", "o/site"] };
+  const start = (budget?: number) => next({ max_per_day: 100 }, { ...group, budget });
+  expect((await start()).next?.number).toBe(5);
+  expect((await start(6.01)).next?.number).toBe(5);
+  const { next: story, why } = await start(6);
+  expect(story).toBeUndefined();
+  expect(why).toContain("The budget of Shop for this month is spent: about $6.00 of $6.00.");
+});
+
+it("AC3 of #217 starts nothing when a repo of the group cannot be read", async () => {
+  github.issues = [issue(5)];
+  const group = { name: "Shop", repos: ["o/r", "o/gone"], budget: 100 };
+  await expect(next({}, group)).rejects.toThrow("o/gone");
 });

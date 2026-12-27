@@ -11,10 +11,10 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 ## Install
 
-You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. The package has the name `getforge`, and the command is `forge`:
+You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. The package has the name `@albertocanojaen/forge`, and the command is `forge`:
 
 ```sh
-npm install --global getforge@beta
+npm install --global @albertocanojaen/forge@beta
 forge --help
 ```
 
@@ -87,6 +87,7 @@ The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge
 forge harness                                # choose step by step
 forge harness add review --for claude-code   # or say it in one line
 forge harness update                         # take the newest version
+forge harness sync --level economy           # cheaper models for your agents, when the catalog has levels
 forge harness check                          # for CI: says if a file is missing or was changed
 ```
 

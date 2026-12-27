@@ -28,6 +28,12 @@ export function editConfig(source: string | undefined, values: EditableConfig): 
       }
     }
   }
+  // The model and effort of the reviewer were for the agent of before.
+  if (values.agent.runtime !== old.agent.runtime && typeof old.review === "object") {
+    document.set("review", true);
+  }
+  // The other agents have no later rounds.
+  if (values.agent.runtime !== "claude-code" && old.later_rounds) document.delete("later_rounds");
   if (!changed) return source ?? "";
   // Like the lists that are there, so that other lines stay the same.
   const flowCollectionPadding = !/\[[^\s\]]/.test(source ?? "");

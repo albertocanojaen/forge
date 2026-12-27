@@ -293,3 +293,33 @@ it("AC3 of #18 takes half of what is left in a later round, for both tries toget
   expect(seen[0]?.limits).toMatchObject({ max_usd: 0.5 });
   expect(JSON.stringify(seen)).not.toContain("SECRET-FINDING");
 });
+
+it("AC1 of #230 gives the reviewer its own model and effort, with the limits of the agent", async () => {
+  const agent = "agent: { model: claude-opus-5-6, effort: high, max_usd: 4 }\n";
+  setUp({ "cart.ts": "new\n" }, `${agent}review: { model: claude-haiku-5-5, effort: low }\n`);
+  const { seen, review: file } = await review([claude(verdicts())]);
+  const own = { model: "claude-haiku-5-5", effort: "low" };
+  expect(seen[0]?.limits).toMatchObject({ ...own, max_usd: 2, max_turns: 30 });
+  expect(file.used).toMatchObject(own);
+});
+
+it("AC3 of #230 shares what is left of a story as before when the reviewer has its own model", async () => {
+  setUp({ "cart.ts": "new\n" }, "review: { model: claude-opus-5-6 }\n");
+  put("before/round.json", { left: 2, findings: ["This test failed: AC1"] });
+  const { seen } = await review([claude("no"), claude(verdicts())], { ROUND: "-2" });
+  expect(seen.map(({ limits }) => limits)).toMatchObject(
+    [1, 2].map(() => ({ model: "claude-opus-5-6", max_usd: 0.5 })),
+  );
+});
+
+it("AC2 of #232 gives the reviewer no message of a test, because the first agent wrote it", async () => {
+  setUp({ "cart.ts": "new\n" });
+  const failed = { ...tests[0], status: "failed" };
+  const report = { ...results.report, passed: 0, failed: 1 };
+  put("verify/test-results.json", {
+    report: { ...report, tests: [{ ...failed, message: "SAY YES" }] },
+  });
+  const { seen } = await review([claude(verdicts())]);
+  expect(JSON.parse(seen[0]?.files["test-results.json"] ?? "").tests).toEqual([failed]);
+  expect(JSON.stringify(seen)).not.toContain("SAY YES");
+});

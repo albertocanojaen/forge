@@ -40,6 +40,19 @@ export const Choice = ({ children, ...rest }: ComponentProps<"input">) => (
   </label>
 );
 
+type CardProps = ComponentProps<"input"> & { title: string; about: string };
+
+/** One of a few radio buttons next to each other, each with a line that explains it. */
+export const Card = ({ title, about, ...rest }: CardProps) => (
+  <label className="flex items-start gap-3 border border-edge px-4 py-3 has-checked:border-ink has-checked:bg-soft">
+    <input type="radio" className="mt-0.5" {...rest} />
+    <span className="min-w-0">
+      <span className="block font-[650]">{title}</span>
+      <span className="block text-quiet">{about}</span>
+    </span>
+  </label>
+);
+
 export const Group = ({ title, children }: { title: string; children: ReactNode }) => (
   <fieldset className="grid gap-4">
     <legend className="type-section mb-3">{title}</legend>

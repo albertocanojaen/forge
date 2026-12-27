@@ -75,10 +75,10 @@ export async function gateJob(
   writeFileSync(outFile, `${JSON.stringify(result.workItem, null, 2)}\n`);
   // The other jobs use this commit and not the one of the event or the newest one of the branch. The
   // workflow installs this agent and gives it its key. It is one of the names that Forge knows.
-  const { baseBranch, runtime, review, budget, workItem } = result;
+  const { baseBranch, runtime, review, budget, stronger, workItem } = result;
   appendFileSync(
     data.GITHUB_OUTPUT,
-    `base_sha=${workItem.baseSha}\nbase_branch=${baseBranch}\nagent=${runtime}\nreview=${review}\nbudget=${budget ?? ""}\n`,
+    `base_sha=${workItem.baseSha}\nbase_branch=${baseBranch}\nagent=${runtime}\nreview=${review}\nbudget=${budget ?? ""}\nstronger=${stronger}\n`,
   );
   if (result.goOn) saveEarlierWork(data, workItem, log);
   log(`Issue #${result.workItem.issue} may start. Wrote ${outFile}.`);

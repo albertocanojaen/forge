@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { cleanReason, failureComment, withoutCommands } from "./failure.js";
+import { cleanMessage, cleanReason, failureComment, withoutCommands } from "./failure.js";
 
 const comment = (reason: string | undefined, cancelled = false) =>
   failureComment({ job: "gate", cancelled, reason, runUrl: "https://github.test/run" });
@@ -62,4 +62,17 @@ it("AC1 of #49 leaves no command for the runner in text that a job logs", () => 
   expect(safe).not.toContain("##[");
   expect(safe).toContain("a ::b");
   expect(withoutCommands("::a\n::b")).toBe(": :a\n: :b");
+});
+
+it("AC2 of #232 leaves no secret, color or command in the message of a test, and keeps where it was", () => {
+  const environment = { MY_TOKEN: "abc-secret-1" };
+  const text =
+    "\u001b[31mgot abc-sec\u200bret-1\u001b[39m\r\n::error::x\n##[error]y\n at cart.test.ts:12:3";
+  expect(cleanMessage(text, environment)).toBe(
+    "got [MY_TOKEN]\n: :error::x\n# #[error]y\n at cart.test.ts:12:3",
+  );
+  // A secret at the end is replaced before the text is cut.
+  const long = cleanMessage(`${"x".repeat(990)}abc-secret-1${"y".repeat(50)}`, environment);
+  expect(long).toHaveLength(1_000);
+  expect(long).not.toContain("abc");
 });

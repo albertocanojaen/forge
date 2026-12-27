@@ -48,6 +48,12 @@ const junitPath = text.superRefine((path, context) => {
   if (message) context.addIssue({ code: "custom", message });
 });
 
+/** How much Claude Code thinks, from little to much. It only warns about another value, and ignores it. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+const effortNames = EFFORTS.map((name) => `"${name}"`).join(", ");
+const NO_EFFORT = `only for "runtime: claude-code", where it can be ${effortNames}. Remove it`;
+
 const timeout = z.int().positive().default(30);
 /** Each agent has only the limits that it can enforce, so none is ignored without a word. */
 const agentSchema = z.discriminatedUnion(
@@ -56,6 +62,8 @@ const agentSchema = z.discriminatedUnion(
     z.strictObject({
       runtime: z.literal("claude-code").default("claude-code"),
       model: text.default("claude-sonnet-5-6"),
+      /** Without it, Claude Code uses what it has for the model. */
+      effort: z.enum(EFFORTS, { error: `use one of ${effortNames}` }).optional(),
       max_turns: z.int().positive().default(60),
       max_usd: z.number().positive().default(5),
       timeout_minutes: timeout,
@@ -91,7 +99,13 @@ const agentSchema = z.discriminatedUnion(
   },
 );
 
-const configSchema = z.strictObject({
+/** What another run of the same agent has of its own. The rest, also its limits, is of `agent`. */
+const setupSchema = z.strictObject({
+  model: text.optional(),
+  effort: z.enum(EFFORTS, { error: `use one of ${effortNames}` }).optional(),
+});
+
+const fileSchema = z.strictObject({
   version: z.literal(1).default(1),
   /** Counts only in the `forge.yml` of the default branch. The gate is the only one that reads it. */
   base_branch: branchName.optional(),
@@ -113,17 +127,52 @@ const configSchema = z.strictObject({
     })
     .prefault({}),
   /** A second agent run that judges each criterion. Off by default, because it costs money too. */
-  review: z.boolean().default(false),
+  review: z
+    .union([z.boolean(), setupSchema], {
+      error: `use true, false, or only "model" and "effort", where effort is one of ${effortNames}`,
+    })
+    .default(false),
+  /** A stronger model or effort for the rounds after the first one, which start only when needed. */
+  later_rounds: setupSchema.optional(),
   /** What always holds in this project. A change that breaks one is not published. */
   restrictions: restrictionsSchema.default([]),
+});
+
+type Agent = z.infer<typeof agentSchema>;
+const withSetup = (agent: Agent, setup: z.infer<typeof setupSchema> | boolean | undefined) =>
+  agentSchema.safeParse({ ...agent, ...(typeof setup === "object" && setup) });
+
+/** Each setup must be right for the agent, because it runs with the same program and key. */
+const configSchema = fileSchema.superRefine((config, context) => {
+  const { agent, later_rounds: later } = config;
+  const add = (path: PropertyKey[], message: string) =>
+    context.addIssue({ code: "custom", path, message });
+  for (const key of ["review", "later_rounds"] as const) {
+    if (key === "later_rounds" && agent.runtime !== "claude-code") continue;
+    for (const issue of withSetup(agent, config[key]).error?.issues ?? []) {
+      const isKey = issue.code === "unrecognized_keys";
+      add([key, ...(isKey ? issue.keys : issue.path)], isKey ? NO_EFFORT : issue.message);
+    }
+  }
+  if (later && agent.runtime !== "claude-code") {
+    add(
+      ["later_rounds"],
+      'only for "runtime: claude-code", because the other agents get one round. Remove it',
+    );
+  } else if (later && !later.model && !later.effort) {
+    add(["later_rounds"], 'give it "model", "effort" or both');
+  }
 });
 
 export type Config = z.infer<typeof configSchema>;
 export type Runtime = Config["agent"]["runtime"];
 export const RUNTIMES: Runtime[] = ["claude-code", "copilot", "opencode", "codex"];
 
-/** Limits that only another agent has, and what to do about it. */
-const OTHER_LIMITS = new Map([
+/** Settings that only another agent has, and what to do about it. */
+const OTHER_SETTINGS = new Map([
+  ...RUNTIMES.filter((name) => name !== "claude-code").map(
+    (name) => [`${name} effort`, NO_EFFORT] as const,
+  ),
   ["copilot max_turns", "Copilot CLI has no limit on turns. Use max_credits and timeout_minutes"],
   ["copilot max_usd", "Copilot CLI has no limit in dollars. Use max_credits; 1 credit is $0.01"],
   ["copilot max_steps", 'only for "runtime: opencode". Use max_credits'],
@@ -141,6 +190,14 @@ const OTHER_LIMITS = new Map([
   ["codex max_steps", 'only for "runtime: opencode". Use max_tokens'],
 ]);
 
+/** The agent of the review: the one that writes, with what `review` changes. */
+export const reviewerOf = ({ agent, review }: Pick<Config, "agent" | "review">): Agent =>
+  withSetup(agent, review).data ?? agent;
+
+/** The agent of the rounds after the first one. */
+export const laterAgentOf = (config: Pick<Config, "agent" | "later_rounds">): Agent =>
+  withSetup(config.agent, config.later_rounds).data ?? config.agent;
+
 export class ConfigError extends Error {
   override name = "ConfigError";
 }
@@ -154,9 +211,14 @@ export function parseConfig(source: string | undefined): Config {
   const agent = isRecord(file) && isRecord(file.agent) ? file.agent : {};
   const runtime = RUNTIMES.find((name) => name === agent.runtime) ?? "claude-code";
   // Without `base_branch`, because a person who copies the example would send the PRs elsewhere.
+  const effort = runtime === "claude-code" ? { effort: "medium" } : {};
   const example = {
-    ...configSchema.parse({ agent: { runtime } }),
+    ...configSchema.parse({ agent: { runtime, ...effort } }),
     guardrails: { protected_paths: ["infra/**"] },
+    review: runtime !== "claude-code" || { model: "claude-haiku-5-5", effort: "medium" },
+    ...(runtime === "claude-code" && {
+      later_rounds: { model: "claude-opus-5-6", effort: "high" },
+    }),
     restrictions: [
       {
         id: "web-without-database",
@@ -168,7 +230,7 @@ export function parseConfig(source: string | undefined): Config {
   const problems = result.error.issues.flatMap((issue) =>
     issue.code === "unrecognized_keys"
       ? issue.keys.map((key) => {
-          const other = issue.path[0] === "agent" && OTHER_LIMITS.get(`${runtime} ${key}`);
+          const other = issue.path[0] === "agent" && OTHER_SETTINGS.get(`${runtime} ${key}`);
           return describe([...issue.path, key], other || "unknown key", example);
         })
       : [describe(issue.path, issue.message, example)],

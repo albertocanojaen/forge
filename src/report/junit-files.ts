@@ -55,7 +55,7 @@ export type JUnitFiles = {
  * ones that failed. `expected` is what `removeJUnitFiles` gave.
  */
 export function readJUnitFiles(
-  options: Options & { since: number; expected: string[] },
+  options: Options & { since: number; expected: string[]; clean?: (message: string) => string },
 ): JUnitFiles {
   const { checkout, since, expected, limits = JUNIT_LIMITS } = options;
   const root = realpathSync(checkout);
@@ -70,7 +70,7 @@ export function readJUnitFiles(
         throw new Error("The file is older than the tests.");
       }
       bytes += Buffer.byteLength(xml);
-      reports.set(path, parseJUnit(xml));
+      reports.set(path, parseJUnit(xml, options.clean));
     } catch (error) {
       throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`);
     }

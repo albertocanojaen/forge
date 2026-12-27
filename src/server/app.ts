@@ -4,7 +4,8 @@ import { z } from "zod";
 import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
-import { ConfigError } from "../core/config.js";
+import type { Budget } from "../core/budget.js";
+import { ConfigError, EFFORTS } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
 import { MAX_MESSAGE } from "../core/messages.js";
@@ -15,10 +16,12 @@ import {
   startSchema as projectStart,
   refinePrompt,
 } from "../core/plan.js";
+import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { canWrite, type Decision, decide } from "../github/autopilot.js";
+import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
@@ -32,7 +35,7 @@ import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github
 import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
-import { createStarter } from "../github/starter.js";
+import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
@@ -57,6 +60,8 @@ export type AppOptions = {
   terminals: Terminals;
   projects: Projects;
   maker: TemplateMaker;
+  /** Reads the sessions of Claude Code on this computer, only for a repo where that is on. */
+  sessions: (repo: string, since: number) => Promise<SessionNumbers & { skipped: number }>;
   /** The variables of this computer. The page gets only if one is there. */
   environment: NodeJS.ProcessEnv;
   log: (line: string) => void;
@@ -83,6 +88,7 @@ const settingsSchema = z.strictObject({
       z.strictObject({
         runtime: z.literal("claude-code"),
         model: z.string(),
+        effort: z.enum(EFFORTS).optional(),
         max_turns: z.number(),
         max_usd: z.number(),
         timeout_minutes: z.number(),
@@ -139,6 +145,10 @@ export type AutopilotState = Partial<Decision> & {
   /** Why Forge cannot say more. */
   error?: string;
 };
+/** Without `budget` the group has none. */
+export type GroupBudget = { budget?: Budget | undefined };
+/** Without `numbers` it is off. */
+export type OwnSessions = { numbers?: SessionNumbers & { skipped: number } };
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
 const daysSchema = z.coerce.number().int().min(1).max(365);
@@ -233,6 +243,7 @@ export function createApp({
   terminals,
   projects,
   maker,
+  sessions,
   environment,
   log,
 }: AppOptions) {
@@ -325,6 +336,29 @@ export function createApp({
   app.get("/:token/api/repos/:owner/:name/insights", async (c) =>
     c.json(await readInsights(api, [repoOf(c)], daysOf(c), Date.now())),
   );
+
+  const budgetOf = async (group: Group) =>
+    ({ budget: await readBudget(api, group, Date.now()) }) satisfies GroupBudget;
+  app.get("/:token/api/budget", async (c) => c.json(await budgetOf(spaceOf(c))));
+  app.get("/:token/api/repos/:owner/:name/budget", async (c) =>
+    c.json(await budgetOf(repos.groupOf(repoOf(c)))),
+  );
+  app.get("/:token/api/repos/:owner/:name/sessions", async (c) => {
+    const repo = repoOf(c);
+    if (!repos.countsSessions(repo)) return c.json({} satisfies OwnSessions);
+    const numbers = await sessions(repo, Date.now() - daysOf(c) * 24 * 60 * 60 * 1_000);
+    return c.json({ numbers } satisfies OwnSessions);
+  });
+  app.put("/:token/api/repos/:owner/:name/sessions", (c) => {
+    const repo = repoOf(c);
+    repos.groupOf(repo); // Says it when the repo is not in the list.
+    repos.setSessions(repo, true);
+    return c.json({});
+  });
+  app.delete("/:token/api/repos/:owner/:name/sessions", (c) => {
+    repos.setSessions(repoOf(c), false);
+    return c.json({});
+  });
 
   app.get("/:token/api/backlog", async (c) => c.json(await starter.backlog(spaceOf(c))));
   app.get("/:token/api/repos/:owner/:name/backlog", async (c) => {
@@ -443,7 +477,7 @@ export function createApp({
     };
     if (!settings) return c.json(known satisfies AutopilotState);
     try {
-      const decision = await decide(api, settings, Date.now());
+      const decision = await decide(api, settings, Date.now(), repos.groupOf(repo));
       return c.json({ ...known, ...decision } satisfies AutopilotState);
     } catch (error) {
       if (!(error instanceof ExplainedError || error instanceof ConfigError)) throw error;

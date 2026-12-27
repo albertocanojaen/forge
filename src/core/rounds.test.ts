@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { cleanMessage } from "./failure.js";
 import type { Review } from "./review.js";
 import { budgetOf, findingsOf, nextRound, roundSchema, shareOf } from "./rounds.js";
 
@@ -29,9 +30,10 @@ it("AC3 shares one budget, and gives the first round what a run could cost befor
   const findings = ["This test failed: x"];
   const second = nextRound({ budget: 10, left: 10, costs: [cost(3), cost(1)], findings });
   expect(second).toEqual({ left: 6, findings });
-  expect(roundSchema.parse(second)).toEqual(second);
-  const left = second?.left ?? 0;
-  expect(nextRound({ budget: 10, left, costs: [cost(3), cost(2)], findings })?.left).toBe(1);
+  const { left } = roundSchema.parse(second);
+  expect(nextRound({ budget: 10, left, costs: [cost(3), cost(2)], findings })).toEqual({
+    ...{ left: 1, findings },
+  });
   expect(nextRound({ budget: 10, left, costs: [cost(3), cost(2.5)], findings })).toBeUndefined();
 });
 
@@ -39,4 +41,51 @@ it("AC3 starts no round when a cost is unknown, or when nothing is open", () => 
   const all = { budget: 10, left: 10 };
   expect(nextRound({ ...all, costs: [cost(1, false)], findings: ["x"] })).toBeUndefined();
   expect(nextRound({ ...all, costs: [cost(1)], findings: [] })).toBeUndefined();
+});
+
+it("AC2 AC3 AC4 of #231 starts a stronger round only for open points, and with enough money", () => {
+  const judge = (spent: number, stronger: boolean, findings = ["x"], whole = true) =>
+    nextRound({ budget: 10, left: 10, costs: [cost(spent, whole)], findings, stronger });
+  expect(judge(5, true)).toEqual({ left: 5, findings: ["x"] });
+  expect(judge(5.1, true)).toBe("too_little");
+  expect(judge(5.1, false)).toMatchObject({ findings: ["x"] });
+  expect(judge(9.5, false)).toBeUndefined();
+  expect(judge(1, true, [])).toBeUndefined();
+  expect(judge(9, true, [])).toBeUndefined();
+  expect(judge(9, true, ["x"], false)).toBeUndefined();
+});
+
+it("AC1 AC3 of #232 says why each test failed, and the same message only once", () => {
+  const failed = (name: string, message?: string) => ({
+    ...test(name, "failed"),
+    ...(message && { message }),
+  });
+  const of = (tests: ReturnType<typeof failed>[], clean?: typeof cleanMessage) =>
+    findingsOf(
+      { report: { passed: 0, failed: tests.length, skipped: 0, tests } },
+      undefined,
+      clean,
+    );
+  const tests = [failed("a", "no database"), failed("b", "1 != 2"), failed("c", "no database")];
+  tests.push(failed("d"), failed("e"));
+  expect(of(tests, cleanMessage)).toEqual([
+    "These 2 tests failed and said the same: no database\n- a\n- c",
+    "This test failed: b\nIt said: 1 != 2",
+    "This test failed: d",
+    "This test failed: e",
+  ]);
+  // The proof has only the names, as before.
+  expect(of(tests)).toHaveLength(5);
+  expect(JSON.stringify(of(tests))).not.toContain("database");
+
+  const many = Array.from({ length: 300 }, (_, i) => failed(`AC1 a test ${i}`, "x".repeat(1_000)));
+  const [one = "", ...rest] = of(many, cleanMessage);
+  expect(rest).toEqual([]);
+  expect(one).toContain("- AC1 a test 299");
+  const huge = of(
+    many.map((_, i) => failed(`${i}`.padEnd(400, "n"), "x".repeat(1_000))),
+    cleanMessage,
+  );
+  expect(huge[0]).toMatch(/- and \d+ more$/);
+  expect(roundSchema.safeParse({ left: 1, findings: huge }).success).toBe(true);
 });

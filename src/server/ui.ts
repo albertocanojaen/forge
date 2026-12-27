@@ -18,6 +18,7 @@ import { createProjects, type ProjectOptions } from "./new-project.js";
 import { openInBrowser } from "./open.js";
 import { createOwnTemplates, type OwnTemplatesOptions } from "./own-templates.js";
 import { configFile, createRepoList, dataFolder } from "./repo-list.js";
+import { readSessions, repoOfFolder, sessionsFolder } from "./sessions.js";
 import { createTemplateMaker } from "./template-maker.js";
 
 /** Always the same when it is free, so the address looks familiar. */
@@ -49,6 +50,8 @@ export type UiOptions = {
   templates?: Partial<OwnTemplatesOptions>;
   /** The address of the repo of a new template, for tests. */
   templateUrl?: (repo: string) => string;
+  /** Where the logs of Claude Code are, and which repo a folder has, for tests. */
+  sessions?: Parameters<typeof readSessions>[0];
   /** Where the list of repos is. */
   config?: string;
 };
@@ -90,7 +93,9 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       ...{ api, terminals, templates },
       ...(options.templateUrl && { urlOf: options.templateUrl }),
     });
+    const logs = options.sessions ?? { folder: sessionsFolder(process.env), repoOf: repoOfFolder };
     const app = createApp({
+      sessions: (repo, since) => readSessions(logs, repo, since),
       token,
       page,
       port: () => portOf(server),

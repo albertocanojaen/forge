@@ -36,6 +36,8 @@ let github: {
   running: boolean;
   /** No story has started. */
   empty?: boolean;
+  /** What run 71 cost, and when it started. */
+  spent?: { at: string; usd: number };
   /** The stories that Insights counts, by the days that it asks for. */
   past?: (days: number) => ReturnType<typeof pastStory>[];
   /** With this, one more story waits for issue 29. */
@@ -203,8 +205,8 @@ const answer: typeof fetch = async (address, init) => {
       path: ".github/workflows/forge.yml",
       status: github.running ? "in_progress" : "completed",
       conclusion: github.running ? null : "success",
-      created_at: "2026-01-03T00:00:00Z",
-      run_started_at: "2026-01-03T00:00:00Z",
+      created_at: github.spent?.at ?? "2026-01-03T00:00:00Z",
+      run_started_at: github.spent?.at ?? "2026-01-03T00:00:00Z",
       run_attempt: 1,
     };
     return Response.json({ workflow_runs: [run] });
@@ -245,11 +247,24 @@ const answer: typeof fetch = async (address, init) => {
     ];
     return Response.json({ data: { repository: { issues: { nodes } } } });
   }
+  if (github.spent && variables.since) {
+    const cost = { run: 71, attempt: 1, usd: github.spent.usd, whole: true };
+    const comment = { author: bot, body: `x\n\n${writeCosts([cost])}` };
+    const story = {
+      ...issue(1, "Say when the cart is empty"),
+      ...{ comments: { nodes: [comment], totalCount: 1 }, timelineItems: { nodes: [] } },
+    };
+    const issues = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [story] };
+    return Response.json({ data: { repository: { issues } } });
+  }
   if (github.past && variables.since) {
     const days = Math.round((Date.now() - Date.parse(variables.since)) / 86_400_000);
     const nodes = github.past(days);
     const issues = { pageInfo: { hasNextPage: false, endCursor: null }, nodes };
     return Response.json({ data: { repository: { issues } } });
+  }
+  if (github.spent && query.includes("mergedAt")) {
+    return Response.json({ data: { repository: { i1: { nodes: [] } } } });
   }
   if (github.past && query.includes("mergedAt")) {
     const merged = {
@@ -323,6 +338,7 @@ test.beforeEach(async () => {
     port: 0,
     folder: join(import.meta.dirname, "../../dist/ui"),
     config: join(folder, "config.yaml"),
+    sessions: { folder: join(folder, "sessions"), repoOf: async () => "o/shop" },
     api: createApi({ token, fetch: answer }),
     service: createService(
       async (program, args) => {
@@ -804,6 +820,51 @@ test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong wit
   shop = fakeRepo({ "forge.yml": "base_branch: gone" });
   await page.reload();
   await expect(page.getByRole("alert")).toContainText(/The branch .?gone.? of .?base_branch/);
+});
+
+test("AC1 of #228 keeps the effort that a person wrote in the file", async ({ page }) => {
+  withShop();
+  files["forge.yml"] = "agent:\n  effort: low # cheap\n  max_usd: 2\n";
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await expect(page.getByRole("button", { name: "Nothing changed" })).toBeDisabled();
+  await page.getByRole("spinbutton", { name: "US dollars" }).fill("3");
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["effort: low # cheap", "max_usd: 3"]) expect(text).toContain(part);
+});
+
+test("AC1 AC2 AC3 of #229 changes model, effort and limits together, and only their lines", async ({
+  page,
+}) => {
+  withShop();
+  files["forge.yml"] = "# Ours\nagent:\n  max_usd: 2 # not more\napp:\n  test: npm test # fast\n";
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  const effort = (name: string) =>
+    page.getByRole("group", { name: "Effort" }).getByRole("radio", { name });
+  const model = page.getByLabel("Model of Claude Code");
+  const dollars = page.getByRole("spinbutton", { name: "US dollars" });
+  await expect(effort("Automatic")).toBeChecked();
+  await expect(page.getByText("Small and clear changes. The cheapest")).toBeVisible();
+  await page.getByRole("radio", { name: "Economy" }).check();
+  await expect(effort("Medium")).toBeChecked();
+  await expect(model).toHaveValue("claude-haiku-5-5");
+  await page.getByRole("radio", { name: "Thorough" }).check();
+  await expect(effort("High").first()).toBeChecked();
+  await expect(model).toHaveValue("claude-opus-5-6");
+  await expect(dollars).toHaveValue("15");
+  await page.getByRole("radio", { name: "Balanced" }).check();
+  await expect(effort("Automatic")).toBeChecked();
+  await expect(dollars).toHaveValue("5");
+  await effort("Low").check();
+  await expect(page.getByText("These are your own values.")).toBeVisible();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  expect(JSON.stringify(shop.writes[0]?.body.tree)).toContain(
+    JSON.stringify(
+      "# Ours\nagent:\n  max_usd: 5 # not more\n  effort: low\napp:\n  test: npm test # fast\n",
+    ).slice(1, -1),
+  );
 });
 
 test("changes the agent, with the limits that this agent has", async ({ page }) => {
@@ -1634,6 +1695,61 @@ test("AC3 of #149 lets an agent write a template, and shows what is in it", asyn
   expect(github.writes).toEqual([]);
 });
 
+test("AC1 of #233 keeps the level that a person chose in a terminal", async ({ page }) => {
+  withShop();
+  Object.assign(files, fakeCatalog({ levels: true }));
+  files[".forge/harness.yml"] =
+    "source: o/shop\nenvironments: [claude-code]\nlevel: economy\nbundles: { build: { mcps: [] } }\n";
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  await page.getByRole("checkbox", { name: /^Review/ }).check();
+  await page.getByRole("button", { name: "Show the files" }).click();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes.find(({ path }) => path === "git/trees")?.body);
+  for (const part of ["level: economy", "model: small"]) expect(text).toContain(part);
+});
+
+test("AC1 AC2 of #234 explains each level, and shows which agent gets which model", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo({ ...fakeCatalog({ levels: true }), "CLAUDE.md": "x" });
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  const levels = page.getByRole("group", { name: "What the agents may cost" });
+  await expect(levels.getByRole("radio")).toHaveCount(3);
+  await expect(levels.getByRole("radio", { name: "Balanced Most work" })).toBeChecked();
+  await expect(levels.getByRole("radio", { name: /^Economy Small and clear work/ })).toBeVisible();
+  await expect(levels.getByRole("radio", { name: /^Thorough Difficult work/ })).toBeVisible();
+
+  await levels.getByText("Which agent gets which model").click();
+  await expect(levels).toContainText("Nothing that you chose has an agent of its own");
+  await page.getByRole("checkbox", { name: /^Review/ }).check();
+  const cells = levels.getByRole("row", { name: "reader" }).getByRole("cell");
+  await expect(cells).toHaveText(["Claude Code", "middle", "medium"]);
+  await levels.getByRole("radio", { name: /^Economy/ }).check();
+  await expect(cells).toHaveText(["Claude Code", "small", "low"]);
+
+  await page.getByRole("button", { name: "Show the files" }).click();
+  await expect(page.getByText(".claude/agents/reader.md")).toBeVisible();
+  // Another level has other files, so they must be shown again.
+  await levels.getByRole("radio", { name: /^Thorough/ }).check();
+  await page.getByRole("button", { name: "Show the files" }).click();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes.find(({ path }) => path === "git/trees")?.body);
+  for (const part of ["level: thorough", "model: big"]) expect(text).toContain(part);
+});
+
+test("AC1 of #234 says when a repo has no level yet", async ({ page }) => {
+  withShop();
+  Object.assign(files, fakeCatalog({ levels: true }));
+  files[".forge/harness.yml"] =
+    "source: o/shop\nenvironments: [claude-code]\nbundles: { build: { mcps: [] } }\n";
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  await expect(page.getByRole("radio", { name: /^Balanced/ })).toBeChecked();
+  await expect(page.getByText("This repo has no level yet")).toBeVisible();
+});
+
 test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({
   page,
 }) => {
@@ -1644,6 +1760,8 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   await page.goto(`${url}#/w/o/shop/config/harness`);
   await expect(page.getByRole("checkbox", { name: "Claude Code" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Show the files" })).toBeDisabled();
+  // AC3 of #234: this catalog has no levels.
+  await expect(page.getByText("What the agents may cost")).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Review Review a change" }).check();
   await page.getByRole("checkbox", { name: "With docs" }).check();
   await page.getByRole("button", { name: "Show the files" }).click();
@@ -1659,6 +1777,7 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   const tree = shop.writes.find(({ path }) => path === "git/trees")?.body.tree;
   const files = tree as { path: string; content: string }[];
   expect(files.find(({ path }) => path === skill)?.content).toBe("one\n");
+  expect(files.find(({ path }) => path === ".forge/harness.yml")?.content).not.toContain("level");
 
   // The same repo after the merge, when the catalog has gone on.
   const merged = Object.fromEntries(files.map(({ path, content }) => [path, content]));
@@ -1768,4 +1887,66 @@ test("AC3 of #215 says why there are no numbers, and what to do", async ({ page 
   await expect(main).toContainText("No run of these stories wrote down what it cost");
   await main.getByRole("link", { name: "Open the setup" }).click();
   await expect(page).toHaveURL(/#\/w\/o\/shop\/config$/);
+});
+
+test("AC1 AC3 AC4 of #216 counts the own sessions only after a yes", async ({ page }) => {
+  withShop();
+  const usage = {
+    ...{ input_tokens: 2_000, cache_creation_input_tokens: 38_000, output_tokens: 500 },
+    cache_read_input_tokens: 1_200_000,
+  };
+  const line = (id: string, model: string) =>
+    JSON.stringify({
+      ...{ type: "assistant", timestamp: new Date().toISOString(), cwd: "/a/private/place" },
+      message: { id, model, usage, content: "PRIVATE" },
+    });
+  mkdirSync(join(folder, "sessions/a"), { recursive: true });
+  const lines = [line("1", "large"), line("1", "large"), line("2", "large"), line("3", "small")];
+  writeFileSync(join(folder, "sessions/a/1.jsonl"), [...lines, "\0"].join("\n"));
+
+  await page.goto(`${url}#/w/o/shop/insights`);
+  const models = page.getByRole("region", { name: "Tokens by model" });
+  await page.getByRole("button", { name: "Count my sessions" }).click();
+  await expect(models.getByRole("row", { name: "large" }).getByRole("cell")).toHaveText([
+    ...["2", "4K", "76K", "2.4M", "1K"],
+  ]);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("1.2Mtokens to read for an answer, in the median");
+  await expect(page.getByRole("region", { name: "Tokens by week" }).getByRole("row")).toHaveCount(
+    2,
+  );
+  await expect(main).toContainText("Forge could not read 1 line");
+  await expect(main).not.toContainText(/private/i);
+  await page.reload();
+  await expect(models).toBeVisible();
+  await page.getByRole("button", { name: "Switch off" }).click();
+  await expect(page.getByRole("button", { name: "Count my sessions" })).toBeVisible();
+  await expect(models).toHaveCount(0);
+});
+
+test("AC1 AC2 of #217 shows the budget of the month, and warns before a start", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  github.spent = { at: new Date().toISOString(), usd: 8.5 };
+  await page.goto(`${url}#/groups/new`);
+  await page.getByLabel("Name").fill("Client");
+  await page.getByLabel("Budget for a month, in dollars").fill("10");
+  await page.getByLabel("o/shop").check();
+  await page.getByRole("button", { name: "Save group" }).click();
+  const main = page.getByRole("main");
+  await main.getByRole("link", { name: "Insights" }).click();
+  await expect(main).toContainText("Budget of Client this month");
+  await expect(main).toContainText("about $8.50spent by runs");
+  await expect(main).toContainText("about $1.50left");
+
+  // Also on the page of the repo alone, before the start.
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: /^Read/ }).click();
+  await expect(page.getByRole("button", { name: "Start 1 run" })).toBeEnabled();
+  await expect(main).toContainText(
+    "Most of the budget of Client for this month is spent: about $8.50 of $10.00, with about $1.50 left.",
+  );
 });

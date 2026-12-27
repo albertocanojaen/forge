@@ -9,12 +9,22 @@ export const ROUND_FILE = "round.json";
 export const BEFORE = "before";
 /** Below this part of the whole budget, a round could only waste the money. */
 const SMALLEST = 0.1;
+/** Characters for the names of tests in one finding. */
+const MAX_NAMES = 20_000;
 
 export const roundSchema = z.strictObject({
   /** Dollars for this round and all later ones, with their reviews. */
   left: z.number().positive(),
   /** Only what must still be solved. Names of tests and text of a model, so untrusted. */
-  findings: z.array(z.string().min(1).max(2_100)).min(1).max(100),
+  findings: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(MAX_NAMES + 2_000),
+    )
+    .min(1)
+    .max(100),
 });
 export type Round = z.infer<typeof roundSchema>;
 
@@ -24,18 +34,48 @@ export const budgetOf = (maxUsd: number, review: boolean) => (review ? 2 * maxUs
 /** What the agent may cost in a round. Its review may cost the same. */
 export const shareOf = (left: number, review: boolean) => (review ? left / 2 : left);
 
-/** The tests that failed and the criteria that the reviewer did not accept. */
-export function findingsOf(results: TestResults | undefined, review: Review | undefined): string[] {
+/**
+ * The tests that failed and the criteria that the reviewer did not accept. With `clean`, also why the
+ * tests failed. Tests that say the same are one finding.
+ */
+export function findingsOf(
+  results: TestResults | undefined,
+  review: Review | undefined,
+  clean?: (message: string) => string,
+): string[] {
   const tests = results && "report" in results ? results.report.tests : [];
+  const failed = tests
+    .filter(({ status }) => status === "failed")
+    .map(({ name, message }) => ({
+      name: name.slice(0, 500),
+      message: (clean && message && clean(message)) || "",
+    }));
   const verdicts = review && "verdicts" in review.result ? review.result.verdicts : [];
   return [
-    ...tests.flatMap(({ name, status }) =>
-      status === "failed" ? [`This test failed: ${name.slice(0, 500)}`] : [],
-    ),
+    ...[...Map.groupBy(failed, (one) => one.message || one)].map(([, same]) => testFinding(same)),
     ...verdicts.flatMap(({ id, verdict, reason }) =>
       verdict === "not_accepted" ? [`The reviewer did not accept ${id}: ${reason}`] : [],
     ),
   ];
+}
+
+function testFinding(tests: { name: string; message: string }[]): string {
+  const [first = { name: "", message: "" }] = tests;
+  if (!first.message) return `This test failed: ${first.name}`;
+  if (tests.length === 1) return `This test failed: ${first.name}\nIt said: ${first.message}`;
+  const names: string[] = [];
+  let left = MAX_NAMES;
+  for (const { name } of tests) {
+    left -= name.length + 3;
+    if (left < 0) break;
+    names.push(name);
+  }
+  const more = tests.length - names.length;
+  return [
+    `These ${tests.length} tests failed and said the same: ${first.message}`,
+    ...names.map((name) => `- ${name}`),
+    ...(more > 0 ? [`- and ${more} more`] : []),
+  ].join("\n");
 }
 
 type Judged = {
@@ -46,13 +86,21 @@ type Judged = {
   /** Of the agent and the reviewer in this round. */
   costs: Cost[];
   findings: string[];
+  /** When the next round has a stronger setup, which costs more. */
+  stronger?: boolean;
 };
 
-/** The next round, or `undefined` when a person has to look now. */
-export function nextRound({ budget, left, costs, findings }: Judged): Round | undefined {
+/**
+ * The next round, or `undefined` when a person has to look now. "too_little" when only the money for
+ * a stronger round is missing: it needs at least what this round cost.
+ */
+export function nextRound(judged: Judged): Round | "too_little" | undefined {
+  const { budget, left, costs, findings, stronger = false } = judged;
   const { usd, whole } = addCosts(costs);
   // When nobody knows the whole cost, it could have been all of it.
   const rest = whole ? left - usd : 0;
-  if (findings.length === 0 || rest < budget * SMALLEST) return undefined;
+  if (findings.length === 0 || !whole) return undefined;
+  if (stronger && rest < Math.max(usd, budget * SMALLEST)) return "too_little";
+  if (rest < budget * SMALLEST) return undefined;
   return { left: rest, findings: findings.slice(0, 100) };
 }

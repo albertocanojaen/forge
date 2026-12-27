@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AgentGuide, AgentModel, AgentPreset } from "../../../../src/core/agent-guide.js";
-import { Field, Group, Input, Select } from "../components/form.js";
+import { Card, Field, Group, Input, Select } from "../components/form.js";
 import { Code } from "../components/parts.js";
 
 type Runtime = keyof AgentGuide;
@@ -55,9 +55,13 @@ export const AGENTS: Record<Runtime, { name: string; limits: Limit[] }> = {
 export const textsOf = (agent: object): Draft =>
   Object.fromEntries(Object.entries(agent).map(([key, value]) => [key, String(value)]));
 
-const isSame = (draft: Draft, { values }: AgentPreset) =>
-  Object.entries(textsOf(values)).every(([key, value]) =>
-    key === "model" || key === "runtime"
+/** With an empty effort for a preset without one, so that it removes the one of before. */
+const presetOf = ({ values }: AgentPreset): Draft => ({ effort: "", ...textsOf(values) });
+
+const isSame = (draft: Draft, preset: AgentPreset) =>
+  (draft.effort ?? "") === presetOf(preset).effort &&
+  Object.entries(textsOf(preset.values)).every(([key, value]) =>
+    key === "model" || key === "runtime" || key === "effort"
       ? draft[key] === value
       : Number(draft[key]) === Number(value),
   );
@@ -70,7 +74,12 @@ type Props = {
 };
 
 /** Good values to start from, and each one can still be changed. */
-export function AgentFields({ runtime, guide: { models, presets }, draft, onChange }: Props) {
+export function AgentFields({
+  runtime,
+  guide: { models, efforts, presets },
+  draft,
+  onChange,
+}: Props) {
   const { name, limits } = AGENTS[runtime];
   const isOwn = !presets.some((one) => isSame(draft, one));
   return (
@@ -78,22 +87,14 @@ export function AgentFields({ runtime, guide: { models, presets }, draft, onChan
       <Group title="Start from">
         <div className="grid grid-cols-3 gap-4 @max-md:grid-cols-1">
           {presets.map((preset) => (
-            <label
+            <Card
               key={preset.name}
-              className="flex items-start gap-3 border border-edge px-4 py-3 has-checked:border-ink has-checked:bg-soft"
-            >
-              <input
-                type="radio"
-                name="preset"
-                className="mt-0.5"
-                checked={isSame(draft, preset)}
-                onChange={() => onChange(textsOf(preset.values))}
-              />
-              <span className="min-w-0">
-                <span className="block font-[650]">{preset.name}</span>
-                <span className="block text-quiet">{preset.about}</span>
-              </span>
-            </label>
+              name="preset"
+              title={preset.name}
+              about={preset.about}
+              checked={isSame(draft, preset)}
+              onChange={() => onChange(presetOf(preset))}
+            />
           ))}
         </div>
         {isOwn && <p className="text-quiet">These are your own values.</p>}
@@ -105,6 +106,30 @@ export function AgentFields({ runtime, guide: { models, presets }, draft, onChan
         value={draft.model ?? ""}
         onChange={(model) => onChange({ model })}
       />
+      {efforts.length > 0 && (
+        <Group title="Effort">
+          <p className="text-quiet">
+            How much the agent thinks. This can change the cost of a run a lot.
+          </p>
+          <div className="border-t border-line">
+            {efforts.map(({ id, name, about }) => (
+              <label
+                key={id}
+                className="flex min-h-11 items-center gap-3 border-b border-line px-1 py-2 has-checked:bg-soft"
+              >
+                <input
+                  type="radio"
+                  name="effort"
+                  checked={(draft.effort ?? "") === id}
+                  onChange={() => onChange({ effort: id })}
+                />
+                <span className="w-[92px] flex-none font-[650]">{name}</span>
+                <span className="min-w-0 text-quiet">{about}</span>
+              </label>
+            ))}
+          </div>
+        </Group>
+      )}
       <Group title="Limits of one run">
         <p className="text-quiet">The run stops at the first one that it reaches.</p>
         {limits.map((limit) => (

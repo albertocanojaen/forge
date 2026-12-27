@@ -2,7 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { BUILT_IN_PROTECTED_PATHS, ConfigError, parseConfig } from "./config.js";
+import {
+  BUILT_IN_PROTECTED_PATHS,
+  ConfigError,
+  laterAgentOf,
+  parseConfig,
+  reviewerOf,
+} from "./config.js";
 
 const builtIn = [
   ".github/**",
@@ -80,6 +86,18 @@ describe("invalid files", () => {
       "agent.max_turns: Invalid input: expected number, received string",
       "agent:\n      max_turns: 60",
     ],
+    [
+      "an effort that does not exist",
+      "agent: { effort: extreme }",
+      'agent.effort: use one of "low", "medium", "high", "xhigh", "max"',
+      "agent:\n      effort: medium",
+    ],
+    ...["copilot", "opencode", "codex"].map((runtime) => [
+      `an effort for ${runtime}`,
+      `agent: { runtime: ${runtime}, effort: low }`,
+      'agent.effort: only for "runtime: claude-code", where it can be "low", "medium", "high", "xhigh", "max"',
+      `runtime: ${runtime}`,
+    ]),
     ["a limit of zero", "agent: { max_usd: 0 }", "agent.max_usd: Too small", "max_usd: 5"],
     ["an endless limit", "agent: { max_usd: .inf }", "agent.max_usd: Invalid input", "max_usd: 5"],
     [
@@ -228,5 +246,68 @@ describe("base_branch", () => {
     const message = errorFor(`base_branch: "${name}"`);
     expect(message).toContain("- base_branch: ");
     expect(message).toContain("base_branch: staging");
+  });
+});
+
+describe("the reviewer", () => {
+  const reviewer = (source: string) => reviewerOf(parseConfig(source));
+
+  it.each(["true", "false"])("AC2 of #230 reads review: %s as before", (value) => {
+    const config = parseConfig(`agent: { effort: high }\nreview: ${value}`);
+    expect(config.review).toBe(value === "true");
+    expect(reviewerOf(config)).toEqual(config.agent);
+  });
+
+  it("AC1 of #230 takes what is missing from the agent", () => {
+    const agent = "agent: { model: big, effort: high, max_usd: 3 }\n";
+    const both = { effort: "high", max_usd: 3 };
+    expect(reviewer(`${agent}review: { model: small }`)).toMatchObject({ ...both, model: "small" });
+    expect(reviewer(`${agent}review: { effort: low }`)).toMatchObject({
+      model: "big",
+      effort: "low",
+    });
+    expect(reviewer("agent: { runtime: copilot }\nreview: { model: x }")).toMatchObject({
+      ...{ runtime: "copilot", model: "x", max_credits: 500 },
+    });
+  });
+
+  it.each([
+    ["review: { effort: extreme }", 'review: use true, false, or only "model" and "effort"'],
+    ["review: { max_usd: 1 }", "review.max_usd: unknown key"],
+    ["review: sometimes", "model: claude-haiku-5-5"],
+    [
+      "agent: { runtime: codex }\nreview: { effort: low }",
+      'review.effort: only for "runtime: claude-code"',
+    ],
+    [
+      "agent: { runtime: opencode }\nreview: { model: small }",
+      "review.model: write the provider and the model",
+    ],
+  ])("says what is wrong with %j", (source, problem) => {
+    expect(() => parseConfig(source)).toThrow(problem);
+  });
+});
+
+describe("the later rounds", () => {
+  it("AC1 AC4 of #231 have their own model and effort, or those of the agent", () => {
+    const small = parseConfig("agent: { model: small, max_usd: 3 }");
+    expect(laterAgentOf(small)).toEqual(small.agent);
+    const both = parseConfig(
+      "agent: { model: small, max_usd: 3 }\nreview: true\nlater_rounds: { model: big, effort: high }",
+    );
+    expect(laterAgentOf(both)).toEqual({ ...small.agent, model: "big", effort: "high" });
+    expect(reviewerOf(both)).toEqual(small.agent);
+  });
+
+  it.each([
+    ["later_rounds: {}", 'later_rounds: give it "model", "effort" or both'],
+    ["later_rounds: { effort: extreme }", 'later_rounds.effort: use one of "low"'],
+    ["later_rounds: { max_usd: 9 }", "later_rounds.max_usd: unknown key"],
+    [
+      "agent: { runtime: codex }\nlater_rounds: { model: big }",
+      'later_rounds: only for "runtime: claude-code", because the other agents get one round',
+    ],
+  ])("say what is wrong with %j", (source, problem) => {
+    expect(() => parseConfig(source)).toThrow(problem);
   });
 });
