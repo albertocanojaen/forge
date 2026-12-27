@@ -23,6 +23,7 @@ To get what is new in the runs, run `forge init` again in each repo after the up
 ### Corrected
 
 - `forge init` and the setup page do not replace a workflow that other repos call.
+- `--help` also works after a command, such as `forge init --help`.
 
 ## Before
 
