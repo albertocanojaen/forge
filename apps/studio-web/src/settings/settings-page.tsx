@@ -41,6 +41,8 @@ const COMMANDS = [
   ["screenshots", "Folder with screenshots"],
 ] as const;
 
+const linesOf = (text: string) => text.split("\n").flatMap((line) => line.trim() || []);
+
 function Form({ repo, settings }: { repo: string; settings: Settings }) {
   const { base, guide, values } = settings;
   const { agent, app } = values;
@@ -61,10 +63,11 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
     screenshots: app.screenshots,
   });
   const [junit, setJunit] = useState([app.junit].flat().join("\n"));
+  const [checks, setChecks] = useState(app.checks.join("\n"));
   const [advanced, setAdvanced] = useState(false);
   const { busy, pull, error, send } = useSend(`repos/${repo}/settings`);
 
-  const files = junit.split("\n").flatMap((line) => line.trim() || []);
+  const files = linesOf(junit);
   // One file stays one text, and a list stays a list.
   const one = files.length === 1 && !Array.isArray(app.junit) ? files[0] : undefined;
   const next = {
@@ -74,7 +77,7 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
       ...(draft.effort && { effort: draft.effort }),
       ...Object.fromEntries(limits.map(({ key }) => [key, Number(draft[key])])),
     },
-    app: { ...commands, junit: one ?? files },
+    app: { ...commands, junit: one ?? files, checks: linesOf(checks) },
   };
   const changed =
     runtime !== agent.runtime ||
@@ -82,7 +85,8 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
     (draft.effort ?? "") !== (textsOf(agent).effort ?? "") ||
     limits.some(({ key }) => Number(draft[key]) !== Number(textsOf(agent)[key])) ||
     COMMANDS.some(([key]) => commands[key] !== app[key]) ||
-    JSON.stringify(next.app.junit) !== JSON.stringify(app.junit);
+    JSON.stringify(next.app.junit) !== JSON.stringify(app.junit) ||
+    JSON.stringify(next.app.checks) !== JSON.stringify(app.checks);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     send({ base, values: next });
@@ -140,6 +144,14 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
               value={junit}
               onChange={(event) => setJunit(event.target.value)}
               required
+            />
+          </Field>
+          <Field label="Checks after the tests, such as a build, one on each line">
+            <TextArea
+              rows={Math.max(2, app.checks.length)}
+              value={checks}
+              onChange={(event) => setChecks(event.target.value)}
+              spellCheck={false}
             />
           </Field>
         </div>

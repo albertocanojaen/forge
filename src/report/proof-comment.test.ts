@@ -224,3 +224,20 @@ it("AC2 of #17 fits in a comment, also with many long reasons", () => {
   expect(text.length).toBeLessThanOrEqual(65_536);
   expect(text.endsWith(PROOF_MARKER)).toBe(true);
 });
+
+it("AC4 AC6 of #288 names the checks that did not go well, and only when there are checks", () => {
+  const { report: tests } = report(test("AC1 total", ["AC1"]));
+  const passed = { command: "npm run lint", status: "passed" as const };
+  const failed = { command: "build <b> @x", status: "failed" as const, message: "secret words" };
+  const text = comment({
+    results: { report: tests, checks: [passed, failed, { command: "e2e", status: "unfinished" }] },
+  });
+  expect(text).toContain("The criteria above are only about the tests");
+  expect(text).toContain("<li><code>build &lt;b&gt; @x</code>: ❌ failed</li>");
+  expect(text).toContain("<li><code>e2e</code>: ⚠️ did not finish");
+  expect(text).not.toMatch(/npm run lint|secret words/);
+  expect(comment({ results: { report: tests, checks: [passed] } })).toContain(
+    "**Checks:** all 1 went well.",
+  );
+  expect(comment()).not.toContain("Checks");
+});

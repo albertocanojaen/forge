@@ -109,6 +109,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
       `**${hidden.length} more criteria do not fit here:** ${count("failed")} failed, ${count("no_proof")} without proof, ${count("proven")} proven.`,
     "**Proven** means that a test with this id passed. It does not mean that a person checked it, or that the test is a good one.",
     aboutTests(proof.results),
+    aboutChecks(proof.results.checks, limit),
     aboutScreenshots(proof, limit),
     aboutReview(proof.review),
     aboutRun(proof.run),
@@ -134,6 +135,20 @@ function aboutTests(results: TestResults): string {
   const { passed, failed, skipped } = results.report;
   const title = failed > 0 ? "Tests failed" : passed > 0 ? "Tests" : "No test passed";
   return `**${title}:** ${failed} failed, ${passed} passed, ${skipped} skipped.`;
+}
+
+function aboutChecks(checks: TestResults["checks"], limit: Limit): string | undefined {
+  if (!checks) return undefined;
+  const open = checks.filter(({ status }) => status !== "passed");
+  if (open.length === 0) return `**Checks:** all ${checks.length} went well.`;
+  const items = open.map(({ command, status }) => {
+    const what = status === "failed" ? "❌ failed" : "⚠️ did not finish, so nobody knows";
+    return `<li>${plain(command, limit.characters)}: ${what}</li>`;
+  });
+  return [
+    "**Checks that did not go well.** The criteria above are only about the tests, so solve this before you merge. The log of `verify` in the run says more.",
+    ["<ul>", ...items, "</ul>"].join("\n"),
+  ].join("\n\n");
 }
 
 function aboutScreenshots({ screenshots, screenshotsUrl }: Proof, limit: Limit): string {

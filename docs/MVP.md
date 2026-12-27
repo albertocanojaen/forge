@@ -111,7 +111,9 @@ type TestReport = {
 };
 
 // What `verify` leaves: a report, or a code that says why there is none. The second never counts as passed.
-type TestResults = { report: TestReport } | { problem: string };
+type TestResults = ({ report: TestReport } | { problem: string }) & {
+  checks?: { command: string; status: "passed" | "failed" | "unfinished"; message?: string }[];
+};
 
 // Also from `verify`. The files in `saved` are in the artifact `screenshots`.
 type Screenshots = {
@@ -185,6 +187,7 @@ agent:
 app:
   install: pnpm install --frozen-lockfile
   test: pnpm test
+  checks: []                      # commands that must go well too, such as [pnpm lint, pnpm build]
   junit: reports/junit.xml
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
@@ -264,6 +267,8 @@ The gate looks up the newest commit of that branch once. All jobs use that commi
 Someone who can push to the base branch but not to the default one cannot change the workflow, the version of Forge or where the PR goes. They can change the limits, commands and instructions of a run. With write access to the repo that is no gain: they can already push a branch with a workflow of their own that reads the same key. It is a gain for an app that may push code but no workflows, or when a rule keeps people from pushing to `.github/`. In those cases protect the base branch like the default one.
 
 ### Protected paths
+
+`app.checks` has up to 10 commands that must go well too, such as the lint, type check and build of your CI. They run after the tests, in what is left of the 30 minutes of the tests. When one fails, the next round gets the end of its output, and the proof names it. The status of a criterion stays about its tests. Name only commands that go well without the change and need no secret: Forge does not know if one failed before, and the agent would be paid to solve it.
 
 When each package of a repo writes its own JUnit file, `junit` can be a list or a pattern, such as `"{apps,packages}/*/junit.xml"`. All files count as one report, and if one of them cannot be used, nothing is proven. Listing the path of each file is the safest: a missing one that is on the list is always noticed, so add each new package to it. With a `*`, Forge cannot notice a missing file while the test command succeeds, or a folder that is missing before the tests start. When the command fails, nothing is proven unless every folder found for the `*` has its file, and a pattern that finds no folder proves nothing either. Use one test command in each package, or a file for each command: a second one writes over the file of the first and can hide a failure. A `*` in the file name proves nothing after a failure. A `*` stands for one name, but not for a hidden one or `node_modules`. Give the tests a full run without a cache, because old files are removed first.
 

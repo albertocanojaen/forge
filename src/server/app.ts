@@ -117,6 +117,7 @@ const settingsSchema = z.strictObject({
       test: z.string(),
       junit: z.union([z.string(), z.array(z.string())]),
       screenshots: z.string(),
+      checks: z.array(z.string()),
     }),
   }),
 });
