@@ -23,6 +23,7 @@ import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
+import { readInsights } from "../github/insights.js";
 import { readKeys } from "../github/keys.js";
 import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
 import { fixCheck } from "../github/more-checks.js";
@@ -140,6 +141,7 @@ export type AutopilotState = Partial<Decision> & {
 };
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
+const daysSchema = z.coerce.number().int().min(1).max(365);
 /** Of the text that a person read. */
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const startSchema = z.strictObject({
@@ -311,6 +313,18 @@ export function createApp({
     };
     return c.json({ repos: await Promise.all(workspace.repos.map(read)) });
   });
+
+  const daysOf = (c: Context) => {
+    const days = daysSchema.safeParse(c.req.query("days"));
+    if (days.success) return days.data;
+    throw new ExplainedError("Choose a time from 1 to 365 days.");
+  };
+  app.get("/:token/api/insights", async (c) =>
+    c.json(await readInsights(api, spaceOf(c).repos, daysOf(c), Date.now())),
+  );
+  app.get("/:token/api/repos/:owner/:name/insights", async (c) =>
+    c.json(await readInsights(api, [repoOf(c)], daysOf(c), Date.now())),
+  );
 
   app.get("/:token/api/backlog", async (c) => c.json(await starter.backlog(spaceOf(c))));
   app.get("/:token/api/repos/:owner/:name/backlog", async (c) => {

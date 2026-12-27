@@ -7,8 +7,10 @@ import { expect, type Page, test } from "@playwright/test";
 import { z } from "zod";
 
 import { createTerminals, type Terminals } from "../agent/terminal.js";
+import { writeCosts } from "../core/cost.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { fakeCatalog } from "../core/harness.fake.js";
+import { type RunRecord, writeRecords } from "../core/run-record.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeBlockers } from "../github/blockers.fake.js";
@@ -34,6 +36,8 @@ let github: {
   running: boolean;
   /** No story has started. */
   empty?: boolean;
+  /** The stories that Insights counts, by the days that it asks for. */
+  past?: (days: number) => ReturnType<typeof pastStory>[];
   /** With this, one more story waits for issue 29. */
   blockers?: { open?: string[]; closed?: string[] };
   writes: string[];
@@ -80,6 +84,25 @@ const issue = (number: number, title: string, blocked = false) => ({
       : [],
   },
 });
+/** A story that a model finished in one round, or in two. */
+const pastStory = (number: number, model: string, usd: number, rounds = 1, merged = true) => {
+  const run = 100 + number;
+  const round = (one: number): RunRecord => ({
+    ...{ run, attempt: 1, round: one, job: "implement", status: "ok", ms: 60_000 },
+    used: { runtime: "claude-code", model, effort: null, tokens: null },
+    ...{ usd: usd / rounds, whole: true, proven: one === rounds ? 2 : 1, criteria: 2 },
+  });
+  const records = Array.from({ length: rounds }, (_, i) => round(i + 1));
+  const body = `x\n\n${writeRecords(records)}\n\n${writeCosts([{ run, attempt: 1, usd, whole: true }])}`;
+  const labels = ["forge:ready", number % 3 === 0 ? "bug" : "feature"];
+  return {
+    ...issue(number, `Story ${number}`),
+    ...{ state: "CLOSED", labels: { nodes: labels.map((name) => ({ name })) } },
+    comments: { nodes: [{ author: bot, body }], totalCount: 1 },
+    timelineItems: { nodes: [] },
+    merged,
+  };
+};
 const passed = { name: "AC1 x", status: "passed" as const, criteria: ["AC1"] };
 const proof = proofComment({
   answer: "I used the name <b>cart</b>.",
@@ -221,6 +244,24 @@ const answer: typeof fetch = async (address, init) => {
       { ...WAITING, number: 4, title: "Only an idea", body: "Later" },
     ];
     return Response.json({ data: { repository: { issues: { nodes } } } });
+  }
+  if (github.past && variables.since) {
+    const days = Math.round((Date.now() - Date.parse(variables.since)) / 86_400_000);
+    const nodes = github.past(days);
+    const issues = { pageInfo: { hasNextPage: false, endCursor: null }, nodes };
+    return Response.json({ data: { repository: { issues } } });
+  }
+  if (github.past && query.includes("mergedAt")) {
+    const merged = {
+      ...{ number: 90, url: `${web}/pull/90`, state: "MERGED", isCrossRepository: false },
+      ...{ mergedAt: "2026-01-04T00:00:00Z", comments: { nodes: [], totalCount: 0 } },
+    };
+    const all = new Map(github.past(365).map((story) => [`i${story.number}`, story.merged]));
+    const names = [...query.matchAll(/(i\d+): pullRequests/g)].map(([, name = ""]) => name);
+    const repository = Object.fromEntries(
+      names.map((name) => [name, { nodes: all.get(name) ? [merged] : [] }]),
+    );
+    return Response.json({ data: { repository } });
   }
   const issues = [issue(1, "Say when the cart is empty"), issue(2, TITLE, true)];
   const pull = {
@@ -1649,4 +1690,82 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   });
   await page.reload();
   await expect(note).toContainText("Harness update");
+});
+
+/** 6 of one model and 6 of another in 90 days, and only 2 stories in the last 30. */
+const YEAR = [
+  ...[1, 2, 3, 4, 5, 6].map((number) => pastStory(number, "claude-sonnet-5-6", 0.4)),
+  ...[7, 8, 9, 10, 11].map((number) => pastStory(number, "claude-opus-5-6", 1.2, 2)),
+  pastStory(12, "claude-opus-5-6", 1.2, 1, false),
+];
+
+test("AC1 AC4 of #215 shows what was delivered first, and every bar with its number", async ({
+  page,
+}) => {
+  withShop();
+  github.past = () => YEAR;
+  await page.goto(`${url}#/w/o/shop`);
+  await page.getByRole("navigation").getByRole("link", { name: "Insights" }).click();
+  const main = page.getByRole("main");
+  await expect(main).toContainText("11merged, of 12 finished stories");
+  await expect(main).toContainText("about $0.87for one merged story, from 12 finished stories");
+  await expect(main).toContainText("58%proven in the first round, of 12 stories");
+  const models = page.getByRole("region", { name: "By model" });
+  await expect(models.getByRole("columnheader")).toHaveText([
+    ...["Model", "Merged", "One merged story", "Proven in the first round", "Rounds"],
+  ]);
+  const row = (name: string) => models.getByRole("row", { name }).getByRole("cell");
+  await expect(row("claude-code/claude-sonnet-5-6")).toHaveText([
+    ...["6 of 6", "about $0.40", "100% of 6", "1.0"],
+  ]);
+  await expect(row("claude-code/claude-opus-5-6")).toHaveText([
+    ...["5 of 6", "about $1.44", "17% of 6", "1.8"],
+  ]);
+  // Too few bugs for a rate.
+  const bugs = page
+    .getByRole("region", { name: "By kind of work" })
+    .getByRole("row", { name: "bug" });
+  await expect(bugs.getByRole("cell")).toHaveText(["3 of 4", "Too few", "Too few", "Too few"]);
+  await models.focus();
+  await expect(models).toBeFocused();
+});
+
+test("AC2 of #215 keeps the period in the address, for a repo and for a group", async ({
+  page,
+}) => {
+  const group = "workspaces: [{ name: Shop, parallel: 1, repos: [o/shop] }]";
+  writeFileSync(join(folder, "config.yaml"), `repos: [o/shop]\n${group}\n`);
+  github.past = (days) => (days === 30 ? YEAR.slice(0, 2) : YEAR);
+  await page.goto(`${url}#/w/o/shop/insights`);
+  await expect(page.getByText("merged, of 2 finished stories")).toBeVisible();
+  await expect(page.getByText("Forge shows rates from 5 finished stories on.")).toBeVisible();
+  const period = (name: string) =>
+    page.getByRole("navigation", { name: "Period" }).getByRole("link", { name });
+  await expect(period("30 days")).toHaveAttribute("aria-current", "true");
+  await period("90 days").click();
+  await expect(page.getByText("merged, of 12 finished stories")).toBeVisible();
+  await page.reload();
+  await expect(period("90 days")).toHaveAttribute("aria-current", "true");
+  await expect(page.getByText("merged, of 12 finished stories")).toBeVisible();
+
+  await page.goto(`${url}#/g/Shop`);
+  await page.getByRole("main").getByRole("link", { name: "Insights" }).click();
+  await expect(page.getByText("merged, of 2 finished stories")).toBeVisible();
+  await period("1 year").click();
+  await expect(page.getByText("merged, of 12 finished stories")).toBeVisible();
+  expect(page.url()).toContain("#/g/Shop/insights?days=365");
+});
+
+test("AC3 of #215 says why there are no numbers, and what to do", async ({ page }) => {
+  withShop();
+  github.past = (days) =>
+    days === 30 ? [] : YEAR.map((story) => ({ ...story, comments: { nodes: [], totalCount: 0 } }));
+  await page.goto(`${url}#/w/o/shop/insights`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("No story was worked on in this time");
+  await expect(main.getByRole("link", { name: "Choose issues to start" })).toBeVisible();
+  await main.getByRole("link", { name: "90 days" }).click();
+  await expect(main).toContainText("No run of these stories wrote down what it cost");
+  await main.getByRole("link", { name: "Open the setup" }).click();
+  await expect(page).toHaveURL(/#\/w\/o\/shop\/config$/);
 });
