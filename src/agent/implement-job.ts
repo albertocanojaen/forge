@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
@@ -14,6 +22,7 @@ import { type Config, parseConfig, type Runtime } from "../core/config.js";
 import { BEFORE, ROUND_FILE, type Round, roundSchema, shareOf } from "../core/rounds.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
+import { runCodex } from "./codex.js";
 import { runCopilot } from "./copilot.js";
 import { runOpenCode } from "./opencode.js";
 import type { AgentOptions } from "./program.js";
@@ -49,6 +58,8 @@ export function startAgent(options: AgentOptions): Promise<AgentExit> {
       return runCopilot({ ...options, limits });
     case "opencode":
       return runOpenCode({ ...options, limits });
+    case "codex":
+      return runCodex({ ...options, limits });
   }
 }
 
@@ -107,9 +118,11 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     const config = parseConfig(snapshot.readFile("forge.yml"));
     const round = env.data.ROUND ? readRound(folder) : undefined;
     const limits = limitsOf(config, round);
-    const patchBefore = round && join(folder, BEFORE, "changes.patch");
-    if (patchBefore) snapshot.apply(patchBefore);
-    const before = patchBefore ? snapshot.diff() : Buffer.alloc(0);
+    // From `gate` in the first round, when a person sent a message about the earlier work.
+    const patchBefore = join(folder, BEFORE, "changes.patch");
+    const goesOn = round !== undefined || existsSync(patchBefore);
+    if (goesOn) snapshot.apply(patchBefore);
+    const before = round ? snapshot.diff() : Buffer.alloc(0);
     const modelKey = keyFor(config.agent.runtime, environment);
     const instructionsFile = join(temp, "AGENTS.md");
     writeFileSync(instructionsFile, snapshot.readFile("AGENTS.md") ?? "");
@@ -122,7 +135,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
         checkout,
         home,
         instructionsFile,
-        prompt: buildPrompt(workItem, config, round?.findings),
+        prompt: buildPrompt(workItem, config, round?.findings ?? (goesOn ? [] : undefined)),
         limits,
         modelKey,
         path,

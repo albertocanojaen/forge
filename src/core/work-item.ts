@@ -35,7 +35,7 @@ export function parseWorkItem({ issue, title, body, baseSha }: IssueInput): Work
   }
   const lines = removeDefinitions(removeHidden(body ?? "")).split(/\r\n?|[\n\u2028\u2029]/);
   const headings = findHeadings(lines);
-  const story = section(lines, headings, /^(user )?story$/i) ?? lines.slice(0, headings[0]?.line);
+  const story = section(lines, headings, STORY) ?? lines.slice(0, headings[0]?.line);
   const textOf = (name: RegExp) => (section(lines, headings, name) ?? []).join("\n").trim();
   const criteria = parseCriteria(section(lines, headings, /^(acceptance )?criteria$/i) ?? []);
 
@@ -159,6 +159,18 @@ function section(lines: string[], headings: Heading[], name: RegExp): string[] |
   if (!start) return undefined;
   const end = headings.find(({ line, level }) => line > start.line && level <= start.level);
   return lines.slice(start.line + 1, end?.line);
+}
+
+const STORY = /^(user )?story$/i;
+
+/** The line after the story, as `parseWorkItem` finds it. */
+export function storyEnd(lines: string[]): number {
+  const headings = findHeadings(lines);
+  const start = headings.find(({ name }) => STORY.test(name));
+  const end = start
+    ? headings.find(({ line, level }) => line > start.line && level <= start.level)
+    : headings[0];
+  return end?.line ?? lines.length;
 }
 
 const LIST_ITEM = /^(\s*)(?:[-*+]|\d+[.)])(?:\s+(?:\[[ xX]\](?:\s+|$))?|$)(.*)$/;

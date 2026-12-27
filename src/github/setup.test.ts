@@ -59,6 +59,14 @@ it("AC1 shows what would change in a file that exists, and leaves out what nobod
   await expect(openSetup(api, "o/r", own, { base, paths: [] })).rejects.toThrow("at least one");
 });
 
+it("opens no pull request that replaces a workflow that other repos call", async () => {
+  const shared = { [INIT_PATHS.workflow]: "on:\n  workflow_call:\n" };
+  const { api, writes, base } = repo({ ...PACKAGE, ...shared });
+  await expect(readSetup(api, "o/r", own)).rejects.toThrow("other repos can run it");
+  await expect(openSetup(api, "o/r", own, { base, paths: all })).rejects.toThrow("other repos");
+  expect(writes).toEqual([]);
+});
+
 const MONO = {
   "package.json": '{ "packageManager": "pnpm@9.0.0", "scripts": { "test": "turbo run test" } }',
   "pnpm-lock.yaml": "",

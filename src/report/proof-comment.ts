@@ -1,13 +1,17 @@
 import type { AgentRun } from "../core/agent-run.js";
 import { addCosts, type Cost, costOf, costText, type RunCost, writeCosts } from "../core/cost.js";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
+import { codeBlock } from "../core/failure.js";
 import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
+import { MAX_RECORDS, type RunRecord, writeRecords } from "../core/run-record.js";
 import { type Screenshots, SKIP_REASONS } from "../core/screenshots.js";
 import { TEST_PROBLEMS, type TestResults } from "../core/test-report.js";
 import type { WorkItem } from "../core/work-item.js";
 
 /** The last line of the comment. People do not see it, and Forge finds its comment by it. */
 export const PROOF_MARKER = "<!-- forge:proof -->";
+/** Everything of Forge that a program reads back is before this line, except the costs at the end. */
+export const ANSWER = "**The agent says, and Forge did not check it:**";
 /** GitHub takes 65,536 characters. */
 const MAX_COMMENT = 60_000;
 
@@ -18,10 +22,14 @@ export type Proof = {
   screenshots: Screenshots | undefined;
   /** `undefined` when `run.json` is missing or broken. */
   run: Pick<AgentRun, "costUsd" | "costIncomplete" | "durationMs"> | undefined;
+  /** The last words of the agent, already cleaned and short. Untrusted text. */
+  answer?: string | undefined;
   /** `undefined` when the repo did not ask for one. */
   review?: Review | undefined;
   /** Of all runs of this story, with this one. */
   costs?: RunCost[];
+  /** What each agent of those runs did. Only together with `costs`. */
+  records?: RunRecord[];
   /** Only when the agent worked on it more than once. */
   rounds?: {
     /** The one that this proof is about. */
@@ -41,15 +49,15 @@ export type Proof = {
   screenshotsUrl: string | undefined;
 };
 
-/** How much to show: names in one list, characters in one text, and rows. */
-type Limit = { names: number; characters: number; rows: number };
+/** How much to show: names in one list, characters in one text, rows, and runs in the hidden line. */
+type Limit = { names: number; characters: number; rows: number; records: number };
 
 // The first one that fits is used. The last one always fits.
 const LIMITS: Limit[] = [
-  { names: 20, characters: 300, rows: 300 },
-  { names: 5, characters: 150, rows: 300 },
-  { names: 1, characters: 80, rows: 300 },
-  { names: 0, characters: 20, rows: 250 },
+  { names: 20, characters: 300, rows: 300, records: MAX_RECORDS },
+  { names: 5, characters: 150, rows: 300, records: MAX_RECORDS },
+  { names: 1, characters: 80, rows: 300, records: MAX_RECORDS },
+  { names: 0, characters: 20, rows: 250, records: 10 },
 ];
 
 const STATUS = { proven: "✅ proven", failed: "❌ failed", no_proof: "⚠️ no proof" };
@@ -106,6 +114,8 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutStory(proof.costs),
     `Tested commit: ${commit}`,
     links.join(" · "),
+    proof.answer && `${ANSWER}\n\n${codeBlock(proof.answer)}`,
+    proof.costs && writeRecords(proof.records ?? [], limit.records),
     proof.costs && writeCosts(proof.costs),
     PROOF_MARKER,
   ]

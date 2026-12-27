@@ -1,10 +1,14 @@
 import type { CriterionResult } from "../core/criteria.js";
 import type { StoryProof } from "../core/stories.js";
-import { PROOF_MARKER } from "./proof-comment.js";
+import { ANSWER, PROOF_MARKER } from "./proof-comment.js";
 
 /** Reads back what `proofComment` wrote, or gives `undefined` when it is another comment. */
-export function readProof(body: string): StoryProof | undefined {
-  if (!body.trimEnd().endsWith(PROOF_MARKER)) return undefined;
+export function readProof(comment: string): StoryProof | undefined {
+  if (!comment.trimEnd().endsWith(PROOF_MARKER)) return undefined;
+  // The agent can write lines that look like those of Forge, so its words are cut off first.
+  const at = `\n${comment}`.indexOf(`\n${ANSWER}\n`);
+  const body = at < 0 ? comment : comment.slice(0, at);
+  const answer = at < 0 ? undefined : blockIn(comment.slice(at));
   const criteria: CriterionResult[] = [];
   // Every row is one line, and the texts in it cannot have a tag.
   for (const [, row = ""] of body.matchAll(/^<tr>(<td>.*<\/td>)<\/tr>$/gm)) {
@@ -34,6 +38,7 @@ export function readProof(body: string): StoryProof | undefined {
   return {
     ...{ criteria, tests: tests ?? "no test results", cost, duration },
     ...(reviewCost && { reviewCost }),
+    ...(answer && { answer }),
   };
 }
 
@@ -41,10 +46,13 @@ export function readProof(body: string): StoryProof | undefined {
 export function readFailure(body: string): string | undefined {
   const job = /^\*\*Forge stopped in the job `([a-z]+)`\.\*\*\n/.exec(body)?.[1];
   if (!job) return undefined;
-  const block = /^\*\*Reason:\*\*\n\n(`{3,})text\n([\s\S]*?)\n\1$/m.exec(body)?.[2];
+  const block = /^\*\*Reason:\*\*\n\n/m.test(body) ? blockIn(body) : undefined;
   const line = /^\*\*Reason:\*\* (.+)$/m.exec(body)?.[1];
   return `${job}: ${block ?? line ?? "unknown"}`;
 }
+
+/** The first text that `codeBlock` wrote. */
+const blockIn = (text: string) => /^(`{3,})text\n([\s\S]*?)\n\1$/m.exec(text)?.[2];
 
 /** The page of the run that a comment of Forge links to. */
 export const readRunUrl = (body: string) =>

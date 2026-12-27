@@ -32,6 +32,21 @@ Move cards with `node scripts/board.mjs move N "COLUMN"`. Everything else can us
 7. **Merge** by the policy above. With `ask`, give the PR link and one line on what to look at, then wait.
 8. **Close.** Check that the issue is closed, move the card to Done, update the main branch, and go back to step 1.
 
+## Two agents at the same time
+
+From M4 on, each story has the label of one track, so that Codex and Claude Code can work next to each other.
+
+| Track | Decides | Start with |
+| --- | --- | --- |
+| `track:execution` | Where a story runs | `node scripts/board.mjs next --track execution` |
+| `track:intelligence` | Which model does it, and if it was worth it | `node scripts/board.mjs next --track intelligence` |
+
+- One agent per track, in its own `git worktree`. Inside a track, still one story at a time.
+- Move the card before the first change. A card in In Progress belongs to the agent that moved it.
+- "Blocked by" also names stories of the other track. Do not work around it; take the next story.
+- The other agent reviews the stories labelled `security`.
+- `src/core/run-record.ts` belongs to both. Say on the issue of the other track when you change its format.
+
 ## Stop and ask
 
 - The next issue belongs to a later milestone than the last one. First try what the finished milestone promises, by running it. Report the result in 5 lines and propose changes to the next issues.
@@ -41,7 +56,7 @@ Move cards with `node scripts/board.mjs move N "COLUMN"`. Everything else can us
 
 ## New issues
 
-When you find work outside the current issue, create one issue in the format of `.github/ISSUE_TEMPLATE/story.md`, with the label `agent`, the milestone "Later" and `--project "Forge MVP"`. The maintainer decides if it moves into the MVP. If the MVP cannot work without it, stop and ask.
+When you find work outside the current issue, create one issue in the format of `.github/ISSUE_TEMPLATE/story.md`, with the label `agent`, the milestone "Later" and `--project "Forge"`. The maintainer decides if it moves into the MVP. If the MVP cannot work without it, stop and ask.
 
 ## Never
 

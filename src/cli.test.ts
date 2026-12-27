@@ -50,6 +50,11 @@ describe("the built CLI", () => {
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [join(outDir, "cli.js"), ...args], { encoding: "utf8", env: {} });
 
+  it.each(["init", "ui", "daemon", "check"])("AC2 of #23 shows the help for %s --help", (name) => {
+    const { status, stdout } = run(name, "--help");
+    expect([status, stdout]).toEqual([0, run("--help").stdout]);
+  });
+
   it("AC2 lists every command with --help", () => {
     const result = run("--help");
     expect(result.status).toBe(0);
@@ -178,6 +183,7 @@ describe("the built CLI", () => {
         GITHUB_OUTPUT: join(outDir, "output"),
         GITHUB_REF_NAME: "main",
         GITHUB_REPOSITORY: "o/r",
+        GITHUB_SERVER_URL: "https://github.test",
         GITHUB_SHA: sha,
         GITHUB_TOKEN: token,
       };

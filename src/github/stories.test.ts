@@ -78,6 +78,12 @@ it("AC2 gives each story its state, proof, pull request and run", async () => {
   expect(queries[1]).toContain('headRefName: "forge/issue-1"');
 });
 
+it("AC1 of #212 gives each story its kind", async () => {
+  const labels = { nodes: [{ name: "forge:ready" }, { name: "kind:docs" }] };
+  const { stories } = read([issue(1, "fix: one", { labels }), issue(2, "two")], {}, []);
+  expect((await stories).map(({ kind }) => kind)).toEqual(["docs", "unknown"]);
+});
+
 it("AC2 takes only real runs of Forge, and none when two stories have the same title", async () => {
   const active = { status: "queued", conclusion: null };
   const { stories } = read([issue(1, "one"), issue(2, "same"), issue(3, "same")], {}, [

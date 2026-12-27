@@ -29,10 +29,10 @@ const release = z
     name: z.string(),
     on: z.unknown(),
     permissions: z.unknown(),
-    jobs: z.strictObject({ build: jobSchema, publish: jobSchema }),
+    jobs: z.strictObject({ build: jobSchema, publish: jobSchema, npm: jobSchema }),
   })
   .parse(parse(source));
-const { build, publish } = release.jobs;
+const { build, publish, npm } = release.jobs;
 const ci = z.object({ jobs: z.object({ check: jobSchema }) }).parse(parse(readWorkflow("ci.yml")));
 const expression = (code: string) => `\u0024{{ ${code} }}`;
 
@@ -109,7 +109,7 @@ it("AC2 CI and the release install the package in an empty folder and run it", (
   }
 });
 
-it("AC3 starts on a tag, and the job that can write only uploads the package", () => {
+it("AC3 starts on a tag, and the jobs that can write only upload the package", () => {
   expect(release.on).toEqual({ push: { tags: ["v*"] } });
   expect(release.permissions).toEqual({});
   expect(build.permissions).toEqual({ contents: "read" });
@@ -119,7 +119,8 @@ it("AC3 starts on a tag, and the job that can write only uploads the package", (
   // Every step with all its values, so that nothing can change the package after it was tried.
   const list = ({ steps }: typeof build) =>
     steps.map(({ id: _, uses, run, ...rest }) => [uses?.split("@")[0] ?? run?.trim(), rest]);
-  const file = `${expression("runner.temp")}/forge.tgz`;
+  const temp = expression("runner.temp");
+  const files = `${temp}/forge.tgz\n${temp}/notes.md\n`;
   expect(list(build)).toEqual([
     ["actions/checkout", { with: { "persist-credentials": false } }],
     [
@@ -127,6 +128,7 @@ it("AC3 starts on a tag, and the job that can write only uploads the package", (
       { with: { "node-version-file": ".nvmrc", "package-manager-cache": false } },
     ],
     [expect.stringMatching(/^version=/), {}],
+    [expect.stringMatching(/^version=.*\nawk /), {}],
     ["corepack enable pnpm", {}],
     ["pnpm install --frozen-lockfile", {}],
     ["pnpm check", {}],
@@ -134,31 +136,28 @@ it("AC3 starts on a tag, and the job that can write only uploads the package", (
     [expect.stringMatching(/^cd "\$\(mktemp -d\)"\n/), {}],
     [
       "actions/upload-artifact",
-      { with: { name: "package", path: file, "if-no-files-found": "error" } },
+      { with: { name: "package", path: files, "if-no-files-found": "error" } },
     ],
   ]);
   expect(build.outputs).toEqual({ artifact: expression("steps.save.outputs.artifact-id") });
   const artifact = expression("needs.build.outputs.artifact");
-  const notes = [
-    "Install it with Node 24 or newer:",
-    "",
-    "\\`\\`\\`sh",
-    "npm install --global $url",
-  ];
+  const download = ["actions/download-artifact", { with: { "artifact-ids": artifact } }];
   expect(list(publish)).toEqual([
-    ["actions/download-artifact", { with: { "artifact-ids": artifact } }],
+    download,
     [
-      [
-        'url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/forge.tgz"',
-        'gh release create "$GITHUB_REF_NAME" forge.tgz --repo "$GITHUB_REPOSITORY" --verify-tag \\',
-        `  --prerelease --title "Forge $GITHUB_REF_NAME" --notes "${notes.join("\n")}`,
-        '\\`\\`\\`"',
-      ].join("\n"),
+      expect.stringMatching(/^url=[^\n]+\nprintf [^\n]+\ncase [^\n]+\ngh release create /),
       { env: { GH_TOKEN: expression("github.token") } },
     ],
   ]);
+  expect(npm.permissions).toEqual({ "id-token": "write" });
+  expect(npm.needs).toBe("build");
+  expect(list(npm)).toEqual([
+    ["actions/setup-node", { with: { "node-version": 24, "package-manager-cache": false } }],
+    download,
+    [expect.stringMatching(/^case [\s\S]+\nesac\nnpm stage publish [^\n]+$/), {}],
+  ]);
   expect(source.match(/secrets\b|github\b(?=.*token)/g)).toHaveLength(1);
-  for (const { uses, run } of [...build.steps, ...publish.steps]) {
+  for (const { uses, run } of [...build.steps, ...publish.steps, ...npm.steps]) {
     if (uses) expect(uses).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
     // The tag reaches the shell only as a variable.
     expect(run ?? "").not.toContain(expression("").slice(0, 3));
@@ -181,23 +180,79 @@ it.each([
   expect(readdirSync(folder)).toEqual(["package.json"]);
 });
 
-it("AC3 makes a pre-release with the package and one command to install it", () => {
-  const bin = mkdtempSync(join(root, "bin-"));
-  const args = join(bin, "args");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\0' "$@" > "$ARGS"\n`, { mode: 0o755 });
-  execFileSync("bash", ["-e", "-c", publish.steps[1]?.run ?? "exit 9"], {
+/** Runs a step with a program that only writes down how it was called. */
+function runWith(program: string, script: string | undefined, tag: string, notes = "") {
+  const folder = mkdtempSync(join(root, "step-"));
+  const file = join(folder, "args");
+  const fake = `#!/bin/sh\nprintf '%s\\0' "$@" > "$ARGS"\n`;
+  writeFileSync(join(folder, program), fake, { mode: 0o755 });
+  writeFileSync(join(folder, "notes.md"), notes);
+  execFileSync("bash", ["-e", "-c", script ?? "exit 9"], {
+    cwd: folder,
     env: {
-      ARGS: args,
-      GITHUB_REF_NAME: "v0.1.0-alpha.1",
+      ARGS: file,
+      GITHUB_REF_NAME: tag,
       GITHUB_REPOSITORY: "o/r",
       GITHUB_SERVER_URL: "https://github.com",
-      PATH: `${bin}:${process.env.PATH}`,
+      PATH: `${folder}:${process.env.PATH}`,
     },
   });
-  const url = "https://github.com/o/r/releases/download/v0.1.0-alpha.1/forge.tgz";
-  expect(readFileSync(args, "utf8").split("\0").slice(0, -1)).toEqual([
-    ...["release", "create", "v0.1.0-alpha.1", "forge.tgz", "--repo", "o/r", "--verify-tag"],
-    ...["--prerelease", "--title", "Forge v0.1.0-alpha.1", "--notes"],
-    `Install it with Node 24 or newer:\n\n\`\`\`sh\nnpm install --global ${url}\n\`\`\``,
+  const args = readFileSync(file, "utf8").split("\0").slice(0, -1);
+  return { args, notes: readFileSync(join(folder, "notes.md"), "utf8") };
+}
+
+it.each([
+  ["v0.1.0-beta.1", "--prerelease"],
+  ["v0.1.0", "--latest"],
+])("AC3 makes the release %s with what changed and one command to install it", (tag, kind) => {
+  const { args, notes } = runWith("gh", publish.steps[1]?.run, tag, "- A change.\n");
+  expect(args).toEqual([
+    ...["release", "create", tag, "forge.tgz", "--repo", "o/r", "--verify-tag"],
+    ...[kind, "--title", `Forge ${tag}`, "--notes-file", "notes.md"],
   ]);
+  const url = `https://github.com/o/r/releases/download/${tag}/forge.tgz`;
+  expect(notes).toBe(
+    `- A change.\n\n## Install\n\nWith Node 24 or newer:\n\n\`\`\`sh\nnpm install --global ${url}\n\`\`\`\n`,
+  );
+});
+
+it.each([
+  ["v0.1.0-beta.1", "beta"],
+  ["v0.1.0-alpha.11", "alpha"],
+  ["v0.1.0", "latest"],
+])("AC1 of #23 only stages %s on npm, with the tag %s", (version, tag) => {
+  const { args } = runWith("npm", npm.steps[2]?.run, version);
+  expect(args).toEqual(["stage", "publish", "./forge.tgz", "--tag", tag, "--ignore-scripts"]);
+});
+
+it("AC1 of #23 takes the notes of the version from the changelog, and stops without them", () => {
+  const script = build.steps.find(({ run }) => run?.includes("awk"))?.run ?? "exit 9";
+  const notesFor = (version: string) => {
+    const folder = mkdtempSync(join(root, "notes-"));
+    writeFileSync(join(folder, "package.json"), JSON.stringify({ version }));
+    writeFileSync(
+      join(folder, "CHANGELOG.md"),
+      "# Changelog\n\n## 0.1.0-beta.10\n\n- Ten\n\n## 0.1.0-beta.1\n\n### New\n\n- One\n\n## 0.1.0-beta.0\n\n",
+    );
+    const env = { ...process.env, RUNNER_TEMP: folder };
+    const { status, stdout } = spawnSync("bash", ["-e", "-c", script], {
+      ...{ cwd: folder, env, encoding: "utf8" },
+    });
+    return { status, stdout, notes: readFileSync(join(folder, "notes.md"), "utf8").trim() };
+  };
+  expect(notesFor("0.1.0-beta.1")).toMatchObject({ status: 0, notes: "### New\n\n- One" });
+  for (const version of ["0.1.0-beta.0", "0.1.0", "0x1.0-beta.1"]) {
+    const { status, stdout } = notesFor(version);
+    expect([status, stdout.includes("::error::CHANGELOG.md has nothing")]).toEqual([1, true]);
+  }
+});
+
+it("AC1 of #23 has the name and the repo that npm checks for the provenance", () => {
+  const json = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+  expect(json).toMatchObject({
+    name: "getforge",
+    bin: { forge: "dist/cli.js" },
+    repository: { url: "git+https://github.com/albertocanojaen/forge.git" },
+  });
+  expect(json).not.toHaveProperty("private");
 });

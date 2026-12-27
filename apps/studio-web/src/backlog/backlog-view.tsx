@@ -129,7 +129,10 @@ export function BacklogView({ path, stories }: Props) {
         </span>
       </p>
       {data.repos.map(({ repo, issues, limit, error }) => {
-        const ready = issues.filter(({ problem }) => !problem);
+        const ready = issues
+          .filter(({ problem }) => !problem)
+          // What can start comes first.
+          .sort((a, b) => Number(a.waitsFor.length > 0) - Number(b.waitsFor.length > 0));
         const rest = issues.filter(({ problem }) => problem);
         const rows = (list: BacklogIssue[]) => (
           <ul className="border-t border-ink">
@@ -143,7 +146,14 @@ export function BacklogView({ path, stories }: Props) {
                     className="mt-3.5"
                     aria-label={`Choose ${issue.title}`}
                     checked={on}
-                    disabled={!!error || !!issue.problem || (!on && picked.length >= free)}
+                    // A chosen one can always be taken back.
+                    disabled={
+                      !on &&
+                      (!!error ||
+                        !!issue.problem ||
+                        issue.waitsFor.length > 0 ||
+                        picked.length >= free)
+                    }
                     onChange={({ target }) => pick(choice, target.checked)}
                   />
                   <IssueRow repo={repo} issue={issue} />
@@ -198,22 +208,48 @@ export function BacklogView({ path, stories }: Props) {
   );
 }
 
+/** GitHub leads from here to the pull request when the number is one. */
+function blockerUrl(repo: string, link: string) {
+  const [place, number] = link.split("#");
+  return `https://github.com/${place || repo}/issues/${number}`;
+}
+
 function IssueRow({ repo, issue }: { repo: string; issue: BacklogIssue }) {
-  const { number, title, url, criteria, problem, stopped } = issue;
+  const { number, title, url, criteria, problem, stopped, waitsFor } = issue;
   const count = criteria.length === 1 ? "1 criterion" : `${criteria.length} criteria`;
+  const waits = waitsFor.length > 0;
+  const state = problem
+    ? "Not ready"
+    : waits
+      ? `Waits for ${waitsFor.length === 1 ? waitsFor[0] : `${waitsFor.length} others`}`
+      : stopped
+        ? "Stopped before"
+        : count;
   return (
     <Fold
       className="min-w-0 flex-1"
       title={
         <>
           <span className="min-w-0 font-semibold wrap-anywhere">{title}</span>
-          <span className={problem || stopped ? "font-semibold" : "text-quiet"}>
-            {problem ? "Not ready" : stopped ? "Stopped before" : count}
+          <span className={problem || waits || stopped ? "font-semibold" : "text-quiet"}>
+            {state}
           </span>
         </>
       }
     >
       {problem && <Plain className="mb-3">{problem}</Plain>}
+      {waits && (
+        <p className="mb-3">
+          Blocked by{" "}
+          {waitsFor.map((link, i) => (
+            <span key={link}>
+              {i > 0 && ", "}
+              <Out href={blockerUrl(repo, link)}>{link}</Out>
+            </span>
+          ))}
+          . This can start when each one is closed or its pull request is merged.
+        </p>
+      )}
       <ul className="grid gap-1.5">
         {criteria.map(({ id, text }) => (
           <li key={id}>

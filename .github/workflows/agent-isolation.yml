@@ -1,11 +1,15 @@
 name: Agent isolation
 
-# The first two agents cost money, so they run only for a new version. OpenCode talks to a model that
-# the test itself plays, so it is free and always runs. Never use
+# The first two agents cost money, so they run only for a new version. OpenCode and Codex talk to a
+# model that the test itself plays, so they are free and always run. Never use
 # pull_request_target here: with pull_request, GitHub gives a fork no secret.
 on:
   pull_request:
-    paths: [.github/workflows/forge.yml, src/agent/opencode.ts]
+    paths:
+      - .github/workflows/forge.yml
+      - src/agent/opencode.ts
+      - src/agent/codex.ts
+      - src/agent/file-tools.ts
 
 permissions: {}
 
@@ -54,7 +58,7 @@ jobs:
     needs: version
     if: needs.version.outputs.changed != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -72,6 +76,11 @@ jobs:
           VERSION: ${{ needs.version.outputs.changed }}
       # Fails without a key, as in a PR from a fork: the test did not run, so it must not be green.
       - run: pnpm test src/agent/isolation.test.ts
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORGE_PAID_TEST: "1"
+      # The same version also reviews. It has to refuse a test that proves nothing.
+      - run: pnpm test src/agent/review-job.test.ts
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FORGE_PAID_TEST: "1"
@@ -122,3 +131,24 @@ jobs:
       - run: pnpm test src/agent/opencode.test.ts
         env:
           FORGE_REAL_OPENCODE: "1"
+
+  real-codex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: corepack enable pnpm # uses the version pinned in package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -p tsconfig.build.json # Codex starts the file tools of dist/
+      - run: npm install --global "$(grep -o '@openai/codex@[0-9.]*' .github/workflows/forge.yml)"
+      - run: pnpm test src/agent/codex.test.ts
+        env:
+          FORGE_REAL_CODEX: "1"

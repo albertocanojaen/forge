@@ -213,6 +213,8 @@ export const TEST_PROBLEMS = {
   bad_junit: "The JUnit file is broken, too large or not complete.",
   tests_incomplete:
     "The test command failed or took too long, but the JUnit file has no failed test or another file may be missing. Some tests may not have run.",
+  crashed:
+    "Node itself crashed twice in the test command, which says nothing about the tests. Run the story again.",
   bad_results: "The file with the test results is missing or not valid.",
 } as const;
 

@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { fakeCatalog } from "../core/harness.fake.js";
 import { type Choice, ENVIRONMENTS, HARNESS_SOURCE } from "../core/harness.js";
 import { createApi } from "./api.js";
-import { openHarness, previewHarness, readHarness } from "./harness.js";
+import { findUpdate, openHarness, previewHarness, readHarness } from "./harness.js";
 import { fakeRepo } from "./repo.fake.js";
 
 const SKILL = ".claude/skills/review/SKILL.md";
@@ -101,11 +101,22 @@ it("AC5 says that there is a newer version, and removes what nobody wants", asyn
   const now = make(files);
   expect((await readHarness(now.api, "o/r")).installed?.newest).toBe(true);
   await expect(now.open()).rejects.toThrow("has all of this already");
+  expect(await findUpdate(now.api, "o/r")).toBeUndefined();
+  // A commit that raises no version changes nothing for a repo.
   const lock = files[".forge/harness.lock"]?.replace(/commit: a+/, `commit: ${"b".repeat(40)}`);
-  const old = make({ ...files, ".forge/harness.lock": lock ?? "" });
+  const later = { ...files, ".forge/harness.lock": lock ?? "" };
+  expect((await readHarness(make(later).api, "o/r")).installed?.newest).toBe(true);
+  const old = make(later, fakeCatalog({ version: "2.0.0" }));
   expect((await readHarness(old.api, "o/r")).installed).toMatchObject({
     ...{ newest: false, version: "1.0.0" },
   });
+  expect(await findUpdate(old.api, "o/r")).toEqual({ has: "1.0.0", version: "2.0.0" });
   const gone = await old.open({ ...review, bundles: {} });
   expect(Object.values(gone.texts)).toEqual(Object.keys(files).map(() => null));
+});
+
+it("looks for no update without bundles, or with a harness from a folder", async () => {
+  expect(await findUpdate(make({}).api, "o/r")).toBeUndefined();
+  const choice = "source: ../my-harness\nenvironments: [claude-code]\nbundles: {}\n";
+  expect(await findUpdate(make({ ".forge/harness.yml": choice }).api, "o/r")).toBeUndefined();
 });

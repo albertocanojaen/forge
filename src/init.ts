@@ -13,7 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { type InitPlan, lineDiff, planInit } from "./core/init.js";
+import { INIT_PATHS, type InitPlan, lineDiff, planInit } from "./core/init.js";
 import { findPackages } from "./core/packages.js";
 import { readUntrustedFile } from "./report/untrusted-file.js";
 
@@ -127,6 +127,7 @@ async function planFor(folder: string, commit: string): Promise<InitPlan> {
     rootFiles,
     yarnLock: readUntrustedFile(folder, "yarn.lock", MAX_LOCK_BYTES),
     packages,
+    workflow: readTarget(folder, INIT_PATHS.workflow),
   };
   return planInit({ facts, commit, story: storyTemplate() });
 }

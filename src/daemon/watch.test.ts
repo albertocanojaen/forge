@@ -9,6 +9,8 @@ const story = (number: number, state: StoryState): Story => ({
   title: "text of a person",
   url: "u",
   costs: [],
+  records: [],
+  kind: "unknown",
 });
 
 it("logs only what changed, and starts with a new repo without a restart", async () => {

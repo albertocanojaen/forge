@@ -7,6 +7,7 @@ import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import { ConfigError } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
+import { MAX_MESSAGE } from "../core/messages.js";
 import {
   issueForAgent,
   PLAN_PROMPT,
@@ -22,11 +23,13 @@ import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
+import { readInsights } from "../github/insights.js";
 import { readKeys } from "../github/keys.js";
 import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
 import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
+import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
 import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
 import { createStarter } from "../github/starter.js";
@@ -96,6 +99,12 @@ const settingsSchema = z.strictObject({
         max_steps: z.number(),
         timeout_minutes: z.number(),
       }),
+      z.strictObject({
+        runtime: z.literal("codex"),
+        model: z.string(),
+        max_tokens: z.number(),
+        timeout_minutes: z.number(),
+      }),
     ]),
     app: z.strictObject({
       install: z.string(),
@@ -132,6 +141,7 @@ export type AutopilotState = Partial<Decision> & {
 };
 export type RepoStories = { repo: string; stories: Story[]; error?: string };
 
+const daysSchema = z.coerce.number().int().min(1).max(365);
 /** Of the text that a person read. */
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const startSchema = z.strictObject({
@@ -145,6 +155,12 @@ const startSchema = z.strictObject({
     )
     .min(1)
     .max(20),
+});
+
+const messageSchema = z.strictObject({
+  text: z.string().trim().max(MAX_MESSAGE, `Use at most ${MAX_MESSAGE} characters.`),
+  digest,
+  start: z.boolean(),
 });
 
 const autopilotChoice = autopilotSchema.pick({
@@ -298,6 +314,18 @@ export function createApp({
     return c.json({ repos: await Promise.all(workspace.repos.map(read)) });
   });
 
+  const daysOf = (c: Context) => {
+    const days = daysSchema.safeParse(c.req.query("days"));
+    if (days.success) return days.data;
+    throw new ExplainedError("Choose a time from 1 to 365 days.");
+  };
+  app.get("/:token/api/insights", async (c) =>
+    c.json(await readInsights(api, spaceOf(c).repos, daysOf(c), Date.now())),
+  );
+  app.get("/:token/api/repos/:owner/:name/insights", async (c) =>
+    c.json(await readInsights(api, [repoOf(c)], daysOf(c), Date.now())),
+  );
+
   app.get("/:token/api/backlog", async (c) => c.json(await starter.backlog(spaceOf(c))));
   app.get("/:token/api/repos/:owner/:name/backlog", async (c) => {
     const repo = repoOf(c);
@@ -314,6 +342,30 @@ export function createApp({
     if (!number.success) return c.notFound();
     await starter.stop(repoOf(c), number.data);
     return c.json({});
+  });
+
+  const idIn = (c: Context, name: string) => {
+    const id = z.coerce.number().int().positive().safeParse(c.req.param(name));
+    if (id.success) return id.data;
+    throw new ExplainedError("The address of this page is not right. Open the story again.");
+  };
+  app.get("/:token/api/repos/:owner/:name/runs/:run/steps", async (c) =>
+    c.json({ steps: await readSteps(api, repoOf(c), idIn(c, "run")) }),
+  );
+  app.get("/:token/api/repos/:owner/:name/pulls/:pull/files", async (c) =>
+    c.json(await readChanged(api, repoOf(c), idIn(c, "pull"))),
+  );
+
+  const chatPath = "/:token/api/repos/:owner/:name/stories/:number/messages";
+  app.get(chatPath, async (c) => c.json(await readChat(api, repoOf(c), idIn(c, "number"))));
+  /** Without a text, it only starts the next run. */
+  app.post(chatPath, async (c) => {
+    const [repo, number] = [repoOf(c), idIn(c, "number")];
+    const { text, digest: seen, start } = await bodyOf(c, messageSchema);
+    const digest = text ? await writeMessage(api, repo, number, { text, digest: seen }) : seen;
+    if (!start) return c.json({});
+    const [result] = await starter.start([{ repo, number, digest }], repos.groupOf);
+    return c.json({ error: result?.error });
   });
 
   app.get("/:token/api/daemon", async (c) => {

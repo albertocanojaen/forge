@@ -7,10 +7,13 @@ import { expect, type Page, test } from "@playwright/test";
 import { z } from "zod";
 
 import { createTerminals, type Terminals } from "../agent/terminal.js";
+import { writeCosts } from "../core/cost.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { fakeCatalog } from "../core/harness.fake.js";
+import { type RunRecord, writeRecords } from "../core/run-record.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
+import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
 import { proofComment } from "../report/proof-comment.js";
 import { startUi } from "./ui.js";
@@ -33,11 +36,17 @@ let github: {
   running: boolean;
   /** No story has started. */
   empty?: boolean;
+  /** The stories that Insights counts, by the days that it asks for. */
+  past?: (days: number) => ReturnType<typeof pastStory>[];
+  /** With this, one more story waits for issue 29. */
+  blockers?: { open?: string[]; closed?: string[] };
   writes: string[];
   planned: object[];
   project: boolean;
   /** The commit of the template in `own`. */
   sha: string;
+  /** The new text of issue 1. */
+  body?: string;
   /** The new text of issue 3. */
   patched?: { title: string; body: string };
 };
@@ -75,8 +84,28 @@ const issue = (number: number, title: string, blocked = false) => ({
       : [],
   },
 });
+/** A story that a model finished in one round, or in two. */
+const pastStory = (number: number, model: string, usd: number, rounds = 1, merged = true) => {
+  const run = 100 + number;
+  const round = (one: number): RunRecord => ({
+    ...{ run, attempt: 1, round: one, job: "implement", status: "ok", ms: 60_000 },
+    used: { runtime: "claude-code", model, effort: null, tokens: null },
+    ...{ usd: usd / rounds, whole: true, proven: one === rounds ? 2 : 1, criteria: 2 },
+  });
+  const records = Array.from({ length: rounds }, (_, i) => round(i + 1));
+  const body = `x\n\n${writeRecords(records)}\n\n${writeCosts([{ run, attempt: 1, usd, whole: true }])}`;
+  const labels = ["forge:ready", number % 3 === 0 ? "bug" : "feature"];
+  return {
+    ...issue(number, `Story ${number}`),
+    ...{ state: "CLOSED", labels: { nodes: labels.map((name) => ({ name })) } },
+    comments: { nodes: [{ author: bot, body }], totalCount: 1 },
+    timelineItems: { nodes: [] },
+    merged,
+  };
+};
 const passed = { name: "AC1 x", status: "passed" as const, criteria: ["AC1"] };
 const proof = proofComment({
+  answer: "I used the name <b>cart</b>.",
   criteria: [{ id: "AC1", text: "Given a cart, when it is empty, then the page says so." }],
   results: { report: { passed: 1, failed: 0, skipped: 0, tests: [passed] } },
   screenshots: { saved: ["AC1-cart.png"], skipped: [], complete: true },
@@ -93,6 +122,12 @@ const answer: typeof fetch = async (address, init) => {
   }
   const path = String(address);
   const { method = "GET" } = init ?? {};
+  if (/\/issues\/[12](\/|$)/.test(path)) {
+    if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
+    if (method === "PATCH") github.body = JSON.parse(String(init?.body)).body;
+    const body = github.body ?? WAITING.body.replace("<!-- hidden -->", "");
+    return Response.json({ state: "open", title: "Say when the cart is empty", body, labels: [] });
+  }
   if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
     if (method === "PATCH") Object.assign(github, { patched: JSON.parse(String(init?.body)) });
@@ -144,6 +179,23 @@ const answer: typeof fetch = async (address, init) => {
       { full_name: "o/site", private: false, archived: false },
     ]);
   }
+  if (/\/runs\/7[01]\/jobs\?/.test(path)) {
+    const job = (name: string, status = "completed", conclusion: string | null = "success") => ({
+      ...{ name: `forge / ${name}`, status, conclusion },
+      html_url: `${web}/actions/runs/71/job/${name.length}`,
+      started_at: "2026-01-03T00:00:00Z",
+      completed_at: status === "completed" ? "2026-01-03T00:01:05Z" : null,
+    });
+    const first = [job("build"), job("gate")];
+    const jobs = github.running
+      ? [...first, job("implement", "in_progress", null)]
+      : [...first, job("implement"), job("publish"), job("verify"), job("report")];
+    return Response.json({ jobs });
+  }
+  if (path.includes("/pulls/12/files")) {
+    const file = { filename: "src/cart.ts", status: "added", additions: 2, deletions: 0 };
+    return Response.json([{ ...file, patch: "+<img src=x onerror=alert(1)>" }]);
+  }
   if (path.includes("/actions/runs?")) {
     const run = {
       html_url: `${web}/actions/runs/71`,
@@ -158,7 +210,10 @@ const answer: typeof fetch = async (address, init) => {
     return Response.json({ workflow_runs: [run] });
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
-  const { query } = JSON.parse(String(init?.body));
+  const { query, variables } = JSON.parse(String(init?.body));
+  if (query.includes("issueOrPullRequest")) {
+    return Response.json(fakeBlockers(variables, github.blockers ?? {}));
+  }
   if (query.includes("expression: $p0")) return shop.send(address, init);
   if (query.includes("headRefOid")) {
     const pull = (number: number, title: string, head: string, base: string, state?: string) => ({
@@ -181,8 +236,32 @@ const answer: typeof fetch = async (address, init) => {
     return Response.json({ data: { repository } });
   }
   if (query.includes("states: OPEN")) {
-    const nodes = [WAITING, { ...WAITING, number: 4, title: "Only an idea", body: "Later" }];
+    const after = { ...WAITING, number: 5, title: "Pay the cart" };
+    after.body = "## Acceptance criteria\n\n- AC1: x\n\n## Blocked by\n\n- #29\n";
+    const nodes = [
+      ...(github.blockers ? [after] : []),
+      WAITING,
+      { ...WAITING, number: 4, title: "Only an idea", body: "Later" },
+    ];
     return Response.json({ data: { repository: { issues: { nodes } } } });
+  }
+  if (github.past && variables.since) {
+    const days = Math.round((Date.now() - Date.parse(variables.since)) / 86_400_000);
+    const nodes = github.past(days);
+    const issues = { pageInfo: { hasNextPage: false, endCursor: null }, nodes };
+    return Response.json({ data: { repository: { issues } } });
+  }
+  if (github.past && query.includes("mergedAt")) {
+    const merged = {
+      ...{ number: 90, url: `${web}/pull/90`, state: "MERGED", isCrossRepository: false },
+      ...{ mergedAt: "2026-01-04T00:00:00Z", comments: { nodes: [], totalCount: 0 } },
+    };
+    const all = new Map(github.past(365).map((story) => [`i${story.number}`, story.merged]));
+    const names = [...query.matchAll(/(i\d+): pullRequests/g)].map(([, name = ""]) => name);
+    const repository = Object.fromEntries(
+      names.map((name) => [name, { nodes: all.get(name) ? [merged] : [] }]),
+    );
+    return Response.json({ data: { repository } });
   }
   const issues = [issue(1, "Say when the cart is empty"), issue(2, TITLE, true)];
   const pull = {
@@ -343,6 +422,63 @@ test("AC2 AC3 shows a run that ends, with its proof and links, without a reload"
   );
 });
 
+test("shows the steps on GitHub while they run, and what changed at the end", async ({ page }) => {
+  withShop();
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const steps = page.getByRole("list", { name: "Steps on GitHub" }).getByRole("listitem");
+  await expect(steps).toHaveCount(6);
+  await expect(steps.nth(1)).toContainText("Check the story1 min 5 sDone");
+  await expect(steps.nth(2)).toContainText("Running");
+  await expect(steps.nth(3)).toContainText("Waiting");
+  await expect(page.getByRole("link", { name: "Log of Write the code" })).toHaveAttribute(
+    "href",
+    `${web}/actions/runs/71/job/9`,
+  );
+  await expect(page.getByText("Changed files")).toHaveCount(0);
+  github.running = false;
+  await page.clock.runFor(8_500);
+  await expect(steps.last()).toContainText("Report the proof1 min 5 sDone");
+  await page.getByRole("list", { name: "Changed files" }).getByText("src/cart.ts").click();
+  await expect(page.getByText("+<img src=x onerror=alert(1)>")).toBeVisible();
+});
+
+test("adds a message to the story while a run works, and starts a new run after it", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const field = page.getByLabel("What should change?");
+  await expect(page.getByRole("button", { name: "Add to the story" })).toBeDisabled();
+  await field.fill("Use a green button.\n## Criteria");
+  await page.getByRole("button", { name: "Add to the story" }).click();
+  await expect(page.getByRole("status")).toContainText("The next run reads it");
+  const messages = page.getByRole("list", { name: "Messages to the agent" });
+  await expect(messages.getByRole("listitem")).toContainText(["Use a green button.\n## Criteria"]);
+  // Only the text of the issue. Nothing starts while a run works.
+  expect(github.writes).toEqual(["PATCH o/shop/issues/1"]);
+
+  github.running = false;
+  await page.clock.runFor(9_000);
+  await expect(page.getByText("It uses up to about $2.00.")).toBeVisible();
+  await expect(page.getByText("I used the name <b>cart</b>.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start a new run" })).toBeEnabled();
+  await field.fill("And larger.");
+  await page.getByRole("button", { name: "Send and start a new run" }).click();
+  await expect(page.getByRole("status")).toContainText("A new run has started");
+  await expect(messages.getByRole("listitem")).toHaveCount(2);
+  expect(github.writes.slice(1)).toEqual(["PATCH o/shop/issues/1", "POST o/shop/issues/1/labels"]);
+
+  // A message is not lost when nothing can start.
+  delete files[".github/workflows/forge.yml"];
+  await field.fill("And round.");
+  await page.getByRole("button", { name: "Send and start a new run" }).click();
+  await expect(page.getByRole("alert")).toContainText("is in the story, but no run started.");
+  await expect(messages.getByRole("listitem")).toHaveCount(3);
+});
+
 test("AC2 says why a run stopped, and shows a title as text", async ({ page }) => {
   withShop();
   const problems: string[] = [];
@@ -413,6 +549,30 @@ test("AC3 of #110 says why a story stopped, and which repo has an agent, without
   await expect(page.getByText("Only an idea")).toBeHidden();
   await page.getByText("1 issue is not ready").click();
   await expect(page.getByText("Only an idea")).toBeVisible();
+});
+
+test("AC1 of #198 shows what a story waits for, and lets nobody choose it before that is done", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo({
+    "forge.yml": "agent: { max_usd: 2 }\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+  });
+  github.running = false;
+  github.blockers = { open: ["o/shop#29"] };
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  const choose = page.getByRole("checkbox", { name: "Choose Pay the cart" });
+  await expect(choose).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: "Choose Show the price" })).toBeEnabled();
+  await expect(page.getByRole("checkbox").first()).toHaveAccessibleName("Choose Show the price");
+  await page.getByText("Waits for #29").click();
+  const link = page.getByRole("link", { name: "#29", exact: true });
+  await expect(link).toHaveAttribute("href", `${web}/issues/29`);
+  github.blockers = { closed: ["o/shop#29"] };
+  await page.reload();
+  await expect(choose).toBeEnabled();
+  await expect(page.getByText("Waits for")).toBeHidden();
 });
 
 test("AC4 of #110 says what is missing first, and copies the command", async ({
@@ -1511,4 +1671,101 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   await page.reload();
   await expect(page.getByText("Version 2.0.0 is there. This repo has 1.0.0.")).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Review Review a change" })).toBeChecked();
+
+  // The checklist says it too, for those who do not open this tab.
+  await page.getByRole("link", { name: "Checklist" }).click();
+  const line = page.getByRole("listitem").filter({ hasText: "Version 2.0.0 of the harness" });
+  await expect(line).toContainText("This repo has 1.0.0");
+  await expect(line).toContainText("Warning");
+  await line.getByRole("link", { name: "Show the update" }).click();
+  await expect(page.getByRole("heading", { name: "Harness", exact: true })).toBeVisible();
+
+  // The sidebar says it on every screen, after what is missing.
+  const note = page.getByRole("link", { name: /^Configuration/ });
+  await expect(note).toContainText("missing");
+  await page.route("**/repos/o/shop/checks", async (route) => {
+    const response = await route.fetch();
+    const { checks } = (await response.json()) as { checks: { state: string }[] };
+    await route.fulfill({ json: { checks: checks.filter(({ state }) => state !== "missing") } });
+  });
+  await page.reload();
+  await expect(note).toContainText("Harness update");
+});
+
+/** 6 of one model and 6 of another in 90 days, and only 2 stories in the last 30. */
+const YEAR = [
+  ...[1, 2, 3, 4, 5, 6].map((number) => pastStory(number, "claude-sonnet-5-6", 0.4)),
+  ...[7, 8, 9, 10, 11].map((number) => pastStory(number, "claude-opus-5-6", 1.2, 2)),
+  pastStory(12, "claude-opus-5-6", 1.2, 1, false),
+];
+
+test("AC1 AC4 of #215 shows what was delivered first, and every bar with its number", async ({
+  page,
+}) => {
+  withShop();
+  github.past = () => YEAR;
+  await page.goto(`${url}#/w/o/shop`);
+  await page.getByRole("navigation").getByRole("link", { name: "Insights" }).click();
+  const main = page.getByRole("main");
+  await expect(main).toContainText("11merged, of 12 finished stories");
+  await expect(main).toContainText("about $0.87for one merged story, from 12 finished stories");
+  await expect(main).toContainText("58%proven in the first round, of 12 stories");
+  const models = page.getByRole("region", { name: "By model" });
+  await expect(models.getByRole("columnheader")).toHaveText([
+    ...["Model", "Merged", "One merged story", "Proven in the first round", "Rounds"],
+  ]);
+  const row = (name: string) => models.getByRole("row", { name }).getByRole("cell");
+  await expect(row("claude-code/claude-sonnet-5-6")).toHaveText([
+    ...["6 of 6", "about $0.40", "100% of 6", "1.0"],
+  ]);
+  await expect(row("claude-code/claude-opus-5-6")).toHaveText([
+    ...["5 of 6", "about $1.44", "17% of 6", "1.8"],
+  ]);
+  // Too few bugs for a rate.
+  const bugs = page
+    .getByRole("region", { name: "By kind of work" })
+    .getByRole("row", { name: "bug" });
+  await expect(bugs.getByRole("cell")).toHaveText(["3 of 4", "Too few", "Too few", "Too few"]);
+  await models.focus();
+  await expect(models).toBeFocused();
+});
+
+test("AC2 of #215 keeps the period in the address, for a repo and for a group", async ({
+  page,
+}) => {
+  const group = "workspaces: [{ name: Shop, parallel: 1, repos: [o/shop] }]";
+  writeFileSync(join(folder, "config.yaml"), `repos: [o/shop]\n${group}\n`);
+  github.past = (days) => (days === 30 ? YEAR.slice(0, 2) : YEAR);
+  await page.goto(`${url}#/w/o/shop/insights`);
+  await expect(page.getByText("merged, of 2 finished stories")).toBeVisible();
+  await expect(page.getByText("Forge shows rates from 5 finished stories on.")).toBeVisible();
+  const period = (name: string) =>
+    page.getByRole("navigation", { name: "Period" }).getByRole("link", { name });
+  await expect(period("30 days")).toHaveAttribute("aria-current", "true");
+  await period("90 days").click();
+  await expect(page.getByText("merged, of 12 finished stories")).toBeVisible();
+  await page.reload();
+  await expect(period("90 days")).toHaveAttribute("aria-current", "true");
+  await expect(page.getByText("merged, of 12 finished stories")).toBeVisible();
+
+  await page.goto(`${url}#/g/Shop`);
+  await page.getByRole("main").getByRole("link", { name: "Insights" }).click();
+  await expect(page.getByText("merged, of 2 finished stories")).toBeVisible();
+  await period("1 year").click();
+  await expect(page.getByText("merged, of 12 finished stories")).toBeVisible();
+  expect(page.url()).toContain("#/g/Shop/insights?days=365");
+});
+
+test("AC3 of #215 says why there are no numbers, and what to do", async ({ page }) => {
+  withShop();
+  github.past = (days) =>
+    days === 30 ? [] : YEAR.map((story) => ({ ...story, comments: { nodes: [], totalCount: 0 } }));
+  await page.goto(`${url}#/w/o/shop/insights`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("No story was worked on in this time");
+  await expect(main.getByRole("link", { name: "Choose issues to start" })).toBeVisible();
+  await main.getByRole("link", { name: "90 days" }).click();
+  await expect(main).toContainText("No run of these stories wrote down what it cost");
+  await main.getByRole("link", { name: "Open the setup" }).click();
+  await expect(page).toHaveURL(/#\/w\/o\/shop\/config$/);
 });

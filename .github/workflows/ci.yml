@@ -35,7 +35,7 @@ jobs:
           forge --help
       # The page comes built, so what builds it is not installed.
       - run: |
-          modules="$(npm root --global)/forge/node_modules"
+          modules="$(npm root --global)/getforge/node_modules"
           test -d "$modules/hono"
           for name in react react-dom vite; do test ! -e "$modules/$name"; done
           forge ui > "$RUNNER_TEMP/ui.log" &

@@ -10,6 +10,7 @@ import { findBadNames, findProblems, type Problem, quote } from "../core/protect
 import { brokenText, findBroken } from "../core/restrictions.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { createGitHubClient, type PublishGitHub, tokenSchema } from "./client.js";
+import { findOwnWork } from "./earlier-work.js";
 import { createGit } from "./git.js";
 
 const envSchema = z.object({
@@ -168,8 +169,7 @@ function pushPatch(
     return work;
   }
 
-  // The last commit of Forge is its work alone, or a merge that has that work as second parent.
-  const last = git.ownCommits(tip, "Forge-Issue", String(issue))[0];
+  const last = findOwnWork(git, tip, issue);
   if (!last) {
     throw new ExplainedError(
       `The branch \`${branch}\` exists, but Forge cannot find its own last commit there. Rename or delete the branch and run again.`,
@@ -177,8 +177,7 @@ function pushPatch(
   }
   // Where the branch is now on main. An older base would undo what the branch got from main.
   const [mainPart = "", ...others] = git.mergeBases(tip, base.tip);
-  const lastWork = last.parents[1] ?? last.id;
-  const [lastBase = ""] = last.parents[1] ? git.parentsOf(lastWork) : last.parents;
+  const { work: lastWork, base: lastBase } = last;
   if (
     !mainPart ||
     others.length > 0 ||

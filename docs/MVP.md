@@ -11,7 +11,7 @@ The MVP exists to answer one question: **do people merge these PRs?** Anything t
 | In the MVP | Not in the MVP | Why it waits |
 | --- | --- | --- |
 | Trigger by label on a GitHub issue | Trigger by moving a card on the board | Board events do not start GitHub Actions; they need a GitHub App and a server to receive them |
-| Claude Code as the agent in CI | Codex, Aider and others in CI | One agent is enough to answer the question. Codex still helps you build Forge locally |
+| Claude Code as the agent in CI | Aider and others in CI | One agent is enough to answer the question |
 | Tests, screenshots, one PR comment | Visual diffs, video, thumbnails in the comment | Links to the files are enough to judge a PR |
 | Config file with defaults | Setup wizard, Forge Studio | The first users are you and the pilot repo |
 | Hand-written `AGENTS.md` and `CLAUDE.md` | `forge env sync`, `forge doctor`, MCP management | Two short files do not drift enough to need a tool |
@@ -26,8 +26,9 @@ The maintainer added these to version 0.1. The table above is about the MVP.
 | Part | How | Waits for Gate A |
 | --- | --- | --- |
 | Use in other repos | A small workflow that calls Forge at a fixed version, `forge init`, a trial package | No, Gate A runs with it |
-| More agents | GitHub Copilot, then OpenCode, chosen in `forge.yml` | No |
+| More agents | GitHub Copilot, OpenCode, then Codex, chosen in `forge.yml` | No |
 | Local page | `forge ui`: a Hono server on `127.0.0.1` and a React page that is built before publishing | No |
+| Messages to the agent | On the page of a story, a person says what should change. Forge adds it to the story in the issue as a quote, because a run reads only that, and starts a new run. The agent goes on from its last work on the open PR, without the commits of people, which `publish` keeps. When that work does not fit the base any more, it starts over. To start over on purpose, close the PR first. A run that works cannot get a message | No |
 | Plan to issues | A person makes `forge-plan.yaml` with their own agent, in the page or elsewhere; the local page checks it and creates the issues that the person chose | No |
 | New project | From the plan, the local page creates a repo from a template and its parts, with passing tests, the decisions about the architecture, and the issues. It can have several repos, and a person can add own templates | No |
 | Restrictions | Agreed when the project is created, kept in `forge.yml`, and checked in every change | No |
@@ -51,7 +52,7 @@ One workflow with six jobs, and a seventh that a repo can turn on. Each job is o
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
-| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue, writes `work-item.json` | Read contents and pull requests, write issues | The project token, only in its last step |
+| `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue and what it waits for, writes `work-item.json`, and the earlier work as a patch when a person sent a message about it | Read contents and pull requests, write issues | The project token, only in its last step |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
@@ -91,6 +92,15 @@ type AgentRun = {
   summary: string;
   costUsd: number | null;                      // an estimate reported by the agent; null when it reports none
   durationMs: number;
+  used?: Used;                                 // missing when the agent did not start
+};
+
+// Who did the work. `null` always means that nobody knows, and never 0.
+type Used = {
+  runtime: "claude-code" | "copilot" | "opencode" | "codex";
+  model: string | null;                        // as `forge.yml` names it, such as "auto"
+  effort: string | null;                       // null as long as Forge leaves it to the agent
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
 };
 
 type TestReport = {
@@ -126,6 +136,7 @@ type CriterionResult = {
 - A screenshot belongs to a criterion when its file name starts with the id: `AC1-cart.png`.
 - Only PNG, JPEG, GIF and WebP files of up to 5 MB that the tests wrote in this run count, at most 50 files and 50 MB. Others are skipped and named with the reason.
 - `proven` needs at least one passing test and no failing test with that id. Without a test the result is `no_proof`, never `proven`.
+- When Node itself crashes in the test command, which is [rare and not a mistake of the tests](https://github.com/nodejs/node/issues/67556), the command runs once more. After a second crash there are no results, and the agent does not work on it again for that.
 - This shows that a test exists and passes, not that the test is a good one. A person checks that, and with `review: true` a second agent too.
 
 ### What a run costs
@@ -134,6 +145,10 @@ type CriterionResult = {
 - "about" is the whole cost. "at least" means that the agent was stopped in an answer, so it used more than it could say. "unknown" means that it said nothing, or guessed the price of a model that it does not know.
 - `max_usd` can be passed by one answer, because Claude Code checks it after each one. The cost that Forge shows and counts has that answer in it.
 - Each comment of Forge about a run ends with a line that people do not see, with the amounts without rounding. The proof also shows the sum of all runs of the story. An attempt counts once, also after "Re-run failed jobs".
+- The hidden line before it, `forge:runs`, has one entry for each run of an agent: the round, the agent, the model, the tokens, the cost, how it ended and how many criteria the tests proved. It has no text of the story or of the agent. Everybody who can read the comment can read it. `src/core/run-record.ts` has the format.
+- Only Claude Code gives tokens. For the others they are unknown. The comment keeps the newest 60 entries, or 10 when the proof is very long.
+
+The proof ends with the last words of the agent, for people. Nobody checked them, and the reviewer never gets them.
 
 ### The review
 
@@ -203,6 +218,21 @@ agent:
 - It gets only the tools to read, search and edit files. The settings, plugins, agents, skills and MCP servers of the repo are off.
 - It has no switch for the `AGENTS.md` files in subfolders. Forge takes them out of the checkout for the run and puts them back after it, so OpenCode cannot follow or change them.
 
+Codex needs a key of the API of OpenAI. A repo that has Forge already also has to pass on `OPENAI_API_KEY` in its own workflow, as in the README:
+
+```yaml
+agent:
+  runtime: codex                  # needs the secret OPENAI_API_KEY
+  model: gpt-6.2-sol
+  max_tokens: 500000              # input that is not from the cache, and output
+  timeout_minutes: 30
+```
+
+- Codex has no limit in dollars and says no price, so the proof says that the cost is unknown. `max_tokens` uses the setting `rollout_budget` of Codex, which OpenAI calls "under development". The last answer can go over it. Set a limit at OpenAI too.
+- It has no shell. It reads with the tools of Forge in `src/agent/file-tools.ts`, which know only the checkout, and changes files with its own `apply_patch` in its sandbox.
+- The newer models call these tools from small JavaScript programs. They run inside Codex, without files, network, modules or programs of the machine.
+- The settings, skills, hooks, MCP servers and `AGENTS.md` files of the repo are off. It gets the `AGENTS.md` of the base commit from Forge.
+
 ### Another base branch
 
 Without this, a run works from the default branch. To work from another one, and to send the PR there, name it in the `forge.yml` of the default branch:
@@ -245,9 +275,11 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 
 ### Work through the backlog
 
+An issue with something open under "Blocked by" cannot be chosen in the backlog. The page shows what it waits for, and the server checks it again before the start. A blocker is done when its issue is closed or its PR is merged. One that the login cannot see counts as open. When a person adds the label `forge:ready` by hand on GitHub, the `gate` job checks it too, but only for blockers in the same repo, because its token cannot see other private ones.
+
 In the backlog of a repo, a person chooses a sprint, the most for 24 hours and the most open PRs of Forge. The service then looks every five minutes and adds `forge:ready` to at most one story, with the login of that person. The settings are under `autopilot` in `~/.config/forge/config.yaml`.
 
-- It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by". A blocker is done when its issue is closed or its PR is merged.
+- It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by".
 - Nothing starts while a run is going on in the repo, or while the workspace has no free run.
 - Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. Each attempt of a run counts with its exact cost, also when it failed; see "What a run costs". One whose whole cost is unknown, or that has not ended, counts with its full limit from `forge.yml`. With `review: true` that limit is twice as high. With OpenCode nothing starts by itself, because it has no limit in dollars.
 - Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again.

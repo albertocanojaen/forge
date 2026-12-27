@@ -36,6 +36,7 @@ async function gate(event: unknown, github: Partial<GateGitHub> = {}) {
         calls.push(`pulls ${branch}`);
         return [];
       },
+      openBlockers: async () => [],
       ...github,
     },
   });
@@ -48,6 +49,16 @@ it.each(["admin", "write"])("AC1 gives the work item to a person with %s access"
     allowed: true,
     workItem: { issue: 6, criteria: [{ id: "AC1" }], baseSha },
   });
+});
+
+it("goes on from the earlier work only after a message, and with an open pull request", async () => {
+  const message = `**Message of 2026-01-02.** x\n\n> Make it green.\n\n${body}`;
+  const on = async (text: string, pulls: { number: number; base: string }[]) =>
+    (await gate(eventWith({ body: text }), { openPullRequests: async () => pulls })).result;
+  const pull = { number: 1, base: "main" };
+  expect(await on(message, [pull])).toMatchObject({ allowed: true, goOn: true });
+  expect(await on(message, [])).toMatchObject({ allowed: true, goOn: false });
+  expect(await on(body, [pull])).toMatchObject({ allowed: true, goOn: false });
 });
 
 it.each([
@@ -98,6 +109,28 @@ it("AC3 refuses an issue without criteria and shows how to write them", async ()
   expect(result.allowed).toBe(false);
   expect(reason).toContain("no acceptance criteria");
   expect(reason).toContain("## Acceptance criteria\n\n- AC1: Given");
+});
+
+it("refuses an issue that waits for another one, also when a person added the label by hand", async () => {
+  const asked: string[] = [];
+  const text = `${body}\n\n## Blocked by\n\n- #4\n- #5`;
+  const { result, calls, reason } = await gate(eventWith({ body: text }), {
+    openBlockers: async (given) => {
+      asked.push(given);
+      return ["#4", "#5"];
+    },
+  });
+  expect(result.allowed).toBe(false);
+  expect(asked).toEqual([text]);
+  expect(reason).toContain("waits for #4, #5. Finish that first");
+  expect(calls).not.toContain("pulls forge/issue-6");
+});
+
+it("does not start when nobody can say if a blocker is done", async () => {
+  const { result, reason } = await gate(eventWith(), { openBlockers: fail });
+  expect(result.allowed).toBe(false);
+  expect(reason).toContain("could not check what this issue waits for");
+  expect(reason).not.toContain("secret");
 });
 
 const fail = async () => {

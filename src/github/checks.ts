@@ -12,7 +12,7 @@ const FORGE_REPO = "albertocanojaen/forge";
 
 export type Check = {
   /** One word, such as "Secrets". */
-  area: "Workflow" | "Secrets" | "Actions" | "Labels" | "Tests" | "Access";
+  area: "Workflow" | "Secrets" | "Actions" | "Labels" | "Tests" | "Access" | "Harness";
   name: string;
   /** "unknown" when the login may not look at it. "look" is for a person to read, and stops nothing. */
   state: "ok" | "missing" | "unknown" | "look";
@@ -21,6 +21,8 @@ export type Check = {
   /** Something to run in a terminal, or to open. */
   command?: string;
   url?: string;
+  /** The screen of the repo where a person can solve it. */
+  page?: "config/harness";
   /** Forge can do this itself, after a click. */
   fix?: { id: "labels" | "actions" | "junit"; label: string };
 };

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Finds the next task and moves tasks on the project board.
-//   node scripts/board.mjs next [--through M3]     what to do now (M0 to M2 unless you say otherwise)
+//   node scripts/board.mjs next [--through M3] [--track execution]     what to do now, in all milestones and tracks unless you say otherwise
 //   node scripts/board.mjs move 12 "In Review"     move issue 12 to another column
 //   node scripts/board.mjs status                  progress per milestone
 import { PROJECT_TITLE, STATUSES, fail, findProject, gh, ghJson, readFields, readItems, setField } from "./github.mjs";
@@ -30,10 +30,10 @@ function readTasks() {
 
 const line = (task) => `#${task.number} ${task.title} | ${task.milestone} | ${task.labels.join(", ")}`;
 
-function next(through) {
+function next({ through = "M9", track }) {
   const tasks = readTasks();
   const closed = new Set(tasks.filter((task) => task.closed).map((task) => task.number));
-  const open = tasks.filter((task) => !task.closed && /^M\d/.test(task.milestone) && task.milestone.slice(0, 2) <= through);
+  const open = tasks.filter((task) => !task.closed && /^M\d/.test(task.milestone) && task.milestone.slice(0, 2) <= through && (!track || task.labels.includes(`track:${track}`)));
   const forPeople = open.filter((task) => task.status === "Blocked" || (task.labels.includes("human") && task.blockedBy.every((number) => closed.has(number))));
   const active = open.filter((task) => ["In Progress", "In Review"].includes(task.status) && !forPeople.includes(task));
   const ready = open.filter((task) => task.status === "Todo" && task.labels.includes("agent") && task.blockedBy.every((number) => closed.has(number)));
@@ -63,7 +63,9 @@ function status() {
 }
 
 const [command, ...args] = process.argv.slice(2);
-if (command === "next" && (!args.length || (args[0] === "--through" && /^M\d$/.test(args[1] ?? "")))) next(args[1] ?? "M2");
+const OPTIONS = { "--through": /^M\d$/, "--track": /^(execution|intelligence)$/ };
+const isOption = (_, i) => i % 2 === 1 || OPTIONS[args[i]]?.test(args[i + 1] ?? "");
+if (command === "next" && args.every(isOption)) next(Object.fromEntries(args.flatMap((arg, i) => (i % 2 ? [] : [[arg.slice(2), args[i + 1]]]))));
 else if (command === "move" && args.length === 2) move(args[0].replace("#", ""), args[1]);
 else if (command === "status" && !args.length) status();
-else fail('Use: next [--through M3] | move NUMBER "COLUMN" | status');
+else fail('Use: next [--through M3] [--track execution|intelligence] | move NUMBER "COLUMN" | status');

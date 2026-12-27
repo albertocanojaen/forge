@@ -89,7 +89,8 @@ export async function readSetup(
   const baseBranch = work === main ? undefined : work;
   let plan: ReturnType<typeof planInit>;
   try {
-    const facts = { packageJson, rootFiles: names, yarnLock, packages };
+    const workflow = before.get(INIT_PATHS.workflow);
+    const facts = { packageJson, rootFiles: names, yarnLock, packages, workflow };
     plan = planInit({ facts, baseBranch, ...own });
   } catch (error) {
     // Its messages are for people.

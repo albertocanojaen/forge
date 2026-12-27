@@ -1,4 +1,4 @@
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { BLOCKED_LABEL } from "./failure.js";
 import { READY_LABEL } from "./gate.js";
@@ -23,6 +23,8 @@ export type RepoFacts = {
   yarnLock?: string | undefined;
   /** The packages in the repo, when it has several. */
   packages?: PackageFacts[];
+  /** The text of the workflow that is there already. */
+  workflow?: string | undefined;
 };
 
 export type InitPlan = {
@@ -113,6 +115,11 @@ export function planInit(options: {
   if (!/^[0-9a-f]{64}$/.test(commit)) {
     throw new Error(
       `This build of Forge does not know its commit, so the workflow cannot name a fixed version. Install a release, or run "forge init --commit SHA" with a full commit id (64 characters) from the main branch of https://github.com/${FORGE_REPO}.`,
+    );
+  }
+  if (isShared(facts.workflow ?? "")) {
+    throw new Error(
+      `${INIT_PATHS.workflow} has "workflow_call", so other repos can run it, and the workflow of Forge would break them. Nothing was changed. This is the repo of Forge itself, or a copy of it. In any other repo, give that file another name and run again.`,
     );
   }
   const project = readPackage(facts.packageJson);
@@ -337,6 +344,19 @@ function toolOf(script: string): Tool | undefined {
   return TOOL_NAMES.find((name) => TOOLS[name].script.test(last));
 }
 
+/** If other repos can call this workflow, as they do with the one of Forge itself. */
+function isShared(source: string): boolean {
+  try {
+    const on: unknown = parse(source)?.on;
+    if (typeof on === "string") return on === "workflow_call";
+    if (Array.isArray(on)) return on.includes("workflow_call");
+    return typeof on === "object" && on !== null && "workflow_call" in on;
+  } catch {
+    // Then GitHub cannot run it either.
+    return false;
+  }
+}
+
 function workflow(commit: string): string {
   return `name: Forge
 on:
@@ -354,6 +374,7 @@ jobs:
       ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
       COPILOT_GITHUB_TOKEN: \${{ secrets.COPILOT_GITHUB_TOKEN }}
       OPENCODE_API_KEY: \${{ secrets.OPENCODE_API_KEY }}
+      OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
       FORGE_PROJECT_TOKEN: \${{ secrets.FORGE_PROJECT_TOKEN }}
 `;
 }
@@ -378,7 +399,7 @@ const STEPS = [
   "Commit these files and merge them to the default branch. GitHub starts Forge only from there.",
   'On GitHub, in Settings > Actions > General, turn on "Allow GitHub Actions to create and approve pull requests". If that page limits which actions can run, allow ' +
     `${FORGE_REPO} and actions/*.`,
-  'In Settings > Secrets and variables > Actions, add the secret ANTHROPIC_API_KEY, or COPILOT_GITHUB_TOKEN when forge.yml has "runtime: copilot", or OPENCODE_API_KEY when it has "runtime: opencode". Use a separate key with a low spending limit, or a token that can only use Copilot. Forge never asks for it here.',
+  'In Settings > Secrets and variables > Actions, add the secret ANTHROPIC_API_KEY, or COPILOT_GITHUB_TOKEN when forge.yml has "runtime: copilot", or OPENCODE_API_KEY when it has "runtime: opencode", or OPENAI_API_KEY when it has "runtime: codex". Use a separate key with a low spending limit, or a token that can only use Copilot. Forge never asks for it here.',
   `Create the labels ${READY_LABEL} (starts a run) and ${BLOCKED_LABEL} (Forge sets it when a run stops).`,
   "Use Forge only where you trust everyone who can edit issues, and read an issue before you label it. Its text goes to the agent, and a manipulated agent could leak the model key.",
   "GitHub Free has no draft pull requests for private repos. Forge opens normal ones there, so nothing holds back a merge before your review.",

@@ -6,7 +6,9 @@ import { Command, Out, Page, PageHeader, Text } from "../components/parts.js";
 import { FixButton } from "./fix-button.js";
 import { SetupFilesBody } from "./setup-files.js";
 
-const STEPS: Record<Check["area"], { title: string; why: string }> = {
+/** An update of the harness is no step: a new repo works without it. */
+type Area = Exclude<Check["area"], "Harness">;
+const STEPS: Record<Area, { title: string; why: string }> = {
   Workflow: {
     title: "Add the files of Forge",
     why: "Open a pull request with them here, and merge it on GitHub. The workflow starts the agents, and `forge.yml` has your limits.",
@@ -32,7 +34,7 @@ const STEPS: Record<Check["area"], { title: string; why: string }> = {
     why: "This stops nothing. Read it once before the first story.",
   },
 };
-const ORDER: Check["area"][] = ["Workflow", "Secrets", "Actions", "Labels", "Tests", "Access"];
+const ORDER: Area[] = ["Workflow", "Secrets", "Actions", "Labels", "Tests", "Access"];
 
 type Props = { repo: string; checks: Check[]; loading: boolean; reload: () => void };
 

@@ -21,6 +21,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { parseConfig } from "./core/config.js";
+import { addMessage } from "./core/messages.js";
 import { PROOF_MARKER } from "./report/proof-comment.js";
 
 const repo = join(import.meta.dirname, "..");
@@ -63,7 +64,9 @@ const allJobs = Object.entries(workflow.jobs);
 const jobs = allJobs.filter(([name]) => !/\d$/.test(name));
 const caller: unknown = parse(readFileSync(join(workflows, "forge-ready.yml"), "utf8"));
 /** Also when the gate gave no agent, so that a run never ends well without one. */
-const CLAUDE = "needs.gate.outputs.agent != 'copilot' && needs.gate.outputs.agent != 'opencode'";
+const CLAUDE = ["copilot", "opencode", "codex"]
+  .map((name) => `needs.gate.outputs.agent != '${name}'`)
+  .join(" && ");
 const expression = (text: string) => `\u0024{{ ${text} }}`;
 /** Artifacts of one run cannot have the same name. */
 const named = (name: string) => `${name}${expression("env.ROUND")}`;
@@ -88,6 +91,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
         ANTHROPIC_API_KEY: { description: expect.any(String), required: false },
         COPILOT_GITHUB_TOKEN: { description: expect.any(String), required: false },
         OPENCODE_API_KEY: { description: expect.any(String), required: false },
+        OPENAI_API_KEY: { description: expect.any(String), required: false },
         FORGE_PROJECT_TOKEN: { description: expect.any(String), required: false },
       },
     },
@@ -132,6 +136,8 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent == 'codex'"],
+    ["implement", undefined, undefined, "needs.gate.outputs.agent == 'codex'"],
     ["implement", "save", named("agent-run"), expression("!cancelled()")],
     ["publish", "explain", named("publish-failure"), expression("failure()")],
     ["review", download, undefined, "env.LAST_ROUND"],
@@ -139,6 +145,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["review", undefined, undefined, CLAUDE],
     ["review", undefined, undefined, "needs.gate.outputs.agent == 'copilot'"],
     ["review", undefined, undefined, "needs.gate.outputs.agent == 'opencode'"],
+    ["review", undefined, undefined, "needs.gate.outputs.agent == 'codex'"],
     ["judge", download, undefined, "env.REVIEW"],
     ["judge", download, undefined, "env.LAST_ROUND"],
     ["judge", "save", named("round"), "steps.judge.outputs.again == 'true'"],
@@ -177,6 +184,7 @@ it("AC1 AC3 AC4 this repo and the README call the jobs with only the secrets of 
           ANTHROPIC_API_KEY: expression("secrets.ANTHROPIC_API_KEY"),
           COPILOT_GITHUB_TOKEN: expression("secrets.COPILOT_GITHUB_TOKEN"),
           OPENCODE_API_KEY: expression("secrets.OPENCODE_API_KEY"),
+          OPENAI_API_KEY: expression("secrets.OPENAI_API_KEY"),
           FORGE_PROJECT_TOKEN: expression("secrets.FORGE_PROJECT_TOKEN"),
         },
       },
@@ -286,6 +294,8 @@ it("AC2 every job works from the commit that the gate fixed, and none from the c
     base_branch: expression("steps.gate.outputs.base_branch"),
     base_sha: expression("steps.gate.outputs.base_sha"),
     budget: expression("steps.gate.outputs.budget"),
+    // An artifact with a patch of Forge on the base commit, and no other commit.
+    earlier: expression("steps.earlier.outputs.artifact-id"),
     failure: expression("steps.explain.outputs.artifact-id"),
     review: expression("steps.gate.outputs.review"),
   });
@@ -362,6 +372,10 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     OPENCODE_API_KEY: expression("secrets.OPENCODE_API_KEY"),
     FORGE_CHECKOUT: "checkout",
   };
+  const codex = {
+    OPENAI_API_KEY: expression("secrets.OPENAI_API_KEY"),
+    FORGE_CHECKOUT: "checkout",
+  };
   const token = { GITHUB_TOKEN: expect.stringMatching(/^\$\{\{ github\.token \}\}$/) };
   const board = { FORGE_PROJECT_TOKEN: expression("secrets.FORGE_PROJECT_TOKEN") };
   const cli = (name: string) => `node "$RUNNER_TEMP/forge/dist/cli.js" ${name}`;
@@ -384,6 +398,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ANTHROPIC_API_KEY: keyOf("claude-code", "ANTHROPIC_API_KEY"),
     COPILOT_GITHUB_TOKEN: keyOf("copilot", "COPILOT_GITHUB_TOKEN"),
     OPENCODE_API_KEY: keyOf("opencode", "OPENCODE_API_KEY"),
+    OPENAI_API_KEY: keyOf("codex", "OPENAI_API_KEY"),
     FORGE_BASE: "base",
     FORGE_CHECKOUT: "checkout",
   };
@@ -426,6 +441,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["implement", cli("implement"), key],
     ["implement", cli("implement"), copilot],
     ["implement", cli("implement"), opencode],
+    ["implement", cli("implement"), codex],
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["review", cli("review"), reviewer],
@@ -451,7 +467,9 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
       "secrets",
       "secrets",
       "secrets",
+      "secrets",
       "github.token",
+      "secrets",
       "secrets",
       "secrets",
       "secrets",
@@ -549,6 +567,10 @@ it("AC5 installs only the chosen agent, at one exact version", () => {
       "needs.gate.outputs.agent == 'opencode'",
       expect.stringMatching(/^npm install --global @opencode\/cli@\d+\.\d+\.\d+$/),
     ],
+    [
+      "needs.gate.outputs.agent == 'codex'",
+      expect.stringMatching(/^npm install --global @openai\/codex@\d+\.\d+\.\d+$/),
+    ],
   ]);
   expect(workflow.jobs.gate?.outputs?.agent).toBe(expression("steps.gate.outputs.agent"));
 });
@@ -568,7 +590,7 @@ it("AC1 AC4 of #17 the review gets nothing of the first agent, and its install s
   ]);
   const installs = (name: string) =>
     workflow.jobs[name]?.steps.filter(({ run }) => run?.startsWith("npm "));
-  expect(installs("review")).toHaveLength(3);
+  expect(installs("review")).toHaveLength(4);
   expect(installs("review")).toEqual(installs("implement"));
   expect(steps.flatMap(({ run }) => (run?.startsWith("npm ") ? [] : (run ?? [])))).toEqual([
     'tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"',
@@ -600,6 +622,8 @@ type Scenario = {
   refuse?: string;
   /** Nobody pushes to the branch during the run. */
   alone?: boolean;
+  /** What a person wants after an earlier run, whose work is on an open pull request. */
+  message?: string;
 };
 
 const PNG = Buffer.from("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "latin1").toString("base64");
@@ -620,6 +644,7 @@ async function runWorkflow(scenario: Scenario = {}) {
     lose,
     refuse,
     alone,
+    message,
   } = scenario;
   const root = mkdtempSync(join(tmpdir(), "forge-workflow-test-"));
   const at = (...path: string[]) => join(root, ...path);
@@ -686,6 +711,21 @@ async function runWorkflow(scenario: Scenario = {}) {
       commit({ "forge.yml": staging, "AGENTS.md": "rules of staging\n" });
     }
     git("clone", "--quiet", "--bare", "work", "o/r.git");
+    if (message) {
+      const { name, email } = {
+        name: "github-actions[bot]",
+        email: "41898282+github-actions[bot]@users.noreply.github.com",
+      };
+      git("clone", "--quiet", "o/r.git", "earlier");
+      writeFileSync(at("earlier/a.txt"), "first\n");
+      const who = ["-c", `user.name=${name}`, "-c", `user.email=${email}`];
+      git(...who, "-C", "earlier", "commit", "--quiet", "--all", "-m", "x\n\nForge-Issue: 9");
+      writeFileSync(at("earlier/person.txt"), "mine\n");
+      git("-C", "earlier", "add", "--all");
+      git("-C", "earlier", "commit", "--quiet", "--message", "by a person");
+      git("-C", "earlier", "push", "--quiet", "origin", "HEAD:refs/heads/forge/issue-9");
+      opened.push({ number: 41, base: { ref: "main" }, head: OWN_HEAD });
+    }
     // The repo of Forge, which is another one.
     git("init", "--quiet", "--initial-branch=main", "forge");
     git("-C", "forge", "commit", "--quiet", "--allow-empty", "--message", "forge");
@@ -698,6 +738,7 @@ async function runWorkflow(scenario: Scenario = {}) {
       title: code,
       body: `## Story\n${code}\n## Acceptance criteria\n- AC1: ${code}`,
     };
+    if (message) issue.body = addMessage(issue, message, new Date());
     const label = { name: "forge:ready" };
     const event = { action: "labeled", label, issue, sender: { id: 7, login: "ana" } };
     writeFileSync(at("event.json"), JSON.stringify(event));
@@ -901,6 +942,9 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       ),
       writes: writes.map(({ url }) => url),
       bodies: writes.map(({ body }): unknown => (body ? JSON.parse(body) : undefined)),
+      files: pushed
+        ? git("--git-dir", "o/r.git", "ls-tree", "--name-only", "forge/issue-9").split("\n")
+        : undefined,
       text: pushed ? git("--git-dir", "o/r.git", "show", "forge/issue-9~1:a.txt") : undefined,
     };
   } finally {
@@ -945,14 +989,15 @@ console.log("Done.");`;
 }, 60_000);
 
 it("AC1 AC2 of #17 puts the verdict of the second agent in the proof, and goes on without one", async () => {
-  // The first run changes a file. The second one has no checkout, and gives verdicts if it sees all.
+  // The first run changes a file. The second one has no checkout, and gives verdicts if it sees all
+  // but the words of the first one, which are only for people.
   const script = (review: string) => `const fs = require("node:fs");
 let result = "SAID-BY-THE-FIRST-AGENT";
 if (fs.existsSync("a.txt")) fs.writeFileSync("a.txt", "new\\n");
 else ${review}
 const end = { type: "result", subtype: "success", is_error: false, total_cost_usd: 0.1 };
 console.log(JSON.stringify({ ...end, result }));`;
-  const good = `if (fs.readFileSync("changes.diff", "utf8").includes("+new") && fs.readdirSync("screenshots")[0] === "AC1-1.png")
+  const good = `if (![0, ...fs.readdirSync(".", { recursive: true, withFileTypes: true }).filter((one) => one.isFile()).map((one) => one.parentPath + "/" + one.name)].some((one) => fs.readFileSync(one, "utf8").includes("SAID-BY")) && fs.readFileSync("changes.diff", "utf8").includes("+new") && fs.readdirSync("screenshots")[0] === "AC1-1.png")
   result = JSON.stringify({ verdicts: [{ id: "AC1", verdict: "not_accepted", reason: "It checks <b>nothing</b>" }] });`;
   const run = (claude: string) =>
     runWorkflow({
@@ -970,7 +1015,7 @@ console.log(JSON.stringify({ ...end, result }));`;
   expect(proof).toContain(
     "❌ not accepted<br><code>It checks &lt;b&gt;nothing&lt;/b&gt;</code></td>",
   );
-  expect(proof).not.toContain("SAID-BY");
+  expect(proof).toContain("SAID-BY-THE-FIRST-AGENT");
   expect(JSON.stringify(bad.bodies)).toContain("👤 needs a person");
 }, 60_000);
 
@@ -990,6 +1035,27 @@ console.log('{"type":"result","subtype":"success","is_error":false,"total_cost_u
   expect(bodies[0]).toMatchObject({ base: "staging", body: expect.stringContaining("by hand") });
   // Only the tests of the fixed commit pass.
   expect(JSON.stringify(bodies[1])).toContain("0 failed, 1 passed");
+}, 60_000);
+
+it("goes on from the earlier work after a message, and keeps the commits of people", async () => {
+  const claude = `const fs = require("node:fs");
+const prompt = fs.readFileSync(0, "utf8");
+if (fs.readFileSync("a.txt", "utf8") !== "first\\n" || fs.existsSync("person.txt")) process.exit(1);
+if (!prompt.includes("Make it new") || !prompt.includes("Your earlier work")) process.exit(1);
+fs.writeFileSync("a.txt", "new\\n");
+console.log('{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0,"result":"It is new now."}');`;
+  const { errors, writes, bodies, text, files } = await runWorkflow({
+    message: "Make it new.",
+    programs: { claude },
+  });
+  expect(errors).toEqual([]);
+  expect(text).toBe("new");
+  expect(files).toEqual(["a.txt", "person.txt"]);
+  expect(writes).toEqual([
+    "POST /repos/o/r/issues/41/comments",
+    "DELETE /repos/o/r/issues/9/labels/forge%3Ablocked",
+  ]);
+  expect(JSON.stringify(bodies[0])).toContain("It is new now.");
 }, 60_000);
 
 it("AC1 AC2 AC4 AC5 updates the proof of an earlier run on the pull request", async () => {

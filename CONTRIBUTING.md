@@ -1,0 +1,55 @@
+# Contributing
+
+Thank you for helping. Open an [issue](https://github.com/albertocanojaen/forge/issues) before a larger change, so that nobody works for nothing. Report a security problem [in private](SECURITY.md), and not in an issue.
+
+## Set up
+
+You need Node 24, pnpm and Git.
+
+```sh
+pnpm install
+pnpm test src/core/criteria.test.ts   # one file, while you work
+pnpm check                            # types, lint and all tests
+pnpm exec playwright install --with-deps --only-shell chromium   # once, for the next one
+pnpm test:ui                          # the page of forge ui, in a real browser
+```
+
+No test needs a key or costs money. Those with a real agent are skipped.
+
+## Change something
+
+1. Make a branch from `develop`.
+2. Write a test for what changes. When an issue has criteria, put the id in the name of the test, such as `AC2 rejects an actor without write access`.
+3. Follow [AGENTS.md](AGENTS.md). Its rules for code, size and security count for people too.
+4. Run `pnpm check`, and open a pull request to `develop`. Say what changed and how each criterion is proven.
+
+One pull request does one thing, in fewer than about 400 changed lines. A new package needs a reason.
+
+A person reads and merges each pull request. "Squash" goes into `develop`, and a merge commit into `main`.
+
+Your contribution gets the license of this repo, [Apache-2.0](LICENSE).
+
+## Make a release
+
+For the maintainer. What people get is on GitHub and on npm, as `getforge`.
+
+1. In `CHANGELOG.md`, change "Next" to the version, for example `0.1.0-beta.1`. Set the same `version` in `package.json`, and merge both to `develop` and then to `main`.
+2. Push a tag with that version: `git fetch origin && git tag v0.1.0-beta.1 origin/main && git push origin v0.1.0-beta.1`
+3. The workflow Release makes the GitHub release and stages the package on npm. Look at it on npmjs.com under "Staged Packages", and approve it with your second factor. Nobody can install it from npm before that.
+
+A version such as `0.1.0-beta.1` gets the tag `beta` on npm, so people install it with `getforge@beta`. Only a version without such an ending gets `latest`.
+
+### Connect npm (once)
+
+You need an account on npmjs.com with two-factor login, and npm 11.15 or newer. No token goes to GitHub.
+
+1. Take `forge.tgz` from a run of the workflow, or make it with `pnpm pack --out forge.tgz`, and run `npm login`.
+2. Reserve the name: `npm stage publish ./forge.tgz --tag beta`. This makes a public placeholder with the version `0.0.0-stage`. Reject the staged version on npmjs.com, because the real one must come from GitHub.
+3. Allow the workflow to stage, and nothing else:
+
+   ```sh
+   npm trust github getforge --repo albertocanojaen/forge --file release.yml --allow-stage-publish
+   ```
+
+4. Push the tag of a release within two days. After that npm forgets a connection that was never used, and step 3 is needed again.
+5. When it worked, choose "Require two-factor authentication and disallow tokens" in the settings of the package, under "Publishing access".

@@ -18,6 +18,7 @@ import {
   findEnvironments,
   HARNESS_SOURCE,
   INDEX_FILE,
+  isNewest,
   LOCK_FILE,
   parseChoice,
   parseLock,
@@ -136,7 +137,7 @@ export async function harness(options: HarnessOptions): Promise<number> {
         log(`${has ? "*" : " "} ${id.padEnd(14)} ${step}: ${description}${extra}`);
       }
       log(
-        `\nVersion ${index.version}. "*" is in this repo${lock && lock.commit !== catalog.commit ? `, at version ${lock.version}. "forge harness update" takes the newest` : ""}.`,
+        `\nVersion ${index.version}. "*" is in this repo${old && lock && !isNewest({ choice: old, lock }, { source, version: index.version }) ? `, at version ${lock.version}. "forge harness update" takes the newest` : ""}.`,
       );
       return 0;
     }
