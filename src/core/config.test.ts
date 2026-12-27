@@ -2,7 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { BUILT_IN_PROTECTED_PATHS, ConfigError, parseConfig, reviewerOf } from "./config.js";
+import {
+  BUILT_IN_PROTECTED_PATHS,
+  ConfigError,
+  laterAgentOf,
+  parseConfig,
+  reviewerOf,
+} from "./config.js";
 
 const builtIn = [
   ".github/**",
@@ -278,6 +284,30 @@ describe("the reviewer", () => {
       "review.model: write the provider and the model",
     ],
   ])("says what is wrong with %j", (source, problem) => {
+    expect(() => parseConfig(source)).toThrow(problem);
+  });
+});
+
+describe("the later rounds", () => {
+  it("AC1 AC4 of #231 have their own model and effort, or those of the agent", () => {
+    const small = parseConfig("agent: { model: small, max_usd: 3 }");
+    expect(laterAgentOf(small)).toEqual(small.agent);
+    const both = parseConfig(
+      "agent: { model: small, max_usd: 3 }\nreview: true\nlater_rounds: { model: big, effort: high }",
+    );
+    expect(laterAgentOf(both)).toEqual({ ...small.agent, model: "big", effort: "high" });
+    expect(reviewerOf(both)).toEqual(small.agent);
+  });
+
+  it.each([
+    ["later_rounds: {}", 'later_rounds: give it "model", "effort" or both'],
+    ["later_rounds: { effort: extreme }", 'later_rounds.effort: use one of "low"'],
+    ["later_rounds: { max_usd: 9 }", "later_rounds.max_usd: unknown key"],
+    [
+      "agent: { runtime: codex }\nlater_rounds: { model: big }",
+      'later_rounds: only for "runtime: claude-code", because the other agents get one round',
+    ],
+  ])("say what is wrong with %j", (source, problem) => {
     expect(() => parseConfig(source)).toThrow(problem);
   });
 });
