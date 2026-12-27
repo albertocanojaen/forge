@@ -24,7 +24,7 @@ const ISSUES = `query ($owner: String!, $name: String!, $labels: [String!], $sin
     issues(first: ${PAGE}, after: $after, labels: $labels, filterBy: { since: $since }, orderBy: { field: CREATED_AT, direction: ASC }) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title url state createdAt
+        number title url state createdAt body closedAt
         labels(first: 50) { nodes { name } }
         comments(last: 50) { totalCount ${COMMENTS} }
         timelineItems(first: 50, itemTypes: LABELED_EVENT) {
@@ -42,6 +42,8 @@ const pageSchema = inRepository(
       nodes: z.array(
         issueSchema.extend({
           comments: counted,
+          body: z.string().optional(),
+          closedAt: z.string().nullish(),
           timelineItems: z.object({
             nodes: z.array(
               z.object({ createdAt: z.string(), label: z.object({ name: z.string() }) }),
@@ -54,7 +56,11 @@ const pageSchema = inRepository(
 );
 type Issues = NonNullable<NonNullable<z.infer<typeof pageSchema>["data"]>["repository"]>["issues"];
 type Issue = Issues["nodes"][number];
-const mergedSchema = pullSchema.extend({ comments: counted, mergedAt: z.string().nullable() });
+const mergedSchema = pullSchema.extend({
+  comments: counted,
+  mergedAt: z.string().nullable(),
+  closedAt: z.string().nullish(),
+});
 
 /** All stories of a repo with a label of Forge that changed since a time, the oldest first. */
 export async function readHistory(api: Api, repo: string, since: Date): Promise<History> {
@@ -84,15 +90,20 @@ export async function readHistory(api: Api, repo: string, since: Date): Promise<
   const stories: History["stories"] = [];
   for (let start = 0; start < issues.length; start += PAGE) {
     const part = issues.slice(start, start + PAGE);
-    const pulls = await readPulls(api, repo, part, mergedSchema, "mergedAt", "totalCount");
+    const pulls = await readPulls(api, repo, part, mergedSchema, "mergedAt closedAt", "totalCount");
     for (const issue of part) {
       const own = pulls.get(issue.number) ?? [];
       const comments = [issue.comments, ...own.map((one) => one.comments)];
       if (comments.some(({ totalCount, nodes }) => totalCount > nodes.length)) complete = false;
       const first = issue.timelineItems.nodes.find(({ label }) => label.name === READY_LABEL);
-      const merged = own[0]?.mergedAt;
+      const [last] = own;
+      const merged = last?.mergedAt;
       const ms = first && merged ? Date.parse(merged) - Date.parse(first.createdAt) : -1;
-      stories.push({ ...storyOf(issue, issues, own, runs), msToMerge: ms < 0 ? null : ms });
+      stories.push({
+        ...storyOf(issue, issues, own, runs),
+        ...{ msToMerge: ms < 0 ? null : ms, body: issue.body, startedAt: first?.createdAt },
+        finishedAt: merged ?? issue.closedAt ?? last?.closedAt ?? undefined,
+      });
     }
   }
   return { stories, complete };

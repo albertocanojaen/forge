@@ -335,7 +335,10 @@ export const readLimit = async (api: Api, repo: string): Promise<RunLimit> =>
   limitOf((await readRun(api, repo)).config);
 
 /** The `forge.yml` and the Forge that a run would use. Rejects when a run could not start. */
-async function readRun(api: Api, repo: string): Promise<{ config: Config; forge: ForgeSource }> {
+export async function readRun(
+  api: Api,
+  repo: string,
+): Promise<{ config: Config; forge: ForgeSource }> {
   const base = await readBase(api, repo);
   const [forge, source] = await Promise.all([
     forgeSource(api, repo, base.branch),
