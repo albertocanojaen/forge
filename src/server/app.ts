@@ -98,6 +98,12 @@ const settingsSchema = z.strictObject({
         max_steps: z.number(),
         timeout_minutes: z.number(),
       }),
+      z.strictObject({
+        runtime: z.literal("codex"),
+        model: z.string(),
+        max_tokens: z.number(),
+        timeout_minutes: z.number(),
+      }),
     ]),
     app: z.strictObject({
       install: z.string(),

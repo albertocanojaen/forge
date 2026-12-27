@@ -172,11 +172,17 @@ it("AC4 of #179 counts Copilot in credits, from what it reported", async () => {
   expect((await next({ max_per_day: 142 })).why).toContain("count as 43 credits");
 });
 
-it("AC2 of #73 starts nothing with OpenCode, which has no limit in money", async () => {
+it.each([
+  ["opencode", "OpenCode"],
+  ["codex", "Codex"],
+])("AC2 of #73 starts nothing with %s, which has no limit in money", async (runtime, name) => {
   github.issues = [issue(5)];
-  github.config = "agent: { runtime: opencode }\n";
+  github.config = `agent: { runtime: ${runtime} }\n`;
   const { next: none, why } = await next();
-  expect([none, why]).toEqual([undefined, expect.stringContaining("no limit in dollars")]);
+  expect([none, why]).toEqual([
+    undefined,
+    expect.stringContaining(`${name} has no limit in dollars`),
+  ]);
 });
 
 it("AC2 of #73 keeps to the number of open pull requests of Forge", async () => {

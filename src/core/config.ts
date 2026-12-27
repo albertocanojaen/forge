@@ -77,10 +77,17 @@ const agentSchema = z.discriminatedUnion(
       max_steps: z.int().positive().default(60),
       timeout_minutes: timeout,
     }),
+    z.strictObject({
+      runtime: z.literal("codex"),
+      model: text.default("gpt-6.2-sol"),
+      // Without what comes from the cache. Less than this is used up by reading the story.
+      max_tokens: z.int().min(10_000).default(500_000),
+      timeout_minutes: timeout,
+    }),
   ],
   {
     error: ({ code }) =>
-      code === "invalid_union" ? 'use "claude-code", "copilot" or "opencode"' : undefined,
+      code === "invalid_union" ? 'use "claude-code", "copilot", "opencode" or "codex"' : undefined,
   },
 );
 
@@ -113,7 +120,7 @@ const configSchema = z.strictObject({
 
 export type Config = z.infer<typeof configSchema>;
 export type Runtime = Config["agent"]["runtime"];
-export const RUNTIMES: Runtime[] = ["claude-code", "copilot", "opencode"];
+export const RUNTIMES: Runtime[] = ["claude-code", "copilot", "opencode", "codex"];
 
 /** Limits that only another agent has, and what to do about it. */
 const OTHER_LIMITS = new Map([
@@ -125,6 +132,13 @@ const OTHER_LIMITS = new Map([
   ["opencode max_turns", "OpenCode counts steps. Use max_steps"],
   ["opencode max_usd", "OpenCode has no limit in dollars. Use max_steps and timeout_minutes"],
   ["opencode max_credits", 'only for "runtime: copilot". Use max_steps'],
+  ["claude-code max_tokens", 'only for "runtime: codex". Use max_usd and max_turns'],
+  ["copilot max_tokens", 'only for "runtime: codex". Use max_credits'],
+  ["opencode max_tokens", 'only for "runtime: codex". Use max_steps'],
+  ["codex max_turns", "Codex has no limit on turns. Use max_tokens and timeout_minutes"],
+  ["codex max_usd", "Codex has no limit in dollars. Use max_tokens and timeout_minutes"],
+  ["codex max_credits", 'only for "runtime: copilot". Use max_tokens'],
+  ["codex max_steps", 'only for "runtime: opencode". Use max_tokens'],
 ]);
 
 export class ConfigError extends Error {

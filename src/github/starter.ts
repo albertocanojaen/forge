@@ -12,7 +12,8 @@ import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
 
 /** The most that one run may use, together with its AI review when that is on. */
-export type RunLimit = { usd: number } | { credits: number } | { steps: number };
+export type RunLimit =
+  { usd: number } | { credits: number } | { steps: number } | { tokens: number };
 
 export type BacklogIssue = {
   number: number;
@@ -280,5 +281,7 @@ export async function readLimit(api: Api, repo: string): Promise<RunLimit> {
       return { credits: agent.max_credits + tries * half(agent.max_credits, 30) };
     case "opencode":
       return { steps: agent.max_steps + tries * half(agent.max_steps) };
+    case "codex":
+      return { tokens: agent.max_tokens + tries * half(agent.max_tokens) };
   }
 }

@@ -27,6 +27,7 @@ export const AGENT_SECRETS: Record<Runtime, string> = {
   "claude-code": "ANTHROPIC_API_KEY",
   copilot: "COPILOT_GITHUB_TOKEN",
   opencode: "OPENCODE_API_KEY",
+  codex: "OPENAI_API_KEY",
 };
 
 /** How the agent process ended. Everything in it is untrusted. */
@@ -126,7 +127,8 @@ const LIMITS = new Map([
 /** Reads what the agent reported. "ok" still has to become "no_changes" when the patch is empty. */
 export function readAgentExit(exit: AgentExit, agent: Config["agent"]): Ended {
   // The other agents print no number of tokens that Forge has checked.
-  const tokens = agent.runtime === "claude-code" ? claudeTokens(exit) : null;
+  const read = { "claude-code": claudeTokens, codex: codexTokens, copilot: null, opencode: null };
+  const tokens = read[agent.runtime]?.(exit) ?? null;
   return { ...readEnd(exit, agent), used: usedBy(agent, tokens) };
 }
 
@@ -155,6 +157,8 @@ function readEnd(exit: AgentExit, agent: Config["agent"]): Ended {
       return readCopilotExit(exit, agent.max_credits);
     case "opencode":
       return readOpenCodeExit(exit, agent.max_steps);
+    case "codex":
+      return readCodexExit(exit);
   }
 }
 
@@ -284,6 +288,69 @@ function readOpenCodeExit(exit: AgentExit, maxSteps: number): Ended {
       `The agent did not finish (exit code ${exit.exitCode ?? "none"}, last step "${steps.at(-1)?.reason ?? "none"}"). Check the key in OPENCODE_API_KEY and the model name, and run again.\n\n${details.slice(-2_000)}`.trim(),
     ...cost,
   };
+}
+
+// One JSON object per line. Codex has more types of events, which say nothing about the end.
+const codexSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("item.completed"),
+    item: z.object({ type: z.literal("agent_message"), text: z.string() }),
+  }),
+  z.object({
+    type: z.literal("turn.completed"),
+    usage: z.object({
+      /** With what comes from the cache and what goes into it. */
+      input_tokens: z.int().nonnegative(),
+      cached_input_tokens: z.int().nonnegative(),
+      cache_write_input_tokens: z.int().nonnegative().default(0),
+      output_tokens: z.int().nonnegative(),
+    }),
+  }),
+  z.object({ type: z.literal("turn.failed"), error: z.object({ message: z.string() }) }),
+]);
+const codexEvents = ({ stdout }: AgentExit) =>
+  stdout.split("\n").flatMap((line) => codexSchema.safeParse(parseJson(line)).data ?? []);
+
+/** Only a run that ended well says it. */
+function codexTokens(exit: AgentExit): Tokens | null {
+  const turns = codexEvents(exit).flatMap((one) =>
+    one.type === "turn.completed" ? one.usage : [],
+  );
+  return addTokens(
+    turns.map((one) => {
+      const { cached_input_tokens: cacheRead, cache_write_input_tokens: cacheWrite } = one;
+      const input = one.input_tokens - cacheRead - cacheWrite;
+      return input < 0 ? null : { input, output: one.output_tokens, cacheRead, cacheWrite };
+    }),
+  );
+}
+
+/** Codex counts tokens and never says a price, so the cost is not known. */
+function readCodexExit(exit: AgentExit): Ended {
+  const events = codexEvents(exit);
+  const errors = events.flatMap((one) => (one.type === "turn.failed" ? one.error.message : []));
+  const end = (status: AgentRun["status"], summary: string) => ({
+    ...{ status, summary },
+    ...spent(null, false),
+  });
+  if (exit.timedOut || errors.includes("budget reached")) {
+    const limit = exit.timedOut ? "timeout_minutes" : "max_tokens";
+    return end(
+      "limit_reached",
+      `The agent reached the limit agent.${limit}, so its changes are not used. Make the story smaller or raise the limit in forge.yml, and run again.`,
+    );
+  }
+  const answer = events
+    .flatMap((one) => (one.type === "item.completed" ? one.item.text : []))
+    .at(-1)
+    ?.trim();
+  const done = events.at(-1)?.type === "turn.completed";
+  if (exit.exitCode === 0 && done && errors.length === 0 && answer) return end("ok", answer);
+  const details = errors.join("\n") || exit.stderr.trim();
+  return end(
+    "failed",
+    `The agent did not finish (exit code ${exit.exitCode ?? "none"}). Check the key in OPENAI_API_KEY and the model name, and run again.\n\n${details.slice(-2_000)}`.trim(),
+  );
 }
 
 function parseJson(source: string): unknown {
