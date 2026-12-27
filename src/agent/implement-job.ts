@@ -18,7 +18,7 @@ import {
   buildPrompt,
   readAgentExit,
 } from "../core/agent-run.js";
-import { type Config, parseConfig, type Runtime } from "../core/config.js";
+import { type Config, laterAgentOf, parseConfig, type Runtime } from "../core/config.js";
 import { BEFORE, ROUND_FILE, type Round, roundSchema, shareOf } from "../core/rounds.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
@@ -117,7 +117,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     }
     const config = parseConfig(snapshot.readFile("forge.yml"));
     const round = env.data.ROUND ? readRound(folder) : undefined;
-    const limits = limitsOf(config, round);
+    const limits = limitsOf(round ? { ...config, agent: laterAgentOf(config) } : config, round);
     // From `gate` in the first round, when a person sent a message about the earlier work.
     const patchBefore = join(folder, BEFORE, "changes.patch");
     const goesOn = round !== undefined || existsSync(patchBefore);

@@ -13,6 +13,8 @@ const envSchema = z.object({
   FORGE_BUDGET: z.coerce.number().positive(),
   /** How `review` ended, which is "skipped" when the repo did not ask for one. */
   FORGE_REVIEW: z.string().regex(/^[a-z]+$/),
+  /** "true" when `forge.yml` has a stronger setup for the later rounds. From `gate`. */
+  FORGE_STRONGER: z.string().default(""),
   /** Empty in the first round. */
   ROUND: z.string().regex(/^(-[23])?$/),
   GITHUB_OUTPUT: z.string().min(1),
@@ -38,7 +40,7 @@ export function judgeJob({ environment, folder, log }: JudgeOptions): number {
     log(`Error: missing or wrong environment variables: ${names}. Run this in GitHub Actions.`);
     return 1;
   }
-  const { FORGE_BUDGET: budget, FORGE_REVIEW, ROUND, GITHUB_OUTPUT } = env.data;
+  const { FORGE_BUDGET: budget, FORGE_REVIEW, FORGE_STRONGER, ROUND, GITHUB_OUTPUT } = env.data;
   // Code of the agent ran in `verify`, so a file counts only when it is exactly right.
   const read = <T>(path: string, schema: z.ZodType<T>): T | undefined => {
     try {
@@ -51,14 +53,18 @@ export function judgeJob({ environment, folder, log }: JudgeOptions): number {
   const results = read(join("verify", RESULTS_FILE), testResultsSchema);
   const review = read(join("review", REVIEW_FILE), reviewSchema);
   const left = ROUND ? read(join(BEFORE, ROUND_FILE), roundSchema)?.left : budget;
-  const next = nextRound({
+  const judged = nextRound({
     budget,
     left: left ?? 0,
     costs: [costOf(run), ...(FORGE_REVIEW === "skipped" ? [] : [costOf(review)])],
     findings: findingsOf(results, review),
+    stronger: FORGE_STRONGER === "true",
   });
+  // Without the file of the round before, nobody knows what is left.
+  const short = judged === "too_little" && left !== undefined;
+  const next = judged === "too_little" ? undefined : judged;
   if (next) writeFileSync(file, JSON.stringify(next));
-  appendFileSync(GITHUB_OUTPUT, `again=${next !== undefined}\n`);
+  appendFileSync(GITHUB_OUTPUT, `again=${next !== undefined}\n${short ? "short=true\n" : ""}`);
   log(
     next
       ? `The agent works on ${next.findings.length} open points, with $${next.left.toFixed(2)} left.`

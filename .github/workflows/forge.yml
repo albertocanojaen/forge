@@ -97,6 +97,7 @@ jobs:
       budget: ${{ steps.gate.outputs.budget }}
       failure: ${{ steps.explain.outputs.artifact-id }}
       review: ${{ steps.gate.outputs.review }}
+      stronger: ${{ steps.gate.outputs.stronger }}
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -410,6 +411,7 @@ jobs:
       contents: read
     outputs:
       again: ${{ steps.judge.outputs.again }}
+      short: ${{ steps.judge.outputs.short }}
       artifact: ${{ steps.save.outputs.artifact-id }}
     env:
       ROUND: ""
@@ -449,6 +451,7 @@ jobs:
         run: node "$RUNNER_TEMP/forge/dist/cli.js" judge
         env:
           FORGE_BUDGET: ${{ needs.gate.outputs.budget }}
+          FORGE_STRONGER: ${{ needs.gate.outputs.stronger }}
       - id: save
         if: steps.judge.outputs.again == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -532,6 +535,7 @@ jobs:
       contents: read
     outputs:
       again: ${{ steps.judge.outputs.again }}
+      short: ${{ steps.judge.outputs.short }}
       artifact: ${{ steps.save.outputs.artifact-id }}
     env:
       ROUND: "-2"
@@ -615,10 +619,12 @@ jobs:
       - publish
       - verify
       - review
+      - judge
       - implement2
       - publish2
       - verify2
       - review2
+      - judge2
       - implement3
       - publish3
       - verify3
@@ -711,6 +717,7 @@ jobs:
           FORGE_COMMIT: ${{ needs.publish.outputs.commit }}
           FORGE_PULL: ${{ needs.publish.outputs.pull }}
           FORGE_REVIEW: ${{ needs.review.result }}
+          FORGE_SHORT: ${{ needs.judge.outputs.short || needs.judge2.outputs.short }}
           FORGE_RESULTS: ${{ needs.verify.outputs.artifact }}
           FORGE_SCREENSHOTS: ${{ needs.verify.outputs.screenshots }}
           FORGE_ROUND_2: implement=${{ needs.implement2.result }} publish=${{ needs.publish2.result }} verify=${{ needs.verify2.result }} review=${{ needs.review2.result }} commit=${{ needs.publish2.outputs.commit }} pull=${{ needs.publish2.outputs.pull }} results=${{ needs.verify2.outputs.artifact }} screenshots=${{ needs.verify2.outputs.screenshots }}

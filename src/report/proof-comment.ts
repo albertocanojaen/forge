@@ -41,6 +41,8 @@ export type Proof = {
     /** What the last round did not solve. Untrusted text. */
     open: string[];
   };
+  /** When a round with the stronger setup did not start, because too little money was left. */
+  short?: boolean;
   /** The commit that was tested. */
   commit: string;
   runUrl: string;
@@ -111,6 +113,8 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutReview(proof.review),
     aboutRun(proof.run),
     aboutRounds(proof.rounds, limit),
+    proof.short &&
+      "**No stronger round:** something is still open, but less money was left than this round cost, so the stronger setup in `later_rounds` did not start. A person has to look now. To give it more, raise `agent.max_usd` in `forge.yml` or make the story smaller, and run again.",
     aboutStory(proof.costs),
     `Tested commit: ${commit}`,
     links.join(" · "),

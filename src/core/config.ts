@@ -99,10 +99,10 @@ const agentSchema = z.discriminatedUnion(
   },
 );
 
-/** What the reviewer has of its own. The rest, also its limits, comes from `agent`. */
-const reviewerSchema = z.strictObject({
+/** What another run of the same agent has of its own. The rest, also its limits, is of `agent`. */
+const setupSchema = z.strictObject({
   model: text.optional(),
-  effort: z.enum(EFFORTS).optional(),
+  effort: z.enum(EFFORTS, { error: `use one of ${effortNames}` }).optional(),
 });
 
 const fileSchema = z.strictObject({
@@ -128,23 +128,39 @@ const fileSchema = z.strictObject({
     .prefault({}),
   /** A second agent run that judges each criterion. Off by default, because it costs money too. */
   review: z
-    .union([z.boolean(), reviewerSchema], {
+    .union([z.boolean(), setupSchema], {
       error: `use true, false, or only "model" and "effort", where effort is one of ${effortNames}`,
     })
     .default(false),
+  /** A stronger model or effort for the rounds after the first one, which start only when needed. */
+  later_rounds: setupSchema.optional(),
   /** What always holds in this project. A change that breaks one is not published. */
   restrictions: restrictionsSchema.default([]),
 });
 
-const withReviewer = ({ agent, review }: Pick<z.infer<typeof fileSchema>, "agent" | "review">) =>
-  agentSchema.safeParse({ ...agent, ...(typeof review === "object" && review) });
+type Agent = z.infer<typeof agentSchema>;
+const withSetup = (agent: Agent, setup: z.infer<typeof setupSchema> | boolean | undefined) =>
+  agentSchema.safeParse({ ...agent, ...(typeof setup === "object" && setup) });
 
-/** The reviewer must be right for the same agent, because it runs with the same program and key. */
+/** Each setup must be right for the agent, because it runs with the same program and key. */
 const configSchema = fileSchema.superRefine((config, context) => {
-  for (const issue of withReviewer(config).error?.issues ?? []) {
-    const isKey = issue.code === "unrecognized_keys";
-    const path = ["review", ...(isKey ? issue.keys : issue.path)];
-    context.addIssue({ code: "custom", path, message: isKey ? NO_EFFORT : issue.message });
+  const { agent, later_rounds: later } = config;
+  const add = (path: PropertyKey[], message: string) =>
+    context.addIssue({ code: "custom", path, message });
+  for (const key of ["review", "later_rounds"] as const) {
+    if (key === "later_rounds" && agent.runtime !== "claude-code") continue;
+    for (const issue of withSetup(agent, config[key]).error?.issues ?? []) {
+      const isKey = issue.code === "unrecognized_keys";
+      add([key, ...(isKey ? issue.keys : issue.path)], isKey ? NO_EFFORT : issue.message);
+    }
+  }
+  if (later && agent.runtime !== "claude-code") {
+    add(
+      ["later_rounds"],
+      'only for "runtime: claude-code", because the other agents get one round. Remove it',
+    );
+  } else if (later && !later.model && !later.effort) {
+    add(["later_rounds"], 'give it "model", "effort" or both');
   }
 });
 
@@ -175,9 +191,12 @@ const OTHER_SETTINGS = new Map([
 ]);
 
 /** The agent of the review: the one that writes, with what `review` changes. */
-export function reviewerOf(config: Pick<Config, "agent" | "review">): Config["agent"] {
-  return withReviewer(config).data ?? config.agent;
-}
+export const reviewerOf = ({ agent, review }: Pick<Config, "agent" | "review">): Agent =>
+  withSetup(agent, review).data ?? agent;
+
+/** The agent of the rounds after the first one. */
+export const laterAgentOf = (config: Pick<Config, "agent" | "later_rounds">): Agent =>
+  withSetup(config.agent, config.later_rounds).data ?? config.agent;
 
 export class ConfigError extends Error {
   override name = "ConfigError";
@@ -197,6 +216,9 @@ export function parseConfig(source: string | undefined): Config {
     ...configSchema.parse({ agent: { runtime, ...effort } }),
     guardrails: { protected_paths: ["infra/**"] },
     review: runtime !== "claude-code" || { model: "claude-haiku-5-5", effort: "medium" },
+    ...(runtime === "claude-code" && {
+      later_rounds: { model: "claude-opus-5-6", effort: "high" },
+    }),
     restrictions: [
       {
         id: "web-without-database",

@@ -112,8 +112,8 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
       "report",
       expression("always() && github.event.label.name == 'forge:ready'"),
       [
-        ...["build", "gate", "implement", "publish", "verify", "review"],
-        ...["implement2", "publish2", "verify2", "review2"],
+        ...["build", "gate", "implement", "publish", "verify", "review", "judge"],
+        ...["implement2", "publish2", "verify2", "review2", "judge2"],
         ...["implement3", "publish3", "verify3", "review3"],
       ],
     ],
@@ -298,6 +298,7 @@ it("AC2 every job works from the commit that the gate fixed, and none from the c
     earlier: expression("steps.earlier.outputs.artifact-id"),
     failure: expression("steps.explain.outputs.artifact-id"),
     review: expression("steps.gate.outputs.review"),
+    stronger: expression("steps.gate.outputs.stronger"),
   });
   const refs = jobs.flatMap(([name, job]) =>
     job.steps.flatMap(({ uses, with: { ref } }) =>
@@ -410,6 +411,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     FORGE_COMMIT: expression("needs.publish.outputs.commit"),
     FORGE_PULL: expression("needs.publish.outputs.pull"),
     FORGE_REVIEW: expression("needs.review.result"),
+    FORGE_SHORT: expression("needs.judge.outputs.short || needs.judge2.outputs.short"),
     FORGE_RESULTS: expression("needs.verify.outputs.artifact"),
     FORGE_SCREENSHOTS: expression("needs.verify.outputs.screenshots"),
     ...Object.fromEntries(
@@ -445,7 +447,14 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["review", cli("review"), reviewer],
-    ["judge", cli("judge"), { FORGE_BUDGET: expression("needs.gate.outputs.budget") }],
+    [
+      "judge",
+      cli("judge"),
+      {
+        FORGE_BUDGET: expression("needs.gate.outputs.budget"),
+        FORGE_STRONGER: expression("needs.gate.outputs.stronger"),
+      },
+    ],
     ["report", cli("report"), { FORGE_JOBS: results, ...proof, ...token }],
     [
       "report",
@@ -1281,6 +1290,44 @@ it.each<[string, string, Scenario, string[], number]>([
   },
   60_000,
 );
+
+it("AC1 AC2 of #231 works on what is open with the stronger model, and only then", async () => {
+  const run = (first: string) =>
+    runWorkflow({
+      config: "review: true\nagent: { model: small }\nlater_rounds: { model: big, effort: high }\n",
+      programs: {
+        claude: inRounds('fs.writeFileSync("c.txt", "fixed\\n");').replace(
+          "const end =",
+          `const args = process.argv.join(" ");
+const isLater = !fs.existsSync("changes.diff") && prompt.includes("<findings-data>");
+if (args.includes("--model big --effort high") !== isLater) process.exit(1);
+${first}
+const end =`,
+        ),
+      },
+      alone: true,
+    });
+  const [hard, easy] = await Promise.all([
+    run(""),
+    run('if (!fs.existsSync("changes.diff")) fs.writeFileSync("c.txt", "fixed\\n");'),
+  ]);
+  const proof = JSON.stringify(hard.bodies);
+  for (const text of ["result of round 2.", "✅ accepted"]) expect(proof).toContain(text);
+  expect(JSON.stringify(easy.bodies)).toContain("✅ accepted");
+  expect(JSON.stringify(easy.bodies)).not.toContain("Rounds:");
+}, 60_000);
+
+it("AC3 of #231 says in the proof why no stronger round started", async () => {
+  const { bodies } = await runWorkflow({
+    // The first round costs $0.20 of $0.30.
+    config: "review: true\nagent: { max_usd: 0.15 }\nlater_rounds: { model: big }\n",
+    programs: { claude: inRounds("process.exit(1);") },
+    alone: true,
+  });
+  const proof = JSON.stringify(bodies[1]);
+  for (const text of ["❌ not accepted", "**No stronger round:**"]) expect(proof).toContain(text);
+  expect(proof).not.toContain("Rounds:");
+}, 60_000);
 
 it("AC2 of #18 posts no old proof when the tests of a later round stop", async () => {
   const { writes, bodies } = await runWorkflow({
