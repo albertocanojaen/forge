@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AgentGuide, AgentModel, AgentPreset } from "../../../../src/core/agent-guide.js";
-import { Field, Group, Input, Select } from "../components/form.js";
+import { Card, Field, Group, Input, Select } from "../components/form.js";
 import { Code } from "../components/parts.js";
 
 type Runtime = keyof AgentGuide;
@@ -87,22 +87,14 @@ export function AgentFields({
       <Group title="Start from">
         <div className="grid grid-cols-3 gap-4 @max-md:grid-cols-1">
           {presets.map((preset) => (
-            <label
+            <Card
               key={preset.name}
-              className="flex items-start gap-3 border border-edge px-4 py-3 has-checked:border-ink has-checked:bg-soft"
-            >
-              <input
-                type="radio"
-                name="preset"
-                className="mt-0.5"
-                checked={isSame(draft, preset)}
-                onChange={() => onChange(presetOf(preset))}
-              />
-              <span className="min-w-0">
-                <span className="block font-[650]">{preset.name}</span>
-                <span className="block text-quiet">{preset.about}</span>
-              </span>
-            </label>
+              name="preset"
+              title={preset.name}
+              about={preset.about}
+              checked={isSame(draft, preset)}
+              onChange={() => onChange(presetOf(preset))}
+            />
           ))}
         </div>
         {isOwn && <p className="text-quiet">These are your own values.</p>}

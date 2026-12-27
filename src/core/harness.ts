@@ -25,10 +25,10 @@ const environment = z.enum(Object.keys(ENVIRONMENTS) as [Environment, ...Environ
 export const LEVELS = {
   economy: {
     name: "Economy",
-    about: "Small and clear work, on the cheapest models that can do it",
+    about: "Small and clear work, on cheap models",
   },
   balanced: { name: "Balanced", about: "Most work" },
-  thorough: { name: "Thorough", about: "Difficult work, on the most capable models" },
+  thorough: { name: "Thorough", about: "Difficult work, on strong models" },
 } as const;
 export type Level = keyof typeof LEVELS;
 const level = z.enum(Object.keys(LEVELS) as [Level, ...Level[]]);
@@ -68,6 +68,10 @@ const fileSchema = z
 const levelFileSchema = fileSchema.refine(({ merge }) => !merge, {
   error: "a level can only have whole files",
 });
+/** What a level gives an agent, in the words of the program. Only for people to read. */
+const setupSchema = z.object({ model: z.string().max(100), effort: z.string().max(20) });
+const agentSchema = z.object({ id, levels: z.partialRecord(level, setupSchema) });
+export type AgentSetup = z.infer<typeof agentSchema>;
 const indexSchema = z.object({
   format: z.literal(1),
   version: z.string().max(40),
@@ -84,6 +88,7 @@ const indexSchema = z.object({
           optional: z.array(z.object({ id, files: z.array(fileSchema) })),
           /** Each file is instead of the one in `files` with the same path, or one more. */
           levels: z.partialRecord(level, z.array(levelFileSchema)).default({}),
+          agents: z.array(agentSchema).default([]),
           notes: z.array(z.string()),
         }),
       ),

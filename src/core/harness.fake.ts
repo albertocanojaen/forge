@@ -56,6 +56,16 @@ export function fakeCatalog({
             ]),
             ...(levels && {
               levels: { economy: save(agent("small")), thorough: save(agent("big")) },
+              agents: [
+                {
+                  id: "reader",
+                  levels: {
+                    economy: { model: "small", effort: "low" },
+                    balanced: { model: "middle", effort: "medium" },
+                    thorough: { model: "big", effort: "high" },
+                  },
+                },
+              ],
             }),
           },
           opencode,
