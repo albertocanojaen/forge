@@ -36,6 +36,8 @@ let github: {
   running: boolean;
   /** No story has started. */
   empty?: boolean;
+  /** What run 71 cost, and when it started. */
+  spent?: { at: string; usd: number };
   /** The stories that Insights counts, by the days that it asks for. */
   past?: (days: number) => ReturnType<typeof pastStory>[];
   /** With this, one more story waits for issue 29. */
@@ -203,8 +205,8 @@ const answer: typeof fetch = async (address, init) => {
       path: ".github/workflows/forge.yml",
       status: github.running ? "in_progress" : "completed",
       conclusion: github.running ? null : "success",
-      created_at: "2026-01-03T00:00:00Z",
-      run_started_at: "2026-01-03T00:00:00Z",
+      created_at: github.spent?.at ?? "2026-01-03T00:00:00Z",
+      run_started_at: github.spent?.at ?? "2026-01-03T00:00:00Z",
       run_attempt: 1,
     };
     return Response.json({ workflow_runs: [run] });
@@ -245,11 +247,24 @@ const answer: typeof fetch = async (address, init) => {
     ];
     return Response.json({ data: { repository: { issues: { nodes } } } });
   }
+  if (github.spent && variables.since) {
+    const cost = { run: 71, attempt: 1, usd: github.spent.usd, whole: true };
+    const comment = { author: bot, body: `x\n\n${writeCosts([cost])}` };
+    const story = {
+      ...issue(1, "Say when the cart is empty"),
+      ...{ comments: { nodes: [comment], totalCount: 1 }, timelineItems: { nodes: [] } },
+    };
+    const issues = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [story] };
+    return Response.json({ data: { repository: { issues } } });
+  }
   if (github.past && variables.since) {
     const days = Math.round((Date.now() - Date.parse(variables.since)) / 86_400_000);
     const nodes = github.past(days);
     const issues = { pageInfo: { hasNextPage: false, endCursor: null }, nodes };
     return Response.json({ data: { repository: { issues } } });
+  }
+  if (github.spent && query.includes("mergedAt")) {
+    return Response.json({ data: { repository: { i1: { nodes: [] } } } });
   }
   if (github.past && query.includes("mergedAt")) {
     const merged = {
@@ -1849,4 +1864,31 @@ test("AC1 AC3 AC4 of #216 counts the own sessions only after a yes", async ({ pa
   await page.getByRole("button", { name: "Switch off" }).click();
   await expect(page.getByRole("button", { name: "Count my sessions" })).toBeVisible();
   await expect(models).toHaveCount(0);
+});
+
+test("AC1 AC2 of #217 shows the budget of the month, and warns before a start", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  github.spent = { at: new Date().toISOString(), usd: 8.5 };
+  await page.goto(`${url}#/groups/new`);
+  await page.getByLabel("Name").fill("Client");
+  await page.getByLabel("Budget for a month, in dollars").fill("10");
+  await page.getByLabel("o/shop").check();
+  await page.getByRole("button", { name: "Save group" }).click();
+  const main = page.getByRole("main");
+  await main.getByRole("link", { name: "Insights" }).click();
+  await expect(main).toContainText("Budget of Client this month");
+  await expect(main).toContainText("about $8.50spent by runs");
+  await expect(main).toContainText("about $1.50left");
+
+  // Also on the page of the repo alone, before the start.
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: /^Read/ }).click();
+  await expect(page.getByRole("button", { name: "Start 1 run" })).toBeEnabled();
+  await expect(main).toContainText(
+    "Most of the budget of Client for this month is spent: about $8.50 of $10.00, with about $1.50 left.",
+  );
 });

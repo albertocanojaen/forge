@@ -22,6 +22,8 @@ export const workspaceSchema = z.object({
   repos: z.array(repoName).default([]),
   /** How many runs may go on at once. */
   parallel: z.int().min(1).max(20).default(2),
+  /** Dollars for the runs of a month. Without it there is no limit. */
+  budget: z.number().positive().max(1_000_000).optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 

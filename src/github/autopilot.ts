@@ -1,18 +1,14 @@
 import { z } from "zod";
-import {
-  type Autopilot,
-  type AutopilotRun,
-  dayBefore,
-  failedTwice,
-  spentIn,
-} from "../core/autopilot.js";
+import { type Autopilot, dayBefore, failedTwice, spentIn } from "../core/autopilot.js";
 import { CREDITS_PER_USD } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { CAN_WRITE, READY_LABEL } from "../core/gate.js";
 import { type Api, NoAccessError } from "./api.js";
 import { openBlockers } from "./blockers.js";
-import { digestOf, judge, readLimit } from "./starter.js";
-import { isForge, readStories, runSchema } from "./stories.js";
+import { readBudget } from "./budget.js";
+import { readRunsAfter, withCosts } from "./paid-runs.js";
+import { digestOf, type Group, judge, readLimit } from "./starter.js";
+import { readStories } from "./stories.js";
 
 /** A story that a run can start on, with the text that was judged. */
 export type NextStory = { number: number; title: string; digest: string };
@@ -44,14 +40,8 @@ const pullsSchema = z.array(
     head: z.object({ ref: z.string(), repo: z.object({ full_name: z.string() }).nullable() }),
   }),
 );
-const runsSchema = z.object({
-  workflow_runs: z.array(
-    runSchema.extend({ run_attempt: z.int().positive(), run_started_at: z.string() }),
-  ),
-});
 const milestonesSchema = z.array(z.object({ number: z.int().positive(), title: z.string() }));
 const PAGE = 100;
-const MAX_PAGES = 10;
 
 /**
  * The next story that the service may start, or why there is none. Only reads, so the page can show
@@ -61,6 +51,7 @@ export async function decide(
   api: Api,
   { repo, goal, max_per_day, max_open_pulls, since, stopped, approved }: Autopilot,
   now: number,
+  group: Group,
 ): Promise<Decision> {
   const no = (why: string, more: Partial<Decision> = {}) => ({ why, unapproved: [], ...more });
   const FAILED =
@@ -70,7 +61,7 @@ export async function decide(
   const [limit, stories, runs, pulls] = await Promise.all([
     readLimit(api, repo),
     readStories(api, repo),
-    readRuns(api, repo, Math.min(dayBefore(now), Date.parse(since))),
+    readRunsAfter(api, repo, Math.min(dayBefore(now), Date.parse(since))),
     api.get(`repos/${repo}/pulls?state=open&per_page=${PAGE}`, pullsSchema),
   ]);
   if ("steps" in limit || "tokens" in limit) {
@@ -80,15 +71,7 @@ export async function decide(
   }
   const inDollars = "usd" in limit;
   const costs = stories.flatMap((story) => story.costs);
-  const all = runs.map(
-    (run): AutopilotRun => ({
-      startedAt: run.run_started_at,
-      attempts: run.run_attempt,
-      ended: run.status === "completed",
-      good: run.conclusion === "success",
-      costs: costs.filter((cost) => run.html_url.endsWith(`/actions/runs/${cost.run}`)),
-    }),
-  );
+  const all = withCosts(runs, costs);
   if (failedTwice(all, since)) return no(FAILED, { stopped: true });
 
   // Before the limits, so that a person sees what waits for them in any case.
@@ -123,6 +106,13 @@ export async function decide(
       `${branches.length} pull requests of Forge are open, and the limit is ${max_open_pulls}. Merge or close one.`,
     );
   }
+  // It can be the money of other repos too, so it counts before the limit for a day.
+  const budget = await readBudget(api, group, now);
+  if (budget?.state === "spent") {
+    return wait(
+      `The budget of ${budget.group} for this month is spent: ${budget.spent} of ${budget.limit}. Raise it in the group, or start stories by hand.`,
+    );
+  }
   const rate = inDollars ? 1 : CREDITS_PER_USD;
   const full = inDollars ? limit.usd : limit.credits;
   const money = (amount: number) =>
@@ -154,23 +144,6 @@ export async function decide(
     ready.length > 0
       ? `Every story that is left in ${goal} waits for another one (${ready.length}).`
       : `No story in ${goal} is ready to start.`,
-  );
-}
-
-/** The runs of Forge that began after a time. Rejects when there are too many to count. */
-async function readRuns(api: Api, repo: string, after: number) {
-  const all: z.infer<typeof runsSchema>["workflow_runs"] = [];
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const path = `repos/${repo}/actions/runs?event=issues&per_page=${PAGE}&page=${page}`;
-    const { workflow_runs: runs } = await api.get(path, runsSchema);
-    all.push(...runs);
-    const last = runs.at(-1);
-    if (runs.length < PAGE || !last || Date.parse(last.created_at) < after) {
-      return all.filter(isForge);
-    }
-  }
-  throw new ExplainedError(
-    "There are too many runs to count what they cost, so nothing starts by itself. Start it again to count from now, or start stories by hand.",
   );
 }
 
