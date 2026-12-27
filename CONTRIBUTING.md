@@ -43,8 +43,15 @@ A version such as `0.1.0-beta.1` gets the tag `beta` on npm, so people install i
 
 You need an account on npmjs.com with two-factor login, and npm 11.15 or newer. No token goes to GitHub.
 
-1. Take `forge.tgz` from a run of the workflow, or make it with `pnpm pack --out forge.tgz`, and run `npm login`.
-2. Reserve the name: `npm stage publish ./forge.tgz --tag beta`. This makes a public placeholder with the version `0.0.0-stage`. Reject the staged version on npmjs.com, because the real one must come from GitHub.
+1. Run `npm login`.
+2. Reserve the name with an empty version, from a new folder:
+
+   ```sh
+   echo '{ "name": "getforge", "version": "0.0.1-reserve.0" }' > package.json
+   npm stage publish --tag reserve
+   ```
+
+   This makes a public placeholder with the version `0.0.0-stage`. Neither approve nor reject the staged version now. When it is the only one and you reject it, npm removes the package, and nobody can use the name for 24 hours.
 3. Allow the workflow to stage, and nothing else:
 
    ```sh
@@ -52,4 +59,5 @@ You need an account on npmjs.com with two-factor login, and npm 11.15 or newer. 
    ```
 
 4. Push the tag of a release within two days. After that npm forgets a connection that was never used, and step 3 is needed again.
-5. When it worked, choose "Require two-factor authentication and disallow tokens" in the settings of the package, under "Publishing access".
+5. Approve the version that came from GitHub, and reject `0.0.1-reserve.0` only after that.
+6. When it worked, choose "Require two-factor authentication and disallow tokens" in the settings of the package, under "Publishing access".

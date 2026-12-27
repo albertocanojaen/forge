@@ -2,7 +2,9 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Next
+## 0.1.0-beta.2
+
+To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.
 
 ### New
 
@@ -10,13 +12,6 @@ What changed for people who use Forge, the newest first. The release takes its n
 - **A budget for a month.** A group of repos can have one. Insights shows what is left, the page warns you before a start when 80% is spent, and no story starts by itself when all of it is.
 - **Your own sessions.** Insights can count the tokens of your sessions of Claude Code for a repo, by model and week. It is off until you switch it on. Forge then reads their logs on this computer, and takes only numbers, models and times.
 - **A model for the reviewer.** `review: { model: claude-haiku-5-5, effort: medium }` in `forge.yml` gives the reviewer its own model and effort. `review: true` works as before, and a story still costs at most the same.
-
-## 0.1.0-beta.1
-
-To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.
-
-### New
-
 - **Codex.** `agent: { runtime: codex }` with the secret `OPENAI_API_KEY`. The workflow of your repo has to pass this secret on. Codex has no shell here, and one round, like Copilot and OpenCode. It has not been tried with a paid model yet, so please say how it goes.
 - **Insights.** A page for each repo and each group shows what was merged, what one merged story cost and how much was proven in the first round, by kind of work and by model. It reads only GitHub, and sends nothing.
 - Each comment of Forge about a run keeps, in a hidden line, which agent and model worked in each round, its tokens, its cost and how many criteria the tests proved. Runs from before this version do not have it.
