@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import { parseConfig } from "../core/config.js";
+import { writeCosts } from "../core/cost.js";
+import { type RunRecord, writeRecords } from "../core/run-record.js";
 import { createApi } from "./api.js";
 import { fakeBlockers } from "./blockers.fake.js";
 import { fakeRepo } from "./repo.fake.js";
@@ -17,11 +19,13 @@ function setUp(
     files = READY as Record<string, string>,
     late = false,
     staging = undefined as string | undefined,
+    past = [] as object[],
   } = {},
 ) {
   const repo = fakeRepo(files);
   const calls: string[] = [];
   const comments: string[] = [];
+  const reads: string[] = [];
   const working = new Set<number>();
   const send: typeof fetch = async (address, init) => {
     const url = String(address);
@@ -44,6 +48,11 @@ function setUp(
           );
         const known = { open: named(false), closed: named(true) };
         return Response.json(fakeBlockers(variables, known));
+      }
+      if (variables.since) {
+        const pageInfo = { hasNextPage: false, endCursor: null };
+        reads.push(variables.since);
+        return Response.json({ data: { repository: { issues: { pageInfo, nodes: past } } } });
       }
       if (query.includes("states: OPEN"))
         return Response.json({ data: { repository: { issues: { nodes } } } });
@@ -111,7 +120,7 @@ function setUp(
   const wait = (ms: number) => {
     time += ms;
   };
-  return { starter, group, start, issues, calls, comments, working, wait };
+  return { starter, group, start, issues, calls, comments, reads, working, wait };
 }
 const story = (title: string, labels: string[] = [], body = STORY): Issue => ({
   title,
@@ -325,4 +334,54 @@ it("AC2 AC4 of #243 starts nothing with a choice that the run would not take", a
     expect(result?.error).toContain(why);
     expect(calls).toEqual([]);
   }
+});
+
+it("AC1 of #244 learns from the finished stories, and reads them once for several looks", async () => {
+  const past = Array.from({ length: 20 }, (_, i) => {
+    const run = i + 1;
+    const model = i < 10 ? "claude-haiku-5-5" : "claude-sonnet-5-6";
+    const usd = i < 10 ? 0.1 : 0.5;
+    const record: RunRecord = {
+      ...{ run, attempt: 1, round: 1, job: "implement", status: "ok", ms: null },
+      used: { runtime: "claude-code", model, effort: i < 10 ? "medium" : null, tokens: null },
+      ...{ usd, whole: true, proven: 5, criteria: 5 },
+    };
+    const body = `x\n\n${writeRecords([record])}\n\n${writeCosts([{ run, attempt: 1, usd, whole: true }])}`;
+    const author = { __typename: "Bot", login: "github-actions" };
+    return {
+      ...{ number: 100 + i, title: `Old ${i}`, url: `https://github.com/o/r/issues/${100 + i}` },
+      ...{ state: "CLOSED", createdAt: "2026-01-01T00:00:00Z" },
+      labels: { nodes: [{ name: "forge:ready" }, { name: "bug" }] },
+      comments: { totalCount: 1, nodes: [{ author, body }] },
+      timelineItems: { nodes: [] },
+    };
+  });
+  const criteria = [1, 2, 3, 4, 5].map((n) => `- AC${n}: x`).join("\n");
+  const large = story("Large", ["bug"], `## Acceptance criteria\n\n${criteria}`);
+  const { starter, group, reads, wait } = setUp({ 1: large }, { files: TAKES, past });
+  const look = async () =>
+    (await starter.backlog(group)).repos[0]?.issues[0]?.suggestions?.byKind.bug;
+  // The fixed rules alone would call this one not small.
+  expect(await look()).toMatchObject({
+    level: "economy",
+    reason: expect.stringContaining("the cheaper setup solved 10 of 10 in the first round"),
+  });
+  await look();
+  expect(reads).toHaveLength(1);
+  wait(10 * 60_000);
+  await look();
+  expect(reads).toHaveLength(2);
+});
+
+it("AC1 of #244 puts the kind that a person picked on the issue, so that it counts later", async () => {
+  const issues = { 1: story("Show it"), 2: story("x", ["bug"]) };
+  const { start, starter, group, calls } = setUp(issues, { files: TAKES });
+  const { requests } = await start(1, 2);
+  await starter.start(
+    requests.map((one) => ({ ...one, kind: "docs" as const })),
+    () => group,
+  );
+  expect(calls).toEqual(["POST issues/1/labels", "POST issues/1/labels", "POST issues/2/labels"]);
+  expect(issues[1].labels).toEqual(["documentation", "forge:ready"]);
+  expect(issues[2].labels).toEqual(["bug", "forge:ready"]);
 });
