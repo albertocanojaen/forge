@@ -61,7 +61,7 @@ export function StoriesView({ stories, showRepo = false }: Props) {
   );
 }
 
-const Figure = ({ value, children }: { value: ReactNode; children: ReactNode }) => (
+export const Figure = ({ value, children }: { value: ReactNode; children: ReactNode }) => (
   <div className="border-line py-3.5 pr-4 pl-5 not-first:border-l first:pl-0 @max-md:odd:border-l-0 @max-md:odd:pl-0">
     <div className="type-question tracking-normal">{value}</div>
     <span className="text-quiet">{children}</span>

@@ -24,6 +24,7 @@ import { GroupFormPage } from "./groups/group-form.js";
 import { GroupPage, GroupStories } from "./groups/group-page.js";
 import { HarnessPage } from "./harness/harness-page.js";
 import { HealthPage } from "./health/health-page.js";
+import { GroupInsights, InsightsPage } from "./insights/insights-view.js";
 import { ADD_REPO, groupLink, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
 import { AddRepoPage } from "./new/add-repo-page.js";
@@ -188,6 +189,11 @@ const routeTree = root.addChildren([
       />
     </GroupPage>
   )),
+  groupScreen("/g/$group/insights", ({ name }) => (
+    <GroupPage name={name} view="insights">
+      {(repos) => <GroupInsights name={name} repos={repos} />}
+    </GroupPage>
+  )),
   groupScreen("/g/$group/edit", GroupFormPage),
   repoRoute.addChildren([
     screen("/", StoriesPage),
@@ -196,6 +202,7 @@ const routeTree = root.addChildren([
     )),
     screen("backlog", BacklogPage),
     screen("pulls", PullsPage),
+    screen("insights", InsightsPage),
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
     partScreen("files/$", ({ repo, part }) => <FilePage key={part} repo={repo} path={part} />),

@@ -11,9 +11,14 @@ import { StoriesView } from "../repo/stories-view.js";
 const TABS = [
   ["", "Stories"],
   ["backlog", "Backlog"],
+  ["insights", "Insights"],
 ] as const;
 
-type Props = { name: string; view: string; children: ReactNode };
+type Props = {
+  name: string;
+  view: string;
+  children: ReactNode | ((repos: string[]) => ReactNode);
+};
 
 /** Some repos that share a limit. The server calls them a workspace. */
 export function GroupPage({ name, view, children }: Props) {
@@ -45,6 +50,8 @@ export function GroupPage({ name, view, children }: Props) {
             <a href={groupLink(name, "edit")}>Choose repos</a>
           </Button>
         </Empty>
+      ) : typeof children === "function" ? (
+        children(repos)
       ) : (
         children
       )}
