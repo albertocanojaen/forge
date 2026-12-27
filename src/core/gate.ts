@@ -47,6 +47,8 @@ export type GateResult =
       runtime: Runtime;
       review: boolean;
       budget?: number | undefined;
+      /** When the later rounds have a setup of their own. */
+      stronger: boolean;
       goOn: boolean;
     }
   | { allowed: false; reason: string };
@@ -99,9 +101,10 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   let runtime: Runtime;
   let review: boolean;
   let budget: number | undefined;
+  let stronger: boolean;
   try {
     const base = await findBase(input);
-    ({ baseBranch, runtime, review, budget } = base);
+    ({ baseBranch, runtime, review, budget, stronger } = base);
     workItem = parseWorkItem({
       issue: issue.number,
       title: issue.title,
@@ -144,10 +147,11 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   const problem = openPullsProblem(pulls, branch, baseBranch);
   if (problem) return refuse(`Forge did not start. ${problem}`);
   const goOn = pulls.length > 0 && messagesIn(issue.body ?? "").length > 0;
-  return { allowed: true, workItem, baseBranch, runtime, review, budget, goOn };
+  return { allowed: true, workItem, baseBranch, runtime, review, budget, stronger, goOn };
 }
 
-const agentOf = ({ agent, review }: Config) => ({
+const agentOf = ({ agent, review, later_rounds }: Config) => ({
+  stronger: later_rounds !== undefined,
   runtime: agent.runtime,
   review: review !== false,
   budget: agent.runtime === "claude-code" ? budgetOf(agent.max_usd, review !== false) : undefined,

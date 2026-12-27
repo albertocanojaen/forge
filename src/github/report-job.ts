@@ -35,6 +35,8 @@ const envSchema = z.object({
     .string()
     .regex(/^[a-z]*$/)
     .optional(),
+  /** "true" when `judge` started no stronger round, because too little money was left. */
+  FORGE_SHORT: z.string().default(""),
   /** From `publish`, so empty when the run stopped before its end. */
   FORGE_COMMIT: z.string().regex(/^([0-9a-f]{40}([0-9a-f]{24})?)?$/),
   FORGE_PULL: z.string().regex(/^([1-9]\d*)?$/),
@@ -245,6 +247,7 @@ async function postProof(
       },
     }),
     review,
+    short: environment.FORGE_SHORT === "true",
     costs: mergeCosts([...earlier.flatMap(readCosts), cost]),
     records: mergeRecords([...earlier.flatMap(readRecords), ...records]),
     criteria: workItem.criteria,

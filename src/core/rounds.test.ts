@@ -29,9 +29,10 @@ it("AC3 shares one budget, and gives the first round what a run could cost befor
   const findings = ["This test failed: x"];
   const second = nextRound({ budget: 10, left: 10, costs: [cost(3), cost(1)], findings });
   expect(second).toEqual({ left: 6, findings });
-  expect(roundSchema.parse(second)).toEqual(second);
-  const left = second?.left ?? 0;
-  expect(nextRound({ budget: 10, left, costs: [cost(3), cost(2)], findings })?.left).toBe(1);
+  const { left } = roundSchema.parse(second);
+  expect(nextRound({ budget: 10, left, costs: [cost(3), cost(2)], findings })).toEqual({
+    ...{ left: 1, findings },
+  });
   expect(nextRound({ budget: 10, left, costs: [cost(3), cost(2.5)], findings })).toBeUndefined();
 });
 
@@ -39,4 +40,16 @@ it("AC3 starts no round when a cost is unknown, or when nothing is open", () => 
   const all = { budget: 10, left: 10 };
   expect(nextRound({ ...all, costs: [cost(1, false)], findings: ["x"] })).toBeUndefined();
   expect(nextRound({ ...all, costs: [cost(1)], findings: [] })).toBeUndefined();
+});
+
+it("AC2 AC3 AC4 of #231 starts a stronger round only for open points, and with enough money", () => {
+  const judge = (spent: number, stronger: boolean, findings = ["x"], whole = true) =>
+    nextRound({ budget: 10, left: 10, costs: [cost(spent, whole)], findings, stronger });
+  expect(judge(5, true)).toEqual({ left: 5, findings: ["x"] });
+  expect(judge(5.1, true)).toBe("too_little");
+  expect(judge(5.1, false)).toMatchObject({ findings: ["x"] });
+  expect(judge(9.5, false)).toBeUndefined();
+  expect(judge(1, true, [])).toBeUndefined();
+  expect(judge(9, true, [])).toBeUndefined();
+  expect(judge(9, true, ["x"], false)).toBeUndefined();
 });

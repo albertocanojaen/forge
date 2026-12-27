@@ -46,13 +46,21 @@ type Judged = {
   /** Of the agent and the reviewer in this round. */
   costs: Cost[];
   findings: string[];
+  /** When the next round has a stronger setup, which costs more. */
+  stronger?: boolean;
 };
 
-/** The next round, or `undefined` when a person has to look now. */
-export function nextRound({ budget, left, costs, findings }: Judged): Round | undefined {
+/**
+ * The next round, or `undefined` when a person has to look now. "too_little" when only the money for
+ * a stronger round is missing: it needs at least what this round cost.
+ */
+export function nextRound(judged: Judged): Round | "too_little" | undefined {
+  const { budget, left, costs, findings, stronger = false } = judged;
   const { usd, whole } = addCosts(costs);
   // When nobody knows the whole cost, it could have been all of it.
   const rest = whole ? left - usd : 0;
-  if (findings.length === 0 || rest < budget * SMALLEST) return undefined;
+  if (findings.length === 0 || !whole) return undefined;
+  if (stronger && rest < Math.max(usd, budget * SMALLEST)) return "too_little";
+  if (rest < budget * SMALLEST) return undefined;
   return { left: rest, findings: findings.slice(0, 100) };
 }

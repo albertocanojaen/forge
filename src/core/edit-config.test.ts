@@ -92,3 +92,12 @@ it("keeps the model of the reviewer, but not for another agent", () => {
   const { agent: codex } = parseConfig("agent: { runtime: codex }");
   expect(parseConfig(editConfig(source, { agent: codex, app })).review).toBe(true);
 });
+
+it("AC4 of #231 keeps the stronger setup, but not for an agent with one round", () => {
+  const source = "agent:\n  max_usd: 2\nlater_rounds: { effort: high } # hard ones\n";
+  const { agent, app } = parseConfig(source);
+  const same = editConfig(source, { agent: { ...agent, model: "claude-haiku-5-5" }, app });
+  expect(same).toContain("later_rounds: { effort: high } # hard ones");
+  const { agent: codex } = parseConfig("agent: { runtime: codex }");
+  expect(editConfig(source, { agent: codex, app })).not.toContain("later_rounds");
+});

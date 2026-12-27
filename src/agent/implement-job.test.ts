@@ -458,3 +458,20 @@ it("AC1 of #230 keeps the model and effort of the agent when the reviewer has ot
   expect(seen.args.join(" ")).toContain("--model some-model --effort high ");
   expect(seen.args).not.toContain("small-model");
 });
+
+it("AC1 AC4 of #231 gives only a later round the stronger setup, with its limits as before", async () => {
+  const agent = "agent: { model: small, effort: low, max_usd: 4 }\n";
+  writeFileSync(inCheckout("forge.yml"), `${agent}later_rounds: { model: big, effort: high }\n`);
+  commit();
+  const first = await implement(`fs.writeFileSync("a.txt", "first\\n"); ${report()}`);
+  expect(first.seen.args.join(" ")).toContain("--model small --effort low ");
+  mkdirSync(inRoot("before"));
+  writeFileSync(inRoot("before/changes.patch"), readFileSync(inRoot("changes.patch")));
+  writeFileSync(inRoot("before/round.json"), JSON.stringify({ left: 3, findings: ["x"] }));
+  git("reset", "--quiet", "--hard");
+  const { seen, run } = await implement(report(), undefined, { ROUND: "-2" });
+  expect(seen.args.join(" ")).toContain("--model big --effort high ");
+  expect(seen.args[seen.args.indexOf("--max-budget-usd") + 1]).toBe("3");
+  expect(run.used).toMatchObject({ model: "big", effort: "high" });
+  expect(readFileSync(inCheckout("a.txt"), "utf8")).toBe("first\n");
+});

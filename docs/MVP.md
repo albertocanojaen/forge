@@ -165,6 +165,7 @@ When tests fail or the reviewer does not accept a criterion, the agent works on 
 
 - It starts from its own earlier changes, and gets the story and only what is still open.
 - All rounds share one budget: `max_usd`, or twice that with a review. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
+- With `later_rounds: { model: claude-opus-5-6, effort: high }` the first round can be a cheap one, and only what it did not solve goes to the stronger model. The reviewer stays the same. Such a round starts only when at least as much money is left as the round before it cost. Otherwise the proof says so.
 - There is no further round when the cost of one is not known completely, when less than a tenth of the budget is left, or when there are no test results. Only Claude Code has a limit in dollars, so the other agents get one round.
 - The jobs of a later round are `implement2`, `publish2` and so on, with the same steps, permissions and keys. When one stops before it pushes, the proof is about the round before it and says so.
 - After the last round the proof lists what is still open, and a person decides.
@@ -189,6 +190,7 @@ app:
 guardrails:
   protected_paths: []             # added to the built-in list
 review: false                     # true, or a model and effort: a second agent judges each criterion; costs money too
+# later_rounds: { model: …, effort: … }   # a stronger setup for the rounds after the first one
 restrictions: []                  # what always holds; see "Restrictions"
 ```
 

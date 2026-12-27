@@ -257,3 +257,10 @@ it("AC3 of #230 gives a story the same budget when the reviewer has its own mode
   expect(await on("{ model: claude-opus-5-6 }")).toMatchObject({ review: true, budget: 6 });
   expect(await on("false")).toMatchObject({ review: false, budget: 3 });
 });
+
+it("AC1 AC4 of #231 says if the later rounds have a stronger setup, with the same budget", async () => {
+  const on = async (config: string) => (await gate(eventWith(), files(config))).result;
+  expect(await on("version: 1")).toMatchObject({ stronger: false, budget: 5 });
+  const stronger = "later_rounds: { model: claude-opus-5-6 }";
+  expect(await on(stronger)).toMatchObject({ stronger: true, budget: 5 });
+});
