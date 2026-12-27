@@ -94,7 +94,12 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
     setChosen(next);
     setPreview({});
   };
-  const wish = { base, commit, choice: { source, environments: programs, bundles: chosen } };
+  // Only the terminal and the file can change it, so it must not get lost here.
+  const level = installed?.choice.source === source ? installed.choice.level : undefined;
+  const wish = {
+    ...{ base, commit },
+    choice: { source, environments: programs, bundles: chosen, ...(level && { level }) },
+  };
   const show = async () => {
     setPreview({ busy: true });
     try {

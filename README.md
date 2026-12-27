@@ -87,6 +87,7 @@ The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge
 forge harness                                # choose step by step
 forge harness add review --for claude-code   # or say it in one line
 forge harness update                         # take the newest version
+forge harness sync --level economy           # cheaper models for your agents, when the catalog has levels
 forge harness check                          # for CI: says if a file is missing or was changed
 ```
 

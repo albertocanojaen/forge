@@ -1695,6 +1695,20 @@ test("AC3 of #149 lets an agent write a template, and shows what is in it", asyn
   expect(github.writes).toEqual([]);
 });
 
+test("AC1 of #233 keeps the level that a person chose in a terminal", async ({ page }) => {
+  withShop();
+  Object.assign(files, fakeCatalog({ levels: true }));
+  files[".forge/harness.yml"] =
+    "source: o/shop\nenvironments: [claude-code]\nlevel: economy\nbundles: { build: { mcps: [] } }\n";
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  await page.getByRole("checkbox", { name: /^Review/ }).check();
+  await page.getByRole("button", { name: "Show the files" }).click();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes.find(({ path }) => path === "git/trees")?.body);
+  for (const part of ["level: economy", "model: small"]) expect(text).toContain(part);
+});
+
 test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({
   page,
 }) => {

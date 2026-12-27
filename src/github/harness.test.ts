@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { fakeCatalog } from "../core/harness.fake.js";
@@ -119,4 +120,23 @@ it("looks for no update without bundles, or with a harness from a folder", async
   expect(await findUpdate(make({}).api, "o/r")).toBeUndefined();
   const choice = "source: ../my-harness\nenvironments: [claude-code]\nbundles: {}\n";
   expect(await findUpdate(make({ ".forge/harness.yml": choice }).api, "o/r")).toBeUndefined();
+});
+
+it("AC1 AC3 of #233 shows and opens the files of a level", async () => {
+  const { api, base, sha, open } = make({}, fakeCatalog({ levels: true }));
+  const choice: Choice = { ...review, level: "economy" };
+  const { changes } = await previewHarness(api, "o/r", { base, commit: sha, choice });
+  const agent = { name: ".claude/agents/reader.md", state: "new", content: "model: small\n" };
+  expect(changes).toContainEqual(agent);
+  const { texts } = await open(choice);
+  expect(texts[agent.name]).toBe(agent.content);
+  expect(texts[".forge/harness.yml"]).toContain("level: economy");
+});
+
+it("AC2 of #233 reads a lock from before the levels", async () => {
+  // How Forge made the hash of a choice before.
+  const old = [HARNESS_SOURCE, ["claude-code"], [["review", ["docs"]]]];
+  const choice = createHash("sha256").update(JSON.stringify(old)).digest("hex");
+  const { texts } = await make({}, fakeCatalog({ levels: true })).open();
+  expect(texts[".forge/harness.lock"]).toContain(`choice: ${choice}`);
 });

@@ -21,6 +21,18 @@ export const ENVIRONMENTS = {
 export type Environment = keyof typeof ENVIRONMENTS;
 const environment = z.enum(Object.keys(ENVIRONMENTS) as [Environment, ...Environment[]]);
 
+/** What the agents of a person may cost. A catalog can have other files for each. */
+export const LEVELS = {
+  economy: {
+    name: "Economy",
+    about: "Small and clear work, on the cheapest models that can do it",
+  },
+  balanced: { name: "Balanced", about: "Most work" },
+  thorough: { name: "Thorough", about: "Difficult work, on the most capable models" },
+} as const;
+export type Level = keyof typeof LEVELS;
+const level = z.enum(Object.keys(LEVELS) as [Level, ...Level[]]);
+
 const id = z
   .string()
   .max(64)
@@ -33,6 +45,8 @@ export const choiceSchema = z.strictObject({
     .regex(/^(\.{0,2}\/.*|[\w.-]+\/(?!\.{1,2}$)[\w.-]+)$/, 'write "owner/name" or a folder')
     .default(HARNESS_SOURCE),
   environments: z.array(environment).min(1, "write at least one environment"),
+  /** Without it, the files are the ones that a catalog has for everybody. */
+  level: level.optional(),
   bundles: z.record(id, z.strictObject({ mcps: z.array(id).default([]) }).nullable()),
 });
 export type Choice = z.infer<typeof choiceSchema>;
@@ -51,6 +65,9 @@ const fileSchema = z
     { error: "Forge does not write at this path" },
   )
   .refine(({ source }) => isPlain(source), { error: "this is not a path in the catalog" });
+const levelFileSchema = fileSchema.refine(({ merge }) => !merge, {
+  error: "a level can only have whole files",
+});
 const indexSchema = z.object({
   format: z.literal(1),
   version: z.string().max(40),
@@ -65,6 +82,8 @@ const indexSchema = z.object({
         z.object({
           files: z.array(fileSchema),
           optional: z.array(z.object({ id, files: z.array(fileSchema) })),
+          /** Each file is instead of the one in `files` with the same path, or one more. */
+          levels: z.partialRecord(level, z.array(levelFileSchema)).default({}),
           notes: z.array(z.string()),
         }),
       ),
@@ -135,7 +154,7 @@ export const choiceText = (choice: Choice): string =>
   `# What this repo has of the harness. Change it, and then run "forge harness sync".\n${stringify(choice)}`;
 const lockText = (lock: Lock): string =>
   `# Written by "forge harness". Do not change it.\n${stringify(lock)}`;
-const choiceHash = ({ source, environments, bundles }: Choice) =>
+const choiceHash = ({ source, environments, bundles, level }: Choice) =>
   sha256(
     JSON.stringify([
       source,
@@ -143,6 +162,8 @@ const choiceHash = ({ source, environments, bundles }: Choice) =>
       Object.keys(bundles)
         .sort()
         .map((name) => [name, [...(bundles[name]?.mcps ?? [])].sort()]),
+      // Not there without one, so that the lock of an older Forge still fits.
+      ...(level ? [level] : []),
     ]),
   );
 export const isFor = (lock: Lock, choice: Choice): boolean => lock.choice === choiceHash(choice);
@@ -156,9 +177,21 @@ export const isNewest = (
   { source, version }: { source: string; version: string },
 ): boolean => choice.source === source && lock?.version === version;
 
+/** If a catalog has other files for the levels. */
+export const hasLevels = ({ bundles }: HarnessIndex): boolean =>
+  bundles.some(({ environments }) =>
+    Object.values(environments).some(({ levels }) => Object.keys(levels).length > 0),
+  );
+
 /** The files of the catalog that a choice needs, each one once. */
 export function sourcesOf(index: HarnessIndex, choice: Choice): SourceFile[] {
   const names = Object.keys(choice.bundles);
+  const { level } = choice;
+  if (level && names.length > 0 && !hasLevels(index)) {
+    throw new ExplainedError(
+      `Version ${index.version} of the harness has no levels. Remove "level: ${level}" from ${CHOICE_FILE}, or leave out "--level". A newer version can have them: run "forge harness update".`,
+    );
+  }
   const files = names.flatMap((name) => {
     const bundle = index.bundles.find((one) => one.id === name);
     if (!bundle) {
@@ -175,10 +208,14 @@ export function sourcesOf(index: HarnessIndex, choice: Choice): SourceFile[] {
     }
     const mcps = choice.bundles[name]?.mcps ?? [];
     return choice.environments.flatMap((environment) => {
-      const { files: own, optional } = bundle.environments[environment] ?? {
-        files: [],
-        optional: [],
+      const { files, optional, levels } = bundle.environments[environment] ?? {
+        ...{ files: [], optional: [], levels: {} },
       };
+      const special = (level && levels[level]) ?? [];
+      const own = [
+        ...files.filter(({ path }) => !special.some((one) => one.path === path)),
+        ...special,
+      ];
       const chosen = mcps.map((mcp) => {
         const found = optional.find((one) => one.id === mcp);
         if (found) return found.files;
