@@ -303,3 +303,13 @@ it("AC3 of #216 opens no session until a person switches it on for this repo", a
   expect((await call(`${path("o/web")}?days=30`)).body).toEqual({});
   expect(opened).toHaveLength(1);
 });
+
+it("AC1 of #217 keeps the budget of a group, and has none for a repo without a group", async () => {
+  await save({ name: "Shop", repos: ["o/web"], budget: 20 });
+  await call("repos/o/free", "PUT");
+  expect((await call("workspaces")).body).toMatchObject({ workspaces: [{ budget: 20 }] });
+  expect((await call("repos/o/free/budget")).body).toEqual({});
+  expect((await save({ name: "Shop", budget: 0 }, "Shop")).status).toBe(502);
+  await save({ name: "Shop", repos: ["o/web"] }, "Shop");
+  expect((await call("budget?workspace=Shop")).body).toEqual({});
+});

@@ -24,6 +24,7 @@ import { GroupFormPage } from "./groups/group-form.js";
 import { GroupPage, GroupStories } from "./groups/group-page.js";
 import { HarnessPage } from "./harness/harness-page.js";
 import { HealthPage } from "./health/health-page.js";
+import { budgetPath } from "./insights/budget.js";
 import { GroupInsights, InsightsPage } from "./insights/insights-view.js";
 import { ADD_REPO, groupLink, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
@@ -185,6 +186,7 @@ const routeTree = root.addChildren([
     <GroupPage name={name} view="backlog">
       <BacklogView
         path={`backlog?workspace=${encodeURIComponent(name)}`}
+        budget={budgetPath({ group: name })}
         stories={groupLink(name)}
       />
     </GroupPage>

@@ -8,6 +8,7 @@ import { Button } from "../components/button.js";
 import { Empty, Loading, Page, PageHeader, Problem, Section } from "../components/parts.js";
 import { groupLink, repoLink } from "../links.js";
 import { Figure } from "../repo/stories-view.js";
+import { BudgetView, budgetPath } from "./budget.js";
 import { OwnSessionsView } from "./own-sessions.js";
 
 const PERIODS = [30, 90, 365];
@@ -52,6 +53,7 @@ function InsightsView({ path, link, of, setup, own }: Props) {
   const { data, error, reload } = useLoad<Insights>(`${path}days=${days}`);
   return (
     <>
+      <BudgetView path={budgetPath(own ? { repo: own } : { group: of })} />
       <nav aria-label="Period" className="mt-6 flex flex-wrap gap-2">
         {PERIODS.map((one) => (
           <Button key={one} asChild>

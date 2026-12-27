@@ -40,7 +40,13 @@ export type RepoBacklog = {
 };
 
 /** Repos that share one limit of runs at once. */
-export type Group = { name?: string | undefined; repos: string[]; parallel: number };
+export type Group = {
+  name?: string | undefined;
+  repos: string[];
+  parallel: number;
+  /** Dollars for the runs of a month, if there is a limit. */
+  budget?: number | undefined;
+};
 export type Backlog = { repos: RepoBacklog[]; parallel: number; working: number };
 export type StartRequest = { repo: string; number: number; digest: string };
 export type StartResult = { repo: string; number: number; error?: string };
