@@ -819,6 +819,39 @@ test("AC1 of #228 keeps the effort that a person wrote in the file", async ({ pa
   for (const part of ["effort: low # cheap", "max_usd: 3"]) expect(text).toContain(part);
 });
 
+test("AC1 AC2 AC3 of #229 changes model, effort and limits together, and only their lines", async ({
+  page,
+}) => {
+  withShop();
+  files["forge.yml"] = "# Ours\nagent:\n  max_usd: 2 # not more\napp:\n  test: npm test # fast\n";
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  const effort = (name: string) =>
+    page.getByRole("group", { name: "Effort" }).getByRole("radio", { name });
+  const model = page.getByLabel("Model of Claude Code");
+  const dollars = page.getByRole("spinbutton", { name: "US dollars" });
+  await expect(effort("Automatic")).toBeChecked();
+  await expect(page.getByText("Small and clear changes. The cheapest")).toBeVisible();
+  await page.getByRole("radio", { name: "Economy" }).check();
+  await expect(effort("Medium")).toBeChecked();
+  await expect(model).toHaveValue("claude-haiku-5-5");
+  await page.getByRole("radio", { name: "Thorough" }).check();
+  await expect(effort("High").first()).toBeChecked();
+  await expect(model).toHaveValue("claude-opus-5-6");
+  await expect(dollars).toHaveValue("15");
+  await page.getByRole("radio", { name: "Balanced" }).check();
+  await expect(effort("Automatic")).toBeChecked();
+  await expect(dollars).toHaveValue("5");
+  await effort("Low").check();
+  await expect(page.getByText("These are your own values.")).toBeVisible();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  expect(JSON.stringify(shop.writes[0]?.body.tree)).toContain(
+    JSON.stringify(
+      "# Ours\nagent:\n  max_usd: 5 # not more\n  effort: low\napp:\n  test: npm test # fast\n",
+    ).slice(1, -1),
+  );
+});
+
 test("changes the agent, with the limits that this agent has", async ({ page }) => {
   withShop();
   await page.goto(`${url}#/w/o/shop/config/agent`);

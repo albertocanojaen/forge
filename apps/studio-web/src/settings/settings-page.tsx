@@ -71,7 +71,6 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
     agent: {
       runtime,
       model: draft.model,
-      // A person wrote it in the file, and it must stay there.
       ...(draft.effort && { effort: draft.effort }),
       ...Object.fromEntries(limits.map(({ key }) => [key, Number(draft[key])])),
     },
@@ -80,6 +79,7 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
   const changed =
     runtime !== agent.runtime ||
     draft.model !== agent.model ||
+    (draft.effort ?? "") !== (textsOf(agent).effort ?? "") ||
     limits.some(({ key }) => Number(draft[key]) !== Number(textsOf(agent)[key])) ||
     COMMANDS.some(([key]) => commands[key] !== app[key]) ||
     JSON.stringify(next.app.junit) !== JSON.stringify(app.junit);

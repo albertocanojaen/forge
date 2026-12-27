@@ -6,7 +6,7 @@ What changed for people who use Forge, the newest first. The release takes its n
 
 ### New
 
-- **Effort.** `agent: { effort: low }` in `forge.yml` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. Without it nothing changes.
+- **Effort.** `agent: { effort: low }` in `forge.yml` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. Without it nothing changes. You can choose it on the page of the agent, and Economy and Thorough set it too.
 - **Your own sessions.** Insights can count the tokens of your sessions of Claude Code for a repo, by model and week. It is off until you switch it on. Forge then reads their logs on this computer, and takes only numbers, models and times.
 
 ## 0.1.0-beta.1
