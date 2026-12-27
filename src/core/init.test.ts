@@ -164,3 +164,13 @@ it("AC3 lists the settings, the secret, the labels and the warnings", () => {
     expect(text).toContain(part);
   }
 });
+
+it("AC1 AC2 of #289 names the lint, type check and build that the repo has", () => {
+  const scripts = { build: "vite build", lint: "oxlint", typecheck: "tsc --watch", dev: "vite" };
+  const { app, text } = plan({ ...vitest, scripts }, ["pnpm-lock.yaml"]);
+  expect(app.checks).toEqual(["pnpm run lint", "pnpm run build"]);
+  expect(text).toContain("Try these once: pnpm run lint, pnpm run build.");
+  const none = plan(vitest, ["package-lock.json"]);
+  expect(none.file("forge.yml")).not.toContain("checks");
+  expect(none.text).not.toContain("Try these once");
+});
