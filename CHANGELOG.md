@@ -8,7 +8,7 @@ To get what is new in the runs, run `forge init` again in each repo after the up
 
 ### New
 
-- **Codex.** `agent: { runtime: codex }` with the secret `OPENAI_API_KEY`. The workflow of your repo has to pass this secret on. Codex has no shell here, and one round, like Copilot and OpenCode.
+- **Codex.** `agent: { runtime: codex }` with the secret `OPENAI_API_KEY`. The workflow of your repo has to pass this secret on. Codex has no shell here, and one round, like Copilot and OpenCode. It has not been tried with a paid model yet, so please say how it goes.
 - **Insights.** A page for each repo and each group shows what was merged, what one merged story cost and how much was proven in the first round, by kind of work and by model. It reads only GitHub, and sends nothing.
 - Each comment of Forge about a run keeps, in a hidden line, which agent and model worked in each round, its tokens, its cost and how many criteria the tests proved. Runs from before this version do not have it.
 - The package has the name `getforge`. The command is still `forge`. If you have an earlier version, run `npm uninstall --global forge` before you install this one.
