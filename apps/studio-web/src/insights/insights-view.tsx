@@ -9,6 +9,7 @@ import { Empty, Loading, Page, PageHeader, Problem, Section } from "../component
 import { groupLink, repoLink } from "../links.js";
 import { Figure } from "../repo/stories-view.js";
 import { BudgetView, budgetPath } from "./budget.js";
+import { ModelAdviceView } from "./model-advice.js";
 import { OwnSessionsView } from "./own-sessions.js";
 
 const PERIODS = [30, 90, 365];
@@ -54,6 +55,11 @@ function InsightsView({ path, link, of, setup, own }: Props) {
   return (
     <>
       <BudgetView path={budgetPath(own ? { repo: own } : { group: of })} />
+      <ModelAdviceView
+        path={
+          own ? `repos/${own}/model-advice` : `model-advice?workspace=${encodeURIComponent(of)}`
+        }
+      />
       <nav aria-label="Period" className="mt-6 flex flex-wrap gap-2">
         {PERIODS.map((one) => (
           <Button key={one} asChild>
