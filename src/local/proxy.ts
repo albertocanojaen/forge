@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { ExplainedError } from "../core/failure.js";
 
 export type Endpoint = { host: string; port: number };
+/** Where packages come from. Nothing else can be reached while they are installed. */
+export const PACKAGE_ENDPOINTS: Endpoint[] = [
+  { host: "registry.npmjs.org", port: 443 },
+  { host: "registry.yarnpkg.com", port: 443 },
+];
 /** The only place that a local run of Claude Code can reach. */
 export const CLAUDE_ENDPOINT: Endpoint = { host: "api.anthropic.com", port: 443 };
 
@@ -46,7 +51,7 @@ export function isPublic(address: string): boolean {
 }
 
 export type ProxyOptions = {
-  endpoint: Endpoint;
+  endpoints: Endpoint[];
   resolve?: (host: string) => Promise<string[]>;
   /** Only for tests, whose service is on this computer. */
   allowsAddress?: (address: string) => boolean;
@@ -60,11 +65,11 @@ export type ModelProxy = {
 };
 
 /**
- * The one way out of a worker. It opens connections only to `endpoint`, by name, and looks up the
+ * The one way out of a worker. It opens connections only to `endpoints`, by name, and looks up the
  * address itself. It cannot read them, because the worker speaks TLS with the service.
  */
 export async function startProxy(options: ProxyOptions): Promise<ModelProxy> {
-  const { endpoint, allowsAddress = isPublic } = options;
+  const { endpoints, allowsAddress = isPublic } = options;
   const {
     resolve = async (host: string) =>
       (await lookup(host, { all: true, verbatim: true })).map(({ address }) => address),
@@ -94,7 +99,9 @@ export async function startProxy(options: ProxyOptions): Promise<ModelProxy> {
   server.on("connection", keep);
   server.on("connect", async (request, client: Socket, head: Buffer) => {
     const no = (status: string) => client.end(`HTTP/1.1 ${status}\r\n\r\n`);
-    if (request.url?.toLowerCase() !== `${endpoint.host}:${endpoint.port}`) {
+    const wanted = request.url?.toLowerCase();
+    const endpoint = endpoints.find(({ host, port }) => wanted === `${host}:${port}`);
+    if (!endpoint) {
       refuse(request.url ?? "unknown");
       return no("403 Forbidden");
     }
@@ -143,5 +150,5 @@ export async function startProxy(options: ProxyOptions): Promise<ModelProxy> {
 
 const noWay = () =>
   new ExplainedError(
-    "Forge could not open the way to the model service, so no agent started. Check that the folder for temporary files can be written, and run again.",
+    "Forge could not open the way out of the worker, so nothing started in it. Check that the folder for temporary files can be written, and run again.",
   );

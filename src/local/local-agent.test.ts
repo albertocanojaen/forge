@@ -93,7 +93,7 @@ const direct = (host, port) => new Promise((done) => {
 ])))();`,
         {
           proxy: {
-            endpoint: { host: "model.test", port },
+            endpoints: [{ host: "model.test", port }],
             ...{ resolve: async () => ["127.0.0.1"], allowsAddress: () => true },
           },
         },
@@ -138,7 +138,7 @@ describe("AC3 of #224 starts no agent", () => {
           return { code: 0, stdout: "", stderr: "" };
         },
       });
-      await expect(starting).rejects.toThrow(/way to the model service, so no agent started/);
+      await expect(starting).rejects.toThrow(/way out of the worker, so nothing started in it/);
       await expect(starting).rejects.not.toThrow(/fake-key/);
     } finally {
       if (before === undefined) delete process.env.TMPDIR;

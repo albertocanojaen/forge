@@ -39,7 +39,7 @@ it("AC2 of #224 opens only the endpoint that a person allowed", async () => {
   await new Promise<void>((ready) => service.listen(0, "127.0.0.1", ready));
   const { port } = service.address() as AddressInfo;
   const options: ProxyOptions = {
-    endpoint: { host: "model.test", port },
+    endpoints: [{ host: "model.test", port }],
     resolve: async () => ["127.0.0.1"],
     allowsAddress: () => true,
   };
@@ -66,7 +66,7 @@ it("gives everything that the service said before it closed", async () => {
   await new Promise<void>((ready) => service.listen(0, "127.0.0.1", ready));
   const { port } = service.address() as AddressInfo;
   const proxy = await startProxy({
-    ...{ endpoint: { host: "model.test", port }, resolve: async () => ["127.0.0.1"] },
+    ...{ endpoints: [{ host: "model.test", port }], resolve: async () => ["127.0.0.1"] },
     allowsAddress: () => true,
   });
   try {
@@ -93,10 +93,10 @@ it("gives everything that the service said before it closed", async () => {
 }, 20_000);
 
 it("AC2 of #224 refuses the right name when it points to a private address", async () => {
-  const endpoint = { host: "api.anthropic.com", port: 443 };
+  const endpoints = [{ host: "api.anthropic.com", port: 443 }];
   for (const addresses of [["127.0.0.1"], ["169.254.169.254"], ["1.1.1.1", "10.0.0.1"], []]) {
     const { status, denied } = await ask(
-      { endpoint, resolve: async () => addresses },
+      { endpoints, resolve: async () => addresses },
       "api.anthropic.com:443",
     );
     expect([status, denied]).toEqual([
@@ -105,7 +105,7 @@ it("AC2 of #224 refuses the right name when it points to a private address", asy
     ]);
   }
   const failed = await ask(
-    { endpoint, resolve: () => Promise.reject(new Error("x")) },
+    { endpoints, resolve: () => Promise.reject(new Error("x")) },
     "api.anthropic.com:443",
   );
   expect(failed.status).toBe(502);

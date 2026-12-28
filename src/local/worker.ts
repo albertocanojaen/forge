@@ -25,6 +25,8 @@ export type WorkerOptions = {
   env?: Record<string, string>;
   /** Files and folders of this computer that it can read, at another place. */
   readable?: { from: string; to: string }[];
+  /** Folders of this computer instead of the empty `/work` and home, for work in several workers. */
+  writable?: { work: string; home: string } | undefined;
   /** A socket that it can use. Only for the way to the one service that a person allowed. */
   sockets?: { from: string; to: string }[];
   limits?: WorkerLimits;
@@ -47,7 +49,7 @@ export const unitOf = (id: string): string => {
  * files, processes, users and network. It sees nothing of this computer that is not named here.
  */
 export function workerCommand(options: WorkerOptions): string[] {
-  const { id, image, command, env = {}, readable = [], sockets = [] } = options;
+  const { id, image, command, env = {}, readable = [], sockets = [], writable } = options;
   const { memoryMb, cpus, processes, diskMb } = options.limits ?? WORKER_LIMITS;
   const size = String(diskMb * 1_048_576);
   const limits = {
@@ -65,7 +67,10 @@ export function workerCommand(options: WorkerOptions): string[] {
     ...["--uid", "1000", "--gid", "1000", "--hostname", "forge", "--cap-drop", "ALL"],
     ...["--die-with-parent", "--new-session", "--seccomp", String(FILTER_FD), "--clearenv"],
     ...["--tmpfs", "/", ...rootOf(image), "--proc", "/proc", "--dev", "/dev"],
-    ...[WORK, HOME, "/tmp"].flatMap((folder) => ["--size", size, "--tmpfs", folder]),
+    ...[...(writable ? [] : [WORK, HOME]), "/tmp"].flatMap((folder) => [
+      ...["--size", size, "--tmpfs", folder],
+    ]),
+    ...(writable ? ["--bind", writable.work, WORK, "--bind", writable.home, HOME] : []),
     ...readable.flatMap(({ from, to }) => ["--ro-bind", from, to]),
     ...sockets.flatMap(({ from, to }) => ["--bind", from, to]),
     ...["--remount-ro", "/", "--chdir", WORK],
