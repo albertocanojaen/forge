@@ -1927,6 +1927,35 @@ test("AC2 of #215 keeps the period in the address, for a repo and for a group", 
   expect(page.url()).toContain("#/g/Shop/insights?days=365");
 });
 
+test("AC1 AC3 AC4 of #254 gives advice with its numbers, and changes only the model", async ({
+  page,
+}) => {
+  withShop();
+  files["forge.yml"] = "# Ours\nagent:\n  max_usd: 2 # not more\n";
+  const numbers = Array.from({ length: 40 }, (_, i) => i + 1).filter((number) => number % 3 !== 0);
+  const all = numbers.map((number, i) =>
+    i < 12
+      ? pastStory(number, "claude-haiku-5-5", 0.1)
+      : pastStory(number, "claude-sonnet-5-6", 0.5),
+  );
+  github.past = () => all.slice(0, 20);
+  await page.goto(`${url}#/w/o/shop/insights`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("merged, of 20 finished stories");
+  await expect(main.getByText("Advice on models")).toHaveCount(0);
+
+  github.past = () => all;
+  await page.reload();
+  const card = main.getByRole("listitem").filter({ hasText: "Take claude-haiku-5-5 in o/shop" });
+  await expect(card).toContainText("12 finished stories with it and 15 with claude-sonnet-5-6");
+  await expect(card).toContainText("about $0.10 instead of about $0.50, so about $0.40 less");
+  await card.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(card.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  expect(JSON.stringify(shop.writes[0]?.body.tree)).toContain(
+    JSON.stringify("# Ours\nagent:\n  max_usd: 2 # not more\n  model: claude-haiku-5-5\n"),
+  );
+});
+
 test("AC3 of #215 says why there are no numbers, and what to do", async ({ page }) => {
   withShop();
   github.past = (days) =>

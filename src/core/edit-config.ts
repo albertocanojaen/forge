@@ -1,5 +1,6 @@
-import { parseDocument } from "yaml";
+import { type Document, parseDocument } from "yaml";
 import { type Config, parseConfig } from "./config.js";
+import type { ModelAdvice } from "./model-advice.js";
 
 /** The settings that the local page can change. */
 export type EditableConfig = Pick<Config, "agent" | "app">;
@@ -34,7 +35,23 @@ export function editConfig(source: string | undefined, values: EditableConfig): 
   }
   // The other agents have no later rounds.
   if (values.agent.runtime !== "claude-code" && old.later_rounds) document.delete("later_rounds");
-  if (!changed) return source ?? "";
+  return changed ? textOf(document, source) : (source ?? "");
+}
+
+/** Changes the model in one place, and its effort only when the advice names one. */
+export function editModel(
+  source: string | undefined,
+  { part, to }: Pick<ModelAdvice, "part" | "to">,
+): string {
+  parseConfig(source);
+  const document = parseDocument(source ?? "");
+  document.setIn([part, "model"], to.model);
+  if (to.effort === null) document.deleteIn([part, "effort"]);
+  else if (to.effort !== undefined) document.setIn([part, "effort"], to.effort);
+  return textOf(document, source);
+}
+
+function textOf(document: Document.Parsed, source: string | undefined): string {
   // Like the lists that are there, so that other lines stay the same.
   const flowCollectionPadding = !/\[[^\s\]]/.test(source ?? "");
   const text = document.toString({ lineWidth: 0, flowCollectionPadding });

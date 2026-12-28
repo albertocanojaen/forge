@@ -21,6 +21,8 @@ export type Try = {
   /** Of the whole story, or `null` when a part of it is not known. */
   usd: number | null;
   criteria: number;
+  /** `false` when it was closed without a merge. */
+  merged: boolean;
   /** A later run has a higher number. */
   run: number;
 };
@@ -38,7 +40,9 @@ export function triesOf(stories: PastStory[]): Try[] {
       const solved = work.length === 1 && criteria > 0 && proven === criteria;
       const cost = addCosts(costs);
       const usd = costs.length > 0 && cost.whole ? cost.usd : null;
-      return [{ kind, runtime, model, effort, solved, usd, criteria, run }];
+      return [
+        { kind, runtime, model, effort, solved, usd, criteria, run, merged: state === "merged" },
+      ];
     })
     .sort((a, b) => a.run - b.run);
 }

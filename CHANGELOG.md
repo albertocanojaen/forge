@@ -2,6 +2,12 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## Next
+
+### New
+
+- **Advice on models.** Insights says when a cheaper setup does as well for a kind of work, when no run uses the model of `forge.yml`, and when that model is old. A button opens a pull request that changes only that setting. With too few stories to compare, it says nothing.
+
 ## 0.1.0-beta.3
 
 To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version. Update the workflow and `forge ui` together: an older `forge ui` cannot read a run with a chosen setup.
