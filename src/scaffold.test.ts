@@ -205,7 +205,7 @@ it("AC1 AC2 of #148 gives the chosen MCP servers to each agent, with names in th
       type: "http",
       url: "https://api.githubcopilot.com/mcp/",
       // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude Code puts the value there.
-      headers: { Authorization: "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" },
+      headers: { Authorization: "Bearer ${GITHUB_MCP_TOKEN}" },
     },
     playwright: { command: "npx", args: ["--yes", "@playwright/mcp@0.0.88"] },
   });
@@ -213,20 +213,30 @@ it("AC1 AC2 of #148 gives the chosen MCP servers to each agent, with names in th
     github: {
       type: "remote",
       url: "https://api.githubcopilot.com/mcp/",
-      headers: { Authorization: "Bearer {env:GITHUB_PERSONAL_ACCESS_TOKEN}" },
+      headers: { Authorization: "Bearer {env:GITHUB_MCP_TOKEN}" },
     },
     playwright: { type: "local", command: ["npx", "--yes", "@playwright/mcp@0.0.88"] },
   });
   expect(read(".codex/config.toml")).toBe(`[mcp_servers.github]
 url = "https://api.githubcopilot.com/mcp/"
-bearer_token_env_var = "GITHUB_PERSONAL_ACCESS_TOKEN"
+bearer_token_env_var = "GITHUB_MCP_TOKEN"
 
 [mcp_servers.playwright]
 command = "npx"
 args = ["--yes","@playwright/mcp@0.0.88"]
 `);
-  expect(read("AGENTS.md")).toContain("Needs `GITHUB_PERSONAL_ACCESS_TOKEN`.");
+  expect(read("AGENTS.md")).toContain("Needs `GITHUB_MCP_TOKEN`.");
   await expect(make(run, "web", [], undefined, [], ["spy"])).rejects.toThrow("no MCP server");
+});
+
+it("AC1 of #347 each template names the key of GitHub as the harness does", async () => {
+  const reports = ["reports", "apps/api", "packages/db"].map((one) => [`${one}/junit.xml`, PASSED]);
+  for (const template of ["product", "web"]) {
+    const { run } = fakes(Object.fromEntries(reports));
+    const folder = await make(run, template, [], undefined, [], ["github"]);
+    const text = readFileSync(join(folder, ".mcp.json"), "utf8");
+    expect([template, text]).toEqual([template, expect.stringContaining("GITHUB_MCP_TOKEN")]);
+  }
 });
 
 it("writes no file for MCP servers when the plan chose none", async () => {
