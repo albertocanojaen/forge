@@ -1,0 +1,26 @@
+# Runs the tests of a pull request of Forge again, as any other repo can; the README says how.
+name: Forge verify
+run-name: "Forge verify #${{ inputs.pull }} ${{ inputs.commit }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull:
+        description: The number of the pull request
+        required: true
+        type: string
+      commit:
+        description: The full id of its newest commit
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  verify:
+    # The most that a job gets. The one that runs the tests can only read.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/verify.yml

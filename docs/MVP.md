@@ -66,6 +66,16 @@ The split is the main safety measure. The job that runs the agent cannot write t
 
 Any failure stops the run, adds the label `forge:blocked` and leaves a comment that says which job failed, why, and what to do.
 
+### Verify a commit without an agent
+
+`verify.yml` is a second workflow. A person, or `forge local publish`, starts it for the newest commit of an open pull request of Forge. It has no secret at all, and `forge.yml` does not know about it.
+
+| Job | Does | Token permissions | Secrets |
+| --- | --- | --- | --- |
+| `admit` | Checks who asked, that the workflow comes from the default branch, and that the commit is the newest one of the open pull request of a story in this repo. Takes the criteria from the issue and the base commit from the base branch | Read contents, issues and pull requests | None |
+| `verify` | The same steps as in the table above | Read contents | None |
+| `conclude` | Writes the proof on the pull request. Fails when a test or check failed, or when the pull request has a newer commit, so the result of the run says the same | Write pull requests and issues | None |
+
 ### Facts about GitHub that shape this
 
 - A PR opened with the built-in `GITHUB_TOKEN` starts the repo's normal CI only after a person approves the run. Forge therefore runs the tests in its own `verify` job.

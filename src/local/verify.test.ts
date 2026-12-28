@@ -4,8 +4,9 @@ import { type AddressInfo, createServer as createTcp } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fingerprintOf } from "../core/environment.js";
+import { failedStage } from "../core/test-report.js";
 import { canRun, createProject, run } from "./local.fake.js";
-import { evidenceSchema, failedStage, type VerifyInput, verifyCandidate } from "./verify.js";
+import { evidenceSchema, type VerifyInput, verifyCandidate } from "./verify.js";
 import { liveWorkers } from "./worker.js";
 
 const xml = (inside: string) => `<testsuite>${inside}</testsuite>`;

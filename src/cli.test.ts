@@ -32,6 +32,8 @@ const commands = [
   "review",
   "judge",
   "report",
+  "admit",
+  "conclude",
   "board",
 ];
 

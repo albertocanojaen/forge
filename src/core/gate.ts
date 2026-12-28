@@ -195,7 +195,13 @@ const agentOf = ({ agent, review, later_rounds }: Config) => ({
 });
 
 /** Looks up the base once, so that all jobs use the same commit when the branch moves later. */
-async function findBase({ baseSha, defaultBranch, github }: GateInput) {
+export async function findBase({
+  baseSha,
+  defaultBranch,
+  github,
+}: Pick<GateInput, "baseSha" | "defaultBranch"> & {
+  github: Pick<GateGitHub, "readFile" | "branchTip">;
+}) {
   const config = parseConfig(await github.readFile("forge.yml", baseSha));
   const { base_branch: branch } = config;
   if (!branch || branch === defaultBranch) {

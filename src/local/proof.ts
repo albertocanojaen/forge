@@ -5,6 +5,8 @@ import { type Execution, stateOf } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
 import { SCREENSHOTS_FILE, type Screenshots, screenshotsSchema } from "../core/screenshots.js";
 import {
+  type FailedStage,
+  failedStage,
   MAX_RESULTS_BYTES,
   RESULTS_FILE,
   type TestResults,
@@ -21,8 +23,6 @@ import {
   type Evidence,
   evidenceFolder,
   evidenceSchema,
-  type FailedStage,
-  failedStage,
   type VerifyInput,
   verifyCandidate,
 } from "./verify.js";

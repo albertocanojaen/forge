@@ -32,6 +32,18 @@ export type ReportGitHub = {
   removeLabel(issue: number, label: string): Promise<void>;
 };
 
+/** What a run that only verifies needs from GitHub. */
+export type VerifyGitHub = {
+  /** `repo` is the one of its branch, or `null` when that is gone. */
+  pullRequest(number: number): Promise<{
+    open: boolean;
+    head: { branch: string; sha: string; repo: string | null };
+    base: string;
+    body: string;
+  }>;
+  issue(number: number): Promise<{ title: string; body: string | null }>;
+};
+
 /** Other characters cannot be in a header, and the error of `fetch` would show the whole token. */
 export const tokenSchema = z.string().regex(/^[\x21-\x7e]+$/);
 
@@ -57,6 +69,18 @@ const pullRequestSchema = z.object({
 const openPullRequestsSchema = z.array(
   pullRequestSchema.extend({ base: z.object({ ref: z.string() }) }),
 );
+
+const onePullSchema = z.object({
+  state: z.string(),
+  body: z.string().nullable(),
+  head: z.object({
+    ref: z.string(),
+    sha: z.string(),
+    repo: z.object({ full_name: z.string() }).nullable(),
+  }),
+  base: z.object({ ref: z.string() }),
+});
+const issueSchema = z.object({ title: z.string(), body: z.string().nullable() });
 
 const refSchema = z.object({
   ref: z.string(),
@@ -85,7 +109,7 @@ const PAGE = 100;
 
 export function createGitHubClient(
   options: ClientOptions,
-): Omit<GateGitHub, "openBlockers"> & PublishGitHub & ReportGitHub {
+): Omit<GateGitHub, "openBlockers"> & PublishGitHub & ReportGitHub & VerifyGitHub {
   const { apiUrl, repo, token, fetch: send = fetch, timeoutMs = 10_000 } = options;
 
   /** Gives the status and text, or rejects on a network error, a redirect or a timeout. */
@@ -214,6 +238,22 @@ export function createGitHubClient(
             head.ref === branch && head.repo?.full_name.toLowerCase() === repo.toLowerCase(),
         )
         .map(({ number, base }) => ({ number, base: base.ref }));
+    },
+
+    async pullRequest(number) {
+      const { status, text } = await request(`pulls/${number}`, JSON_TYPE);
+      expectStatus(status, 200, `read #${number}`);
+      const { state, body, head, base } = onePullSchema.parse(JSON.parse(text));
+      return {
+        ...{ open: state === "open", base: base.ref, body: body ?? "" },
+        head: { branch: head.ref, sha: head.sha, repo: head.repo?.full_name ?? null },
+      };
+    },
+
+    async issue(number) {
+      const { status, text } = await request(`issues/${number}`, JSON_TYPE);
+      expectStatus(status, 200, `read #${number}`);
+      return issueSchema.parse(JSON.parse(text));
     },
 
     async createDraftPullRequest(input) {
