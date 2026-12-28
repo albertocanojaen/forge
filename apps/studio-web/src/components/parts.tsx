@@ -70,9 +70,81 @@ export function Problem({ text, retry }: { text: string; retry?: () => void }) {
   );
 }
 
-/** Says what runs, for example "Reading the stories". */
-export const Loading = ({ children }: { children: string }) => (
-  <p role="status" className="my-4 text-quiet">
+type Shape = "rows" | "tiles" | "text" | "code" | "form";
+type LoadingProps = {
+  /** For who cannot see it, for example "Reading the stories". */
+  children: string;
+  /** What comes: "tiles" has rows below them. */
+  shape?: Shape;
+  /** How many rows, lines or fields. */
+  count?: number;
+  className?: string;
+};
+
+const WIDTHS = ["w-3/5", "w-2/5", "w-1/2", "w-1/3", "w-3/4"];
+const Bar = ({ className }: { className?: string | undefined }) => (
+  <span className={cn("block h-3 bg-line", className)} />
+);
+
+/** Gray lines in the shape of what comes, so that nothing jumps when it is there. */
+export const Loading = ({ children, shape = "rows", count = 4, className }: LoadingProps) => {
+  const all = Array.from({ length: count }, (_, i) => WIDTHS[i % WIDTHS.length]);
+  const rows = (
+    <div className="border-t border-line">
+      {all.map((width, i) => (
+        <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: the rows have no other name.
+          key={i}
+          className="flex h-14 items-center justify-between gap-6 border-b border-line"
+        >
+          <Bar className={width} />
+          <Bar className="w-16" />
+        </div>
+      ))}
+    </div>
+  );
+  // biome-ignore lint/suspicious/noArrayIndexKey: the lines have no other name.
+  const lines = all.map((width, i) => <Bar key={i} className={width} />);
+  return (
+    <div role="status" className={cn("my-6 animate-[wait_1ms_200ms_backwards]", className)}>
+      <span className="sr-only">{children}</span>
+      <div aria-hidden="true" className="motion-safe:animate-pulse">
+        {shape === "rows" && rows}
+        {shape === "tiles" && (
+          <>
+            <div className="mb-8 grid grid-cols-3 border-t border-b border-line">
+              {[1, 2, 3].map((one) => (
+                <div key={one} className="grid gap-3 py-5 pr-4">
+                  <Bar className="h-5 w-16" />
+                  <Bar className="w-28 max-w-full" />
+                </div>
+              ))}
+            </div>
+            {rows}
+          </>
+        )}
+        {shape === "text" && <div className="grid gap-3">{lines}</div>}
+        {shape === "code" && <div className="grid gap-3 border border-line px-4 py-4">{lines}</div>}
+        {shape === "form" && (
+          <div className="grid max-w-[372px] gap-8">
+            {all.map((_, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the fields have no other name.
+              <div key={i} className="grid gap-2">
+                <Bar className="w-24" />
+                <span className="block h-11 border border-line" />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/** What runs now, for work with steps that a person waits for. */
+export const Working = ({ children }: { children: string }) => (
+  <p role="status" className="my-4 flex items-center gap-3">
+    <Icon name="busy" className="motion-safe:animate-spin" />
     {children}
   </p>
 );
@@ -127,10 +199,13 @@ export const Command = ({ children }: { children: string }) => (
   </div>
 );
 
-/** A longer text, exactly as it is. */
+/** A longer text, exactly as it is. It scrolls in its own frame. */
 export const Plain = ({ className, ...rest }: ComponentProps<"pre">) => (
   <pre
-    className={cn("type-code overflow-x-auto bg-soft px-4 py-3 whitespace-pre-wrap", className)}
+    className={cn(
+      "type-code max-h-[480px] overflow-auto bg-soft px-4 py-3 whitespace-pre-wrap",
+      className,
+    )}
     {...rest}
   />
 );
@@ -147,17 +222,30 @@ export const Fold = ({ title, className, children, ...rest }: FoldProps) => (
   </details>
 );
 
+/** A fold with something large in it, such as a file. It is made when a person opens it. */
+export function LateFold({
+  children,
+  ...rest
+}: Omit<FoldProps, "children"> & { children: () => ReactNode }) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <Fold {...rest} onToggle={(event) => event.currentTarget.open && setOpened(true)}>
+      {opened && children()}
+    </Fold>
+  );
+}
+
 type Tab = readonly [view: string, name: string];
 type TabsProps = { tabs: readonly Tab[]; view: string; link: (view: string) => string };
 
 export const Tabs = ({ tabs, view, link }: TabsProps) => (
-  <div className="mt-6 flex gap-7 border-b border-line">
+  <div className="sticky top-0 z-2 mt-6 flex gap-7 overflow-x-auto border-b border-line bg-bg">
     {tabs.map(([path, name]) => (
       <a
         key={path}
         href={link(path)}
         aria-current={path === view ? "page" : undefined}
-        className="flex h-11 items-center text-quiet hover:text-ink aria-[current=page]:font-[650] aria-[current=page]:text-ink aria-[current=page]:shadow-[inset_0_-3px_0_var(--ink)]"
+        className="flex h-11 flex-none items-center text-quiet hover:text-ink aria-[current=page]:font-[650] aria-[current=page]:text-ink aria-[current=page]:shadow-[inset_0_-3px_0_var(--ink)]"
       >
         {name}
       </a>

@@ -70,6 +70,16 @@ describe.skipIf(!canRun)("in real workers", () => {
     expect((await liveWorkers(run)).filter(own)).toEqual([]);
   }, 30_000);
 
+  it("AC5 of #337 counts only a test that the patch adds", async () => {
+    const criteriaOf = async (files: Record<string, string>) => {
+      const { results } = await verify(project.candidate(files));
+      return "report" in results ? results.report.tests.map(({ criteria }) => criteria) : results;
+    };
+    expect(await criteriaOf(good)).toEqual([[]]);
+    const tests = TESTS.replace("AC1 adds", "AC1 adds two numbers");
+    expect(await criteriaOf({ ...good, "tests.cjs": tests })).toEqual([["AC1"]]);
+  }, 30_000);
+
   it("AC1 of #237 the commands have no login, and only the install has a way out", async () => {
     const packages = createTcp((socket) => {
       socket.on("error", () => {});

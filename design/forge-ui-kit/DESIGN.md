@@ -33,6 +33,7 @@ With shadcn/ui: set the radius to 0, remove every shadow, and map its variables 
 
 - Flat. No shadows, no gradients, no rounded corners. Lines of 1 px separate things.
 - `signal` (yellow) means one thing: a person must decide. Never use it for warnings or decoration.
+- `good` (green) is only for lines that a change adds, and `bad-soft` for lines that it removes. Something that went well has the check icon in `ink`.
 - `bad` (red) means failed. A warning uses the warning icon in `ink`.
 - The `agreed` panel is dark in both themes. It holds only what the person agreed: the spec and its stories.
 - One main button for each area. Its label says what happens: "Merge into develop", not "Confirm".
@@ -72,10 +73,16 @@ With shadcn/ui: set the radius to 0, remove every shadow, and map its variables 
 - Hover: main button to `quiet`; button to `soft` with an `ink` border; sidebar row underlined; tab text to `ink`.
 - Focus: 2 px outline in the text color, 2 px away. A field gets a 2 px `ink` border instead.
 - Off: `line` background, `quiet` text, no pointer.
-- Loading: keep the layout and say what runs, for example "Starting playwright". No gray placeholder blocks.
+- Loading: gray lines (`line`) in the shape of what comes, after 200 ms, so that a fast answer shows none. A screen reader hears what loads. What runs longer says its step in words next to the busy icon, for example "Starting playwright".
+- Code: a file, a change or a log longer than 480 px scrolls in its own frame. A change has green and red lines with "+", "−" and the line number.
+- Sending: the pressed button shows the turning `busy` icon and a word, such as "Saving". Nobody can press it again.
+- Notification: at the bottom right, 1 px `ink` border, for 7 seconds. It says what worked. What can be taken back has "Undo", for 15 seconds. An error is never a notification of its own: it stays next to the button.
+- Sections: the tabs of a screen stay at its top while the rest scrolls.
+- Changed form: a bar with the main button and "Discard" stays at the bottom while something is not saved.
+- What ended well is folded behind one line, such as "All 6 steps are done". What failed is open.
 - Empty: one sentence, and the button that ends the emptiness.
 - Under 1200 px: the right panel becomes a drawer. Under 860 px: the sidebar becomes a drawer too, and rows stack.
-- Reduced motion: no movement. Otherwise only the running icon moves.
+- Reduced motion: no movement. Otherwise only the running and the busy icon turn, the gray lines of what loads pulse, and a notification comes in.
 
 ## Screens and routes
 

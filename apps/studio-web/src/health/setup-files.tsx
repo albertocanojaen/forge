@@ -3,8 +3,9 @@ import type { Setup, SetupFile } from "../../../../src/github/setup.js";
 import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Choice, Field, Input } from "../components/form.js";
-import { Code, Fold, Loading, Plain, Problem, Section, Text } from "../components/parts.js";
+import { Code, Fold, LateFold, Loading, Problem, Section, Text } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
+import { NewText } from "../files/new-text.js";
 
 type Chosen = { work?: string; target?: string };
 
@@ -28,7 +29,11 @@ export function SetupFilesBody({ repo, guided = false }: BodyProps) {
   return (
     <>
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading the files of the repo</Loading>}
+      {!data && !error && (
+        <Loading shape="rows" count={3}>
+          Reading the files of the repo
+        </Loading>
+      )}
       {(data || choice.work) && (
         <BranchChoice
           key={`${choice.work}`}
@@ -147,7 +152,7 @@ function Files({ repo, setup, guided }: { repo: string; setup: Setup; guided: bo
               disabled={file.state === "same"}
               onChange={(event) => choose(file, event.target.checked)}
             />
-            <Fold
+            <LateFold
               className="min-w-0 flex-1"
               title={
                 <>
@@ -158,8 +163,8 @@ function Files({ repo, setup, guided }: { repo: string; setup: Setup; guided: bo
                 </>
               }
             >
-              <Plain>{file.diff ?? file.content}</Plain>
-            </Fold>
+              {() => <NewText name={file.path} diff={file.diff} content={file.content} />}
+            </LateFold>
           </li>
         ))}
       </ul>
@@ -170,7 +175,8 @@ function Files({ repo, setup, guided }: { repo: string; setup: Setup; guided: bo
         <Button
           variant="main"
           className="mt-4"
-          disabled={busy || paths.length === 0}
+          busy={busy}
+          disabled={paths.length === 0}
           onClick={() => send({ base, paths, work })}
         >
           {busy

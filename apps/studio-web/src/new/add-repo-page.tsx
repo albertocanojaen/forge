@@ -3,6 +3,7 @@ import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input } from "../components/form.js";
 import { Loading, Page, Problem } from "../components/parts.js";
+import { notify } from "../components/toasts.js";
 import { ADD_REPO, repoLink } from "../links.js";
 import { type Repos, setRepos, useRepos } from "../lists.js";
 import { Start } from "./start.js";
@@ -30,6 +31,7 @@ export function AddRepoPage() {
     try {
       await setRepos(await call<Repos>(`repos/${name}`, "PUT"));
       location.hash = repoLink(name);
+      notify(`${name} is in your list.`);
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
@@ -53,7 +55,11 @@ export function AddRepoPage() {
           </Field>
           {problem && <Problem text={problem} />}
           {error && <Problem text={error} retry={reload} />}
-          {!data && !error && <Loading>Reading the repos of your login</Loading>}
+          {!data && !error && (
+            <Loading shape="rows" count={8}>
+              Reading the repos of your login
+            </Loading>
+          )}
           {data && shown.length === 0 && (
             <p className="mt-6 text-quiet">
               No repo of your login has this in its name. Type the full name.
@@ -73,6 +79,7 @@ export function AddRepoPage() {
                     <span className="text-quiet">Added</span>
                   ) : (
                     <Button
+                      busy={busy === name}
                       disabled={busy !== ""}
                       onClick={() => add(name)}
                       aria-label={`Add ${name}`}

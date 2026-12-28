@@ -4,6 +4,7 @@ import { call, messageOf } from "../api.js";
 import { Button } from "../components/button.js";
 import { Choice, Field, Group, Input } from "../components/form.js";
 import { Loading, Page, PageHeader, Problem } from "../components/parts.js";
+import { notify, notifyUndo, type Undoable } from "../components/toasts.js";
 import { groupLink } from "../links.js";
 import { type Groups, has, setGroups, useGroups, useRepos } from "../lists.js";
 
@@ -24,7 +25,9 @@ export function GroupFormPage({ name }: { name?: string }) {
         error ? (
           <Problem text={error} />
         ) : (
-          <Loading>Reading your list</Loading>
+          <Loading shape="form" count={3}>
+            Reading your list
+          </Loading>
         )
       ) : name && !group ? (
         <Problem text="There is no such group any more." />
@@ -43,17 +46,29 @@ function Form({ group, repos, groups }: FormProps) {
   const [parallel, setParallel] = useState(String(group?.parallel ?? 2));
   const [budget, setBudget] = useState(String(group?.budget ?? ""));
   const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"PUT" | "DELETE">();
 
   async function send(method: "PUT" | "DELETE", body: unknown, next: string) {
-    setBusy(true);
+    setBusy(method);
     setProblem(undefined);
     try {
-      setGroups(await call<Groups>("workspaces", method, body));
+      const answer = await call<Groups & Partial<Undoable>>("workspaces", method, body);
+      setGroups({ workspaces: answer.workspaces });
       location.hash = next;
+      if (group && answer.undo) {
+        const back = groupLink(group.name, "edit");
+        notifyUndo(
+          `The group ${group.name} is removed.`,
+          { undo: answer.undo },
+          ["workspaces"],
+          back,
+        );
+      } else {
+        notify("The group is saved.");
+      }
     } catch (error) {
       setProblem(messageOf(error));
-      setBusy(false);
+      setBusy(undefined);
     }
   }
   return (
@@ -137,12 +152,13 @@ function Form({ group, repos, groups }: FormProps) {
       <div>
         {problem && <Problem text={problem} />}
         <div className="flex gap-2">
-          <Button type="submit" variant="main" disabled={busy}>
-            {busy ? "Saving" : "Save group"}
+          <Button type="submit" variant="main" busy={busy === "PUT"} disabled={busy !== undefined}>
+            {busy === "PUT" ? "Saving" : "Save group"}
           </Button>
           {group && (
             <Button
-              disabled={busy}
+              busy={busy === "DELETE"}
+              disabled={busy !== undefined}
               title="Its repos stay in the list, and nothing changes on GitHub"
               onClick={() => send("DELETE", { name: group.name }, "#/")}
             >

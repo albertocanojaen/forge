@@ -22,6 +22,8 @@ type Props<Review> = {
   /** What gives the review of a text, and the prompt. */
   check: string;
   prompt: string;
+  /** What the agent does with the person. */
+  about: string;
   /** What comes before the agent. */
   before?: (go: (step: string) => void) => Step;
   /** The names of the steps after the agent, until there is a plan. */
@@ -38,7 +40,7 @@ export const AGENT = "agent";
 const NEXT = "next";
 
 export function PlanDesk<Review>(props: Props<Review>) {
-  const { place, check: path, prompt, before: first, later, sum, children } = props;
+  const { place, check: path, prompt, about, before: first, later, sum, children } = props;
   const [text, setText] = useState("");
   const [checked, setChecked] = useState<{ review: Review; text: string }>();
   const [problem, setProblem] = useState<string>();
@@ -145,7 +147,7 @@ export function PlanDesk<Review>(props: Props<Review>) {
               </Notice>
             )
           )}
-          <AgentView place={place} state={agent} onStart={() => setStep(AGENT)} />
+          <AgentView place={place} state={agent} about={about} onStart={() => setStep(AGENT)} />
           <Fold
             title="Write or paste the plan yourself"
             open={own || undefined}
@@ -178,7 +180,7 @@ export function PlanDesk<Review>(props: Props<Review>) {
                 />
               </Field>
               <div>
-                <Button type="submit" variant={checked ? "plain" : "main"} disabled={busy}>
+                <Button type="submit" variant={checked ? "plain" : "main"} busy={busy}>
                   {busy ? "Checking" : "Check the plan"}
                 </Button>
               </div>
@@ -209,7 +211,11 @@ function Prompt({ path }: { path: string }) {
     <Fold title="Use an agent outside this page" className="mt-2">
       <p className="mb-3 text-quiet">Give it this prompt, and paste the plan that it writes.</p>
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading the prompt</Loading>}
+      {!data && !error && (
+        <Loading shape="code" count={5}>
+          Reading the prompt
+        </Loading>
+      )}
       {data && (
         <>
           <CopyButton text={data.prompt}>Copy the prompt</CopyButton>

@@ -1,15 +1,16 @@
 import { type FormEvent, useState } from "react";
 import type { Settings, Setup } from "../../../../src/github/setup.js";
-import { call, messageOf, useLoad } from "../api.js";
+import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input, Select, TextArea } from "../components/form.js";
-import { Code, Fold, Loading, Page, PageHeader, Problem, Section } from "../components/parts.js";
+import { Code, Fold, Loading, Page, PageHeader, Problem } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
-import { type Repos, setRepos } from "../lists.js";
 import { AGENTS, AgentFields, textsOf } from "./agent-fields.js";
 
 export function SettingsPage({ repo }: { repo: string }) {
   const { data, error, reload } = useLoad<Settings>(`repos/${repo}/settings`);
+  /** Another number makes the form again, with the values of the file. */
+  const [turn, setTurn] = useState(0);
   return (
     <Page>
       <PageHeader
@@ -27,9 +28,19 @@ export function SettingsPage({ repo }: { repo: string }) {
         }
       />
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading forge.yml</Loading>}
-      {data && <Form key={data.base.sha} repo={repo} settings={data} />}
-      <Remove repo={repo} />
+      {!data && !error && (
+        <Loading shape="form" count={4}>
+          Reading forge.yml
+        </Loading>
+      )}
+      {data && (
+        <Form
+          key={`${data.base.sha} ${turn}`}
+          repo={repo}
+          settings={data}
+          onDiscard={() => setTurn(turn + 1)}
+        />
+      )}
     </Page>
   );
 }
@@ -43,7 +54,9 @@ const COMMANDS = [
 
 const linesOf = (text: string) => text.split("\n").flatMap((line) => line.trim() || []);
 
-function Form({ repo, settings }: { repo: string; settings: Settings }) {
+type FormProps = { repo: string; settings: Settings; onDiscard: () => void };
+
+function Form({ repo, settings, onDiscard }: FormProps) {
   const { base, guide, modelsChecked, values } = settings;
   const { agent, app } = values;
   const [runtime, setRuntime] = useState(agent.runtime);
@@ -162,16 +175,35 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
           </Field>
         </div>
       </Fold>
-      <div>
-        {error && <Problem text={error} />}
-        {pull ? (
+      {pull ? (
+        <div>
           <PullDone pull={pull} />
-        ) : (
-          <Button type="submit" variant="main" disabled={busy || !changed}>
-            {busy ? "Opening" : changed ? "Open a pull request" : "Nothing changed"}
+        </div>
+      ) : changed ? (
+        <section
+          aria-label="Your changes"
+          className="sticky bottom-0 z-1 border-t border-ink bg-bg py-4"
+        >
+          {error && <Problem text={error} />}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <span>You changed something. A pull request takes it to the repo.</span>
+            <span className="flex gap-2">
+              <Button disabled={busy} onClick={onDiscard}>
+                Discard
+              </Button>
+              <Button type="submit" variant="main" busy={busy}>
+                {busy ? "Opening" : "Open a pull request"}
+              </Button>
+            </span>
+          </div>
+        </section>
+      ) : (
+        <div>
+          <Button type="submit" variant="main" disabled>
+            Nothing changed
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </form>
   );
 }
@@ -189,7 +221,12 @@ function Found({ repo, branch, isSame, onUse }: FoundProps) {
   const { data, error } = useLoad<Setup>(path);
   // Without an answer, a person still writes the commands.
   if (error) return null;
-  if (!data) return <Loading>Looking for your commands</Loading>;
+  if (!data)
+    return (
+      <Loading shape="text" count={1}>
+        Looking for your commands
+      </Loading>
+    );
   return (
     <div className="flex items-center justify-between gap-6 bg-soft px-4 py-3 @max-md:flex-col @max-md:items-start">
       <p className="min-w-0 wrap-anywhere">{data.found.join(". ")}</p>
@@ -199,28 +236,5 @@ function Found({ repo, branch, isSame, onUse }: FoundProps) {
         <Button onClick={() => onUse(data.app)}>Use these commands</Button>
       )}
     </div>
-  );
-}
-
-function Remove({ repo }: { repo: string }) {
-  const [problem, setProblem] = useState<string>();
-  const remove = async () => {
-    try {
-      const answer = await call<Repos>(`repos/${repo}`, "DELETE");
-      location.hash = "#/";
-      await setRepos(answer);
-    } catch (error) {
-      setProblem(messageOf(error));
-    }
-  };
-  return (
-    <Section title="Remove from this page" className="mt-12 border-t border-line pt-6">
-      <p className="mb-4 text-quiet">
-        The repo leaves this list and its group. Nothing changes on GitHub, and you can add it
-        again.
-      </p>
-      {problem && <Problem text={problem} />}
-      <Button onClick={remove}>Remove from list</Button>
-    </Section>
   );
 }

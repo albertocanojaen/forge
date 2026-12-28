@@ -49,7 +49,7 @@ restrictions:
     rule: Everything that comes from outside is checked with a schema of `packages/contracts` before it is used.
 mcp:
   - { id: context7, description: The current documentation of packages, url: "https://mcp.context7.com/mcp" }
-  - { id: github, description: "Issues, pull requests and runs of GitHub", url: "https://api.githubcopilot.com/mcp/", token: GITHUB_PERSONAL_ACCESS_TOKEN }
+  - { id: github, description: "Issues, pull requests and runs of GitHub", url: "https://api.githubcopilot.com/mcp/", token: GITHUB_MCP_TOKEN }
   - { id: notion, description: The pages of a team in Notion. Asks you to log in, url: "https://mcp.notion.com/mcp" }
 parts:
   web:

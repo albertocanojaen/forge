@@ -2,6 +2,25 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## 0.1.0-beta.6
+
+`forge ui` says more clearly what happens, and only new tests count as proof.
+
+To update from beta 5, run `forge update`. Then run `forge init` again in each repo and merge its files, because the runs in CI use the new rule for the proof only after that.
+
+### New
+
+- **See what was sent, and take it back.** In `forge ui`, the button that you press turns until the answer is there, and a notification says what worked. After you remove a repo or a group, or switch off automatic starts, "Undo" brings all of it back.
+- **Changes in color.** Added lines are green and removed lines are red, with their sign and line number. Long files and changes scroll in their own frame.
+- **See the shape of what loads.** Gray lines show where the stories, files and settings will be, so the page does not jump.
+- **Pages that show first what you came for.** A story that ended shows the changed files before the steps on GitHub, which are now one line. When you change the settings of the agent, the button for the pull request stays on the screen, with "Discard" next to it. An empty backlog and an empty list of pull requests lead to the next action, and a new plan says what the agent does with you.
+- **A tab to remove a repo.** It is in "Configuration" under "Remove", and no longer at the end of "Agent". The tabs of a page stay on the screen when you scroll.
+
+### Corrected
+
+- **Only the tests of the story are proof.** Every story starts at AC1, so a test "AC1 …" of an older story could make a criterion look proven. Now a test counts only when its name is new in the story. Older tests still run, and one that fails still fails the run.
+- **One name for the key of GitHub.** New projects from a template use `GITHUB_MCP_TOKEN`, as the harness does. Projects that are there already keep `GITHUB_PERSONAL_ACCESS_TOKEN`.
+
 ## 0.1.0-beta.5
 
 Runs on your computer are new, and only the terminal has them. The page of `forge ui` shows the runs in CI.

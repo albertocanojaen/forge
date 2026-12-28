@@ -80,6 +80,9 @@ export type AppOptions = {
   log: (line: string) => void;
 };
 
+/** Longer than the page offers it. */
+const UNDO_MS = 60_000;
+
 const availableSchema = z.array(
   z.object({ full_name: repoName, private: z.boolean(), archived: z.boolean() }),
 );
@@ -308,7 +311,29 @@ export function createApp({
   };
   app.get("/:token/api/repos", (c) => c.json({ repos: repos.read() }));
   app.put("/:token/api/repos/:owner/:name", (c) => c.json({ repos: repos.add(repoOf(c)) }));
-  app.delete("/:token/api/repos/:owner/:name", (c) => c.json({ repos: repos.remove(repoOf(c)) }));
+  /** What a person can still take back. It is only for a mistake that they see at once. */
+  const undos = new Map<string, { until: number; run: () => void }>();
+  const undoable = (run: () => void): string => {
+    for (const [id, { until }] of undos) if (until < Date.now()) undos.delete(id);
+    const id = randomUUID();
+    undos.set(id, { until: Date.now() + UNDO_MS, run });
+    return id;
+  };
+  app.post("/:token/api/undo", async (c) => {
+    const { id } = await bodyOf(c, z.strictObject({ id: z.string() }));
+    const found = undos.get(id);
+    undos.delete(id);
+    if (!found || found.until < Date.now()) {
+      throw new ExplainedError("It is too late to undo this. Make the change again by hand.");
+    }
+    found.run();
+    return c.json({});
+  });
+  app.delete("/:token/api/repos/:owner/:name", (c) => {
+    const repo = repoOf(c);
+    const before = repos.before();
+    return c.json({ repos: repos.remove(repo), undo: undoable(() => before.repo(repo)) });
+  });
   app.get("/:token/api/available", async (c) => {
     // The repos with the newest work, which is enough to choose from. Others can be typed.
     const found = await api.get("user/repos?sort=pushed&per_page=100", availableSchema);
@@ -326,9 +351,12 @@ export function createApp({
     const { was, workspace } = await bodyOf(c, saveSchema);
     return c.json({ workspaces: repos.save(workspace, was) });
   });
-  app.delete("/:token/api/workspaces", async (c) =>
-    c.json({ workspaces: repos.drop((await bodyOf(c, nameSchema)).name) }),
-  );
+  app.delete("/:token/api/workspaces", async (c) => {
+    const { name } = await bodyOf(c, nameSchema);
+    const before = repos.before();
+    const undo = undoable(() => before.workspace(name));
+    return c.json({ workspaces: repos.drop(name), undo });
+  });
   const spaceOf = (c: Context) => {
     const name = c.req.query("workspace");
     const workspace = repos.workspaces().find((one) => one.name === name);
@@ -554,8 +582,10 @@ export function createApp({
     return c.json({});
   });
   app.delete(`${repoPath}/autopilot`, (c) => {
-    repos.setAutopilot(repoOf(c), () => undefined);
-    return c.json({});
+    const repo = repoOf(c);
+    const before = repos.before();
+    repos.setAutopilot(repo, () => undefined);
+    return c.json({ undo: undoable(() => before.autopilot(repo)) });
   });
   app.post(`${repoPath}/autopilot/approve`, async (c) => {
     const repo = repoOf(c);

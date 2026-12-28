@@ -23,6 +23,9 @@
   --color-line: var(--line);
   --color-edge: var(--edge);
   --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
   --color-signal: var(--signal);
   --color-agreed: var(--agreed);
   --color-agreed-ink: var(--agreed-ink);
@@ -47,6 +50,19 @@
   --color-border: var(--line);
   --color-input: var(--edge);
   --color-ring: var(--ink);
+}
+
+/* A fast answer needs no gray lines before it. */
+@keyframes wait {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 @layer base {

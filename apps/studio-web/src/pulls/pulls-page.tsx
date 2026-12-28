@@ -1,7 +1,8 @@
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
-import { Code, Done, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
+import { Code, Empty, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
 import { ago } from "../health/headline.js";
+import { repoLink } from "../links.js";
 import { BlockerLink, MergeButton } from "./merge-button.js";
 import { type Row, useMergeActions, useMerges } from "./merges.js";
 
@@ -17,7 +18,7 @@ const commits = (count: number) => (count === 1 ? "1 commit" : `${count} commits
 export function PullsPage({ repo }: { repo: string }) {
   const { data, error, loading, at, reload } = useMerges(repo);
   const actions = useMergeActions(repo);
-  const { busy, done, problem, release: openRelease } = actions;
+  const { busy, problem, release: openRelease } = actions;
   if (!data) {
     return (
       <Page>
@@ -47,9 +48,14 @@ export function PullsPage({ repo }: { repo: string }) {
           Refresh
         </Button>
       </PageHeader>
-      {done && <Done>{done}</Done>}
       {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
-      {data.pulls.length === 0 && <p className="mt-7 border-t border-ink pt-5">Nothing is open.</p>}
+      {data.pulls.length === 0 && (
+        <Empty text="No pull request is open. A story opens one here when its run ends.">
+          <Button asChild variant={data.waiting > 0 ? "plain" : "main"}>
+            <a href={repoLink(repo, "backlog")}>Choose issues to start</a>
+          </Button>
+        </Empty>
+      )}
       {data.pulls.length > 0 && (
         <ul className="mt-7 border-t border-ink">
           {data.pulls.map((pull) => {
@@ -89,7 +95,12 @@ export function PullsPage({ repo }: { repo: string }) {
             {release} does not have {commits(data.waiting)} of {work}. Look at staging before you
             release.
           </p>
-          <Button variant="main" disabled={busy !== undefined} onClick={openRelease}>
+          <Button
+            variant="main"
+            busy={busy === 0}
+            disabled={busy !== undefined}
+            onClick={openRelease}
+          >
             {busy === 0 ? "Opening" : "Open the release"}
           </Button>
         </div>

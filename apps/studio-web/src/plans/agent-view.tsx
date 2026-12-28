@@ -10,19 +10,21 @@ import { Screen, SIZE } from "./screen.js";
 type Props = {
   place: string;
   state: Loaded<TerminalState>;
+  /** What it does with the person. It is there until one has started. */
+  about: string;
   /** An agent starts, also when another screen asked for it. */
   onStart?: () => void;
 };
 
 /** Starts an agent of this computer, and shows its terminal and its files. */
-export function AgentView({ place, state: { data, error, reload }, onStart }: Props) {
+export function AgentView({ place, state: { data, error, reload }, about, onStart }: Props) {
   const choices = useLoad<{ agents: AgentChoice[] }>("agents");
   const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string>();
   // Another start needs another terminal, also when it is the same agent.
   const [turn, setTurn] = useState(0);
-  const send = async (action: string, body?: unknown) => {
-    setBusy(true);
+  const send = async (action: string, body?: { agent: string }) => {
+    setBusy(body?.agent ?? action);
     setProblem(undefined);
     if (action === "start") onStart?.();
     try {
@@ -31,7 +33,7 @@ export function AgentView({ place, state: { data, error, reload }, onStart }: Pr
     } catch (reason) {
       setProblem(messageOf(reason));
     } finally {
-      setBusy(false);
+      setBusy(undefined);
       reload();
     }
   };
@@ -51,7 +53,9 @@ export function AgentView({ place, state: { data, error, reload }, onStart }: Pr
     return text ? (
       <Problem text={text} retry={retry} />
     ) : (
-      <Loading>Looking for your agents</Loading>
+      <Loading shape="text" count={2}>
+        Looking for your agents
+      </Loading>
     );
   }
   const { agents } = choices.data;
@@ -60,11 +64,12 @@ export function AgentView({ place, state: { data, error, reload }, onStart }: Pr
   const nameOf = (id: string) => agents.find((one) => one.id === id)?.name ?? id;
   return (
     <div className="grid gap-4">
+      {!data.agent && <p className="type-body max-w-[780px]">{about}</p>}
       {data.running && data.agent ? (
         <div className="flex items-center justify-between gap-4">
           <span>{nameOf(data.agent)} is running.</span>
-          <Button disabled={busy} onClick={() => send("stop")}>
-            {busy ? "Stopping" : "Stop"}
+          <Button busy={busy === "stop"} onClick={() => send("stop")}>
+            {busy === "stop" ? "Stopping" : "Stop"}
           </Button>
         </div>
       ) : (
@@ -74,7 +79,8 @@ export function AgentView({ place, state: { data, error, reload }, onStart }: Pr
               {installed.map(({ id, name }) => (
                 <Button
                   key={id}
-                  disabled={busy}
+                  busy={busy === id}
+                  disabled={busy !== undefined}
                   onClick={() => send("start", { agent: id, ...SIZE })}
                 >
                   Start {name}

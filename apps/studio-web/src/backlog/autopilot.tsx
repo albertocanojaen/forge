@@ -4,8 +4,9 @@ import type { AutopilotState } from "../../../../src/server/app.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input, Select } from "../components/form.js";
-import { Fold, LINK, Out, Plain, Problem, Section, Text } from "../components/parts.js";
+import { Fold, LINK, Loading, Out, Plain, Problem, Section, Text } from "../components/parts.js";
 import { Signal } from "../components/sidebar.js";
+import { notify, notifyUndo, type Undoable } from "../components/toasts.js";
 import { BACKGROUND } from "../links.js";
 
 type Choice = { goal: string; max_per_day: number; max_open_pulls: number };
@@ -16,20 +17,37 @@ export function AutopilotView({ repo }: { repo: string }) {
   const { data, error, reload } = useLoad<AutopilotState>(path, () => 120);
   const [choice, setChoice] = useState<Choice>();
   const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  if (!data) return error ? <Problem text={error} retry={reload} /> : null;
+  /** Which button was pressed. */
+  const [busy, setBusy] = useState<string>();
+  const off = busy !== undefined;
+  if (!data) {
+    if (error) return <Problem text={error} retry={reload} />;
+    return (
+      <Section title="Start stories automatically" className="mt-12">
+        <Loading shape="text" count={1}>
+          Reading the settings
+        </Loading>
+      </Section>
+    );
+  }
 
   const { settings, goals, service, next, why, stopped, unapproved = [] } = data;
-  const send = async (method: string, body?: unknown, place = path) => {
-    setBusy(true);
+  const send = async (name: string, method: string, body?: unknown, place = path) => {
+    setBusy(name);
     setProblem(undefined);
     try {
-      await call(place, method, body);
+      const answer = await call<Partial<Undoable>>(place, method, body);
       setChoice(undefined);
+      if (answer.undo) {
+        const loads = [path];
+        notifyUndo("Stories do not start automatically any more.", { undo: answer.undo }, loads);
+      } else {
+        notify(method === "PUT" ? "Stories start automatically now." : "The text is approved.");
+      }
     } catch (reason) {
       setProblem(messageOf(reason));
     } finally {
-      setBusy(false);
+      setBusy(undefined);
       reload();
     }
   };
@@ -49,17 +67,21 @@ export function AutopilotView({ repo }: { repo: string }) {
         !choice && (
           <span className="flex flex-wrap gap-2">
             {stopped && (
-              <Button disabled={busy} onClick={() => send("PUT", now)}>
+              <Button
+                busy={busy === "again"}
+                disabled={off}
+                onClick={() => send("again", "PUT", now)}
+              >
                 Start again
               </Button>
             )}
             {(settings || goals.length > 0) && (
-              <Button disabled={busy} onClick={() => setChoice(now)}>
+              <Button disabled={off} onClick={() => setChoice(now)}>
                 {settings ? "Change" : "Set up"}
               </Button>
             )}
             {settings && (
-              <Button disabled={busy} onClick={() => send("DELETE")}>
+              <Button busy={busy === "off"} disabled={off} onClick={() => send("off", "DELETE")}>
                 Switch off
               </Button>
             )}
@@ -79,7 +101,7 @@ export function AutopilotView({ repo }: { repo: string }) {
           className="grid max-w-[480px] gap-5 border-t border-ink pt-5"
           onSubmit={(event) => {
             event.preventDefault();
-            send("PUT", choice);
+            send("on", "PUT", choice);
           }}
         >
           <Field label="Sprint">
@@ -122,7 +144,7 @@ export function AutopilotView({ repo }: { repo: string }) {
             after two failed runs in a row. It never merges.
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="main" disabled={busy}>
+            <Button type="submit" variant="main" busy={busy === "on"}>
               Switch on
             </Button>
             <Button onClick={() => setChoice(undefined)}>Cancel</Button>
@@ -156,9 +178,15 @@ export function AutopilotView({ repo }: { repo: string }) {
               <Waiting
                 key={`${one.number} ${one.digest}`}
                 story={one}
-                busy={busy}
+                busy={busy === one.digest}
+                disabled={off}
                 approve={() =>
-                  send("POST", { number: one.number, digest: one.digest }, `${path}/approve`)
+                  send(
+                    one.digest,
+                    "POST",
+                    { number: one.number, digest: one.digest },
+                    `${path}/approve`,
+                  )
                 }
               />
             ))}
@@ -169,9 +197,14 @@ export function AutopilotView({ repo }: { repo: string }) {
   );
 }
 
-type WaitingProps = { story: Unapproved; busy: boolean; approve: () => void };
+type WaitingProps = { story: Unapproved; busy: boolean; disabled: boolean; approve: () => void };
 
-const Waiting = ({ story: { number, title, author, text, url }, busy, approve }: WaitingProps) => (
+const Waiting = ({
+  story: { number, title, author, text, url },
+  busy,
+  disabled,
+  approve,
+}: WaitingProps) => (
   <li className="border-b border-line">
     <Fold
       title={
@@ -186,7 +219,7 @@ const Waiting = ({ story: { number, title, author, text, url }, busy, approve }:
     >
       <Plain>{text}</Plain>
       <div className="mt-3 flex flex-wrap items-center gap-4">
-        <Button disabled={busy} onClick={approve}>
+        <Button busy={busy} disabled={disabled} onClick={approve}>
           Approve this text
         </Button>
         <Out href={url}>Issue #{number}</Out>

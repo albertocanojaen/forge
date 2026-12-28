@@ -18,6 +18,9 @@ const PNG = "89504e470d0a1a0a0000000d494844520000000100000001";
 const base = {
   "forge.yml": JSON.stringify({ app: { install: "node install.cjs", test: "node tests.cjs" } }),
   "install.cjs": "",
+};
+/** The tests that the story brings. */
+const tests = {
   "tests.cjs": `const fs = require("node:fs");
 fs.mkdirSync("reports"); fs.mkdirSync("evidence");
 fs.writeFileSync("evidence/AC1-sum.png", Buffer.from("${PNG}", "hex"));
@@ -30,7 +33,7 @@ let project: ReturnType<typeof createProject>;
 let one: ReturnType<typeof project.previewed>;
 beforeEach(() => {
   project = createProject(base);
-  one = project.previewed({ "a.txt": "a" }, criteria);
+  one = project.previewed({ "a.txt": "a", ...tests }, criteria);
 });
 afterEach(() => project.remove());
 

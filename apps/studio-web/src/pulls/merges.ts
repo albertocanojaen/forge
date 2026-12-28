@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Merges, OpenPull } from "../../../../src/github/merges.js";
 import { call, messageOf, refresh, useLoad } from "../api.js";
+import { notify } from "../components/toasts.js";
 
 export type Row = OpenPull & { blocker?: string };
 type Answer = Omit<Merges, "pulls"> & { pulls: Row[] };
@@ -12,14 +13,12 @@ export const useMerges = (repo: string, enabled = true) =>
 export function useMergeActions(repo: string) {
   /** The number of the pull request, or 0 for the release. */
   const [busy, setBusy] = useState<number>();
-  const [done, setDone] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const act = async (id: number, path: string, body: unknown) => {
     setBusy(id);
     setProblem(undefined);
-    setDone(undefined);
     try {
-      setDone((await call<{ text: string }>(`repos/${repo}/${path}`, "POST", body)).text);
+      notify((await call<{ text: string }>(`repos/${repo}/${path}`, "POST", body)).text);
     } catch (reason) {
       setProblem(messageOf(reason));
     } finally {
@@ -30,7 +29,6 @@ export function useMergeActions(repo: string) {
   };
   return {
     busy,
-    done,
     problem,
     /** `unchecked` when the person said yes to a merge without checks. */
     merge: ({ number, sha }: Row, unchecked = false) =>

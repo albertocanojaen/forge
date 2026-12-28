@@ -70,7 +70,7 @@ How to work here:
 - Nobody can answer questions. Make the simplest choice that meets the criteria and name it in your answer.
 - You can read and edit files in this repo. You cannot run commands or tests; Forge runs the tests later.
 - Leave your changes in the files. Forge makes the commit and the pull request, so skip every step about branches, commits, pull requests and issue comments.
-- Prove each criterion with a test that has its id in the name, such as "AC1 shows the total". Browser tests save their screenshots in ${JSON.stringify(app.screenshots)} with the id first, such as "AC1-cart.png".
+- Prove each criterion with a test that has its id in the name, such as "AC1 shows the total". Every story starts at AC1, so tests that the repo has already do not count, even with the same id: write a new one with its own name, and leave the others as they are when they still hold. Browser tests save their screenshots in ${JSON.stringify(app.screenshots)} with the id first, such as "AC1-cart.png".
 ${
   app.checks.length === 0
     ? ""

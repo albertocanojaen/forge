@@ -67,11 +67,15 @@ function TemplateDesk({ plan }: { plan: number }) {
           {problem && <Problem text={problem} />}
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border border-line px-4 py-3">
             <p className="text-quiet">When it is written, let Forge read it. That runs nothing.</p>
-            <Button variant={review ? "plain" : "main"} disabled={busy} onClick={check}>
+            <Button variant={review ? "plain" : "main"} busy={busy} onClick={check}>
               {busy ? "Checking" : "Check the template"}
             </Button>
           </div>
-          <AgentView place={place} state={agent} />
+          <AgentView
+            place={place}
+            state={agent}
+            about="Choose an agent of this computer. It asks for whom the template is and what a project gets from it, and writes the files with you. You read them before Forge creates a repo."
+          />
         </>
       ),
     },
@@ -170,7 +174,7 @@ function Create({ review, plan }: { review: TemplateReview; plan: number }) {
         </Done>
       ) : (
         <div>
-          <Button variant="main" disabled={busy || !repo} onClick={create}>
+          <Button variant="main" busy={busy} disabled={!repo} onClick={create}>
             {busy ? "Creating" : `Create ${owner}/${repo}`}
           </Button>
         </div>

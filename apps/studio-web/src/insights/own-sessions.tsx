@@ -4,6 +4,7 @@ import type { OwnSessions } from "../../../../src/server/app.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Loading, Problem, Section } from "../components/parts.js";
+import { notify } from "../components/toasts.js";
 import { Figure } from "../repo/stories-view.js";
 
 /** Such as "12.8M", because nobody compares single tokens. */
@@ -22,6 +23,14 @@ export function OwnSessionsView({ repo, days }: { repo: string; days: number }) 
     try {
       await call(path, method);
       await reload();
+      if (method === "DELETE") {
+        notify("Forge does not count your sessions any more.", {
+          undo: async () => {
+            await call(path, "PUT");
+            await reload();
+          },
+        });
+      }
     } catch (error) {
       setProblem(messageOf(error));
     }
@@ -34,14 +43,18 @@ export function OwnSessionsView({ repo, days }: { repo: string; days: number }) 
       title="Your own sessions"
       aside={
         (numbers || error) && (
-          <Button disabled={wait} onClick={() => change("DELETE")}>
+          <Button busy={busy} disabled={wait} onClick={() => change("DELETE")}>
             Switch off
           </Button>
         )
       }
     >
       {(problem ?? error) && <Problem text={problem ?? error ?? ""} retry={reload} />}
-      {wait && !numbers && <Loading>Reading the sessions</Loading>}
+      {wait && !numbers && (
+        <Loading shape="rows" count={2}>
+          Reading the sessions
+        </Loading>
+      )}
       {data && !numbers && !error && (
         <div className="flex flex-col items-start gap-4 border-t border-ink pt-5">
           <p className="max-w-[780px]">
@@ -49,7 +62,7 @@ export function OwnSessionsView({ repo, days }: { repo: string; days: number }) 
             logs on this computer, and takes only the numbers, the models and the times. Nothing is
             sent or saved.
           </p>
-          <Button disabled={wait} onClick={() => change("PUT")}>
+          <Button busy={busy} disabled={wait} onClick={() => change("PUT")}>
             Count my sessions
           </Button>
         </div>

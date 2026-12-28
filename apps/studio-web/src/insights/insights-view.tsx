@@ -74,7 +74,7 @@ function InsightsView({ path, link, of, setup, own }: Props) {
         ))}
       </nav>
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading what became of the stories</Loading>}
+      {!data && !error && <Loading shape="tiles">Reading what became of the stories</Loading>}
       {data?.problems.map(({ repo, error }) => (
         <Problem key={repo} text={`${repo}: ${error}`} />
       ))}

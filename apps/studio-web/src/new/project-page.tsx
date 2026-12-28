@@ -3,7 +3,7 @@ import type { ProjectJob, ProjectReview } from "../../../../src/server/new-proje
 import { call, messageOf, queries, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
-import { Done, LINK, Loading, Page, Plain, Problem } from "../components/parts.js";
+import { Done, LINK, Page, Plain, Problem, Working } from "../components/parts.js";
 import { NEW_PROJECT, repoLink } from "../links.js";
 import { AGENT, PlanDesk } from "../plans/plan-desk.js";
 import { issues, PlannedStory } from "../plans/plan-review.js";
@@ -34,6 +34,7 @@ export const ProjectPage = ({ plan }: { plan: string | undefined }) => (
           place={`${DRAFT}/${id}`}
           check="new/check"
           prompt={`new-prompt?plan=${id}`}
+          about="Choose an agent of this computer. It asks what you want to build, recommends the decisions one by one, and writes the plan with you. You read it before Forge creates anything."
           before={(go) => ({
             id: "template",
             name: "Template",
@@ -199,7 +200,7 @@ function Create({ review, text, plan, template }: CreateProps) {
           : `The repo gets the project, the decisions, the files of Forge and ${issues(stories.length)}.`}
       </p>
       {(problem ?? job?.error) && <Problem text={problem ?? job?.error ?? ""} />}
-      {job?.state === "working" && <Loading>{job.steps.at(-1) ?? "Starting"}</Loading>}
+      {job?.state === "working" && <Working>{job.steps.at(-1) ?? "Starting"}</Working>}
       {done ? (
         <Done>
           {repo} is ready. Set it up, and then build its first sprint:{" "}
@@ -214,7 +215,7 @@ function Create({ review, text, plan, template }: CreateProps) {
         </Done>
       ) : (
         <div>
-          <Button variant="main" disabled={busy} onClick={create}>
+          <Button variant="main" busy={busy} onClick={create}>
             {busy
               ? "Creating"
               : job?.state === "failed"

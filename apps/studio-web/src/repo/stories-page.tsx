@@ -31,7 +31,7 @@ export function StoriesPage({ repo }: { repo: string }) {
         </Button>
       </PageHeader>
       {error && <Problem text={error} retry={reload} />}
-      {!stories && !error && <Loading>Reading the stories</Loading>}
+      {!stories && !error && <Loading shape="tiles">Reading the stories</Loading>}
       {stories?.length === 0 && (
         <Empty
           text={

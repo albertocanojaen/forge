@@ -51,7 +51,7 @@ export function BackgroundPage() {
         {data?.installed && (
           <Button
             variant={running ? "plain" : "main"}
-            disabled={busy}
+            busy={busy}
             onClick={() => change(running ? "stop" : "start")}
           >
             {running ? "Stop" : "Start"}
@@ -61,7 +61,11 @@ export function BackgroundPage() {
       <VersionPart onChange={reload} />
       {problem && <Problem text={problem} />}
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Asking the service</Loading>}
+      {!data && !error && (
+        <Loading shape="rows" count={1}>
+          Asking the service
+        </Loading>
+      )}
       {data && !data.installed && (
         <Empty text="Forge does not run in the background. Run this in a terminal. It asks before it changes anything in Windows.">
           <Command>forge daemon install</Command>

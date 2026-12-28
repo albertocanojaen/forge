@@ -9,7 +9,8 @@ import type { RepoSetup } from "../../../../src/github/suggest.js";
 import type { GroupBudget } from "../../../../src/server/app.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
-import { Done, Fold, LINK, Loading, Out, Plain, Problem, Section } from "../components/parts.js";
+import { Empty, Fold, LINK, Loading, Out, Plain, Problem, Section } from "../components/parts.js";
+import { notify } from "../components/toasts.js";
 import { BudgetWarning } from "../insights/budget.js";
 import { repoLink } from "../links.js";
 import { costOf } from "./cost.js";
@@ -54,7 +55,6 @@ export function BacklogView({ path, budget, stories }: Props) {
     );
   const free = Math.max(0, data.parallel - data.working);
   const several = data.repos.length > 1;
-  const started = results.filter((one) => !one.error);
 
   const pick = (choice: Choice, on: boolean) =>
     setPicked((old) => (on ? [...old, choice] : old.filter((one) => keyOf(one) !== keyOf(choice))));
@@ -72,6 +72,17 @@ export function BacklogView({ path, budget, stories }: Props) {
       });
       const answer = await call<{ results: StartResult[] }>("start", "POST", { stories: chosen });
       setResults(answer.results);
+      const started = answer.results.filter((one) => !one.error).length;
+      if (started > 0) {
+        notify(
+          <>
+            {runs(started)} started.{" "}
+            <a href={stories} className={LINK}>
+              See the stories
+            </a>
+          </>,
+        );
+      }
       setPicked([]);
       setSetups({});
       setReading(false);
@@ -119,7 +130,8 @@ export function BacklogView({ path, budget, stories }: Props) {
           <Button
             variant="main"
             // Not before it is known what is left.
-            disabled={busy || (!money.data && !money.error)}
+            busy={busy}
+            disabled={!money.data && !money.error}
             onClick={start}
           >
             {busy ? "Starting" : `Start ${runs(picked.length)}`}
@@ -134,14 +146,6 @@ export function BacklogView({ path, budget, stories }: Props) {
   return (
     <>
       {error && <Problem text={error} retry={reload} />}
-      {started.length > 0 && (
-        <Done>
-          {runs(started.length)} started.{" "}
-          <a href={stories} className={LINK}>
-            See the stories
-          </a>
-        </Done>
-      )}
       {results.map(
         (one) =>
           one.error && (
@@ -206,10 +210,11 @@ export function BacklogView({ path, budget, stories }: Props) {
               </>
             )}
             {!error && issues.length === 0 && (
-              <p className="text-quiet">
-                No open issue waits here.{" "}
-                <Out href={`https://github.com/${repo}/issues/new/choose`}>Write one on GitHub</Out>
-              </p>
+              <Empty text="No open issue waits here. An agent can plan the next stories with you, and Forge creates their issues when you agree. You can also write one on GitHub.">
+                <Button asChild variant={several ? "plain" : "main"}>
+                  <a href={repoLink(repo, "plans")}>Plan with an agent</a>
+                </Button>
+              </Empty>
             )}
             {ready.length > 0 && rows(ready)}
             {rest.length > 0 && (

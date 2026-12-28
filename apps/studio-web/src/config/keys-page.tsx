@@ -25,7 +25,7 @@ export function KeysPage({ repo }: { repo: string }) {
         title="Keys"
         intro="Forge looks only if a key is there. It never shows a value, and never asks for one."
       >
-        <Button onClick={reload} disabled={loading}>
+        <Button onClick={reload} busy={loading}>
           {loading ? "Checking" : "Check again"}
         </Button>
       </PageHeader>

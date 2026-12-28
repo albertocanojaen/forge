@@ -34,7 +34,11 @@ export function FilePage({ repo, path }: { repo: string; path: string }) {
       </PageHeader>
       <div className="mt-6 flex min-h-0 flex-1 flex-col">
         {error && <Problem text={error} retry={reload} />}
-        {!data && !error && <Loading>Reading the file</Loading>}
+        {!data && !error && (
+          <Loading shape="code" count={14}>
+            Reading the file
+          </Loading>
+        )}
         {data && <Content file={data} path={path} />}
       </div>
     </Page>

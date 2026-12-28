@@ -1,6 +1,7 @@
 import { cn } from "../cn.js";
 
 const PATHS = {
+  busy: "M12 4a8 8 0 1 0 8 8",
   check: "M4 12.5l5 5L20 6.5",
   again: "M20 12a8 8 0 1 1-2.4-5.7M20 3v5h-5",
   close: "M5 5l14 14M19 5L5 19",
