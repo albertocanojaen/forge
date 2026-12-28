@@ -8,6 +8,10 @@ What changed for people who use Forge, the newest first. The release takes its n
 
 - **Connect Notion from the page.** In `forge ui`, the tab "Keys" of "Configuration" says if Codex and Claude Code on this computer are connected to Notion. "Connect" starts the login of that agent, which keeps it. Forge never sees it.
 
+### Corrected
+
+- **`forge init` keeps your settings.** In a repo that has a `forge.yml`, it offered to replace the whole file, without your limits, review and restrictions. Now it changes only the version of Forge there, and adds the commands when they are missing. It also updates the workflow that checks the restrictions. "Set up" in `forge ui` does the same. In beta 6 and older, answer "no" for `forge.yml`.
+
 ## 0.1.0-beta.6
 
 `forge ui` says more clearly what happens, and only new tests count as proof.
