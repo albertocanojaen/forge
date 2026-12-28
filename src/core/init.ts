@@ -42,7 +42,7 @@ const packageSchema = z.object({
   devDependencies: z.record(z.string(), z.string()).default({}),
 });
 
-const MANAGERS = {
+export const MANAGERS = {
   npm: { locks: ["package-lock.json", "npm-shrinkwrap.json"], test: "npm test", args: " --" },
   // Before version 10, `pnpm test` reads the added flags itself.
   pnpm: { locks: ["pnpm-lock.yaml"], test: "pnpm run test", args: "" },
@@ -169,7 +169,7 @@ export function planInit(options: {
   };
 }
 
-function readPackage(source: string) {
+export function readPackage(source: string) {
   let json: unknown;
   try {
     json = JSON.parse(source.replace(/^\uFEFF/, ""));
@@ -182,7 +182,10 @@ function readPackage(source: string) {
   throw new Error(`package.json has a wrong value at: ${keys}. Fix it and run again.`);
 }
 
-function findManager(field: string | undefined, { rootFiles, yarnLock }: RepoFacts) {
+export function findManager(
+  field: string | undefined,
+  { rootFiles, yarnLock }: Pick<RepoFacts, "rootFiles" | "yarnLock">,
+) {
   const locked = (Object.keys(MANAGERS) as Manager[]).filter((name) =>
     MANAGERS[name].locks.some((file) => rootFiles.includes(file)),
   );
