@@ -81,6 +81,8 @@ const indexSchema = z.object({
       step: z.string(),
       description: z.string(),
       conflicts: z.array(id),
+      /** The npm packages that it is for. An older catalog does not say it. */
+      packages: z.array(z.string().max(214)).max(50).default([]),
       environments: z.partialRecord(
         environment,
         z.object({

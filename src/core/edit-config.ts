@@ -51,6 +51,23 @@ export function editModel(
   return textOf(document, source);
 }
 
+/** What a newer Forge changes in a `forge.yml` that is there: nothing that a person decided. */
+export function updateConfig(
+  source: string,
+  own: { commit: string; app: Partial<Config["app"]>; baseBranch?: string | undefined },
+): string {
+  const old = parseConfig(source);
+  const document = parseDocument(source);
+  const branch = own.baseBranch !== undefined && own.baseBranch !== old.base_branch;
+  if (branch) document.set("base_branch", own.baseBranch);
+  const app = !document.has("app");
+  if (app) document.set("app", own.app);
+  // Without a change, the text stays exactly as it is.
+  const text = branch || app ? textOf(document, source) : source;
+  // The address of the documentation in the first line has the version of Forge.
+  return text.replace(/^(\uFEFF?#.*\/blob\/)[0-9a-f]{64}(?=\/docs\/MVP\.md)/, `$1${own.commit}`);
+}
+
 function textOf(document: Document.Parsed, source: string | undefined): string {
   // Like the lists that are there, so that other lines stay the same.
   const flowCollectionPadding = !/\[[^\s\]]/.test(source ?? "");

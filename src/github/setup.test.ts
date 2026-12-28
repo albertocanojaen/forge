@@ -241,3 +241,16 @@ it("AC3 looks at the secrets of the organization, and at the actions that may ru
   expect(await states(workflow, selected("albertocanojaen/forge/*"))).toEqual(Array(6).fill("ok"));
   expect((await states(workflow, selected("other/*")))[3]).toBe("missing");
 });
+
+it("AC1 AC2 of #352 keeps the settings and updates the restrictions", async () => {
+  const check = "uses: albertocanojaen/forge/.github/workflows/check.yml@";
+  const { api } = repo({
+    "package.json": "{}",
+    [INIT_PATHS.config]: "# ours\r\nagent: { max_usd: 1 }\r\napp: { test: npm run own }\r\n",
+    ".github/workflows/restrictions.yml": `${check}${"b".repeat(64)}\n`,
+  });
+  const { files, app } = await readSetup(api, "o/r", own);
+  expect(app.test).toBe("npm run own");
+  expect(files.find(({ path }) => path === INIT_PATHS.config)?.state).toBe("same");
+  expect(files.at(-1)?.content).toBe(`${check}${own.commit}\n`);
+});

@@ -24,9 +24,10 @@ import {
   todoOf,
   writeHarness,
 } from "../core/harness.js";
+import { fitOf, type PackageFit, usedPackages } from "../core/packages.js";
 import { type Api, NoAccessError } from "./api.js";
-import { type Base, listFolder, openPull, readBase, readTexts } from "./repo-files.js";
-import { readSettings } from "./setup.js";
+import { type Base, listFolder, openPull, readBase, readText, readTexts } from "./repo-files.js";
+import { packagesAt, readSettings } from "./setup.js";
 
 /** A catalog at one commit. The commit is empty for a folder. */
 export type HarnessCatalog = {
@@ -83,7 +84,11 @@ export type HarnessState = {
   bundles: (Pick<
     HarnessIndex["bundles"][number],
     "id" | "step" | "description" | "conflicts" | "mcps"
-  > & { agents: Partial<Record<Environment, AgentSetup[]>> })[];
+  > & {
+    agents: Partial<Record<Environment, AgentSetup[]>>;
+    /** The package of this repo that it is for, and the folder that names it. */
+    fits?: PackageFit | undefined;
+  })[];
 };
 
 const isFolder = (source: string) => /^\.{0,2}\//.test(source);
@@ -96,14 +101,29 @@ async function readInstalled(api: Api, repo: string, base: Base) {
   };
 }
 
+/** Only for advice, so a repo that cannot be read this way gets none. */
+async function readUsed(api: Api, repo: string, sha: string): Promise<Map<string, string>> {
+  try {
+    const [packageJson = "{}", inside] = await Promise.all([
+      readText(api, repo, sha, "package.json"),
+      packagesAt(api, repo, sha),
+    ]);
+    return usedPackages([{ folder: "", packageJson }, ...inside]);
+  } catch (error) {
+    if (error instanceof ExplainedError) return new Map();
+    throw error;
+  }
+}
+
 /** What a repo has of the harness, and what it can have. */
 export async function readHarness(api: Api, repo: string, from?: string): Promise<HarnessState> {
   const { base } = await readSettings(api, repo);
-  const [{ choice, lock }, root, github, code] = await Promise.all([
+  const [{ choice, lock }, root, github, code, used] = await Promise.all([
     readInstalled(api, repo, base),
     listFolder(api, repo, base.sha),
     listFolder(api, repo, base.sha, ".github"),
     listFolder(api, repo, base.sha, ".vscode"),
+    readUsed(api, repo, base.sha),
   ]);
   const source = from ?? choice?.source ?? HARNESS_SOURCE;
   if (isFolder(source)) {
@@ -127,8 +147,10 @@ export async function readHarness(api: Api, repo: string, from?: string): Promis
     levels: hasLevels(index)
       ? (Object.keys(LEVELS) as Level[]).map((id) => ({ id, ...LEVELS[id] }))
       : [],
-    bundles: index.bundles.map(({ id, step, description, conflicts, mcps, environments }) => ({
-      ...{ id, step, description, conflicts, mcps },
+    bundles: index.bundles.map(({ packages, environments, ...bundle }) => ({
+      ...{ id: bundle.id, step: bundle.step, description: bundle.description },
+      ...{ conflicts: bundle.conflicts, mcps: bundle.mcps },
+      fits: fitOf(packages, used),
       agents: Object.fromEntries(
         Object.entries(environments).map(([name, { agents }]) => [name, agents]),
       ),

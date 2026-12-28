@@ -66,6 +66,37 @@ function patternsOf(packageJson: string, pnpmWorkspace: string | undefined): str
   }
 }
 
+const usedSchema = z.object({
+  dependencies: z.record(z.string(), z.unknown()).default({}),
+  devDependencies: z.record(z.string(), z.unknown()).default({}),
+});
+
+/** Each npm package that a repo uses, with the first folder that names it. */
+export function usedPackages(packages: PackageFacts[]): Map<string, string> {
+  const used = new Map<string, string>();
+  for (const { folder, packageJson } of packages) {
+    let names: string[] = [];
+    try {
+      const { dependencies, devDependencies } = usedSchema.parse(
+        JSON.parse(packageJson.replace(/^\uFEFF/, "")),
+      );
+      names = Object.keys({ ...dependencies, ...devDependencies });
+    } catch {
+      // A wrong file is the business of the package manager.
+    }
+    for (const name of names) if (!used.has(name)) used.set(name, folder);
+  }
+  return used;
+}
+
+export type PackageFit = { name: string; folder: string };
+
+/** The first of these packages that the repo uses. */
+export function fitOf(names: string[], used: Map<string, string>): PackageFit | undefined {
+  const name = names.find((one) => used.has(one));
+  return name === undefined ? undefined : { name, folder: used.get(name) ?? "" };
+}
+
 export type PackageTests =
   /** Has a script "test" that starts the test runner of Node. */
   | { folder: string; kind: "node"; several: boolean }

@@ -6,6 +6,7 @@ import type { ServerType } from "@hono/node-server";
 import { expect, type Page, test } from "@playwright/test";
 import { z } from "zod";
 
+import { createConnections } from "../agent/connections.js";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { writeCosts } from "../core/cost.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
@@ -54,6 +55,8 @@ let github: {
   patched?: { title: string; body: string };
 };
 let shop: ReturnType<typeof fakeRepo>;
+/** The harness of Forge, only in a test that has one. */
+let harness: ReturnType<typeof fakeRepo> | undefined;
 /** The open issues of the milestone. */
 let strangers: object[];
 /** What the repo has. A person can merge something while the page is open. */
@@ -120,6 +123,8 @@ const proof = proofComment({
 });
 
 const answer: typeof fetch = async (address, init) => {
+  if (harness && `${address} ${init?.body ?? ""}`.includes("forge-harness"))
+    return harness.send(address, init);
   if (github.sha && String(address).includes("/git/ref/")) {
     return Response.json({ object: { sha: github.sha } });
   }
@@ -329,6 +334,7 @@ test.beforeEach(async () => {
     "package.json": '{ "scripts": { "test": "vitest run" } }',
     "forge.yml": "agent: { max_usd: 2 }\n",
   };
+  harness = undefined;
   shop = fakeRepo(files, {
     pulls: [],
     "actions/secrets": { secrets: [] },
@@ -344,6 +350,7 @@ test.beforeEach(async () => {
   terminals = createTerminals({ root: join(folder, "plans"), environment, graceMs: 300 });
   server = await startUi({
     terminals,
+    connections: createConnections({ environment: { ...environment, HOME: folder } }),
     templates: {
       root: join(folder, "templates"),
       token,
@@ -787,6 +794,31 @@ test("shows in one place which keys are there, and never a value", async ({ page
   );
 });
 
+test("AC1 AC2 connects Notion for an agent, and says when it is there", async ({ page }) => {
+  withShop();
+  const script = `#!/bin/bash
+cd "$(dirname "$0")"
+if [ "$2" = list ]; then
+  [ -f approved ] && state=o_auth || state=not_logged_in
+  echo '[{"name":"notion","auth_status":"'$state'"}]'
+else
+  echo "Open https://mcp.notion.com/authorize?state=1 "
+  until [ -f approved ]; do sleep 0.1; done
+fi
+`;
+  writeFileSync(join(folder, "codex"), script, { mode: 0o755 });
+  await page.goto(`${url}#/w/o/shop/config/keys`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Codex" });
+  await expect(row).toContainText("Needs a login");
+  await expect(page.getByRole("main")).not.toContainText("Claude Code");
+  await row.getByRole("button", { name: "Connect" }).click();
+  const link = row.getByRole("link", { name: "Open the page of Notion" });
+  await expect(link).toHaveAttribute("href", "https://mcp.notion.com/authorize?state=1");
+  writeFileSync(join(folder, "approved"), "");
+  await expect(row).toContainText("Connected", { timeout: 10_000 });
+  await expect(row.getByRole("button")).toHaveCount(0);
+});
+
 test("creates the labels after a click, and looks at the repo again", async ({ page }) => {
   withShop();
   await page.goto(`${url}#/w/o/shop/config`);
@@ -1138,12 +1170,12 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   const unit = unitText({ node: "/node", cli: "/cli.js", environment: {} });
   writeFileSync(join(folder, "forge.service"), unit);
   await page.reload();
-  await expect(page.getByRole("status")).toHaveText("Runningsince today");
+  await expect(page.getByRole("main").getByRole("status")).toHaveText("Runningsince today");
   await expect(page.getByRole("main").locator("pre")).toHaveText("o/shop #1 <b>is running</b>");
   await page.getByRole("button", { name: "Stop" }).click();
-  await expect(page.getByRole("status")).toContainText("Stopped");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Stopped");
   await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByRole("status")).toContainText("Running");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Running");
 });
 
 test("AC1 AC2 AC3 of #332 updates Forge after a second click, and says what still runs the old one", async ({
@@ -1489,6 +1521,26 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   await expect(page.getByRole("navigation").getByTitle("ann/tea-shop")).toBeVisible();
   await page.getByRole("link", { name: "ann/tea-shop", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Files of Forge" })).toBeVisible();
+});
+
+test("AC1 of #346 selects the bundles for a new project, and creates it with those that stay", async ({
+  page,
+}) => {
+  const remote = join(folder, "remote.git");
+  execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
+  harness = fakeRepo(fakeCatalog({ packages: ["react"] }));
+  await page.goto(`${url}#/new/project`);
+  await step(page, "Plan").click();
+  await checkPlan(page, NEW_PLAN);
+  await step(page, "Create").click();
+  const bundle = page.getByRole("checkbox", { name: "Build Build a story. For react" });
+  await expect(bundle).toBeChecked();
+  await bundle.uncheck();
+  await bundle.check();
+  await page.getByRole("button", { name: "Create ann/tea-shop" }).click();
+  await expect(page.getByRole("status").last()).toContainText("ann/tea-shop is ready");
+  const files = execFileSync("git", ["-C", remote, "ls-tree", "-r", "--name-only", "main"]);
+  expect(String(files)).toContain(".forge/harness.yml");
 });
 
 test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {
@@ -2021,6 +2073,21 @@ test("AC1 of #234 says when a repo has no level yet", async ({ page }) => {
   await page.goto(`${url}#/w/o/shop/config/harness`);
   await expect(page.getByRole("radio", { name: /^Balanced/ })).toBeChecked();
   await expect(page.getByText("This repo has no level yet")).toBeVisible();
+});
+
+test("AC2 of #346 shows the bundles for the packages of the repo first, and chooses none", async ({
+  page,
+}) => {
+  withShop();
+  files["package.json"] = '{ "dependencies": { "next": "16" } }';
+  Object.assign(files, fakeCatalog({ packages: ["next"] }));
+  shop = fakeRepo(files);
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  const own = page.getByRole("group", { name: "For the packages of this repo" });
+  await expect(own.getByRole("listitem")).toHaveCount(1);
+  await expect(own.getByRole("listitem")).toContainText("Build a story. Found next");
+  await expect(own.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByRole("group", { name: "Others" })).toContainText("Review a change");
 });
 
 test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({

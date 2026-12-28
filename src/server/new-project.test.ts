@@ -5,9 +5,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { createTerminals, TEMPLATE } from "../agent/terminal.js";
+import { fakeCatalog } from "../core/harness.fake.js";
+import { HARNESS_SOURCE } from "../core/harness.js";
 import { createApi } from "../github/api.js";
+import { fakeRepo } from "../github/repo.fake.js";
 import { createProjects } from "./new-project.js";
 import { createOwnTemplates } from "./own-templates.js";
+import type { BundleChoice } from "./project-bundles.js";
 import { createRepoList } from "./repo-list.js";
 import { createTemplateMaker } from "./template-maker.js";
 
@@ -42,6 +46,8 @@ let github: {
   isFree: boolean;
 };
 let made: number;
+/** GitHub with the harness. Without it, the harness cannot be read. */
+let catalog: ReturnType<typeof fakeRepo> | undefined;
 const ownCommit = () =>
   execFileSync("git", ["-C", join(folder, "own"), "rev-parse", "HEAD"], {
     encoding: "utf8",
@@ -53,6 +59,9 @@ const git = (...args: string[]) =>
 const send: typeof fetch = async (address, init) => {
   const path = String(address).replace("https://api.github.com/", "").split("?")[0] ?? "";
   const { method = "GET", body } = init ?? {};
+  // Forge reads many files of a repo in one question, which it asks only for the harness here.
+  if (catalog && (path === "graphql" || path.startsWith(`repos/${HARNESS_SOURCE}`)))
+    return catalog.send(address, init);
   if (method !== "GET") {
     if (path === github.broken) return new Response("{}", { status: 500 });
     github.writes.push(path);
@@ -95,6 +104,7 @@ const withUrl = (issue: { number: number }) => ({
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "forge-project-"));
   made = 0;
+  catalog = undefined;
   github = {
     repos: new Map(),
     writes: [],
@@ -143,8 +153,8 @@ function setUp() {
       return join(parent, name);
     },
   });
-  const run = async (owner = "ann", hidden = true, plan = text) => {
-    const job = await projects.start({ text: plan, owner, private: hidden });
+  const run = async (owner = "ann", hidden = true, plan = text, bundles?: BundleChoice) => {
+    const job = await projects.start({ text: plan, owner, private: hidden, bundles });
     await vi.waitFor(() => expect(job.state).not.toBe("working"), 5_000);
     return job;
   };
@@ -453,4 +463,54 @@ it("AC3 of #149 checks what an agent wrote, and puts exactly that in a repo", as
   expect(String(templates.read("ann/base").base.get("docs/team.md"))).toContain("# Team");
   expect(terminals.plans.list(TEMPLATE)).toMatchObject([{ id: 1, done: true }]);
   await expect(maker.create(input)).rejects.toThrow("exists already");
+});
+
+it("AC1 AC4 of #346 suggests the bundles for the template, only from the harness of Forge", async () => {
+  expect(await setUp().projects.review(text)).toMatchObject({ repos: [{ bundles: [] }] });
+  catalog = fakeRepo(fakeCatalog({ packages: ["next", "react"] }));
+  const { projects } = setUp();
+  const review = await projects.review(text);
+  expect(review.harness).toBe(catalog.sha);
+  // "review" is for no package, so it is a choice for later.
+  expect(review.repos[0]?.bundles).toEqual([
+    {
+      id: "build",
+      step: "Build",
+      description: "Build a story",
+      fits: { name: "react", folder: "" },
+    },
+  ]);
+});
+
+it("AC1 of #346 finds the packages of the chosen parts", async () => {
+  catalog = fakeRepo(fakeCatalog({ packages: ["next"] }));
+  const { projects } = setUp();
+  const fits = async (parts: string[]) => {
+    const plan = text.replace("template: web", `template: product\n  parts: [${parts}]`);
+    return (await projects.review(plan)).repos[0]?.bundles.map((one) => one.fits);
+  };
+  expect(await fits([])).toEqual([]);
+  expect(await fits(["web"])).toEqual([{ name: "next", folder: "apps/web" }]);
+});
+
+it("AC1 AC3 of #346 puts only the chosen bundles in the first commit, without MCP servers", async () => {
+  catalog = fakeRepo(fakeCatalog({ packages: ["react"] }));
+  const bundles = { commit: catalog.sha, repos: { shop: ["build"] } };
+  expect(await setUp().run("ann", true, text, bundles)).toMatchObject({ state: "done" });
+  const paths = git("ls-tree", "-r", "--name-only", "main").split("\n");
+  expect(paths).toEqual([
+    ".claude/rules/tests.md",
+    ".forge/harness.lock",
+    ".forge/harness.yml",
+    "package.json",
+  ]);
+  expect(git("show", "main:.forge/harness.yml")).toContain(HARNESS_SOURCE);
+});
+
+it("AC1 of #346 creates nothing on GitHub when a bundle cannot be read", async () => {
+  catalog = fakeRepo(fakeCatalog());
+  const bundles = { commit: catalog.sha, repos: { shop: ["gone"] } };
+  const job = await setUp().run("ann", true, text, bundles);
+  expect(job).toMatchObject({ state: "failed", error: expect.stringContaining("gone") });
+  expect(github.created).toEqual([]);
 });

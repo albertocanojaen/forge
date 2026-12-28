@@ -11,6 +11,8 @@ export function fakeCatalog({
   version = "1.0.0",
   extra = [] as Files,
   levels = false,
+  /** Those that the bundle "build" is for. */
+  packages = [] as string[],
 } = {}) {
   const files: Record<string, string> = {};
   const save = (all: Files) =>
@@ -73,6 +75,7 @@ export function fakeCatalog({
       },
       {
         ...{ id: "build", step: "Build", description: "Build a story", conflicts: [], mcps: [] },
+        ...(packages.length > 0 && { packages }),
         environments: { "claude-code": { ...claude([]), optional: [] }, opencode },
       },
     ],

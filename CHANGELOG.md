@@ -2,6 +2,22 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## 0.1.0-beta.7
+
+`forge init` no longer touches your settings, Notion connects from the page, and Forge knows which bundles fit a project.
+
+To update from beta 6, run `forge update`. Your workflows can stay as they are: nothing changed in the runs in CI.
+
+### New
+
+- **Connect Notion from the page.** In `forge ui`, the tab "Keys" of "Configuration" says if Codex and Claude Code on this computer are connected to Notion. "Connect" starts the login of that agent, which keeps it. Forge never sees it.
+- **See which bundles fit your repo.** The tab "Harness" shows the bundles for the packages of your repo first, with the package that Forge found. You still choose what to add. It needs version 0.12.0 of the harness or newer.
+- **New projects start with the right rules.** The last step of a new project selects the bundles of the harness for its template and parts, each with the package that it is for. You can take some out before anything is created.
+
+### Corrected
+
+- **`forge init` keeps your settings.** In a repo that has a `forge.yml`, it offered to replace the whole file, without your limits, review and restrictions. Now it changes only the version of Forge there, and adds the commands when they are missing. It also updates the workflow that checks the restrictions. "Set up" in `forge ui` does the same. In beta 6 and older, answer "no" for `forge.yml`.
+
 ## 0.1.0-beta.6
 
 `forge ui` says more clearly what happens, and only new tests count as proof.

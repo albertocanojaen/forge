@@ -13,6 +13,7 @@ import {
   Problem,
   Section,
 } from "../components/parts.js";
+import { NotionSection } from "./notion-section.js";
 
 const TOKENS = "https://github.com/settings/personal-access-tokens/new";
 
@@ -79,6 +80,7 @@ export function KeysPage({ repo }: { repo: string }) {
           </p>
         </>
       )}
+      <NotionSection />
     </Page>
   );
 }
