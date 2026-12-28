@@ -7,6 +7,7 @@ const TABS = [
   ["config/agent", "Agent"],
   ["config/harness", "Harness"],
   ["config/keys", "Keys"],
+  ["config/remove", "Remove"],
 ] as const;
 
 type Props = { repo: string; view: (typeof TABS)[number][0]; children: ReactNode };
@@ -14,7 +15,8 @@ type Props = { repo: string; view: (typeof TABS)[number][0]; children: ReactNode
 /** Everything that a person sets up in a repo, in one place. */
 export const ConfigTabs = ({ repo, view, children }: Props) => (
   <>
-    <nav aria-label="Configuration" className="px-10 @max-md:px-5">
+    {/* The room above the tabs scrolls away. */}
+    <nav aria-label="Configuration" className="sticky -top-6 z-2 bg-bg px-10 @max-md:px-5">
       <Tabs tabs={TABS} view={view} link={(path) => repoLink(repo, path)} />
     </nav>
     {children}

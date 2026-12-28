@@ -49,6 +49,13 @@
   --color-ring: var(--ink);
 }
 
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 @layer base {
   body {
     background: var(--bg);

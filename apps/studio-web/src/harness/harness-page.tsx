@@ -227,7 +227,8 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
         <div>
           <Button
             variant="main"
-            disabled={preview.busy || programs.length === 0 || (names.length === 0 && !installed)}
+            busy={preview.busy}
+            disabled={programs.length === 0 || (names.length === 0 && !installed)}
             onClick={show}
           >
             {preview.busy ? "Loading" : "Show the files"}
@@ -364,7 +365,7 @@ function Changes({ repo, wish, preview: { changes, todo } }: ChangesProps) {
         <Button
           variant="main"
           className="mt-4"
-          disabled={busy}
+          busy={busy}
           onClick={() => send({ ...wish, replace })}
         >
           {busy ? "Opening" : "Open a pull request"}

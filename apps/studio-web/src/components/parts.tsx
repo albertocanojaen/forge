@@ -151,13 +151,13 @@ type Tab = readonly [view: string, name: string];
 type TabsProps = { tabs: readonly Tab[]; view: string; link: (view: string) => string };
 
 export const Tabs = ({ tabs, view, link }: TabsProps) => (
-  <div className="mt-6 flex gap-7 border-b border-line">
+  <div className="sticky top-0 z-2 mt-6 flex gap-7 overflow-x-auto border-b border-line bg-bg">
     {tabs.map(([path, name]) => (
       <a
         key={path}
         href={link(path)}
         aria-current={path === view ? "page" : undefined}
-        className="flex h-11 items-center text-quiet hover:text-ink aria-[current=page]:font-[650] aria-[current=page]:text-ink aria-[current=page]:shadow-[inset_0_-3px_0_var(--ink)]"
+        className="flex h-11 flex-none items-center text-quiet hover:text-ink aria-[current=page]:font-[650] aria-[current=page]:text-ink aria-[current=page]:shadow-[inset_0_-3px_0_var(--ink)]"
       >
         {name}
       </a>

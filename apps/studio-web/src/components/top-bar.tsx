@@ -15,7 +15,7 @@ type Props = {
 export const TopBar = ({ label, tabs, current, add, onAdd }: Props) => (
   <nav
     aria-label={label}
-    className="flex h-14 flex-none items-stretch overflow-x-auto border-b border-line"
+    className="sticky top-0 z-2 flex h-14 flex-none items-stretch overflow-x-auto border-b border-line bg-bg"
   >
     {tabs.map(({ id, title, href, note }) => (
       <a

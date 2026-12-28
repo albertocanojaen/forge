@@ -73,9 +73,12 @@ With shadcn/ui: set the radius to 0, remove every shadow, and map its variables 
 - Focus: 2 px outline in the text color, 2 px away. A field gets a 2 px `ink` border instead.
 - Off: `line` background, `quiet` text, no pointer.
 - Loading: keep the layout and say what runs, for example "Starting playwright". No gray placeholder blocks.
+- Sending: the pressed button shows the turning `busy` icon and a word, such as "Saving". Nobody can press it again.
+- Notification: at the bottom right, 1 px `ink` border, for 7 seconds. It says what worked. What can be taken back has "Undo", for 15 seconds. An error is never a notification of its own: it stays next to the button.
+- Sections: the tabs of a screen stay at its top while the rest scrolls.
 - Empty: one sentence, and the button that ends the emptiness.
 - Under 1200 px: the right panel becomes a drawer. Under 860 px: the sidebar becomes a drawer too, and rows stack.
-- Reduced motion: no movement. Otherwise only the running icon moves.
+- Reduced motion: no movement. Otherwise only the running and the busy icon turn, and a notification comes in.
 
 ## Screens and routes
 

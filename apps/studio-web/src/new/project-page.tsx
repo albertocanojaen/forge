@@ -214,7 +214,7 @@ function Create({ review, text, plan, template }: CreateProps) {
         </Done>
       ) : (
         <div>
-          <Button variant="main" disabled={busy} onClick={create}>
+          <Button variant="main" busy={busy} onClick={create}>
             {busy
               ? "Creating"
               : job?.state === "failed"

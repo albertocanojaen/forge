@@ -170,6 +170,52 @@ export function createRepoList(file: string) {
           workspaces: [...rest, workspace].sort((a, b) => a.name.localeCompare(b.name)),
         };
       }).workspaces ?? [],
+    /** Gives ways to put back what a change takes away now. What changed after it stays. */
+    before() {
+      const old = read();
+      return {
+        repo: (repo: string) =>
+          change((now) => {
+            const of = <T extends { repo: string }>(all: T[] = []) =>
+              all.filter((one) => isSame(one.repo, repo));
+            const group = old.workspaces?.find((one) => one.repos.some((r) => isSame(r, repo)));
+            const isIn = now.workspaces?.some((one) => one.repos.some((r) => isSame(r, repo)));
+            return {
+              repos: [...without(now.repos, [repo]), repo],
+              ...(old.sessions?.some((one) => isSame(one, repo)) && {
+                sessions: [...without(now.sessions ?? [], [repo]), repo],
+              }),
+              ...(of(old.autopilot).length > 0 &&
+                of(now.autopilot).length === 0 && {
+                  autopilot: [...(now.autopilot ?? []), ...of(old.autopilot)],
+                }),
+              ...(now.workspaces &&
+                !isIn && {
+                  workspaces: now.workspaces.map((one) =>
+                    one.name === group?.name ? { ...one, repos: [...one.repos, repo] } : one,
+                  ),
+                }),
+            };
+          }),
+        autopilot: (repo: string) =>
+          change(({ autopilot = [] }) => {
+            if (autopilot.some((one) => isSame(one.repo, repo))) return {};
+            const gone = (old.autopilot ?? []).filter((one) => isSame(one.repo, repo));
+            return { autopilot: [...autopilot, ...gone] };
+          }),
+        workspace: (name: string) =>
+          change(({ repos, workspaces = [] }) => {
+            const gone = old.workspaces?.find((one) => one.name === name);
+            if (!gone || workspaces.some((one) => isSame(one.name, name))) return {};
+            const taken = workspaces.flatMap((one) => one.repos);
+            const left = without(gone.repos, taken).filter((one) =>
+              repos.some((repo) => isSame(repo, one)),
+            );
+            const all = [...workspaces, { ...gone, repos: left }];
+            return { workspaces: all.sort((a, b) => a.name.localeCompare(b.name)) };
+          }),
+      };
+    },
     /** The repos stay. */
     drop: (name: string) =>
       change(({ workspaces = [] }) => ({

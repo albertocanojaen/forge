@@ -5,7 +5,8 @@ import { call, messageOf, useLoad } from "../api.js";
 import { costOf } from "../backlog/cost.js";
 import { Button } from "../components/button.js";
 import { Field, TextArea } from "../components/form.js";
-import { Done, Loading, Problem, Section } from "../components/parts.js";
+import { Loading, Problem, Section } from "../components/parts.js";
+import { notify } from "../components/toasts.js";
 import { isWorking } from "./state.js";
 
 type Props = { repo: string; story: Story; onStart: () => void };
@@ -15,7 +16,7 @@ export function Chat({ repo, story, onStart }: Props) {
   const path = `repos/${repo}/stories/${story.number}/messages`;
   const { data, error, reload } = useLoad<Found>(path);
   const [text, setText] = useState("");
-  const [sent, setSent] = useState<{ busy?: boolean; done?: string; problem?: string }>({});
+  const [sent, setSent] = useState<{ busy?: boolean; problem?: string }>({});
   const works = isWorking(story);
   const wrote = text.trim() !== "";
   const cost = costOf([data?.limit]);
@@ -32,7 +33,8 @@ export function Chat({ repo, story, onStart }: Props) {
         setSent({ problem: saved ? `${saved}, but no run started. ${error}` : error });
       } else {
         const started = "A new run has started. It is here in a moment.";
-        setSent({ done: works ? `${saved}. The next run reads it.` : started });
+        setSent({});
+        notify(works ? `${saved}. The next run reads it.` : started);
       }
     } catch (error) {
       setSent({ problem: messageOf(error) });
@@ -84,11 +86,11 @@ export function Chat({ repo, story, onStart }: Props) {
             />
           </Field>
           {sent.problem && <Problem text={sent.problem} />}
-          {sent.done && <Done>{sent.done}</Done>}
           <Button
             className="mt-4"
             variant={story.state === "review" ? "plain" : "main"}
-            disabled={sent.busy || (!wrote && (works || data.messages.length === 0))}
+            busy={sent.busy}
+            disabled={!wrote && (works || data.messages.length === 0)}
             onClick={send}
           >
             {sent.busy

@@ -50,7 +50,7 @@ export function VersionPart({ onChange }: { onChange: () => void }) {
             <>
               <Button
                 variant="main"
-                disabled={busy !== undefined}
+                busy={busy === "update"}
                 onClick={() => act("update", () => call("version", "POST", { version: newest }))}
               >
                 {busy === "update"
@@ -81,6 +81,7 @@ export function VersionPart({ onChange }: { onChange: () => void }) {
             {service.version ? `Forge ${service.version}` : "an older version"}.
           </p>
           <Button
+            busy={busy === "restart"}
             disabled={busy !== undefined}
             onClick={() => act("restart", () => call("daemon/restart", "POST"))}
           >

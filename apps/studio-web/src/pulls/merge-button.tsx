@@ -18,7 +18,7 @@ export function MergeButton({ pull, actions: { busy, merge }, variant, target = 
   if (!("method" in pull.route) || pull.blocker) return null;
   const name = BUTTONS[pull.route.method];
   const off = busy !== undefined;
-  if (busy === pull.number) return <Button disabled>Merging</Button>;
+  if (busy === pull.number) return <Button busy>Merging</Button>;
   if (pull.checks !== "none") {
     return (
       <Button variant={variant} disabled={off} onClick={() => merge(pull)}>

@@ -170,7 +170,8 @@ function Files({ repo, setup, guided }: { repo: string; setup: Setup; guided: bo
         <Button
           variant="main"
           className="mt-4"
-          disabled={busy || paths.length === 0}
+          busy={busy}
+          disabled={paths.length === 0}
           onClick={() => send({ base, paths, work })}
         >
           {busy

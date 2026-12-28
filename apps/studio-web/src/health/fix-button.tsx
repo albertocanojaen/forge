@@ -4,6 +4,7 @@ import { call, messageOf, refresh } from "../api.js";
 import { Button } from "../components/button.js";
 import { Problem } from "../components/parts.js";
 import { PullDone } from "../components/pull.js";
+import { notify } from "../components/toasts.js";
 
 type Props = { repo: string; fix: NonNullable<Check["fix"]> };
 type Pull = { number: number; url: string };
@@ -17,7 +18,10 @@ export function FixButton({ repo, fix }: Props) {
       const { pull } = await call<{ pull?: Pull }>(`repos/${repo}/checks/fix`, "POST", {
         id: fix.id,
       });
-      if (!pull) await refresh(`repos/${repo}/checks`);
+      if (!pull) {
+        await refresh(`repos/${repo}/checks`);
+        notify(`Done: ${fix.label}.`);
+      }
       setStep(pull ? { pull } : {});
     } catch (error) {
       setStep({ error: messageOf(error) });
@@ -27,7 +31,7 @@ export function FixButton({ repo, fix }: Props) {
   return (
     <>
       {step.error && <Problem text={step.error} />}
-      <Button disabled={step.busy} onClick={start}>
+      <Button busy={step.busy} onClick={start}>
         {step.busy ? "Working" : fix.label}
       </Button>
     </>

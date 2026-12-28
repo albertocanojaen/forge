@@ -5,7 +5,6 @@ import { call, messageOf } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
 import {
-  Done,
   Loading,
   Out,
   Page,
@@ -16,6 +15,7 @@ import {
   Text,
 } from "../components/parts.js";
 import { Signal } from "../components/sidebar.js";
+import { notify } from "../components/toasts.js";
 import { repoLink } from "../links.js";
 import { MergeButton } from "../pulls/merge-button.js";
 import { useMergeActions, useMerges } from "../pulls/merges.js";
@@ -157,7 +157,7 @@ function Decision({ repo, story, onStop }: DecisionProps) {
   const { number, url, state, pull, run, proof } = story;
   const { data } = useMerges(repo, pull?.state === "OPEN");
   const actions = useMergeActions(repo);
-  const { done, problem } = actions;
+  const { problem } = actions;
   const open = data?.pulls.find((one) => one.number === pull?.number);
   const method = open && "method" in open.route ? open.route.method : undefined;
   return (
@@ -165,7 +165,6 @@ function Decision({ repo, story, onStop }: DecisionProps) {
       aria-label="Decision"
       className="flex w-[340px] flex-none flex-col border-l border-line px-8 pt-8 pb-6 @max-lg:w-auto @max-lg:border-t @max-lg:border-l-0 @max-lg:px-10 @max-md:px-5"
     >
-      {done && <Done>{done}</Done>}
       {problem && <Problem text={problem} />}
       {open && (
         <div className="mb-2 grid *:justify-center empty:hidden">
@@ -245,13 +244,14 @@ function StopRun({ path, onStop }: { path: string; onStop: () => void }) {
     try {
       await call(path, "POST");
       setStep("done");
+      notify("GitHub is stopping the run.");
     } catch (error) {
       setProblem(messageOf(error));
       setStep("start");
     }
     onStop();
   }
-  if (step === "done") return "GitHub is stopping the run.";
+  if (step === "done") return "It ends in a moment.";
   return (
     <>
       <p className="mb-3">Its work is lost, but it still costs what it used.</p>
@@ -261,7 +261,7 @@ function StopRun({ path, onStop }: { path: string; onStop: () => void }) {
           <Button onClick={() => setStep("ask")}>Stop this run</Button>
         ) : (
           <>
-            <Button variant="main" disabled={step === "busy"} onClick={stop}>
+            <Button variant="main" busy={step === "busy"} onClick={stop}>
               {step === "busy" ? "Stopping" : "Stop it"}
             </Button>
             <Button disabled={step === "busy"} onClick={() => setStep("start")}>

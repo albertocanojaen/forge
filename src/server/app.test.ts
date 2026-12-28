@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { parse } from "yaml";
 import { z } from "zod";
 import { createTerminals } from "../agent/terminal.js";
 import { countCalls } from "../core/sessions.js";
@@ -51,9 +52,14 @@ const fakeUpdater: Updater = {
   },
 };
 
-type Fakes = { body?: unknown; token?: () => Promise<string>; github?: typeof fetch };
-async function call(path: string, method = "GET", { token, github, body: sent }: Fakes = {}) {
-  const app = createApp({
+type Fakes = {
+  app?: ReturnType<typeof open>;
+  body?: unknown;
+  token?: () => Promise<string>;
+  github?: typeof fetch;
+};
+const open = ({ token, github }: Fakes = {}) =>
+  createApp({
     sessions: async (repo) => {
       opened.push(repo);
       return { ...countCalls([]), skipped: 0 };
@@ -75,6 +81,9 @@ async function call(path: string, method = "GET", { token, github, body: sent }:
       fetch: github ?? (async () => Response.json([])),
     }),
   });
+
+async function call(path: string, method = "GET", { body: sent, ...fakes }: Fakes = {}) {
+  const app = fakes.app ?? open(fakes);
   const headers = { host: "127.0.0.1:1" };
   const response = await app.request(`http://127.0.0.1:1/T/api/${path}`, {
     method,
@@ -91,7 +100,7 @@ it("AC1 adds and removes repos, and keeps them in one YAML file", async () => {
   await call("repos/O/App.js", "PUT");
   expect((await call("repos/o/app.js", "PUT")).body).toEqual({ repos: ["o/app.js", "o/zoo"] });
   expect(readFileSync(file, "utf8")).toBe("repos:\n  - o/app.js\n  - o/zoo\n");
-  expect((await call("repos/o/ZOO", "DELETE")).body).toEqual({ repos: ["o/app.js"] });
+  expect((await call("repos/o/ZOO", "DELETE")).body.repos).toEqual(["o/app.js"]);
   expect((await call("repos")).body).toEqual({ repos: ["o/app.js"] });
 });
 
@@ -348,4 +357,36 @@ it("AC2 of #332 installs only the version that is the newest now", async () => {
   expect(updates).toEqual([]);
   expect((await call("version", "POST", { body: { version: newest } })).status).toBe(200);
   expect(updates).toEqual(["0.1.0-beta.5"]);
+});
+
+it("AC3 of #339 takes back a removal exactly, once, and keeps what changed after it", async () => {
+  const autopilot = {
+    ...{ repo: "o/shop", goal: "Sprint 1", max_per_day: 5, max_open_pulls: 2 },
+    ...{ since: "2026-12-28T10:00:00.000Z", stopped: false },
+    approved: [{ number: 4, digest: "a".repeat(64) }],
+  };
+  const all = {
+    repos: ["o/api", "o/shop"],
+    workspaces: [{ name: "Shops", repos: ["o/shop"], parallel: 3, budget: 20 }],
+    autopilot: [autopilot],
+    sessions: ["o/shop"],
+  };
+  const read = () => parse(readFileSync(file, "utf8"));
+  const cases = [
+    ["repos/o/shop", undefined],
+    ["workspaces", { name: "Shops" }],
+    ["repos/o/shop/autopilot", undefined],
+  ] as const;
+  await call("repos/o/first", "PUT"); // Makes the folder.
+  for (const [path, body] of cases) {
+    writeFileSync(file, JSON.stringify(all));
+    const app = open();
+    const { body: gone } = await call(path, "DELETE", { app, ...(body && { body }) });
+    expect(read()).not.toEqual(all);
+    expect((await call("repos/o/new", "PUT", { app })).status).toBe(200);
+    expect((await call("undo", "POST", { app, body: { id: gone.undo } })).status).toBe(200);
+    expect(read()).toEqual({ ...all, repos: ["o/api", "o/new", "o/shop"] });
+    const again = await call("undo", "POST", { app, body: { id: gone.undo } });
+    expect(again.body.error).toContain("too late");
+  }
 });

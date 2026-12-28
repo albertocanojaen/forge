@@ -1,11 +1,10 @@
 import { type FormEvent, useState } from "react";
 import type { Settings, Setup } from "../../../../src/github/setup.js";
-import { call, messageOf, useLoad } from "../api.js";
+import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input, Select, TextArea } from "../components/form.js";
-import { Code, Fold, Loading, Page, PageHeader, Problem, Section } from "../components/parts.js";
+import { Code, Fold, Loading, Page, PageHeader, Problem } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
-import { type Repos, setRepos } from "../lists.js";
 import { AGENTS, AgentFields, textsOf } from "./agent-fields.js";
 
 export function SettingsPage({ repo }: { repo: string }) {
@@ -29,7 +28,6 @@ export function SettingsPage({ repo }: { repo: string }) {
       {error && <Problem text={error} retry={reload} />}
       {!data && !error && <Loading>Reading forge.yml</Loading>}
       {data && <Form key={data.base.sha} repo={repo} settings={data} />}
-      <Remove repo={repo} />
     </Page>
   );
 }
@@ -167,7 +165,7 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
         {pull ? (
           <PullDone pull={pull} />
         ) : (
-          <Button type="submit" variant="main" disabled={busy || !changed}>
+          <Button type="submit" variant="main" busy={busy} disabled={!changed}>
             {busy ? "Opening" : changed ? "Open a pull request" : "Nothing changed"}
           </Button>
         )}
@@ -199,28 +197,5 @@ function Found({ repo, branch, isSame, onUse }: FoundProps) {
         <Button onClick={() => onUse(data.app)}>Use these commands</Button>
       )}
     </div>
-  );
-}
-
-function Remove({ repo }: { repo: string }) {
-  const [problem, setProblem] = useState<string>();
-  const remove = async () => {
-    try {
-      const answer = await call<Repos>(`repos/${repo}`, "DELETE");
-      location.hash = "#/";
-      await setRepos(answer);
-    } catch (error) {
-      setProblem(messageOf(error));
-    }
-  };
-  return (
-    <Section title="Remove from this page" className="mt-12 border-t border-line pt-6">
-      <p className="mb-4 text-quiet">
-        The repo leaves this list and its group. Nothing changes on GitHub, and you can add it
-        again.
-      </p>
-      {problem && <Problem text={problem} />}
-      <Button onClick={remove}>Remove from list</Button>
-    </Section>
   );
 }
