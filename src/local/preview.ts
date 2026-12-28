@@ -11,6 +11,7 @@ import { acceptCandidate, type LoadedCandidate } from "./candidate.js";
 import { type Lease, StaleLease } from "./journal.js";
 import { type LocalAgentOptions, workerAgent } from "./local-agent.js";
 import { saveStory } from "./record.js";
+import { watchLease } from "./recovery.js";
 import { prepareWorkspace, type Workspace } from "./workspace.js";
 
 export type PreviewOptions = {
@@ -43,6 +44,7 @@ export const workerIdOf = ({ run, attempt, round }: Execution) => `${run}-${atte
  */
 export async function preview(options: PreviewOptions): Promise<Preview> {
   const { run, environment, data, source, story, lease, modelKey, signal, now } = options;
+  const watch = watchLease(lease, signal);
   const { workItem } = story;
   const { get } = lease;
   let workspace: Workspace | undefined;
@@ -76,7 +78,8 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
       folder: workspace.results,
       log: (line) => said.push(line),
       runAgent: workerAgent({
-        ...{ run, environment, data, signal, id: workerIdOf(get()), ...options.agent },
+        ...{ run, environment, data, id: workerIdOf(get()), signal: watch.signal },
+        ...options.agent,
       }),
       ...(now && { now }),
     });
@@ -98,6 +101,8 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
     lease.enter("failed", error instanceof ExplainedError ? error.message : "Forge had an error.");
     if (!(error instanceof ExplainedError)) throw error;
     return { ...finish(), ok: false, reason: error.message };
+  } finally {
+    watch.end();
   }
 }
 

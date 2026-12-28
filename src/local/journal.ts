@@ -47,6 +47,8 @@ const entrySchema = z.strictObject({
     clone: z.string(),
     baseBranch: z.string(),
     textDigest: z.string(),
+    /** Who starts it: the command that the person gave, or the service. */
+    by: z.enum(["command", "service"]),
   }),
   budget: z.strictObject({
     limit: z.number().positive(),
@@ -78,6 +80,12 @@ export type Lease = {
   /** The same as `entry().execution`. */
   get(): Execution;
   enter(to: ExecutionState, reason?: string): Execution;
+  /** False when another process took over. */
+  isMine(): boolean;
+  /** Starts the run from its beginning, with the money of before still spent. Only for a person. */
+  again(): Execution;
+  /** Leaves the run to the next process that takes it. The story stays reserved. */
+  handOver(): void;
   /** `undefined` when a model worked and nobody knows the cost. */
   spend(usd: number | undefined): void;
   /** Lets others work on the story, or on this run. */
@@ -86,6 +94,7 @@ export type Lease = {
 export type Claimed = { acquired: true; lease: Lease } | { acquired: false; run: number };
 export type Journal = ReturnType<typeof openJournal>;
 
+const NOBODY: Owner = { boot: "", pid: 0, started: "" };
 const thisProcess = (): Owner => ({
   boot: readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
   pid: process.pid,
@@ -158,7 +167,8 @@ export function openJournal(input: {
   owner?: Owner;
   isAlive?: (owner: Owner) => boolean;
 }) {
-  const { data, now = Date.now, owner = thisProcess(), isAlive = isRunning } = input;
+  const { data, now = Date.now, owner = thisProcess() } = input;
+  const isAlive = (one: Owner) => one.pid !== NOBODY.pid && (input.isAlive ?? isRunning)(one);
   const root = join(data, "journal");
   const [stories, runs, damaged] = ["stories", "runs", "quarantine"].map((name) =>
     join(root, name),
@@ -232,6 +242,15 @@ export function openJournal(input: {
       run: claim.run,
       entry: () => entry,
       get: () => entry.execution,
+      isMine,
+      again() {
+        const { reason: _old, ...rest } = entry;
+        const { attempt } = entry.execution;
+        const execution = { ...entry.execution, attempt: attempt + 1, round: 1, events: [] };
+        write({ ...rest, execution });
+        return execution;
+      },
+      handOver: () => write({ ...entry, owner: NOBODY }),
       enter(to, reason) {
         const { execution } = entry;
         const id = `${execution.attempt}.${execution.events.length}.${to}`;
@@ -324,8 +343,11 @@ export function openJournal(input: {
         rmSync(runFolder(run), { recursive: true, force: true });
       }
     },
-    /** Goes on with a run that nobody works on. Everything that it did before still counts. */
-    resume(run: number): Lease {
+    /**
+     * Goes on with a run that nobody works on. Everything that it did before still counts. With
+     * `force` it takes the run from a process that is alive, whose results are then too late.
+     */
+    resume(run: number, { force = false } = {}): Lease {
       const entry = read(run);
       if (!entry) throw noRun(run);
       const { repository, issue } = entry.execution;
@@ -333,7 +355,7 @@ export function openJournal(input: {
       if (claim && !claim.released) {
         const other = claim.run === run ? entry : read(claim.run);
         const isFree =
-          claim.run === run ? !isAlive(entry.owner) : !other || isOver(other.execution);
+          claim.run === run ? force || !isAlive(entry.owner) : !other || isOver(other.execution);
         if (!isFree) {
           throw new ExplainedError(
             `Run ${claim.run} works on ${repository}#${issue} now. Wait for it, or stop it with \`forge local cancel ${claim.run}\`.`,

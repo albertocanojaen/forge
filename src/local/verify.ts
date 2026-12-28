@@ -70,6 +70,8 @@ export type VerifyInput = {
   execution: Execution;
   log: (line: string) => void;
   signal?: AbortSignal | undefined;
+  /** Makes `signal` right for this moment. */
+  look?: () => void;
   now?: () => number;
   /** Only for tests. */
   packages?: ProxyOptions;
@@ -146,6 +148,8 @@ export async function verifyCandidate(input: VerifyInput): Promise<TestResults> 
       execute: inWorkers(input, { work: checkout, home }, join(out, "output.log")),
       ...(input.limits && { limits: input.limits }),
     });
+    input.look?.();
+    input.signal?.throwIfAborted();
     if (code !== 0) throw new ExplainedError("Forge could not start the tests. Run it again.");
     const results = join(out, RESULTS_FILE);
     const evidence: Evidence = {
@@ -183,7 +187,7 @@ function refuseOtherTools(checkout: string, git: string, baseSha: string) {
 }
 
 function inWorkers(
-  { run, environment, data, execution, log, signal, packages }: VerifyInput,
+  { run, environment, data, execution, log, signal, look, packages }: VerifyInput,
   writable: { work: string; home: string },
   logFile: string,
 ): Execute {
@@ -194,7 +198,12 @@ function inWorkers(
     return bavail * bsize;
   };
   const atStart = free();
+  const stopIfLate = () => {
+    look?.();
+    signal?.throwIfAborted();
+  };
   return async (command, stage, timeoutMs) => {
+    stopIfLate();
     const watch = watchForCrash();
     let output = "";
     const full = new AbortController();
@@ -239,7 +248,7 @@ function inWorkers(
         : `ended with exit code ${exitCode ?? "none"}`;
       return { ok, reason, crashed: watch.crashed(), timedOut, output };
     } catch (error) {
-      signal?.throwIfAborted();
+      stopIfLate();
       if (!full.signal.aborted && !(error instanceof ExplainedError)) throw error;
       const reason = full.signal.aborted
         ? "used too much of the disk"

@@ -26,7 +26,7 @@ const story = (issue = 9, repository = "o/r") => ({
     ...{ issue, title: "The secret title", baseSha: "a".repeat(40) },
     body: "The secret story\n\n## Acceptance criteria\n\n- AC1: It works.",
   }),
-  request: { clone: "/clone", baseBranch: "main", textDigest: "d" },
+  request: { clone: "/clone", baseBranch: "main", textDigest: "d", by: "command" as const },
 });
 const [first, second] = [1, 2].map((pid) => ({ boot: "b", pid, started: "1" })) as [
   { boot: string; pid: number; started: string },
