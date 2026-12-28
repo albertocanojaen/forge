@@ -1,6 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { CONNECTION_AGENTS, type Connections } from "../agent/connections.js";
 import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
@@ -71,6 +72,8 @@ export type AppOptions = {
   updater: Updater;
   /** The agents that a person talks to on the page. */
   terminals: Terminals;
+  /** Their logins to Notion. */
+  connections: Connections;
   projects: Projects;
   maker: TemplateMaker;
   /** Reads the sessions of Claude Code on this computer, only for a repo where that is on. */
@@ -236,6 +239,7 @@ const planChange = z.strictObject({
 const side = z.int().min(2).max(1000);
 const sizeSchema = z.strictObject({ cols: side, rows: side });
 const agentSchema = sizeSchema.extend({ agent: z.enum(AGENT_IDS) });
+const connectSchema = z.strictObject({ agent: z.enum(CONNECTION_AGENTS) });
 const keysSchema = z.strictObject({ data: z.string().max(1_000_000) });
 
 const HEADERS = {
@@ -268,6 +272,7 @@ export function createApp({
   service,
   updater,
   terminals,
+  connections,
   projects,
   maker,
   sessions,
@@ -746,6 +751,13 @@ export function createApp({
 
   // A program starts here, but only after the three checks at the top, like everything else.
   app.get("/:token/api/agents", (c) => c.json({ agents: terminals.agents() }));
+  app.get("/:token/api/connections", async (c) =>
+    c.json({ connections: await connections.list() }),
+  );
+  app.post("/:token/api/connections", async (c) => {
+    await connections.connect((await bodyOf(c, connectSchema)).agent);
+    return c.json({ connections: await connections.list() });
+  });
   app.get(`${planPath}/agent`, (c) => c.json(terminals.state(placeOf(c))));
   app.get(`${planPath}/agent/file`, (c) => {
     const path = c.req.query("path") ?? "";

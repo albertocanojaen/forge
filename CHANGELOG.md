@@ -2,6 +2,12 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## Not released yet
+
+### New
+
+- **Connect Notion from the page.** In `forge ui`, the tab "Keys" of "Configuration" says if Codex and Claude Code on this computer are connected to Notion. "Connect" starts the login of that agent, which keeps it. Forge never sees it.
+
 ## 0.1.0-beta.6
 
 `forge ui` says more clearly what happens, and only new tests count as proof.
