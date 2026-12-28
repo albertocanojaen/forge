@@ -2050,6 +2050,21 @@ test("AC1 of #234 says when a repo has no level yet", async ({ page }) => {
   await expect(page.getByText("This repo has no level yet")).toBeVisible();
 });
 
+test("AC2 of #346 shows the bundles for the packages of the repo first, and chooses none", async ({
+  page,
+}) => {
+  withShop();
+  files["package.json"] = '{ "dependencies": { "next": "16" } }';
+  Object.assign(files, fakeCatalog({ packages: ["next"] }));
+  shop = fakeRepo(files);
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  const own = page.getByRole("group", { name: "For the packages of this repo" });
+  await expect(own.getByRole("listitem")).toHaveCount(1);
+  await expect(own.getByRole("listitem")).toContainText("Build a story. Found next");
+  await expect(own.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByRole("group", { name: "Others" })).toContainText("Review a change");
+});
+
 test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({
   page,
 }) => {

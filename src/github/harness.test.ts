@@ -140,3 +140,20 @@ it("AC2 of #233 reads a lock from before the levels", async () => {
   const { texts } = await make({}, fakeCatalog({ levels: true })).open();
   expect(texts[".forge/harness.lock"]).toContain(`choice: ${choice}`);
 });
+
+it("AC2 of #346 says which package of the repo a bundle is for, and installs nothing", async () => {
+  const files = {
+    "package.json": '{ "workspaces": ["apps/*"], "devDependencies": { "other": "1" } }',
+    "apps/web/package.json": '{ "dependencies": { "next": "16" } }',
+  };
+  const catalog = fakeCatalog({ packages: ["gone", "next"] });
+  const { bundles, installed } = await readHarness(make(files, catalog).api, "o/r");
+  expect(bundles.map(({ id, fits }) => [id, fits])).toEqual([
+    ["review", undefined],
+    ["build", { name: "next", folder: "apps/web" }],
+  ]);
+  expect(installed).toBeUndefined();
+  // A file that is not right gives no advice, and the page still opens.
+  const wrong = await readHarness(make({ "package.json": "{" }, catalog).api, "o/r");
+  expect(wrong.bundles.some(({ fits }) => fits)).toBe(false);
+});
