@@ -5,6 +5,9 @@ import type { RunRecord } from "./run-record.js";
 /** With fewer finished stories, a rate would say more about luck than about the work. */
 export const ENOUGH = 5;
 
+/** What counts of a story. The rest, such as its title, is not needed for a number. */
+export type CountedStory = Pick<PastStory, "kind" | "state" | "costs" | "records">;
+
 export type Summary = {
   stories: number;
   /** Merged, or closed without a merge. */
@@ -23,7 +26,7 @@ export type Summary = {
 };
 export type Group = Summary & { name: string };
 
-export function summarize(stories: PastStory[]): Summary {
+export function summarize(stories: CountedStory[]): Summary {
   const finished = stories.filter(({ state }) => state === "merged" || state === "closed");
   const merged = finished.filter(({ state }) => state === "merged").length;
   const cost = addCosts(stories.flatMap(({ costs }) => costs));
@@ -46,7 +49,7 @@ export function summarize(stories: PastStory[]): Summary {
 }
 
 /** All rounds of work on a story, or `undefined` when a run from before the records is missing. */
-function roundsOf({ costs, records }: PastStory): RunRecord[] | undefined {
+function roundsOf({ costs, records }: CountedStory): RunRecord[] | undefined {
   const work = records.filter(({ job }) => job === "implement");
   return work.length > 0 && isWhole({ costs, records }) ? work : undefined;
 }
@@ -55,16 +58,16 @@ const isProven = ({ proven, criteria }: RunRecord) =>
   criteria !== null && criteria > 0 && proven === criteria;
 
 /** If every attempt that cost something said who did the work. */
-const isWhole = ({ costs, records }: Pick<PastStory, "costs" | "records">) =>
+const isWhole = ({ costs, records }: Pick<CountedStory, "costs" | "records">) =>
   costs.every(
     ({ run, attempt, usd, whole }) =>
       (usd === 0 && whole) || records.some((one) => one.run === run && one.attempt === attempt),
   );
 
-export const byKind = (stories: PastStory[]) => groupBy(stories, ({ kind }) => kind);
+export const byKind = (stories: CountedStory[]) => groupBy(stories, ({ kind }) => kind);
 
 /** By who wrote the code. The model of a review is not a part of it. */
-export const byModel = (stories: PastStory[]) =>
+export const byModel = (stories: CountedStory[]) =>
   groupBy(stories, (story) => {
     const names = new Set(
       story.records
@@ -77,7 +80,7 @@ export const byModel = (stories: PastStory[]) =>
   });
 
 /** The largest group first, and the same order each time. */
-function groupBy(stories: PastStory[], nameOf: (story: PastStory) => string): Group[] {
+function groupBy(stories: CountedStory[], nameOf: (story: CountedStory) => string): Group[] {
   return [...Map.groupBy(stories, nameOf)]
     .map(([name, group]) => ({ name, ...summarize(group) }))
     .sort((a, b) => b.merged - a.merged || (a.name < b.name ? -1 : 1));

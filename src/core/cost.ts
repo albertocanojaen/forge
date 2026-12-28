@@ -13,7 +13,7 @@ export type Spent = { costUsd: number | null; costIncomplete?: true | undefined 
 
 /** Dollars. When they are not the whole cost, the rest is unknown. */
 export type Cost = { usd: number; whole: boolean };
-const runCostSchema = z.strictObject({
+export const runCostSchema = z.strictObject({
   run: z.int().positive(),
   attempt: z.int().positive(),
   usd: z.number().nonnegative().max(1_000_000),

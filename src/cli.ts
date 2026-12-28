@@ -5,6 +5,7 @@ import { check } from "./check.js";
 import { COMMANDS } from "./core/commands.js";
 import { withoutCommands } from "./core/failure.js";
 import { daemon } from "./daemon/daemon.js";
+import { exportNumbers } from "./export.js";
 import { createApi } from "./github/api.js";
 import { boardJob } from "./github/board-job.js";
 import { gateJob } from "./github/gate-job.js";
@@ -74,6 +75,13 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   process.exitCode = await replayStories({
     args,
     api,
+    log: (line) => print(withoutCommands(line)),
+  });
+} else if (command === "export") {
+  process.exitCode = await exportNumbers({
+    args,
+    folder: process.cwd(),
+    api: createApi({ token: ghToken }),
     log: (line) => print(withoutCommands(line)),
   });
 } else if (command === "gate") {
