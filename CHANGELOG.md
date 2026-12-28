@@ -2,7 +2,11 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Not released yet
+## 0.1.0-beta.7
+
+`forge init` no longer touches your settings, Notion connects from the page, and Forge knows which bundles fit a project.
+
+To update from beta 6, run `forge update`. Your workflows can stay as they are: nothing changed in the runs in CI.
 
 ### New
 
