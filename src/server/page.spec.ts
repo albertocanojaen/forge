@@ -6,6 +6,7 @@ import type { ServerType } from "@hono/node-server";
 import { expect, type Page, test } from "@playwright/test";
 import { z } from "zod";
 
+import { createConnections } from "../agent/connections.js";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { writeCosts } from "../core/cost.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
@@ -344,6 +345,7 @@ test.beforeEach(async () => {
   terminals = createTerminals({ root: join(folder, "plans"), environment, graceMs: 300 });
   server = await startUi({
     terminals,
+    connections: createConnections({ environment: { ...environment, HOME: folder } }),
     templates: {
       root: join(folder, "templates"),
       token,
@@ -785,6 +787,31 @@ test("shows in one place which keys are there, and never a value", async ({ page
     "aria-current",
     "page",
   );
+});
+
+test("AC1 AC2 connects Notion for an agent, and says when it is there", async ({ page }) => {
+  withShop();
+  const script = `#!/bin/bash
+cd "$(dirname "$0")"
+if [ "$2" = list ]; then
+  [ -f approved ] && state=o_auth || state=not_logged_in
+  echo '[{"name":"notion","auth_status":"'$state'"}]'
+else
+  echo "Open https://mcp.notion.com/authorize?state=1 "
+  until [ -f approved ]; do sleep 0.1; done
+fi
+`;
+  writeFileSync(join(folder, "codex"), script, { mode: 0o755 });
+  await page.goto(`${url}#/w/o/shop/config/keys`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Codex" });
+  await expect(row).toContainText("Needs a login");
+  await expect(page.getByRole("main")).not.toContainText("Claude Code");
+  await row.getByRole("button", { name: "Connect" }).click();
+  const link = row.getByRole("link", { name: "Open the page of Notion" });
+  await expect(link).toHaveAttribute("href", "https://mcp.notion.com/authorize?state=1");
+  writeFileSync(join(folder, "approved"), "");
+  await expect(row).toContainText("Connected", { timeout: 10_000 });
+  await expect(row.getByRole("button")).toHaveCount(0);
 });
 
 test("creates the labels after a click, and looks at the repo again", async ({ page }) => {

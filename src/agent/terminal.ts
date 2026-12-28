@@ -266,7 +266,7 @@ export function createTerminals({
   };
 }
 
-function programOf(id: AgentId, { PATH = "" }: NodeJS.ProcessEnv): string | undefined {
+export function programOf(id: AgentId, { PATH = "" }: NodeJS.ProcessEnv): string | undefined {
   return PATH.split(delimiter)
     .filter(isAbsolute)
     .map((folder) => join(folder, id))

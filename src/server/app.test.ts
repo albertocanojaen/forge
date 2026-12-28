@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
+import { createConnections } from "../agent/connections.js";
 import { createTerminals } from "../agent/terminal.js";
 import { countCalls } from "../core/sessions.js";
 import type { ServiceVersion, Updater } from "../core/version.js";
@@ -74,6 +75,7 @@ const open = ({ token, github }: Fakes = {}) =>
     terminals: createTerminals({ root: folder, environment: {} }),
     projects: noProjects,
     maker: noMaker,
+    connections: createConnections({ environment: {} }),
     environment: {},
     log: (line) => logged.push(line),
     api: createApi({
@@ -264,6 +266,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     terminals,
     projects: noProjects,
     maker: noMaker,
+    connections: createConnections({ environment: {} }),
     environment: {},
     log: () => {},
   });

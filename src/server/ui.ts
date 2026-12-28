@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { extname, join, sep } from "node:path";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
+import { type Connections, createConnections } from "../agent/connections.js";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { newProjectPrompt } from "../core/plan.js";
 import { templatePrompt } from "../core/template-prompt.js";
@@ -49,6 +50,7 @@ export type UiOptions = {
   service?: Service;
   updater?: Updater;
   terminals?: Terminals;
+  connections?: Connections;
   /** Other ways to create projects, for tests. */
   projects?: Partial<ProjectOptions>;
   templates?: Partial<OwnTemplatesOptions>;
@@ -85,6 +87,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
         newPrompt: (start) => newProjectPrompt(templates.list(), start),
         templatePrompt: () => templatePrompt(templates.list(), EXAMPLE),
       });
+    const connections = options.connections ?? createConnections({ environment: process.env });
     const projects = createProjects({
       root: join(data, "projects"),
       token: ghToken,
@@ -113,12 +116,16 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       maker,
       service,
       terminals,
+      connections,
       environment: options.environment ?? process.env,
       log,
     });
     const server = createAdaptorServer({ fetch: app.fetch });
     await listen(server, port);
-    endWith(server, terminals);
+    endWith(server, async () => {
+      connections.stopAll();
+      await terminals.stopAll();
+    });
 
     const url = `http://${HOST}:${portOf(server)}/${token}/`;
     log(`Forge is open at ${url}\nKeep this address to yourself. Press Ctrl+C to stop.`);
@@ -131,16 +138,16 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
 }
 
 /** Ctrl+C, a closed terminal or `kill` must not leave an agent behind that nobody sees. */
-function endWith(server: ServerType, terminals: Terminals) {
+function endWith(server: ServerType, stopAll: () => Promise<void>) {
   const signals = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
   const ends = Object.entries(signals).map(([name, code]) => {
-    const end = () => void terminals.stopAll().finally(() => process.exit(code));
+    const end = () => void stopAll().finally(() => process.exit(code));
     process.once(name, end);
     return () => process.off(name, end);
   });
   server.once("close", () => {
     for (const forget of ends) forget();
-    void terminals.stopAll();
+    void stopAll();
   });
 }
 
