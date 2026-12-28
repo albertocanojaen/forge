@@ -11,8 +11,10 @@ import { createAdmissionGitHub } from "../local/admission.js";
 import { createQueue } from "../local/queue.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder } from "../server/repo-list.js";
+import { createUpdater, OWN_VERSION } from "../update.js";
 import { createAutopilot } from "./autopilot.js";
 import { createRun, plain, type Run } from "./run.js";
+import { writeRunning } from "./running.js";
 import {
   createService,
   notInstalled,
@@ -82,6 +84,12 @@ export async function daemon(options: DaemonOptions): Promise<number> {
         if (!installed) throw notInstalled();
         log(`Forge: ${state}${since && ` since ${since}`}`);
         log(await windowsStatus(options, run));
+        const data = dataFolder(environment);
+        const { version, isOld } = await createUpdater({ run, service, data }).serviceVersion();
+        if (state === "running") {
+          log(`Version: ${version ?? "older than 0.1.0-beta.5"}, installed: ${OWN_VERSION}`);
+          if (isOld) log("Run `forge daemon install` to start it with the installed version.");
+        }
         return state === "running" ? 0 : 1;
       }
       case "logs":
@@ -222,7 +230,8 @@ async function watchForever(
     stop: (repo) => list.setAutopilot(repo, (old) => old && { ...old, stopped: true }),
     log,
   });
-  log("Forge started");
+  writeRunning(dataFolder(environment), OWN_VERSION);
+  log(`Forge ${OWN_VERSION} started`);
   void runQueue(environment, log, list);
   for (;;) {
     await round();

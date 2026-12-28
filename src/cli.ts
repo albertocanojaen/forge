@@ -4,7 +4,9 @@ import { reviewJob } from "./agent/review-job.js";
 import { check } from "./check.js";
 import { COMMANDS } from "./core/commands.js";
 import { withoutCommands } from "./core/failure.js";
-import { daemon } from "./daemon/daemon.js";
+import { daemon, systemService } from "./daemon/daemon.js";
+import { createRun } from "./daemon/run.js";
+import { userEnvironment } from "./daemon/service.js";
 import { exportNumbers } from "./export.js";
 import { admitJob } from "./github/admit-job.js";
 import { createApi } from "./github/api.js";
@@ -13,14 +15,17 @@ import { concludeJob } from "./github/conclude-job.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
+import { readRun } from "./github/starter.js";
 import { harness } from "./harness.js";
-import { askInTerminal, init } from "./init.js";
+import { askInTerminal, init, packedCommit } from "./init.js";
 import { local } from "./local/command.js";
 import { replayStories } from "./replay.js";
 import { judgeJob } from "./report/judge-job.js";
 import { toolsHere, verifyJob } from "./report/verify-job.js";
 import { ghToken } from "./server/login.js";
+import { configFile, createRepoList, dataFolder } from "./server/repo-list.js";
 import { startUi } from "./server/ui.js";
+import { createUpdater, OWN_VERSION, UPDATE_MS, update } from "./update.js";
 
 const HELP = `Usage: forge <command>
 
@@ -30,7 +35,8 @@ ${Object.entries(COMMANDS)
   .join("\n")}
 
 Options:
-  -h, --help  Show this help
+  -h, --help     Show this help
+  -v, --version  Show the version
 `;
 
 const [command, ...args] = process.argv.slice(2);
@@ -51,6 +57,8 @@ const isHelp = (word: string | undefined) => word === "--help" || word === "-h";
 // The harness has a help of its own.
 if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   process.stdout.write(HELP);
+} else if (command === "--version" || command === "-v") {
+  print(OWN_VERSION);
 } else if (command === "init") {
   process.exitCode = await init({
     args,
@@ -82,6 +90,22 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
     log: print,
     ask,
     signal,
+  });
+} else if (command === "update") {
+  const { env } = process;
+  const api = createApi({ token: ghToken });
+  process.exitCode = await update({
+    args,
+    log: print,
+    ask,
+    updater: createUpdater({
+      run: createRun(userEnvironment(env), UPDATE_MS),
+      service: systemService(env),
+      data: dataFolder(env),
+    }),
+    repos: createRepoList(configFile(env)).read,
+    sourceOf: async (repo) => (await readRun(api, repo)).forge,
+    commit: packedCommit,
   });
 } else if (command === "check") {
   process.exitCode = check({

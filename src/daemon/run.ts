@@ -10,10 +10,10 @@ export type RunResult = {
 export type Run = (program: string, args: string[]) => Promise<RunResult>;
 
 export const createRun =
-  (environment: NodeJS.ProcessEnv): Run =>
+  (environment: NodeJS.ProcessEnv, timeout = 60_000): Run =>
   (program, args) =>
     new Promise((resolve) => {
-      const options = { env: environment, timeout: 60_000, maxBuffer: 10_000_000 };
+      const options = { env: environment, timeout, maxBuffer: 10_000_000 };
       const child = execFile(program, args, options, (error, stdout, stderr) => {
         const code = !error ? 0 : typeof error.code === "number" ? error.code : undefined;
         resolve({ code, stdout, stderr });
