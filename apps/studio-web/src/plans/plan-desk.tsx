@@ -209,7 +209,11 @@ function Prompt({ path }: { path: string }) {
     <Fold title="Use an agent outside this page" className="mt-2">
       <p className="mb-3 text-quiet">Give it this prompt, and paste the plan that it writes.</p>
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading the prompt</Loading>}
+      {!data && !error && (
+        <Loading shape="code" count={5}>
+          Reading the prompt
+        </Loading>
+      )}
       {data && (
         <>
           <CopyButton text={data.prompt}>Copy the prompt</CopyButton>

@@ -26,7 +26,11 @@ export function SettingsPage({ repo }: { repo: string }) {
         }
       />
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading forge.yml</Loading>}
+      {!data && !error && (
+        <Loading shape="form" count={4}>
+          Reading forge.yml
+        </Loading>
+      )}
       {data && <Form key={data.base.sha} repo={repo} settings={data} />}
     </Page>
   );
@@ -187,7 +191,12 @@ function Found({ repo, branch, isSame, onUse }: FoundProps) {
   const { data, error } = useLoad<Setup>(path);
   // Without an answer, a person still writes the commands.
   if (error) return null;
-  if (!data) return <Loading>Looking for your commands</Loading>;
+  if (!data)
+    return (
+      <Loading shape="text" count={1}>
+        Looking for your commands
+      </Loading>
+    );
   return (
     <div className="flex items-center justify-between gap-6 bg-soft px-4 py-3 @max-md:flex-col @max-md:items-start">
       <p className="min-w-0 wrap-anywhere">{data.found.join(". ")}</p>

@@ -14,7 +14,7 @@ import { BackgroundPage } from "./background-page.js";
 import { BacklogPage } from "./backlog/backlog-page.js";
 import { BacklogView } from "./backlog/backlog-view.js";
 import { Button } from "./components/button.js";
-import { Page, PageHeader } from "./components/parts.js";
+import { Loading, Page, PageHeader } from "./components/parts.js";
 import { Shell } from "./components/shell.js";
 import { ConfigTabs } from "./config/config-tabs.js";
 import { KeysPage } from "./config/keys-page.js";
@@ -145,7 +145,13 @@ const home = createRoute({
   component: function Home() {
     const repos = useRepos().data?.repos;
     const groups = useGroups().data?.workspaces;
-    if (!repos || !groups) return null;
+    if (!repos || !groups) {
+      return (
+        <Page>
+          <Loading shape="tiles">Reading your list</Loading>
+        </Page>
+      );
+    }
     const [group] = groups;
     const [repo] = repos;
     if (group) return <Navigate to={groupLink(group.name).slice(1)} replace />;

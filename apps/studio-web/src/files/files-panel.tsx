@@ -159,7 +159,11 @@ function Tree({ repo, current, children }: Props & { children: ReactNode }) {
           />
         )}
         {error && <Problem text={error} retry={reload} />}
-        {!data && !error && <Loading>Reading the files</Loading>}
+        {!data && !error && (
+          <Loading shape="text" count={12}>
+            Reading the files
+          </Loading>
+        )}
         {data?.files.length === 0 && <p className="text-quiet">This repo has no files yet.</p>}
         {!wanted ? (
           list(tree, "All files")

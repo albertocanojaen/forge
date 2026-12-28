@@ -51,7 +51,9 @@ export function AgentView({ place, state: { data, error, reload }, onStart }: Pr
     return text ? (
       <Problem text={text} retry={retry} />
     ) : (
-      <Loading>Looking for your agents</Loading>
+      <Loading shape="text" count={2}>
+        Looking for your agents
+      </Loading>
     );
   }
   const { agents } = choices.data;

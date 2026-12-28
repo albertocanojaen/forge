@@ -54,7 +54,12 @@ function Written({ place, path, changed }: { place: string; path: string; change
     reload();
   }, [changed, reload]);
   if (error) return <Problem text={error} retry={reload} />;
-  if (!data) return <Loading>Reading the file</Loading>;
+  if (!data)
+    return (
+      <Loading shape="code" count={6}>
+        Reading the file
+      </Loading>
+    );
   return (
     <div className="pb-3">
       <Content file={data} path={path} className="max-h-[448px]" />

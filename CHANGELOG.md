@@ -9,6 +9,8 @@ To get this in the runs, run `forge init` again in each repo after the update.
 ### New
 
 - **See what was sent, and take it back.** In `forge ui`, the button that you press turns until the answer is there, and a notification says what worked. After you remove a repo or a group, or switch off automatic starts, "Undo" brings all of it back.
+- **Changes in color.** Added lines are green and removed lines are red, with their sign and line number. Long files and changes scroll in their own frame.
+- **See the shape of what loads.** Gray lines show where the stories, files and settings will be, so the page does not jump.
 - **A tab to remove a repo.** It is in "Configuration" under "Remove", and no longer at the end of "Agent". The tabs of a page stay on the screen when you scroll.
 
 ### Corrected

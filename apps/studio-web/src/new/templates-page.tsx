@@ -51,7 +51,11 @@ export function TemplatesPage() {
             </Button>
           }
         >
-          {!data && !error && <Loading>Reading the templates</Loading>}
+          {!data && !error && (
+            <Loading shape="rows" count={3}>
+              Reading the templates
+            </Loading>
+          )}
           <ul className="border-t border-ink">
             {data?.templates.map(
               ({ id, name, description, commands, parts, parent, sha, problem }) => (

@@ -3,7 +3,8 @@ import type { RunStep, StepState } from "../../../../src/core/run-steps.js";
 import type { Changed } from "../../../../src/github/session.js";
 import { useLoad } from "../api.js";
 import { Icon, type IconName } from "../components/icon.js";
-import { Code, Fold, Loading, Out, Plain, Problem, Section } from "../components/parts.js";
+import { Code, LateFold, Loading, Out, Problem, Section } from "../components/parts.js";
+import { DiffView } from "../files/diff-view.js";
 
 const STATES: Record<StepState, { word: string; icon?: IconName; color?: string }> = {
   waiting: { word: "Waiting" },
@@ -35,7 +36,11 @@ export function Workflow({ repo, run, active }: { repo: string; run: string; act
   return (
     <Section title="Steps on GitHub">
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading the run</Loading>}
+      {!data && !error && (
+        <Loading shape="rows" count={6}>
+          Reading the run
+        </Loading>
+      )}
       {data && (
         <ol aria-label="Steps on GitHub" className="border-t border-ink">
           {data.steps.map(({ id, name, round, state, url, seconds }) => {
@@ -91,23 +96,26 @@ export function ChangedFiles({ repo, pull }: { repo: string; pull: number }) {
         <ul aria-label="Changed files" className="border-t border-ink">
           {data.files.map(({ path, status, added, removed, diff }) => (
             <li key={path} className="border-b border-line">
-              <Fold
+              <LateFold
                 title={
                   <>
                     <Code>{path}</Code>
                     <span className="flex-none text-quiet">
-                      {status === "added" ? "New, " : status === "removed" ? "Deleted, " : ""}+
-                      {added} −{removed}
+                      {status === "added" ? "New, " : status === "removed" ? "Deleted, " : ""}
+                      <span className="text-good">+{added}</span>{" "}
+                      <span className="text-bad">−{removed}</span>
                     </span>
                   </>
                 }
               >
-                {diff ? (
-                  <Plain>{diff}</Plain>
-                ) : (
-                  <p className="text-quiet">GitHub shows no text for this file.</p>
-                )}
-              </Fold>
+                {() =>
+                  diff ? (
+                    <DiffView diff={diff} name={path} />
+                  ) : (
+                    <p className="text-quiet">GitHub shows no text for this file.</p>
+                  )
+                }
+              </LateFold>
             </li>
           ))}
         </ul>

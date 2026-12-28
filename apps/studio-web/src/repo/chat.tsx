@@ -46,7 +46,11 @@ export function Chat({ repo, story, onStart }: Props) {
   return (
     <Section title="Messages to the agent">
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading the messages</Loading>}
+      {!data && !error && (
+        <Loading shape="text" count={2}>
+          Reading the messages
+        </Loading>
+      )}
       {data && (
         <>
           {data.messages.length > 0 && (

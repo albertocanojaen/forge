@@ -25,7 +25,9 @@ export function GroupFormPage({ name }: { name?: string }) {
         error ? (
           <Problem text={error} />
         ) : (
-          <Loading>Reading your list</Loading>
+          <Loading shape="form" count={3}>
+            Reading your list
+          </Loading>
         )
       ) : name && !group ? (
         <Problem text="There is no such group any more." />

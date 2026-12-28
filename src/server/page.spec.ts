@@ -197,7 +197,9 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (path.includes("/pulls/12/files")) {
     const file = { filename: "src/cart.ts", status: "added", additions: 2, deletions: 0 };
-    return Response.json([{ ...file, patch: "+<img src=x onerror=alert(1)>" }]);
+    const added = Array.from({ length: 60 }, (_, i) => `+line ${i} ${"x".repeat(200)}`);
+    const patch = ["@@ -7,2 +7,62 @@", " same", "-old", "+<img src=x onerror=alert(1)>", ...added];
+    return Response.json([{ ...file, patch: patch.join("\n") }]);
   }
   if (path.includes("/actions/runs?")) {
     const run = {
@@ -400,6 +402,10 @@ const checkPlan = async (page: Page, text: string) => {
   await page.getByLabel("Text of forge-plan.yaml").fill(text);
   await page.getByRole("button", { name: "Check the plan" }).click();
 };
+const GREEN_AND_RED = {
+  light: ["rgb(230, 244, 234)", "rgb(251, 233, 231)"],
+  dark: ["rgb(20, 48, 29)", "rgb(58, 26, 24)"],
+} as const;
 const withShop = () => writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
 
 test("AC1 adds a repo from the list, which is still there after a reload", async ({ page }) => {
@@ -463,6 +469,58 @@ test("AC1 AC2 of #339 turns only the pressed button, and the notification waits 
   await page.mouse.move(0, 0);
   await page.clock.runFor(8_000);
   await expect(said).toHaveCount(0);
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`AC2 AC3 of #340 shows a change in color in its own frame in ${colorScheme} mode`, async ({
+    page,
+  }) => {
+    withShop();
+    github.running = false;
+    await page.emulateMedia({ colorScheme });
+    await page.goto(`${url}#/w/o/shop/s/1`);
+    await page.getByRole("list", { name: "Changed files" }).getByText("src/cart.ts").click();
+    const frame = page.getByRole("region", { name: "Changes in src/cart.ts" });
+    const added = frame.locator("[data-kind=added]").first();
+    const removed = frame.locator("[data-kind=removed]");
+    await expect(added).toContainText("8+<img src=x onerror=alert(1)>");
+    await expect(removed).toContainText("8−old");
+    const [good, bad] = colorScheme === "light" ? GREEN_AND_RED.light : GREEN_AND_RED.dark;
+    await expect(added).toHaveCSS("background-color", good);
+    await expect(removed).toHaveCSS("background-color", bad);
+    const main = page.getByRole("main");
+    const before = await main.evaluate((element) => element.scrollTop);
+    await frame.evaluate((element) => element.scrollTo(300, 9_999));
+    expect(
+      await frame.evaluate((e) => [e.clientHeight <= 480, e.scrollLeft, e.scrollTop > 0]),
+    ).toEqual([true, 300, true]);
+    expect(await main.evaluate((element) => element.scrollTop)).toBe(before);
+    expect(await main.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  });
+}
+
+test("AC1 of #340 shows the shape of what loads, and stands still when the system asks for it", async ({
+  page,
+}) => {
+  withShop();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  let answer = () => {};
+  const asked = new Promise<void>((done) => {
+    answer = done;
+  });
+  await page.route("**/api/repos/o/shop/settings", async (route) => {
+    await asked;
+    await route.continue();
+  });
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  const loading = page.getByRole("main").getByRole("status");
+  await expect(loading).toHaveText("Reading forge.yml");
+  const lines = loading.locator("[aria-hidden]");
+  await expect(lines).toBeVisible();
+  await expect(lines).toHaveCSS("animation-name", "none");
+  answer();
+  await expect(page.getByRole("button", { name: "Nothing changed" })).toBeVisible();
+  await expect(loading).toHaveCount(0);
 });
 
 test("AC5 of #339 keeps the sections on the screen", async ({ page }) => {
@@ -540,7 +598,9 @@ test("shows the steps on GitHub while they run, and what changed at the end", as
   await page.clock.runFor(8_500);
   await expect(steps.last()).toContainText("Report the proof1 min 5 sDone");
   await page.getByRole("list", { name: "Changed files" }).getByText("src/cart.ts").click();
-  await expect(page.getByText("+<img src=x onerror=alert(1)>")).toBeVisible();
+  await expect(page.locator("[data-kind=added]").first()).toContainText(
+    "+<img src=x onerror=alert(1)>",
+  );
 });
 
 test("adds a message to the story while a run works, and starts a new run after it", async ({
@@ -863,7 +923,7 @@ test("AC1 of #70 shows the files, and adds them only after a yes", async ({ page
   withShop();
   await page.goto(`${url}#/w/o/shop/config`);
   await page.getByText(".github/workflows/forge.yml", { exact: true }).click();
-  await expect(page.locator("pre").first()).toContainText("uses: albertocanojaen/forge/");
+  await expect(page.locator("pre").nth(1)).toContainText("uses: albertocanojaen/forge/");
   // The file that exists is not chosen by itself.
   await expect(page.getByLabel("Add forge.yml", { exact: true })).not.toBeChecked();
   expect(shop.writes).toEqual([]);
@@ -1249,7 +1309,9 @@ while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
   await page.getByRole("button", { name: "Review the plan" }).click();
   const replace = page.getByRole("button", { name: "Replace the text of #3" });
   await expect(replace).toBeVisible();
-  await expect(page.getByText("-- AC1: Given a cart, then it has a price.")).toBeVisible();
+  await expect(
+    page.locator("[data-kind=removed]", { hasText: "- AC1: Given a cart, then it has a price." }),
+  ).toBeVisible();
   expect(github.writes).toEqual([]);
   await replace.click();
   await expect(page.getByRole("status")).toContainText("#3 has the new text.");
@@ -1941,7 +2003,7 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
 
   await expect(page.getByText(".mcp.json: mcpServers.docs")).toBeVisible();
   await page.getByText(skill).click();
-  await expect(page.getByText("-<img src=x onerror=alert(1)>")).toBeVisible();
+  await expect(page.locator("[data-kind=removed]")).toHaveText("−<img src=x onerror=alert(1)>");
   expect(shop.writes).toEqual([]);
   await page.getByRole("checkbox", { name: `Replace ${skill}` }).check();
   await page.getByRole("button", { name: "Open a pull request" }).click();

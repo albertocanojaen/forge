@@ -50,7 +50,11 @@ export function OwnSessionsView({ repo, days }: { repo: string; days: number }) 
       }
     >
       {(problem ?? error) && <Problem text={problem ?? error ?? ""} retry={reload} />}
-      {wait && !numbers && <Loading>Reading the sessions</Loading>}
+      {wait && !numbers && (
+        <Loading shape="rows" count={2}>
+          Reading the sessions
+        </Loading>
+      )}
       {data && !numbers && !error && (
         <div className="flex flex-col items-start gap-4 border-t border-ink pt-5">
           <p className="max-w-[780px]">

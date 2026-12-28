@@ -38,7 +38,7 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
         {error ? (
           <Problem text={error} retry={reload} />
         ) : (
-          <Loading>{`Reading your ${noun}s`}</Loading>
+          <Loading shape="text">{`Reading your ${noun}s`}</Loading>
         )}
       </Page>
     );
