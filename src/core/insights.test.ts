@@ -22,7 +22,7 @@ const story = (
   change: Partial<PastStory> = {},
 ): PastStory => ({
   ...{ number: next++, title: "x", url: "https://x", kind: "feature", state, msToMerge: null },
-  costs: records.map(({ run, attempt, usd, whole }) => ({ run, attempt, usd, whole })),
+  costs: records.map(({ run, attempt, usd, whole }) => ({ run, attempt, usd: usd ?? 0, whole })),
   records,
   ...change,
 });

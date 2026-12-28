@@ -50,24 +50,27 @@ export function addTokens(all: (Tokens | null)[]): Tokens | null {
   return all.length > 0 ? sum : null;
 }
 
-export const recordSchema = z.strictObject({
-  run: z.int().positive(),
-  attempt: z.int().positive(),
-  round: z.int().min(1).max(3),
-  job: z.enum(["implement", "review"]),
-  used: usedSchema.nullable(),
-  /** How it ended. A review is "ok" when it gave verdicts. */
-  status: z.enum(["ok", "no_changes", "limit_reached", "failed"]).nullable(),
-  usd: z.number().nonnegative().max(1_000_000),
-  /** `false` when it cost more than `usd`, or nobody knows. */
-  whole: z.boolean(),
-  ms: count.nullable(),
-  /** Criteria that the tests of this round proved, and all of the story. Not for a review. */
-  proven: count.nullable(),
-  criteria: count.nullable(),
-  /** Who chose the setup. Missing when it was the one of `forge.yml`, and for a review. */
-  by: z.enum(["forgedev", "person"]).optional(),
-});
+export const recordSchema = z
+  .strictObject({
+    run: z.int().positive(),
+    attempt: z.int().positive(),
+    round: z.int().min(1).max(3),
+    job: z.enum(["implement", "review"]),
+    used: usedSchema.nullable(),
+    /** How it ended. A review is "ok" when it gave verdicts. */
+    status: z.enum(["ok", "no_changes", "limit_reached", "failed"]).nullable(),
+    /** `null` when nobody knows. A record of CI says 0 then, with `whole` as `false`. */
+    usd: z.number().nonnegative().max(1_000_000).nullable(),
+    /** `false` when it cost more than `usd`, or nobody knows. */
+    whole: z.boolean(),
+    ms: count.nullable(),
+    /** Criteria that the tests of this round proved, and all of the story. Not for a review. */
+    proven: count.nullable(),
+    criteria: count.nullable(),
+    /** Who chose the setup. Missing when it was the one of `forge.yml`, and for a review. */
+    by: z.enum(["forgedev", "person"]).optional(),
+  })
+  .refine(({ usd, whole }) => usd !== null || !whole);
 /** One run of an agent for a story. It has no text of the story or of the agent. */
 export type RunRecord = z.infer<typeof recordSchema>;
 

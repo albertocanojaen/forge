@@ -24,7 +24,7 @@ const issue = (number: number) => {
     ...{ usd: 0.1 * number, whole: number !== 2, proven: number % 2, criteria: 1 },
   };
   const { run, attempt, usd, whole } = record;
-  const body = `SECRET comment\n\n${writeRecords([record])}\n\n${writeCosts([{ run, attempt, usd, whole }])}`;
+  const body = `SECRET comment\n\n${writeRecords([record])}\n\n${writeCosts([{ run, attempt, usd: usd ?? 0, whole }])}`;
   const nodes = [{ author: { login: "github-actions", __typename: "Bot" }, body }];
   return {
     ...{ number, title: "SECRET title", body: "SECRET body", url: `${web}/issues/${number}` },
