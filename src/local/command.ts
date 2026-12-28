@@ -18,11 +18,21 @@ import { installClaude } from "./claude-program.js";
 import { installImage } from "./image.js";
 import { localKey } from "./local-agent.js";
 import { type PreviewOptions, preview } from "./preview.js";
+import {
+  type Check,
+  checkComputer,
+  checkRepo,
+  checkText,
+  isFailed,
+  requireAll,
+  requireEnvironment,
+} from "./readiness.js";
 import { missingCapability, missingText } from "./worker.js";
 
 const USAGE = `Usage: forge local <command>
 
   setup                      Get the worker and its agent, and check what this computer can do
+  check [OWNER/REPO]         Say what is missing for local runs. Run it in a clone of the repo
   allow OWNER/REPO [DOLLARS] Let stories of this repo run here, for at most so much each (default 5)
   forbid OWNER/REPO          Take that back
   preview OWNER/REPO NUMBER  Let the agent work on one story here. Run it in a clone of the repo
@@ -65,7 +75,7 @@ export async function local(options: LocalOptions): Promise<number> {
   const { log } = options;
   const [command = "", ...rest] = options.args;
   const commands: Record<string, (options: LocalOptions, args: string[]) => Promise<number>> = {
-    ...{ setup, allow, forbid, preview: previewStory },
+    ...{ setup, check, allow, forbid, preview: previewStory },
   };
   try {
     const action = Object.hasOwn(commands, command) ? commands[command] : undefined;
@@ -100,6 +110,27 @@ async function setup(options: LocalOptions, args: string[]): Promise<number> {
   if (missing) throw new ExplainedError(missingText(missing));
   log("This computer can run a worker.");
   return 0;
+}
+
+/** Asks no service, so it costs nothing and works without a network. */
+async function check(options: LocalOptions, args: string[]): Promise<number> {
+  if (args.length > 1) throw new UsageError();
+  const { environment, folder, log } = options;
+  const repo = args[0] === undefined ? undefined : repoIn(args[0]);
+  const { run, data, list } = parts(options);
+  const grants = list.grants();
+  const checks: Check[] = [
+    ...(await checkComputer({ run, data, environment })),
+    ...(repo ? checkRepo({ data, clone: folder, repo, grants }) : []),
+  ];
+  for (const one of checks) {
+    log(isFailed(one) ? `✗ ${plain(checkText(one))}` : `✓ ${one.id}: ${plain(one.found)}`);
+  }
+  if (repo && !grantFor(grants, repo)) {
+    log(`\n${repo} runs in CI, which needs nothing of this. The list is only for local runs.`);
+    return 0;
+  }
+  return checks.some(isFailed) ? 1 : 0;
 }
 
 const repoIn = (text: string | undefined) => {
@@ -165,18 +196,18 @@ async function previewStory(options: LocalOptions, args: string[]): Promise<numb
   if (!number.success || args.length !== 2) throw new UsageError();
   const { run, data, list } = parts(options);
   // The checks that need nobody come first, so a person never agrees to what cannot start.
-  const missing = await missingCapability({ run, data });
-  const unavailable = missing && missingText(missing);
-  if (unavailable) throw new ExplainedError(unavailable);
+  requireAll(await checkComputer({ run, data, environment }));
   const modelKey = localKey(environment);
   if (!grantFor(list.grants(), repo) && !(await askGrant(options, repo, DEFAULT_DOLLARS))) return 1;
 
   const github = await (options.github ?? fromGitHub)(repo);
   const admission = await admitLocal({
-    ...{ github, repo, issue: number.data, grants: list.grants(), unavailable },
+    ...{ github, repo, issue: number.data, grants: list.grants() },
   });
   if (!admission.allowed) throw new ExplainedError(admission.reason);
   const { story } = admission;
+  // Now, because after the agent it would have cost money for nothing.
+  requireEnvironment(data, folder, story.workItem.baseSha);
   log(describe(story));
   log("");
   if (!(await ask?.("Start the agent?"))) {
@@ -184,7 +215,7 @@ async function previewStory(options: LocalOptions, args: string[]): Promise<numb
     return 1;
   }
   // A person can take long to answer.
-  const again = await recheck(story, { github, grants: list.grants(), unavailable });
+  const again = await recheck(story, { github, grants: list.grants() });
   if (!again.allowed) throw new ExplainedError(again.reason);
 
   log("The agent works. Stop it with Ctrl+C.");

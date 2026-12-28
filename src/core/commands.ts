@@ -4,7 +4,8 @@ export const COMMANDS = {
   harness: "Give the agents of this repo skills, rules and tools from a catalog",
   ui: "Open the local page of Forge in the browser",
   daemon: "Keep Forge running in WSL2: install, start, stop, status, logs, uninstall",
-  local: "Run stories on this computer, in a worker of their own: setup, allow, forbid, preview",
+  local:
+    "Run stories on this computer, in a worker of their own: setup, check, allow, forbid, preview",
   check: "Check that this commit keeps the restrictions of forge.yml: --base BRANCH",
   replay: "Show what the setups of ForgeDev cost on old stories: OWNER/REPO",
   export: "Write your numbers to a file for others, without titles or code: OWNER/REPO",
