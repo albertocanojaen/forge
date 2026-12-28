@@ -1,0 +1,57 @@
+=== results
+success success failure skipped skipped success
+=== writes
+POST /repos/o/r/issues/9/comments
+POST /repos/o/r/issues/9/labels
+=== agent-run/run.json
+{
+  "status": "failed",
+  "summary": "The agent stopped with an error (exit code 1). Check the model key and the model name, and run again.\n\nno model",
+  "costUsd": null,
+  "attempt": 2,
+  "durationMs": <time>,
+  "used": {
+    "runtime": "claude-code",
+    "model": "claude-sonnet-5-6",
+    "effort": null,
+    "tokens": null
+  }
+}
+
+=== work-item/work-item.json
+{
+  "issue": 9,
+  "title": "\"'; touch pwned-1 #' \" `touch pwned-2` $(touch pwned-3)",
+  "story": "\"'; touch pwned-1 #' \" `touch pwned-2` $(touch pwned-3)",
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "\"'; touch pwned-1 #' \" `touch pwned-2` $(touch pwned-3)"
+    }
+  ],
+  "readFirst": "",
+  "outOfScope": "",
+  "baseSha": "<commit 1>"
+}
+
+=== comment 1
+**Forge stopped in the job `implement`.**
+
+**Reason:**
+
+```text
+The agent stopped with an error (exit code 1). Check the model key and the model name, and run
+again.
+
+no model
+```
+
+**Next step:** Solve this, then remove the label `forge:ready` from this issue and add it again.
+
+**Estimated cost:** unknown.
+
+[Open the run](https://github.example/o/r/actions/runs/77/attempts/2)
+
+<!-- forge:runs [{"run":77,"attempt":2,"round":1,"job":"implement","usd":0,"whole":false,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null},"status":"failed","ms":<time>,"proven":null,"criteria":1}] -->
+
+<!-- forge:costs [{"run":77,"attempt":2,"usd":0,"whole":false}] -->
