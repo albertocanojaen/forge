@@ -1,5 +1,5 @@
 import { Icon } from "./components/icon.js";
-import { Problem } from "./components/parts.js";
+import { Loading, Problem } from "./components/parts.js";
 import { Computer, PlusRow, SidebarFrame, Signal, Space } from "./components/sidebar.js";
 import { ThemeMenu } from "./components/theme-menu.js";
 import { hasHarnessUpdate, useChecks } from "./health/checks.js";
@@ -61,6 +61,11 @@ export function AppSidebar({ path, repo: current }: Props) {
       theme={<ThemeMenu />}
     >
       {error && !repos.data && <Problem text={error} retry={repos.reload} />}
+      {!repos.data && !error && (
+        <Loading shape="text" count={3} className="mx-2">
+          Reading your list
+        </Loading>
+      )}
       {named.map(({ name, repos }) => (
         <section key={name} aria-label={name} className="mb-3.5 flex flex-col gap-0.5">
           <a

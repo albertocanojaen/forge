@@ -24,7 +24,13 @@ export function HealthPage({ repo }: { repo: string }) {
     return (
       <Page>
         <PageHeader title="Checklist" />
-        {error ? <Problem text={error} retry={reload} /> : <Loading>Looking at the repo</Loading>}
+        {error ? (
+          <Problem text={error} retry={reload} />
+        ) : (
+          <Loading shape="rows" count={8}>
+            Looking at the repo
+          </Loading>
+        )}
         <SetupFiles repo={repo} />
       </Page>
     );
@@ -36,7 +42,7 @@ export function HealthPage({ repo }: { repo: string }) {
       {...headline(checks)}
       action={
         <>
-          <Button variant={isNew ? "plain" : "main"} disabled={loading} onClick={reload}>
+          <Button variant={isNew ? "plain" : "main"} busy={loading} onClick={reload}>
             {loading ? "Checking" : "Check again"}
           </Button>
           {isNew && (

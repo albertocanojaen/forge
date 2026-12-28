@@ -7,15 +7,16 @@ import { Card, Field, Group, Input, Choice as Tick } from "../components/form.js
 import {
   Code,
   Fold,
+  LateFold,
   Loading,
   Page,
   PageHeader,
-  Plain,
   Problem,
   Section,
   Text,
 } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
+import { NewText } from "../files/new-text.js";
 
 const PROGRAMS: Record<Environment, string> = {
   "claude-code": "Claude Code",
@@ -35,12 +36,16 @@ export function HarnessPage({ repo }: { repo: string }) {
         title="Harness"
         intro="Skills, rules, agents and MCP servers for the agents that people use in this repo. A change goes into a pull request."
       >
-        <Button onClick={reload} disabled={loading}>
+        <Button onClick={reload} busy={loading}>
           {loading ? "Loading" : "Load again"}
         </Button>
       </PageHeader>
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading the catalog</Loading>}
+      {!data && !error && (
+        <Loading shape="rows" count={7}>
+          Reading the catalog
+        </Loading>
+      )}
       {data && <Bundles key={`${data.base.sha} ${data.commit}`} repo={repo} state={data} />}
       {(data || error) && (
         <Catalog key={data?.source} source={data?.source ?? from ?? ""} onChoose={setFrom} />
@@ -331,7 +336,7 @@ function Changes({ repo, wish, preview: { changes, todo } }: ChangesProps) {
             ) : (
               <span className="w-4 flex-none" />
             )}
-            <Fold
+            <LateFold
               className="min-w-0 flex-1"
               title={
                 <>
@@ -342,8 +347,8 @@ function Changes({ repo, wish, preview: { changes, todo } }: ChangesProps) {
                 </>
               }
             >
-              {(diff ?? content) && <Plain>{diff ?? content}</Plain>}
-            </Fold>
+              {() => <NewText {...{ name, diff, content }} />}
+            </LateFold>
           </li>
         ))}
       </ul>

@@ -10,6 +10,7 @@ import { call, messageOf, refresh } from "../api.js";
 import { cn } from "../cn.js";
 import { Button } from "../components/button.js";
 import { Code, Done, Fold, LINK, Out, Plain, Problem } from "../components/parts.js";
+import { DiffView } from "../files/diff-view.js";
 import { repoLink } from "../links.js";
 
 export const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`);
@@ -42,9 +43,9 @@ export function Replace({ repo, path, text, old }: ReplaceProps) {
   return (
     <>
       <p className="mb-3 text-quiet">
-        #{number} {title}. Lines with "-" go away, and lines with "+" are new.
+        #{number} {title}. Red lines go away, and green lines are new.
       </p>
-      <Plain>{diff}</Plain>
+      <DiffView diff={diff} name={`#${number}`} />
       {problem && <Problem text={problem} />}
       {state === "done" ? (
         <Done>

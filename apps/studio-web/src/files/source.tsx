@@ -35,7 +35,9 @@ const LANGUAGES: Record<string, string> = {
 /** Colors for a longer text take too much time, and nobody reads it here. */
 const COLORED = 200_000;
 
-function Source({ text, path, className }: { text: string; path: string; className: string }) {
+type SourceProps = { text: string; path: string; className?: string };
+
+export function Source({ text, path, className = "" }: SourceProps) {
   const lines = text.replace(/\n$/, "").split("\n").length;
   const parts = useMemo(() => {
     const end = /([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";

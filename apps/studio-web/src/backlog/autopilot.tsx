@@ -4,7 +4,7 @@ import type { AutopilotState } from "../../../../src/server/app.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input, Select } from "../components/form.js";
-import { Fold, LINK, Out, Plain, Problem, Section, Text } from "../components/parts.js";
+import { Fold, LINK, Loading, Out, Plain, Problem, Section, Text } from "../components/parts.js";
 import { Signal } from "../components/sidebar.js";
 import { notify, notifyUndo, type Undoable } from "../components/toasts.js";
 import { BACKGROUND } from "../links.js";
@@ -20,7 +20,16 @@ export function AutopilotView({ repo }: { repo: string }) {
   /** Which button was pressed. */
   const [busy, setBusy] = useState<string>();
   const off = busy !== undefined;
-  if (!data) return error ? <Problem text={error} retry={reload} /> : null;
+  if (!data) {
+    if (error) return <Problem text={error} retry={reload} />;
+    return (
+      <Section title="Start stories automatically" className="mt-12">
+        <Loading shape="text" count={1}>
+          Reading the settings
+        </Loading>
+      </Section>
+    );
+  }
 
   const { settings, goals, service, next, why, stopped, unapproved = [] } = data;
   const send = async (name: string, method: string, body?: unknown, place = path) => {

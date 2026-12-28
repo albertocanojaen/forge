@@ -9,6 +9,9 @@
   --line: #DCDCDC;
   --edge: #8A8A8A;
   --bad: #A8201A;
+  --bad-soft: #FBE9E7;
+  --good: #1A6B32;
+  --good-soft: #E6F4EA;
   --signal: #F0B429;
   --agreed: #181818;
   --agreed-ink: #F2F2F2;
@@ -25,6 +28,9 @@
   --line: #303030;
   --edge: #707070;
   --bad: #F0948D;
+  --bad-soft: #3A1A18;
+  --good: #86D69B;
+  --good-soft: #14301D;
   --signal: #F0B429;
   --agreed: #1E1E1E;
   --agreed-ink: #F2F2F2;

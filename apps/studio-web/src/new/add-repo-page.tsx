@@ -55,7 +55,11 @@ export function AddRepoPage() {
           </Field>
           {problem && <Problem text={problem} />}
           {error && <Problem text={error} retry={reload} />}
-          {!data && !error && <Loading>Reading the repos of your login</Loading>}
+          {!data && !error && (
+            <Loading shape="rows" count={8}>
+              Reading the repos of your login
+            </Loading>
+          )}
           {data && shown.length === 0 && (
             <p className="mt-6 text-quiet">
               No repo of your login has this in its name. Type the full name.

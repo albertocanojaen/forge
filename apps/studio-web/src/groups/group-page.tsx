@@ -29,6 +29,7 @@ export function GroupPage({ name, view, children }: Props) {
       <Page>
         <PageHeader title={name} {...(data && { intro: "There is no such group any more." })} />
         {error && <Problem text={error} retry={reload} />}
+        {!data && !error && <Loading shape="tiles">Reading the group</Loading>}
       </Page>
     );
   }
@@ -70,7 +71,7 @@ export function GroupStories({ name }: { name: string }) {
   return (
     <>
       {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Reading the stories</Loading>}
+      {!data && !error && <Loading shape="tiles">Reading the stories</Loading>}
       {data?.repos.map(
         ({ repo, error }) => error && <Problem key={repo} text={`${repo}: ${error}`} />,
       )}
