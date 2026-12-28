@@ -85,7 +85,7 @@ export function workerAgent(local: LocalAgentOptions) {
     const { args, env } = claudeProgram({
       ...{ ...options, limits, checkout: WORK, home: HOME, instructionsFile: instructions },
     });
-    const proxy = await startProxy(local.proxy ?? { endpoint: CLAUDE_ENDPOINT });
+    const proxy = await startProxy(local.proxy ?? { endpoints: [CLAUDE_ENDPOINT] });
     const into = mkdtempSync(join(dirname(checkout), "result-"));
     try {
       const { run, environment, data, id, signal } = local;

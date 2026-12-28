@@ -22,7 +22,7 @@ const artifactSchema = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 const { repository, issue, digest, baseSha, run, attempt, round } = executionSchema.shape;
-const candidateSchema = z.strictObject({
+export const candidateSchema = z.strictObject({
   version: z.literal(1),
   /** Of the request. Nothing that a worker says counts here. */
   identity: z.strictObject({ repository, issue, digest, baseSha, run, attempt, round }),

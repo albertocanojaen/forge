@@ -25,6 +25,8 @@ type Job = {
   graceMs: number;
   /** A folder whose files the program works on. */
   from?: string;
+  /** If somebody wants the files that the program leaves. */
+  sends: boolean;
   /** Where the proxy is, for a program that has one. */
   proxy?: { socket: string; port: number };
 };
@@ -68,7 +70,7 @@ if (job.from) {
 }
 const { proxy } = job;
 if (proxy) {
-  if (!existsSync(proxy.socket)) throw new Error("The way to the model service is not here.");
+  if (!existsSync(proxy.socket)) throw new Error("The way out of the worker is not here.");
   const server = createServer((client) => {
     const service = connect(proxy.socket);
     client.on("error", () => service.destroy());
@@ -109,7 +111,7 @@ const exitCode = await new Promise<number | null>((resolve) => {
 });
 signal("SIGKILL");
 // Nobody uses half of the work.
-if (exitCode === 0 && !timedOut) sendFiles();
+if (job.sends && exitCode === 0 && !timedOut) sendFiles();
 // Last, so a result that was cut off has no end.
 send({ type: "end", exitCode, timedOut });
 process.exit(0);

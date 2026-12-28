@@ -40,7 +40,7 @@ const MINUTE = 60_000;
 /** How long the last output of a command can take after its end. */
 const REST_MS = 1_000;
 /** How much of the end of an output is kept. Much more than is shown, so no secret is cut in two. */
-const KEPT_BYTES = 40_000;
+export const KEPT_BYTES = 40_000;
 
 export type VerifyOptions = {
   environment: NodeJS.ProcessEnv;
@@ -50,7 +50,21 @@ export type VerifyOptions = {
   /** For the lines that the runner must read as commands. */
   toRunner?: (line: string) => void;
   limits?: { installMs: number; testMs: number };
+  /** Another place for the commands than this computer itself. */
+  execute?: Execute;
 };
+
+export type Stage = "install" | "test" | "check";
+export type Ended = {
+  ok: boolean;
+  reason: string;
+  crashed: boolean;
+  timedOut: boolean;
+  /** The end of it. */
+  output: string;
+};
+/** Runs one command of `forge.yml` in the checkout, and stops all that it leaves. */
+export type Execute = (command: string, stage: Stage, timeoutMs: number) => Promise<Ended>;
 
 /**
  * The `verify` job: runs the project's own commands on the code of the agent and writes
@@ -86,12 +100,16 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     return 1;
   }
 
-  const run = async (command: string, timeoutMs: number) => {
+  const execute: Execute =
+    options.execute ??
+    ((command, _stage, timeoutMs) =>
+      runCommand(command, checkout, commandEnvironment(environment), timeoutMs));
+  const run = async (command: string, stage: Stage, timeoutMs: number) => {
     // GitHub Actions must not read the output of the command as commands for the runner.
     const pause = randomUUID();
     log(`Running: ${command}`);
     toRunner(`::stop-commands::${pause}`);
-    const ended = await runCommand(command, checkout, commandEnvironment(environment), timeoutMs);
+    const ended = await execute(command, stage, timeoutMs);
     toRunner(`\n::${pause}::`);
     log(`The command ${ended.ok ? "went well" : ended.reason}.`);
     return ended;
@@ -130,7 +148,7 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   /** Runs a command of `app.checks` in the time that is left. */
   const check = async (command: string, end: number): Promise<Check> => {
     for (let tries = 0; tries < 2 && end > Date.now(); tries++) {
-      const { ok, crashed, timedOut, output } = await run(command, end - Date.now());
+      const { ok, crashed, timedOut, output } = await run(command, "check", end - Date.now());
       if (ok) return { command, status: "passed" };
       if (timedOut) break;
       if (crashed) continue;
@@ -150,10 +168,10 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     // The clock of the file system is a few milliseconds behind, so leave a gap around this moment.
     since = Date.now() + 10;
     await wait(30);
-    const { ok, crashed } = await run(app.test, timeoutMs);
+    const { ok, crashed } = await run(app.test, "test", timeoutMs);
     return !ok && crashed ? problem("crashed") : collect(ok, since, expected);
   };
-  if ((await run(app.install, limits.installMs)).ok) {
+  if ((await run(app.install, "install", limits.installMs)).ok) {
     const end = Date.now() + limits.testMs;
     results = await test(limits.testMs);
     const left = end - Date.now();
@@ -263,7 +281,7 @@ function runCommand(
   cwd: string,
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
-): Promise<{ ok: boolean; reason: string; crashed: boolean; timedOut: boolean; output: string }> {
+): Promise<Ended> {
   return new Promise((resolve) => {
     // Its own process group, so that everything it starts can be stopped with it.
     const child = spawn("bash", ["-e", "-o", "pipefail", "-c", command], {

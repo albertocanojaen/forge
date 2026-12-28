@@ -24,12 +24,15 @@ export type InsideJob = {
   timeoutMs: number;
   graceMs: number;
   from?: string;
+  /** If somebody wants the files that the program leaves. */
+  sends: boolean;
   proxy?: { socket: string; port: number };
 };
 
 const INPUT = "/forge/input";
 const PROXY_SOCKET = "/forge/model.sock";
 const PROXY_PORT = 3128;
+export const PROXY_URL = `http://127.0.0.1:${PROXY_PORT}`;
 const MAX_OUTPUT = 10_000_000;
 export const MAX_RESULT = 300_000_000;
 const MAX_FILES = 50_000;
@@ -45,13 +48,16 @@ export type WorkerRun = {
   environment: NodeJS.ProcessEnv;
   data: string;
   id: string;
-  job: Omit<InsideJob, "from" | "proxy" | "graceMs"> & { graceMs?: number | undefined };
+  job: Omit<InsideJob, "from" | "sends" | "proxy" | "graceMs"> & { graceMs?: number | undefined };
   /** A folder of this computer whose files the program gets as its own copy. */
   files?: string | undefined;
   /** An empty folder for what the program leaves. Without it, nobody wants its files. */
   into?: string | undefined;
   proxy?: ModelProxy | undefined;
   readable?: WorkerOptions["readable"];
+  writable?: WorkerOptions["writable"];
+  /** Gets the output as it comes. Without it, the end of the run gives all of it. */
+  onOutput?: (chunk: string) => void;
   limits?: WorkerLimits;
   signal?: AbortSignal | undefined;
 };
@@ -76,6 +82,7 @@ export async function runInWorker(options: WorkerRun): Promise<AgentExit> {
         ...(files ? [{ from: files, to: INPUT }] : []),
         ...readable,
       ],
+      writable: options.writable,
       sockets: proxy ? [{ from: proxy.socket, to: PROXY_SOCKET }] : [],
     },
     environment,
@@ -94,7 +101,8 @@ export async function runInWorker(options: WorkerRun): Promise<AgentExit> {
   const output = { stdout: "", stderr: "" };
   for (const name of ["stdout", "stderr"] as const) {
     child[name]?.setEncoding("utf8").on("data", (chunk: string) => {
-      if (output[name].length + chunk.length > MAX_OUTPUT) stop("printed too much");
+      if (options.onOutput) options.onOutput(chunk);
+      else if (output[name].length + chunk.length > MAX_OUTPUT) stop("printed too much");
       else output[name] += chunk;
     });
   }
@@ -102,9 +110,10 @@ export async function runInWorker(options: WorkerRun): Promise<AgentExit> {
     ...{ ...job, graceMs },
     env: {
       ...job.env,
-      ...(proxy && { HTTPS_PROXY: `http://127.0.0.1:${PROXY_PORT}` }),
+      ...(proxy && { HTTPS_PROXY: PROXY_URL }),
     },
     ...(files && { from: INPUT }),
+    sends: into !== undefined,
     ...(proxy && { proxy: { socket: PROXY_SOCKET, port: PROXY_PORT } }),
   };
   child.stdin?.on("error", () => {});
