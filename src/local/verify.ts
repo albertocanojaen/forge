@@ -14,12 +14,7 @@ import { environmentSchema, fingerprintOf } from "../core/environment.js";
 import type { Execution } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
 import { SCREENSHOTS_FILE } from "../core/screenshots.js";
-import {
-  RESULTS_FILE,
-  TEST_PROBLEMS,
-  type TestResults,
-  testResultsSchema,
-} from "../core/test-report.js";
+import { RESULTS_FILE, type TestResults, testResultsSchema } from "../core/test-report.js";
 import type { Run } from "../daemon/run.js";
 import { createGit } from "../github/git.js";
 import { type Execute, KEPT_BYTES, verifyJob } from "../report/verify-job.js";
@@ -77,27 +72,6 @@ export type VerifyInput = {
   packages?: ProxyOptions;
   limits?: { installMs: number; testMs: number };
 };
-export type FailedStage = { stage: "install" | "tests" | "report" | "checks"; reason: string };
-
-/** The first stage that did not go well. Without one, everything passed. */
-export function failedStage(results: TestResults): FailedStage | undefined {
-  if ("problem" in results) {
-    const { problem } = results;
-    const stage =
-      problem === "install_failed"
-        ? "install"
-        : problem === "crashed" || problem === "tests_incomplete"
-          ? "tests"
-          : "report";
-    return { stage, reason: TEST_PROBLEMS[problem] };
-  }
-  const { failed, passed } = results.report;
-  if (failed > 0) return { stage: "tests", reason: `${failed} tests failed.` };
-  if (passed === 0) return { stage: "tests", reason: "No test passed." };
-  const open = results.checks?.find(({ status }) => status !== "passed");
-  return open && { stage: "checks", reason: `${JSON.stringify(open.command)} ${open.status}.` };
-}
-
 /**
  * Runs the tests of the project on a checked patch: the `verify` job of CI, with each command in a
  * new worker. Nothing that the agent left comes in, except the patch. The packages come only from

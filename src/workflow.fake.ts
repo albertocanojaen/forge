@@ -47,17 +47,18 @@ const jobSchema = z.strictObject({
   ),
 });
 export const source = readFileSync(join(workflows, "forge.yml"), "utf8");
-const raw: unknown = parse(source);
-export const workflow = z
-  .strictObject({
-    name: z.string(),
-    on: z.unknown(),
-    permissions: z.unknown(),
-    concurrency: z.unknown(),
-    jobs: z.record(z.string(), jobSchema),
-  })
-  .parse(raw);
+const workflowSchema = z.strictObject({
+  name: z.string(),
+  on: z.unknown(),
+  permissions: z.unknown(),
+  concurrency: z.unknown(),
+  jobs: z.record(z.string(), jobSchema),
+});
+export const workflow = workflowSchema.parse(parse(source));
 export const allJobs = Object.entries(workflow.jobs);
+/** The one that only verifies. */
+export const verifySource = readFileSync(join(workflows, "verify.yml"), "utf8");
+export const verifyWorkflow = workflowSchema.parse(parse(verifySource));
 export const OWN_HEAD = { ref: "forge/issue-9", repo: { full_name: "o/r" } };
 
 export type Scenario = {
@@ -84,6 +85,12 @@ export type Scenario = {
   refuse?: string;
   /** Nobody pushes to the branch during the run. */
   alone?: boolean;
+  /** Runs the workflow that only verifies, on work that is on an open pull request already. */
+  verify?: {
+    /** Another commit than the newest one. */
+    commit?: string;
+    ref?: string;
+  };
   /** What a person wants after an earlier run, whose work is on an open pull request. */
   message?: string;
 };
@@ -107,6 +114,7 @@ export async function runWorkflow(scenario: Scenario = {}) {
     refuse,
     alone,
     message,
+    verify,
   } = scenario;
   const root = mkdtempSync(join(tmpdir(), "forge-workflow-test-"));
   const at = (...path: string[]) => join(root, ...path);
@@ -130,7 +138,17 @@ export async function runWorkflow(scenario: Scenario = {}) {
         opened.push({ number: 41, base: { ref: base }, head: OWN_HEAD });
       }
       requests.push({ url: `${request.method} ${request.url}`, body });
-      if (post)
+      const main = () => git("--git-dir", "o/r.git", "rev-parse", "main");
+      const commit = (sha: string) => ({ type: "commit", sha });
+      if (verify && request.url?.endsWith("/pulls/41")) {
+        const sha = git("--git-dir", "o/r.git", "rev-parse", "forge/issue-9");
+        const head = { ...OWN_HEAD, sha };
+        response.end(JSON.stringify({ state: "open", body: "", base: { ref: "main" }, head }));
+      } else if (verify && request.url?.endsWith("/issues/9")) {
+        response.end(JSON.stringify(JSON.parse(readFileSync(at("event.json"), "utf8")).issue));
+      } else if (verify && request.url?.endsWith("/git/ref/heads/main")) {
+        response.end(JSON.stringify({ ref: "refs/heads/main", object: commit(main()) }));
+      } else if (post)
         response
           .writeHead(request.url?.endsWith("/labels") ? 200 : 201)
           .end('{ "number": 41, "head": { "ref": "forge/issue-9", "repo": null } }');
@@ -173,13 +191,13 @@ export async function runWorkflow(scenario: Scenario = {}) {
       commit({ "forge.yml": staging, "AGENTS.md": "rules of staging\n" });
     }
     git("clone", "--quiet", "--bare", "work", "o/r.git");
-    if (message) {
+    if (message || verify) {
       const { name, email } = {
         name: "github-actions[bot]",
         email: "41898282+github-actions[bot]@users.noreply.github.com",
       };
       git("clone", "--quiet", "o/r.git", "earlier");
-      writeFileSync(at("earlier/a.txt"), "first\n");
+      writeFileSync(at("earlier/a.txt"), verify ? "new\n" : "first\n");
       const who = ["-c", `user.name=${name}`, "-c", `user.email=${email}`];
       git(...who, "-C", "earlier", "commit", "--quiet", "--all", "-m", "x\n\nForge-Issue: 9");
       writeFileSync(at("earlier/person.txt"), "mine\n");
@@ -202,7 +220,18 @@ export async function runWorkflow(scenario: Scenario = {}) {
     };
     if (message) issue.body = addMessage(issue, message, new Date());
     const label = { name: "forge:ready" };
-    const event = { action: "labeled", label, issue, sender: { id: 7, login: "ana" } };
+    const event = {
+      ...(verify
+        ? {
+            inputs: {
+              pull: "41",
+              commit: verify.commit ?? git("--git-dir", "o/r.git", "rev-parse", "forge/issue-9"),
+            },
+            repository: { default_branch: "main" },
+          }
+        : { action: "labeled", label }),
+      ...{ issue, sender: { id: 7, login: "ana" } },
+    };
     writeFileSync(at("event.json"), JSON.stringify(event));
 
     // Stand-ins for everything that needs the network or a model.
@@ -251,7 +280,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
     /** The names of the artifacts. GitHub gives each one a number as id. */
     const artifacts: string[] = [];
     const secrets = { token: "secret-token", key: "secret-key", copilot: "secret-copilot" };
-    for (const [name, job] of allJobs) {
+    for (const [name, job] of verify ? Object.entries(verifyWorkflow.jobs) : allJobs) {
       const env: Record<string, string> = {};
       const steps: Record<string, { outcome: string; outputs: Record<string, string> }> = {};
       let failed = [job.needs ?? []].flat().some((need) => needs[need]?.result !== "success");
@@ -261,7 +290,10 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
           needs,
           steps,
           runner: { temp: at(name, "temp") },
-          github: { event, sha, token: secrets.token },
+          github: {
+            ...{ event, sha, token: secrets.token },
+            event_name: verify ? "workflow_dispatch" : "issues",
+          },
           job: { workflow_repository: "f/forge", workflow_sha: forgeSha },
           secrets: { ANTHROPIC_API_KEY: secrets.key, COPILOT_GITHUB_TOKEN: secrets.copilot },
           always: () => true,
@@ -341,6 +373,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
               GITHUB_EVENT_PATH: at("event.json"),
               GITHUB_GRAPHQL_URL: "http://127.0.0.1:1/graphql",
               GITHUB_OUTPUT: outputFile,
+              GITHUB_REF: verify?.ref ?? "refs/heads/main",
               GITHUB_REF_NAME: "main",
               GITHUB_REPOSITORY: "o/r",
               GITHUB_RUN_ATTEMPT: "2",
@@ -391,7 +424,7 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
     const pushed = git("--git-dir", "o/r.git", "branch", "--list", "forge/issue-9") !== "";
     const artifact = (id: string) =>
       existsSync(at("artifacts", id)) ? readdirSync(at("artifacts", id)).sort() : undefined;
-    const reportFolder = at("report", "workspace", "verify");
+    const reportFolder = at(verify ? "conclude" : "report", "workspace", "verify");
     const show = (what: string) => git("--git-dir", "o/r.git", "show", what);
     /** The text of what the jobs gave to each other, without Forge itself and without images. */
     const texts = files.flatMap((file) => {

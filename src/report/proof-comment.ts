@@ -24,6 +24,8 @@ type InCi = {
   /** Pages of the artifacts, or `undefined` when there is none. */
   resultsUrl: string | undefined;
   screenshotsUrl: string | undefined;
+  /** No agent worked in this run. It only ran the tests of a commit that was there. */
+  verifyOnly?: boolean;
 };
 type OnThisComputer = {
   local: {
@@ -117,6 +119,9 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     hidden.filter((row) => row.status === status).length;
   return [
     proof.local && aboutPlace(proof.local),
+    !proof.local &&
+      proof.verifyOnly &&
+      "**CI ran the tests of this commit again.** No agent worked in this run.",
     table,
     hidden.length > 0 &&
       `**${hidden.length} more criteria do not fit here:** ${count("failed")} failed, ${count("no_proof")} without proof, ${count("proven")} proven.`,
@@ -125,7 +130,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutChecks(proof, limit),
     aboutScreenshots(proof, limit),
     aboutReview(proof.review),
-    aboutRun(proof.run),
+    (proof.local || !proof.verifyOnly) && aboutRun(proof.run),
     aboutRounds(proof.rounds, limit),
     proof.short &&
       "**No stronger round:** something is still open, but less money was left than this round cost, so the stronger setup in `later_rounds` did not start. A person has to look now. To give it more, raise `agent.max_usd` in `forge.yml` or make the story smaller, and run again.",

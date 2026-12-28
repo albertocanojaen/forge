@@ -6,8 +6,10 @@ import { COMMANDS } from "./core/commands.js";
 import { withoutCommands } from "./core/failure.js";
 import { daemon } from "./daemon/daemon.js";
 import { exportNumbers } from "./export.js";
+import { admitJob } from "./github/admit-job.js";
 import { createApi } from "./github/api.js";
 import { boardJob } from "./github/board-job.js";
+import { concludeJob } from "./github/conclude-job.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
@@ -120,6 +122,10 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   process.exitCode = judgeJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "report") {
   process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "admit") {
+  process.exitCode = await admitJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "conclude") {
+  process.exitCode = await concludeJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "board") {
   await boardJob({ environment: process.env, log });
 } else {

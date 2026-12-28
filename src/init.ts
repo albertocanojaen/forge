@@ -13,7 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { INIT_PATHS, type InitPlan, lineDiff, planInit } from "./core/init.js";
+import { INIT_PATHS, type InitPlan, lineDiff, planInit, VERIFY_WORKFLOW } from "./core/init.js";
 import { findPackages } from "./core/packages.js";
 import { readUntrustedFile } from "./report/untrusted-file.js";
 
@@ -36,9 +36,12 @@ export type InitOptions = {
 export async function init(options: InitOptions): Promise<number> {
   const { folder, log, ask } = options;
   try {
-    const { values } = parseArgs({ args: options.args, options: { commit: { type: "string" } } });
+    const { values } = parseArgs({
+      args: options.args,
+      options: { commit: { type: "string" }, verify: { type: "boolean" } },
+    });
     const commit = values.commit ?? options.commit ?? packedCommit();
-    const plan = await planFor(realpathSync(folder), commit);
+    const plan = await planFor(realpathSync(folder), commit, values.verify);
     // Looks at every path before the first change, so a problem leaves the repo as it was.
     const files = plan.files.map((file) => ({ ...file, old: readTarget(folder, file.path) }));
     for (const line of plan.found) log(line);
@@ -94,7 +97,7 @@ export function packedCommit(): string {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : "";
 }
 
-async function planFor(folder: string, commit: string): Promise<InitPlan> {
+async function planFor(folder: string, commit: string, wanted = false): Promise<InitPlan> {
   const rootFiles = readdirSync(folder);
   if (!rootFiles.includes("package.json") || !rootFiles.includes(".git")) {
     throw new Error("Run this in the root folder of a Git repo that has a package.json.");
@@ -129,7 +132,9 @@ async function planFor(folder: string, commit: string): Promise<InitPlan> {
     packages,
     workflow: readTarget(folder, INIT_PATHS.workflow),
   };
-  return planInit({ facts, commit, story: storyTemplate() });
+  // A repo that has it gets the new version too.
+  const verify = wanted || readTarget(folder, VERIFY_WORKFLOW) !== undefined;
+  return planInit({ facts, commit, story: storyTemplate(), verify });
 }
 
 export const storyTemplate = () =>

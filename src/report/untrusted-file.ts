@@ -8,6 +8,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { dirname, join, sep } from "node:path";
+import type { z } from "zod";
 
 /**
  * Reads a file that code of the agent could have made. Gives `undefined` when there is no file, and
@@ -50,5 +51,19 @@ export function readUntrustedBytes(
     return buffer.subarray(0, length);
   } finally {
     closeSync(handle);
+  }
+}
+
+/** The same for JSON of a known form. `undefined` for a file that is missing or not exactly right. */
+export function readUntrustedJson<T>(
+  folder: string,
+  path: string,
+  maxBytes: number,
+  schema: z.ZodType<T>,
+): T | undefined {
+  try {
+    return schema.parse(JSON.parse(readUntrustedFile(folder, path, maxBytes) ?? ""));
+  } catch {
+    return undefined;
   }
 }

@@ -283,3 +283,24 @@ export const testResultsSchema = z.union([
 ]);
 
 export type TestResults = z.infer<typeof testResultsSchema>;
+
+export type FailedStage = { stage: "install" | "tests" | "report" | "checks"; reason: string };
+
+/** The first stage that did not go well. Without one, everything passed. */
+export function failedStage(results: TestResults): FailedStage | undefined {
+  if ("problem" in results) {
+    const { problem } = results;
+    const stage =
+      problem === "install_failed"
+        ? "install"
+        : problem === "crashed" || problem === "tests_incomplete"
+          ? "tests"
+          : "report";
+    return { stage, reason: TEST_PROBLEMS[problem] };
+  }
+  const { failed, passed } = results.report;
+  if (failed > 0) return { stage: "tests", reason: `${failed} tests failed.` };
+  if (passed === 0) return { stage: "tests", reason: "No test passed." };
+  const open = results.checks?.find(({ status }) => status !== "passed");
+  return open && { stage: "checks", reason: `${JSON.stringify(open.command)} ${open.status}.` };
+}
