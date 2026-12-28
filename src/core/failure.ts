@@ -69,9 +69,20 @@ function hideValues(source: string, environment: NodeJS.ProcessEnv): string {
  * colors and commands for the runner, and not longer than the results may have it.
  */
 export function cleanMessage(source: string, environment: NodeJS.ProcessEnv = {}): string {
-  const plain = source.replace(/\p{Cc}\[[\d;]*m/gu, "");
-  const text = withoutCommands(hideValues(plain, environment)).trim();
+  const text = cleanOutput(source, environment);
   return text.length > MAX_TEST_MESSAGE ? `${text.slice(0, MAX_TEST_MESSAGE - 1)}…` : text;
+}
+
+/** The same for the output of a command, which says at its end what went wrong. */
+export function cleanEnd(source: string, environment: NodeJS.ProcessEnv = {}): string {
+  const text = cleanOutput(source, environment);
+  // What the cut leaves can start with a command, so it goes behind a mark.
+  return text.length > MAX_TEST_MESSAGE ? `…${text.slice(1 - MAX_TEST_MESSAGE)}` : text;
+}
+
+function cleanOutput(source: string, environment: NodeJS.ProcessEnv): string {
+  const plain = source.replace(/\p{Cc}\[[\d;]*m/gu, "");
+  return withoutCommands(hideValues(plain, environment)).trim();
 }
 
 /**

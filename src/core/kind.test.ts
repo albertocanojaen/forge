@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { kindOf } from "./kind.js";
+import { KIND_LABELS, kindOf } from "./kind.js";
 
 it.each([
   [["bug"], "bug"],
@@ -39,4 +39,9 @@ it("AC3 of #212 with labels for two kinds, the order of the labels does not matt
   const labels = ["kind:docs", "enhancement", "bug"];
   expect(kindOf({ title: "x", labels })).toBe("bug");
   expect(kindOf({ title: "x", labels: labels.toReversed() })).toBe("bug");
+});
+
+it("AC1 of #244 understands each label that it gives to a kind", () => {
+  for (const [kind, label] of Object.entries(KIND_LABELS))
+    expect(kindOf({ title: "Something", labels: [label] })).toBe(kind);
 });

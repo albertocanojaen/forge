@@ -1,19 +1,32 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { type Config, ConfigError, parseConfig } from "../core/config.js";
+import type { Try } from "../core/experience.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import { INIT_PATHS } from "../core/init.js";
+import { KIND_LABELS, type Kind, kindOf } from "../core/kind.js";
+import { setupProblem, writeStartSetup } from "../core/start-setup.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import { openBlockers } from "./blockers.js";
-import { hasWorkflow } from "./checks.js";
+import { type ForgeSource, forgeSource } from "./checks.js";
 import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
+import {
+  type ChosenSetup,
+  createExperience,
+  createVersions,
+  limitOf,
+  type RepoSetup,
+  type RunLimit,
+  repoSetup,
+  type Suggestions,
+  suggest,
+} from "./suggest.js";
 
-/** The most that one run may use, together with its AI review when that is on. */
-export type RunLimit =
-  { usd: number } | { credits: number } | { steps: number } | { tokens: number };
+export type { RunLimit };
 
 export type BacklogIssue = {
   number: number;
@@ -30,11 +43,14 @@ export type BacklogIssue = {
   waitsFor: string[];
   /** An earlier run stopped. */
   stopped: boolean;
+  /** What ForgeDev would take. Missing when nothing can start here. */
+  suggestions?: Suggestions | undefined;
 };
 export type RepoBacklog = {
   repo: string;
   issues: BacklogIssue[];
   limit?: RunLimit | undefined;
+  setup?: RepoSetup | undefined;
   /** Why nothing can start in this repo. */
   error?: string | undefined;
 };
@@ -48,7 +64,15 @@ export type Group = {
   budget?: number | undefined;
 };
 export type Backlog = { repos: RepoBacklog[]; parallel: number; working: number };
-export type StartRequest = { repo: string; number: number; digest: string };
+export type StartRequest = {
+  repo: string;
+  number: number;
+  digest: string;
+  /** Instead of the one in `forge.yml`. */
+  setup?: ChosenSetup | undefined;
+  /** What a person says when the issue does not. */
+  kind?: Kind | undefined;
+};
 export type StartResult = { repo: string; number: number; error?: string };
 
 const NEWEST = 50;
@@ -94,6 +118,8 @@ const REMEMBER_MS = 120_000;
 /** Starts and stops runs for a person. A label starts a run, so all checks of the gate still count. */
 export function createStarter({ api, now = Date.now }: { api: Api; now?: () => number }) {
   const started = new Map<string, number>();
+  const takesChoice = createVersions(api);
+  const experience = createExperience(api, now);
   const keyOf = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`;
 
   /** The stories that a run works on, or will. Rejects when GitHub does not say it for a repo. */
@@ -111,15 +137,16 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
     return new Set([...found.flat(), ...own]);
   }
 
-  async function readRepo(repo: string): Promise<RepoBacklog> {
+  async function readRepo(repo: string, repos: string[]): Promise<RepoBacklog> {
     try {
       const [owner, name] = repo.split("/");
-      const [answer, setup] = await Promise.all([
+      const [answer, setup, tries] = await Promise.all([
         api.query(ISSUES, { owner, name }, issuesSchema),
-        readLimit(api, repo).then(
-          (limit) => ({ limit }),
+        readRun(api, repo).then(
+          async ({ config, forge }) => ({ config, takes: await takesChoice(forge) }),
           (error) => ({ error: explain(error) }),
         ),
+        experience(repos),
       ]);
       const issues = answer.data?.repository?.issues.nodes;
       if (!issues)
@@ -129,9 +156,12 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
         repo,
         issues.map(({ body }) => body),
       );
+      const config = "config" in setup ? setup.config : undefined;
       return {
         repo,
-        ...setup,
+        ...("config" in setup
+          ? { limit: limitOf(setup.config), setup: repoSetup(setup.config, setup.takes) }
+          : setup),
         issues: issues.flatMap((issue, i) => {
           const labels = issue.labels.nodes.map((label) => label.name);
           const stopped = labels.includes(BLOCKED_LABEL);
@@ -140,8 +170,13 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
           const { number, title, url, body } = issue;
           const digest = digestOf(title, body);
           const waitsFor = open[i] ?? [];
+          const judged = judge(title, body);
+          const suggestions =
+            config && !judged.problem
+              ? suggest(workItemOf(title, body), kindOf({ title, labels }), config, tries)
+              : undefined;
           return [
-            { number, title, url, text: body, digest, stopped, waitsFor, ...judge(title, body) },
+            { number, title, url, text: body, digest, stopped, waitsFor, suggestions, ...judged },
           ];
         }),
       };
@@ -150,7 +185,8 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
     }
   }
 
-  async function startOne({ repo, number, digest }: StartRequest, group: Group) {
+  async function startOne(request: StartRequest, group: Group) {
+    const { repo, number, digest } = request;
     const busy = await working(group.repos);
     if (busy.has(keyOf(repo, number))) {
       throw new ExplainedError("A run already works on this issue.");
@@ -160,7 +196,7 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
         `${group.name ? `The workspace ${group.name}` : "This repo"} has ${busy.size} of ${group.parallel} runs going on. Wait until one ends${group.name ? ", or change the limit of the workspace" : ""}.`,
       );
     }
-    await readLimit(api, repo);
+    const { config, forge } = await readRun(api, repo);
     const at = `repos/${repo}/issues/${number}`;
     const issue = await api.get(at, issueSchema);
     if (issue.state !== "open" || issue.pull_request) {
@@ -177,12 +213,25 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
         `It waits for ${waitsFor.join(", ")}. Finish that first, or correct "Blocked by" in the issue.`,
       );
     }
+    const comment = commentFor(request, issue, config, await experience(group.repos));
+    if (comment && !(await takesChoice(forge))) {
+      throw new ExplainedError(
+        "This repo uses a Forge that takes no setup from here. Update the commit in its workflow, or start with the setup of `forge.yml`.",
+      );
+    }
     // GitHub starts a run only when the label is new.
     for (const label of [READY_LABEL, BLOCKED_LABEL]) {
       if (issue.labels.some(({ name }) => name === label)) {
         await api.remove(`${at}/labels/${encodeURIComponent(label)}`);
       }
     }
+    const { kind } = request;
+    if (kind && kind !== "unknown" && kindIn(issue) === "unknown") {
+      // So that this story counts for its kind later. The workflow does nothing with this label.
+      await api.post(`${at}/labels`, z.unknown(), { labels: [KIND_LABELS[kind]] });
+    }
+    // Right before the label, because the gate takes only a new one.
+    if (comment) await api.post(`${at}/comments`, z.unknown(), { body: comment });
     // Before the request, because GitHub may do it although its answer gets lost.
     started.set(keyOf(repo, number), now());
     await api.post(`${at}/labels`, z.unknown(), { labels: [READY_LABEL] });
@@ -199,7 +248,7 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
   return {
     async backlog(group: Group): Promise<Backlog> {
       const [repos, busy] = await Promise.all([
-        Promise.all(group.repos.map(readRepo)),
+        Promise.all(group.repos.map((repo) => readRepo(repo, group.repos))),
         // A repo with a problem already says so in its own part.
         working(group.repos).catch(() => new Set()),
       ]);
@@ -238,10 +287,36 @@ export const digestOf = (title: string, body: string) =>
     .update(JSON.stringify([title, body]))
     .digest("hex");
 
+const workItemOf = (title: string, body: string) =>
+  parseWorkItem({ issue: 1, title, body, baseSha: "0".repeat(40) });
+
+const kindIn = ({ title, labels }: z.infer<typeof issueSchema>) =>
+  kindOf({ title, labels: labels.map(({ name }) => name) });
+
+/** What tells the gate the setup of a person, or `undefined` when it is the one of the file. */
+function commentFor(
+  { setup, kind: said = "unknown" }: StartRequest,
+  issue: z.infer<typeof issueSchema>,
+  config: Config,
+  tries: Try[],
+): string | undefined {
+  if (!setup || isDeepStrictEqual(setup, repoSetup(config, true).file)) return undefined;
+  const named = kindIn(issue);
+  const kind = named === "unknown" ? said : named;
+  const suggested = suggest(workItemOf(issue.title, issue.body ?? ""), kind, config, tries).byKind[
+    kind
+  ];
+  const by = isDeepStrictEqual(setup, suggested?.setup) ? "forgedev" : "person";
+  const start = { ...setup, by } as const;
+  const problem = setupProblem(start, config);
+  if (problem) throw new ExplainedError(`The chosen setup is not allowed. ${problem}`);
+  return writeStartSetup(start);
+}
+
 /** Says with the rules of the gate if a run can start from this text. */
 export function judge(title: string, body: string): Pick<BacklogIssue, "criteria" | "problem"> {
   try {
-    const { criteria } = parseWorkItem({ issue: 1, title, body, baseSha: "0".repeat(40) });
+    const { criteria } = workItemOf(title, body);
     return { criteria };
   } catch (error) {
     if (!(error instanceof WorkItemError)) throw error;
@@ -256,38 +331,30 @@ function explain(error: unknown): string {
 }
 
 /** The limit in the `forge.yml` that a run would use. Rejects when a run could not start. */
-export async function readLimit(api: Api, repo: string): Promise<RunLimit> {
+export const readLimit = async (api: Api, repo: string): Promise<RunLimit> =>
+  limitOf((await readRun(api, repo)).config);
+
+/** The `forge.yml` and the Forge that a run would use. Rejects when a run could not start. */
+export async function readRun(
+  api: Api,
+  repo: string,
+): Promise<{ config: Config; forge: ForgeSource }> {
   const base = await readBase(api, repo);
-  const [ready, source] = await Promise.all([
-    hasWorkflow(api, repo, base.branch),
+  const [forge, source] = await Promise.all([
+    forgeSource(api, repo, base.branch),
     readText(api, repo, base.sha, INIT_PATHS.config),
   ]);
-  if (!ready) {
+  if (!forge) {
     throw new ExplainedError("Forge is not set up in this repo yet. Open its Health page first.");
   }
-  let config: Config = parseConfig(source);
+  const config = parseConfig(source);
   const branch = config.base_branch;
-  if (branch && branch !== base.branch) {
-    const other = await readText(api, repo, encodeURIComponent(branch), INIT_PATHS.config);
-    if (other === undefined) {
-      throw new ExplainedError(
-        `The branch \`${branch}\` does not exist or has no \`forge.yml\`. Bring the file from \`${base.branch}\` to it.`,
-      );
-    }
-    config = parseConfig(other);
+  if (!branch || branch === base.branch) return { config, forge };
+  const other = await readText(api, repo, encodeURIComponent(branch), INIT_PATHS.config);
+  if (other === undefined) {
+    throw new ExplainedError(
+      `The branch \`${branch}\` does not exist or has no \`forge.yml\`. Bring the file from \`${base.branch}\` to it.`,
+    );
   }
-  const { agent, review } = config;
-  // The review has two tries with half of the limits each.
-  const tries = review ? 2 : 0;
-  const half = (value: number, least = 1) => Math.max(least, Math.floor(value / 2));
-  switch (agent.runtime) {
-    case "claude-code":
-      return { usd: agent.max_usd + (tries * agent.max_usd) / 2 };
-    case "copilot":
-      return { credits: agent.max_credits + tries * half(agent.max_credits, 30) };
-    case "opencode":
-      return { steps: agent.max_steps + tries * half(agent.max_steps) };
-    case "codex":
-      return { tokens: agent.max_tokens + tries * half(agent.max_tokens) };
-  }
+  return { config: parseConfig(other), forge };
 }

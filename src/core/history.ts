@@ -2,7 +2,14 @@ import { addCosts, type Cost } from "./cost.js";
 import type { Story } from "./stories.js";
 
 /** A story with the time from its first run to the merge. `null` when it is not merged. */
-export type PastStory = Story & { msToMerge: number | null };
+export type PastStory = Story & {
+  msToMerge: number | null;
+  /** The text of the issue as it is now. */
+  body?: string | undefined;
+  /** When its first run started, and when it was merged or closed. Missing when nobody knows. */
+  startedAt?: string | undefined;
+  finishedAt?: string | undefined;
+};
 
 export type History = {
   stories: PastStory[];

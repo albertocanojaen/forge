@@ -77,6 +77,20 @@ it("AC1 of #213 gives no time for a story without a merge, or merged before its 
   expect(stories.map(({ msToMerge }) => msToMerge)).toEqual([null, null, null]);
 });
 
+it("AC1 of #245 says when a story started and was finished", async () => {
+  const closed = issue(2, { closedAt: "2026-02-01T00:00:00Z", body: "text" });
+  const pulls = {
+    i1: [pull([], { mergedAt: "2026-01-05T00:00:00Z" })],
+    i3: [pull([], { state: "CLOSED", mergedAt: null, closedAt: "2026-02-02T00:00:00Z" })],
+  };
+  const { stories } = await read([[issue(1), closed, issue(3), issue(4)]], pulls);
+  expect(stories.map(({ finishedAt }) => finishedAt)).toEqual([
+    ...["2026-01-05T00:00:00Z", "2026-02-01T00:00:00Z", "2026-02-02T00:00:00Z", undefined],
+  ]);
+  expect(stories[1]?.body).toBe("text");
+  expect(stories[0]?.startedAt).toMatch(/^2026-01-0/);
+});
+
 it("AC2 of #213 counts no record that Forge did not write", async () => {
   const { body } = ofForge([record]);
   const fakes = [

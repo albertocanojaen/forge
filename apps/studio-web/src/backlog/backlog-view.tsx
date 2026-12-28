@@ -5,6 +5,7 @@ import type {
   RunLimit,
   StartResult,
 } from "../../../../src/github/starter.js";
+import type { RepoSetup } from "../../../../src/github/suggest.js";
 import type { GroupBudget } from "../../../../src/server/app.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
@@ -13,12 +14,16 @@ import { BudgetWarning } from "../insights/budget.js";
 import { repoLink } from "../links.js";
 import { costOf } from "./cost.js";
 import { Refine } from "./refine.js";
+import { type Pick, SetupChoice, startOf } from "./setup-choice.js";
 
-type Choice = BacklogIssue & { repo: string; limit: RunLimit | undefined };
+type Choice = BacklogIssue & {
+  repo: string;
+  limit: RunLimit | undefined;
+  repoSetup?: RepoSetup;
+};
 
 const keyOf = ({ repo, number }: { repo: string; number: number }) => `${repo}#${number}`;
 const runs = (count: number) => (count === 1 ? "1 run" : `${count} runs`);
-const costOfAll = (chosen: Choice[]) => costOf(chosen.map(({ limit }) => limit));
 
 type Props = {
   /** A repo or a workspace of the server. */
@@ -34,6 +39,8 @@ export function BacklogView({ path, budget, stories }: Props) {
   const money = useLoad<GroupBudget>(budget);
   const { data, error, reload } = useLoad<Backlog>(path, () => 120);
   const [picked, setPicked] = useState<Choice[]>([]);
+  /** The setup of each story, by its key. */
+  const [setups, setSetups] = useState<Record<string, Pick>>({});
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<StartResult[]>([]);
@@ -51,15 +58,22 @@ export function BacklogView({ path, budget, stories }: Props) {
 
   const pick = (choice: Choice, on: boolean) =>
     setPicked((old) => (on ? [...old, choice] : old.filter((one) => keyOf(one) !== keyOf(choice))));
+  const startFor = (one: Choice) => startOf(one, setups[keyOf(one)]);
+  const cost = costOf(picked.map((one) => startFor(one).limit));
   async function start() {
     setBusy(true);
     setProblem(undefined);
     try {
       // The text that was read, not the newest one. The server compares them.
-      const chosen = picked.map(({ repo, number, digest }) => ({ repo, number, digest }));
+      const chosen = picked.map((one) => {
+        const { repo, number, digest } = one;
+        const { kind, setup } = startFor(one);
+        return { repo, number, digest, kind, setup };
+      });
       const answer = await call<{ results: StartResult[] }>("start", "POST", { stories: chosen });
       setResults(answer.results);
       setPicked([]);
+      setSetups({});
       setReading(false);
     } catch (error) {
       setProblem(messageOf(error));
@@ -85,13 +99,19 @@ export function BacklogView({ path, budget, stories }: Props) {
                 </Out>
               </p>
               <Plain>{one.text}</Plain>
+              <SetupChoice
+                story={one}
+                name={keyOf(one)}
+                pick={setups[keyOf(one)]}
+                onPick={(pick) => setSetups({ ...setups, [keyOf(one)]: pick })}
+              />
             </li>
           ))}
         </ul>
         {problem && <Problem text={problem} />}
         <p className="mt-6 mb-4">
-          This can cost up to about <strong className="font-[650]">{costOfAll(picked)}</strong>{" "}
-          together. A run can go a little over its limit.
+          This can cost up to about <strong className="font-[650]">{cost}</strong> together. A run
+          can go a little over its limit.
         </p>
         {money.error && <Problem text={money.error} retry={money.reload} />}
         <BudgetWarning budget={money.data?.budget} />
@@ -140,7 +160,7 @@ export function BacklogView({ path, budget, stories }: Props) {
           {free === 0 ? "Wait until one ends to start more." : `${free} more can start.`}
         </span>
       </p>
-      {data.repos.map(({ repo, issues, limit, error }) => {
+      {data.repos.map(({ repo, issues, limit, setup, error }) => {
         const ready = issues
           .filter(({ problem }) => !problem)
           // What can start comes first.
@@ -149,7 +169,7 @@ export function BacklogView({ path, budget, stories }: Props) {
         const rows = (list: BacklogIssue[]) => (
           <ul className="border-t border-ink">
             {list.map((issue) => {
-              const choice = { ...issue, repo, limit };
+              const choice = { ...issue, repo, limit, ...(setup && { repoSetup: setup }) };
               const on = picked.some((one) => keyOf(one) === keyOf(choice));
               return (
                 <li key={issue.number} className="flex items-start gap-3 border-b border-line">
@@ -209,7 +229,7 @@ export function BacklogView({ path, budget, stories }: Props) {
       {picked.length > 0 && (
         <div className="sticky bottom-0 mt-auto flex items-center justify-between gap-4 border-t border-ink bg-bg py-4">
           <span>
-            {picked.length} chosen, up to about {costOfAll(picked)}
+            {picked.length} chosen, up to about {cost}
           </span>
           <Button variant="main" onClick={() => setReading(true)}>
             Read and start

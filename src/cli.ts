@@ -12,6 +12,7 @@ import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
 import { harness } from "./harness.js";
 import { askInTerminal, init } from "./init.js";
+import { replayStories } from "./replay.js";
 import { judgeJob } from "./report/judge-job.js";
 import { verifyJob } from "./report/verify-job.js";
 import { ghToken } from "./server/login.js";
@@ -66,6 +67,13 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   process.exitCode = check({
     args,
     folder: process.cwd(),
+    log: (line) => print(withoutCommands(line)),
+  });
+} else if (command === "replay") {
+  const api = createApi({ token: ghToken });
+  process.exitCode = await replayStories({
+    args,
+    api,
     log: (line) => print(withoutCommands(line)),
   });
 } else if (command === "gate") {

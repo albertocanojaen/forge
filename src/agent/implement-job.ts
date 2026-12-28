@@ -20,6 +20,7 @@ import {
 } from "../core/agent-run.js";
 import { type Config, laterAgentOf, parseConfig, type Runtime } from "../core/config.js";
 import { BEFORE, ROUND_FILE, type Round, roundSchema, shareOf } from "../core/rounds.js";
+import { withSetupOf } from "../core/start-setup.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
 import { runCodex } from "./codex.js";
@@ -48,7 +49,7 @@ export type ImplementOptions = {
   now?: () => number;
 };
 
-/** Runs the agent that `forge.yml` of the base commit chooses. */
+/** Runs the agent that `forge.yml` of the base commit chooses, with the setup from `gate`. */
 export function startAgent(options: AgentOptions): Promise<AgentExit> {
   const { limits } = options;
   switch (limits.runtime) {
@@ -115,7 +116,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     if (snapshot.diff().length > 0) {
       throw new Error("The checkout is not a clean copy of the base commit. Check it out again.");
     }
-    const config = parseConfig(snapshot.readFile("forge.yml"));
+    const config = withSetupOf(parseConfig(snapshot.readFile("forge.yml")), workItem.setup);
     const round = env.data.ROUND ? readRound(folder) : undefined;
     const limits = limitsOf(round ? { ...config, agent: laterAgentOf(config) } : config, round);
     // From `gate` in the first round, when a person sent a message about the earlier work.

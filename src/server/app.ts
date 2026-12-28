@@ -5,9 +5,10 @@ import type { PlanEntry } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import type { Budget } from "../core/budget.js";
-import { ConfigError, EFFORTS } from "../core/config.js";
+import { ConfigError, EFFORTS, startSetupSchema } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
+import { KINDS } from "../core/kind.js";
 import { MAX_MESSAGE } from "../core/messages.js";
 import {
   issueForAgent,
@@ -117,6 +118,7 @@ const settingsSchema = z.strictObject({
       test: z.string(),
       junit: z.union([z.string(), z.array(z.string())]),
       screenshots: z.string(),
+      checks: z.array(z.string()),
     }),
   }),
 });
@@ -161,6 +163,8 @@ const startSchema = z.strictObject({
         repo: repoName,
         number: z.int().positive(),
         digest,
+        setup: startSetupSchema.omit({ by: true }).optional(),
+        kind: z.enum(KINDS).optional(),
       }),
     )
     .min(1)

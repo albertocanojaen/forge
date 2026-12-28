@@ -258,10 +258,27 @@ export const TEST_PROBLEMS = {
 
 export type TestProblem = keyof typeof TEST_PROBLEMS;
 
+export const MAX_CHECKS = 10;
+/** In characters. */
+export const MAX_CHECK_COMMAND = 500;
+
+const checkSchema = z.strictObject({
+  command: z.string().min(1).max(MAX_CHECK_COMMAND),
+  /** "unfinished" says nothing about the code: there was too little time, or Node itself crashed. */
+  status: z.enum(["passed", "failed", "unfinished"]),
+  /** The end of the output of one that failed. Untrusted text. */
+  message: z.string().min(1).max(MAX_TEST_MESSAGE).optional(),
+});
+export type Check = z.infer<typeof checkSchema>;
+
+/** Only there when `app.checks` has commands and the install went well. */
+const checks = z.array(checkSchema).min(1).max(MAX_CHECKS).optional();
+
 export const testResultsSchema = z.union([
-  z.strictObject({ report: testReportSchema }),
+  z.strictObject({ report: testReportSchema, checks }),
   z.strictObject({
     problem: z.enum(Object.keys(TEST_PROBLEMS) as [TestProblem, ...TestProblem[]]),
+    checks,
   }),
 ]);
 

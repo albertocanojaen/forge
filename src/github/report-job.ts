@@ -269,7 +269,8 @@ async function postProof(
 function recordsOf(env: Environment, folder: string, rounds: Round[]): RunRecord[] {
   const run = Number(env.GITHUB_RUN_ID);
   const attempt = Number(env.GITHUB_RUN_ATTEMPT);
-  const story = readFile(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema)?.criteria;
+  const workItem = readFile(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
+  const { criteria: story, setup } = workItem ?? {};
   return rounds.flatMap(({ number: round, folder, implement, review }): RunRecord[] => {
     const work = readFile(folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema);
     const judged = readFile(folder, join("review", REVIEW_FILE), MAX_RESULTS_BYTES, reviewSchema);
@@ -286,6 +287,7 @@ function recordsOf(env: Environment, folder: string, rounds: Round[]): RunRecord
       ms: work?.durationMs ?? null,
       proven,
       criteria: story?.length ?? null,
+      ...(setup && { by: setup.by }),
     };
     const reviewed: RunRecord = {
       ...{ run, attempt: judged?.attempt ?? attempt, round, job: "review", ...costOf(judged) },

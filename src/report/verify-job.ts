@@ -7,7 +7,7 @@ import { z } from "zod";
 import { AGENT_SECRETS } from "../core/agent-run.js";
 import { type Config, parseConfig } from "../core/config.js";
 import { watchForCrash } from "../core/crash.js";
-import { cleanMessage } from "../core/failure.js";
+import { cleanEnd, cleanMessage } from "../core/failure.js";
 import {
   SCREENSHOT_LIMITS,
   SCREENSHOTS_FILE,
@@ -16,6 +16,7 @@ import {
   SKIP_REASONS,
 } from "../core/screenshots.js";
 import {
+  type Check,
   MAX_RESULTS_BYTES,
   RESULTS_FILE,
   type TestProblem,
@@ -38,6 +39,8 @@ const MAX_LISTED = 20;
 const MINUTE = 60_000;
 /** How long the last output of a command can take after its end. */
 const REST_MS = 1_000;
+/** How much of the end of an output is kept. Much more than is shown, so no secret is cut in two. */
+const KEPT_BYTES = 40_000;
 
 export type VerifyOptions = {
   environment: NodeJS.ProcessEnv;
@@ -124,6 +127,20 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     return !testsOk && report.failed === 0 ? problem("tests_incomplete") : { report };
   };
 
+  /** Runs a command of `app.checks` in the time that is left. */
+  const check = async (command: string, end: number): Promise<Check> => {
+    for (let tries = 0; tries < 2 && end > Date.now(); tries++) {
+      const { ok, crashed, timedOut, output } = await run(command, end - Date.now());
+      if (ok) return { command, status: "passed" };
+      if (timedOut) break;
+      if (crashed) continue;
+      const message = cleanEnd(output, environment);
+      return { command, status: "failed", ...(message && { message }) };
+    }
+    return { command, status: "unfinished" };
+  };
+
+  const checks: Check[] = [];
   let results: TestResults;
   /** When the tests started, or `undefined` when they did not. */
   let since: number | undefined;
@@ -145,17 +162,19 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
       log("Node itself crashed, which says nothing about the tests. They run once more.");
       results = await test(left);
     }
+    for (const command of app.checks) checks.push(await check(command, end));
   } else {
     results = problem("install_failed");
   }
-  let text = JSON.stringify(results);
+  const all = () => JSON.stringify({ ...results, ...(checks.length > 0 && { checks }) });
+  let text = all();
   if ("report" in results && Buffer.byteLength(text) > MAX_RESULTS_BYTES) {
     results = { report: withoutMessages(results.report) };
-    text = JSON.stringify(results);
+    text = all();
   }
   if (Buffer.byteLength(text) > MAX_RESULTS_BYTES) {
     results = problem("bad_junit");
-    text = JSON.stringify(results);
+    text = all();
   }
   // Before the screenshots, so that no trouble with those can lose the results.
   writeNew(join(folder, RESULTS_FILE), text);
@@ -165,6 +184,8 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     const { passed, failed, skipped } = results.report;
     log(`Tests: ${passed} passed, ${failed} failed, ${skipped} skipped.`);
   }
+
+  for (const { command, status } of checks) log(`Check ${inLog(command)}: ${status}.`);
 
   let screenshots: Screenshots = { saved: [], skipped: [], complete: true };
   try {
@@ -242,7 +263,7 @@ function runCommand(
   cwd: string,
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
-): Promise<{ ok: boolean; reason: string; crashed: boolean }> {
+): Promise<{ ok: boolean; reason: string; crashed: boolean; timedOut: boolean; output: string }> {
   return new Promise((resolve) => {
     // Its own process group, so that everything it starts can be stopped with it.
     const child = spawn("bash", ["-e", "-o", "pipefail", "-c", command], {
@@ -252,9 +273,11 @@ function runCommand(
       stdio: ["ignore", "pipe", "pipe"],
     });
     const watch = watchForCrash();
+    let output = Buffer.alloc(0);
     for (const stream of [child.stdout, child.stderr]) {
       stream.on("data", (part: Buffer) => {
         process.stderr.write(part);
+        output = Buffer.concat([output, part]).subarray(-KEPT_BYTES);
         watch.read(part.toString("latin1"));
       });
     }
@@ -279,7 +302,7 @@ function runCommand(
       // Nothing may come later, when the runner reads the output as commands again.
       child.stdout.destroy();
       child.stderr.destroy();
-      resolve({ ok, reason, crashed: watch.crashed() });
+      resolve({ ok, reason, crashed: watch.crashed(), timedOut, output: output.toString() });
     };
     child.on("error", (error) => end(false, `could not start: ${error.message}`));
     child.on("exit", (code) =>

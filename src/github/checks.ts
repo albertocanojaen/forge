@@ -166,8 +166,21 @@ async function agentOf(api: Api, repo: string, branch: string): Promise<Runtime>
   }
 }
 
-export const hasWorkflow = async (api: Api, repo: string, branch: string): Promise<boolean> =>
-  callsForge(await readWorkflows(api, repo, branch));
+/** Which Forge a workflow uses. */
+export type ForgeSource = { repo: string; ref: string };
+
+/** The Forge that this repo calls, or `undefined` when no workflow calls it. */
+export async function forgeSource(
+  api: Api,
+  repo: string,
+  branch: string,
+): Promise<ForgeSource | undefined> {
+  for (const { text } of await readWorkflows(api, repo, branch)) {
+    const [found, place = "", ref = ""] = CALL.exec(text) ?? [];
+    if (found) return place === "." ? { repo, ref: branch } : { repo: place, ref };
+  }
+  return undefined;
+}
 
 async function readWorkflows(api: Api, repo: string, branch: string) {
   const folder = ".github/workflows";
@@ -184,10 +197,9 @@ async function readWorkflows(api: Api, repo: string, branch: string) {
 }
 
 /** The repo of Forge calls the file in its own folder. */
-const callsForge = (workflows: { text: string }[]) =>
-  workflows.some(({ text }) =>
-    /^\s*uses:\s*["']?(\.|[\w.-]+\/[\w.-]+)\/\.github\/workflows\/forge\.yml/m.test(text),
-  );
+const callsForge = (workflows: { text: string }[]) => workflows.some(({ text }) => CALL.test(text));
+const CALL =
+  /^\s*uses:\s*["']?(\.|[\w.-]+\/[\w.-]+)\/\.github\/workflows\/forge\.yml(?:@([\w./-]+))?/m;
 
 async function mayRun(api: Api, at: string): Promise<boolean> {
   const { enabled, allowed_actions: allowed } = await api.get(

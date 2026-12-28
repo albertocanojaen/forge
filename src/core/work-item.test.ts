@@ -126,7 +126,7 @@ describe("the MVP document", () => {
   it("AC4 lists the same work item fields as the schema", () => {
     const mvp = readFileSync(join(root, "docs/MVP.md"), "utf8");
     const type = /^type WorkItem = \{\n([\s\S]*?)^\};/m.exec(mvp)?.[1] ?? "";
-    const fields = [...type.matchAll(/^ {2}(\w+):/gm)].map(([, name]) => name);
+    const fields = [...type.matchAll(/^ {2}(\w+)\??:/gm)].map(([, name]) => name);
     expect(fields).toEqual(Object.keys(workItemSchema.shape));
     expect(fields).toEqual(expect.arrayContaining(["readFirst", "outOfScope"]));
   });

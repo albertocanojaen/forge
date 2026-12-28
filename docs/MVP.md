@@ -85,6 +85,7 @@ type WorkItem = {
   readFirst: string;                           // "" when the issue has no such section
   outOfScope: string;                          // "" when the issue has no such section
   baseSha: string;                             // the commit that every job works from
+  setup?: { agent; later_rounds?; by: "forgedev" | "person" };  // chosen for this run, never from the issue
 };
 
 type AgentRun = {
@@ -111,7 +112,9 @@ type TestReport = {
 };
 
 // What `verify` leaves: a report, or a code that says why there is none. The second never counts as passed.
-type TestResults = { report: TestReport } | { problem: string };
+type TestResults = ({ report: TestReport } | { problem: string }) & {
+  checks?: { command: string; status: "passed" | "failed" | "unfinished"; message?: string }[];
+};
 
 // Also from `verify`. The files in `saved` are in the artifact `screenshots`.
 type Screenshots = {
@@ -185,6 +188,7 @@ agent:
 app:
   install: pnpm install --frozen-lockfile
   test: pnpm test
+  checks: []                      # commands that must go well too, such as [pnpm lint, pnpm build]
   junit: reports/junit.xml
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
@@ -265,6 +269,8 @@ Someone who can push to the base branch but not to the default one cannot change
 
 ### Protected paths
 
+`app.checks` has up to 10 commands that must go well too, such as the lint, type check and build of your CI. They run after the tests, in what is left of the 30 minutes of the tests. When one fails, the next round gets the end of its output, and the proof names it. The status of a criterion stays about its tests. Name only commands that go well without the change and need no secret: Forge does not know if one failed before, and the agent would be paid to solve it.
+
 When each package of a repo writes its own JUnit file, `junit` can be a list or a pattern, such as `"{apps,packages}/*/junit.xml"`. All files count as one report, and if one of them cannot be used, nothing is proven. Listing the path of each file is the safest: a missing one that is on the list is always noticed, so add each new package to it. With a `*`, Forge cannot notice a missing file while the test command succeeds, or a folder that is missing before the tests start. When the command fails, nothing is proven unless every folder found for the `*` has its file, and a pattern that finds no folder proves nothing either. Use one test command in each package, or a file for each command: a second one writes over the file of the first and can hide a failure. A `*` in the file name proves nothing after a failure. A `*` stands for one name, but not for a hidden one or `node_modules`. Give the tests a full run without a cache, because old files are removed first.
 
 The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `CLAUDE.md`, `.claude/**`, `.codex/**`, `.mcp.json`, `.opencode/**`, `opencode.json`, `opencode.jsonc`, `.vscode/mcp.json`, `.forge/**`, `forge.yml`.
@@ -279,6 +285,8 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 - `sprint` in a plan has a name and a goal. Its issues go in a GitHub milestone with that name, and the list shows how many are done.
 
 ### Work through the backlog
+
+Before a story starts, the backlog shows the setup that ForgeDev suggests, with one reason and the largest cost, next to the one of `forge.yml`. ForgeDev uses fixed rules and no model. After 10 finished stories of a kind with the cheaper setup and 10 with the one of `forge.yml`, in the last 90 days and in the repos of the group, it compares them: the cheaper one wins when it solved as many in the first round for less. When the last 3 with the cheaper setup all needed another round, it goes back. A sensitive story never gets the cheapest model. `forge replay OWNER/REPO` replays the finished stories without a run. It uses only what was known when each one started, and counts a cost only where the choice is what really ran. When nothing says what kind of work the story is, the page asks and puts a label on the issue. A person can take the suggestion, the setup of `forge.yml`, or another model with the same limits. This needs a workflow with a Forge that can read the choice.
 
 An issue with something open under "Blocked by" cannot be chosen in the backlog. The page shows what it waits for, and the server checks it again before the start. A blocker is done when its issue is closed or its PR is merged. One that the login cannot see counts as open. When a person adds the label `forge:ready` by hand on GitHub, the `gate` job checks it too, but only for blockers in the same repo, because its token cannot see other private ones.
 
@@ -355,7 +363,7 @@ restrictions:
 
 ## Rules that do not bend
 
-1. A run starts only when the person who added the label has write access to the repo.
+1. A run starts only when the person who added the label has write access to the repo. That person can choose another setup for the run with a comment in the form of Forge, written at most 5 minutes before the label and never changed. It cannot name another agent or go above the limits in `forge.yml`. A setup in the issue or in a comment of somebody else has no effect.
 2. The agent of a run never sees a token that can write. The agent on the local page has what its person has.
 3. A patch that touches a protected path is not published.
 4. No job of Forge merges or approves a PR. On the local page, a person can merge one with their own login, and only after the checks passed.
