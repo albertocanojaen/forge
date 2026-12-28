@@ -2,7 +2,9 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Next
+## 0.1.0-beta.4
+
+Only `forge ui` and the command line have something new, so your workflows can stay as they are.
 
 ### New
 
