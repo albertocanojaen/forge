@@ -126,7 +126,13 @@ describe.skipIf(!canRun)("the service", () => {
     const claimed = journal().claim({
       ...{ repository: "o/r", runtime: "claude-code", limit: 0.5 },
       workItem: { ...project.candidate({ "b.txt": "b" }).workItem, issue: 10 },
-      request: { clone: project.repo, baseBranch: "main", textDigest: "x", by: "service" },
+      request: {
+        clone: project.repo,
+        baseBranch: "main",
+        textDigest: "x",
+        head: null,
+        by: "service",
+      },
     });
     if (!claimed.acquired) throw new Error("The story is taken.");
     const waiting = claimed.lease.run + second;
