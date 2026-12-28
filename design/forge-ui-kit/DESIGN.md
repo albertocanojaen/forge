@@ -78,6 +78,8 @@ With shadcn/ui: set the radius to 0, remove every shadow, and map its variables 
 - Sending: the pressed button shows the turning `busy` icon and a word, such as "Saving". Nobody can press it again.
 - Notification: at the bottom right, 1 px `ink` border, for 7 seconds. It says what worked. What can be taken back has "Undo", for 15 seconds. An error is never a notification of its own: it stays next to the button.
 - Sections: the tabs of a screen stay at its top while the rest scrolls.
+- Changed form: a bar with the main button and "Discard" stays at the bottom while something is not saved.
+- What ended well is folded behind one line, such as "All 6 steps are done". What failed is open.
 - Empty: one sentence, and the button that ends the emptiness.
 - Under 1200 px: the right panel becomes a drawer. Under 860 px: the sidebar becomes a drawer too, and rows stack.
 - Reduced motion: no movement. Otherwise only the running and the busy icon turn, the gray lines of what loads pulse, and a notification comes in.

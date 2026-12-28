@@ -47,6 +47,8 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
     );
   }
   const { title, state, pull, run, reason, proof } = story;
+  const working = isWorking(story);
+  const steps = run && <Workflow repo={repo} run={run.url} active={working} />;
   return (
     <div className="flex flex-1 @max-lg:flex-col">
       <Page className="min-w-0 @max-lg:flex-none">
@@ -66,12 +68,14 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
           </Section>
         )}
         {proof && proof.criteria.length > 0 && <Criteria criteria={proof.criteria} />}
+        {/* While it works, the steps are what a person came for. After that, the result is. */}
+        {working && steps}
+        {/* A run that ends can have changed them. */}
+        {pull && <ChangedFiles key={state} repo={repo} pull={pull.number} />}
         {state !== "merged" && state !== "closed" && (
           <Chat repo={repo} story={story} onStart={reload} />
         )}
-        {run && <Workflow repo={repo} run={run.url} active={isWorking(story)} />}
-        {/* A run that ends can have changed them. */}
-        {pull && <ChangedFiles key={state} repo={repo} pull={pull.number} />}
+        {!working && steps}
       </Page>
       <Decision repo={repo} story={story} onStop={reload} />
     </div>
@@ -129,10 +133,14 @@ const Criteria = ({ criteria }: { criteria: CriterionResult[] }) => (
             </th>
             <td className={CELL}>
               {tests.length > 0 ? (
-                <span className="type-code">{tests.join(", ")}</span>
+                <ul className="type-code grid gap-1.5">
+                  {tests.map((test) => (
+                    <li key={test}>{test}</li>
+                  ))}
+                </ul>
               ) : (
                 <span className="text-quiet">
-                  {status === "no_proof" ? "No test has this id" : "Named in the pull request"}
+                  {status === "no_proof" ? "No new test has this id" : "Named in the pull request"}
                 </span>
               )}
             </td>

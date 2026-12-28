@@ -1,7 +1,8 @@
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
-import { Code, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
+import { Code, Empty, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
 import { ago } from "../health/headline.js";
+import { repoLink } from "../links.js";
 import { BlockerLink, MergeButton } from "./merge-button.js";
 import { type Row, useMergeActions, useMerges } from "./merges.js";
 
@@ -48,7 +49,13 @@ export function PullsPage({ repo }: { repo: string }) {
         </Button>
       </PageHeader>
       {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
-      {data.pulls.length === 0 && <p className="mt-7 border-t border-ink pt-5">Nothing is open.</p>}
+      {data.pulls.length === 0 && (
+        <Empty text="No pull request is open. A story opens one here when its run ends.">
+          <Button asChild variant={data.waiting > 0 ? "plain" : "main"}>
+            <a href={repoLink(repo, "backlog")}>Choose issues to start</a>
+          </Button>
+        </Empty>
+      )}
       {data.pulls.length > 0 && (
         <ul className="mt-7 border-t border-ink">
           {data.pulls.map((pull) => {

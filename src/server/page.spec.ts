@@ -250,7 +250,9 @@ const answer: typeof fetch = async (address, init) => {
       WAITING,
       { ...WAITING, number: 4, title: "Only an idea", body: "Later" },
     ];
-    return Response.json({ data: { repository: { issues: { nodes } } } });
+    return Response.json({
+      data: { repository: { issues: { nodes: github.empty ? [] : nodes } } },
+    });
   }
   if (github.spent && variables.since) {
     const cost = { run: 71, attempt: 1, usd: github.spent.usd, whole: true };
@@ -567,7 +569,8 @@ test("AC2 AC3 shows a run that ends, with its proof and links, without a reload"
   await expect(story).toContainText("$0.42");
   await story.getByRole("link", { name: "Open Say when the cart is empty" }).click();
   const row = page.getByRole("row").filter({ hasText: "Given a cart, when it is empty" });
-  await expect(row).toContainText("AC1 x");
+  // AC3 of #341: each test has its own line.
+  await expect(row.getByRole("listitem")).toHaveText(["AC1 x"]);
   await expect(row).toContainText("AC1-cart.png");
   await expect(row).toContainText("Proven");
   await expect(page.getByRole("link", { name: "Review pull request #12" })).toHaveAttribute(
@@ -580,7 +583,9 @@ test("AC2 AC3 shows a run that ends, with its proof and links, without a reload"
   );
 });
 
-test("shows the steps on GitHub while they run, and what changed at the end", async ({ page }) => {
+test("AC2 of #341 shows the steps on GitHub while they run, and what changed at the end", async ({
+  page,
+}) => {
   withShop();
   await page.clock.install();
   await page.goto(`${url}#/w/o/shop/s/1`);
@@ -596,6 +601,13 @@ test("shows the steps on GitHub while they run, and what changed at the end", as
   await expect(page.getByText("Changed files")).toHaveCount(0);
   github.running = false;
   await page.clock.runFor(8_500);
+  await expect(steps).toHaveCount(0);
+  const sections = page.getByRole("main").getByRole("heading", { level: 2 });
+  await expect(sections.filter({ hasText: /Changed files|Steps on GitHub/ })).toHaveText([
+    "Changed files",
+    "Steps on GitHub",
+  ]);
+  await page.getByText("All 6 steps are done").click();
   await expect(steps.last()).toContainText("Report the proof1 min 5 sDone");
   await page.getByRole("list", { name: "Changed files" }).getByText("src/cart.ts").click();
   await expect(page.locator("[data-kind=added]").first()).toContainText(
@@ -1016,6 +1028,32 @@ test("AC1 AC3 of #96 names the branch of the settings, or says what is wrong wit
   shop = fakeRepo({ "forge.yml": "base_branch: gone" });
   await page.reload();
   await expect(page.getByRole("alert")).toContainText(/The branch .?gone.? of .?base_branch/);
+});
+
+test("AC1 of #341 keeps the button on the screen while something changed", async ({ page }) => {
+  withShop();
+  files["forge.yml"] = "agent:\n  max_usd: 2\n";
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  const dollars = page.getByRole("spinbutton", { name: "US dollars" });
+  await dollars.fill("3");
+  await page.getByLabel("Program").scrollIntoViewIfNeeded();
+  const bar = page.getByRole("region", { name: "Your changes" });
+  await expect(bar.getByRole("button", { name: "Open a pull request" })).toBeInViewport();
+  await bar.getByRole("button", { name: "Discard" }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(dollars).toHaveValue("2");
+  expect(shop.writes).toEqual([]);
+});
+
+test("AC4 AC5 of #341 leads from an empty backlog to a plan", async ({ page }) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  github.empty = true;
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await expect(page.getByText("No open issue waits here.")).toBeVisible();
+  await page.getByRole("link", { name: "Plan with an agent" }).click();
+  await expect(page.getByText("You read them before Forge creates any issue")).toBeVisible();
 });
 
 test("AC1 of #228 keeps the effort that a person wrote in the file", async ({ page }) => {
