@@ -448,3 +448,24 @@ it("AC2 of #251 says which tools the commit runs with, and unknown when it canno
   write("base/package.json", '{ "packageManager": "npm" }');
   expect(read().manager).toBeNull();
 });
+
+it("AC1 AC2 AC3 of #337 counts no test from before the story as proof, but still its failure", async () => {
+  const old = 'test("AC1 old", f);\ntest("AC2 old", f);\n';
+  write("base/a.test.js", old);
+  write("checkout/moved.test.js", `${old}test("AC2 new", f);\n`);
+  const names = [["AC1 old"], ["AC2 old", "<failure/>"], ["AC2 new"]];
+  const cases = names.map(
+    ([name, inside = ""]) => `<testcase name="${name?.replace("AC", "AC#")}">${inside}</testcase>`,
+  );
+  write("checkout/all.xml", `<testsuite>${cases.join("")}</testsuite>`);
+  // The "#" keeps the names out of the code. What the tests change comes too late.
+  const test = `rm moved.test.js; echo 'test("AC1 old", f)' > b.test.js; mkdir -p out; sed 's/AC#/AC/g' all.xml > out/j.xml; exit 1`;
+  const { results } = await verify({ test });
+  const parsed = testResultsSchema.parse(results);
+  expect(parsed).toMatchObject({ report: { passed: 2, failed: 1 } });
+  const criteria = ["AC1", "AC2"].map((id) => ({ id, text: id }));
+  expect(matchCriteria(criteria, parsed, [])).toMatchObject([
+    { status: "no_proof", tests: [] },
+    { status: "proven", tests: ["AC2 new"] },
+  ]);
+});

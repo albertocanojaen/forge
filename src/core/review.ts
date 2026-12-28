@@ -58,7 +58,7 @@ export function buildReviewPrompt(criteria: WorkItem["criteria"], problem?: stri
 
 - ${REVIEW_INPUT.criteria}: the acceptance criteria.
 - ${REVIEW_INPUT.diff}: all changes, with the tests.
-- ${REVIEW_INPUT.results}: the tests that ran. A test belongs to a criterion when its name has the id.
+- ${REVIEW_INPUT.results}: the tests that ran. A test belongs to a criterion when its "criteria" have the id. One with an id only in its name is of an older story.
 - ${REVIEW_INPUT.screenshots}/: images that the tests saved, if there are any. A file belongs to a criterion when its name starts with the id. Look at them.
 
 Read all of the diff. Then decide for each criterion:

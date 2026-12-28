@@ -17,7 +17,7 @@ import { SCREENSHOTS_FILE } from "../core/screenshots.js";
 import { RESULTS_FILE, type TestResults, testResultsSchema } from "../core/test-report.js";
 import type { Run } from "../daemon/run.js";
 import { createGit } from "../github/git.js";
-import { type Execute, KEPT_BYTES, verifyJob } from "../report/verify-job.js";
+import { type Execute, KEPT_BYTES, linesWithIds, verifyJob } from "../report/verify-job.js";
 import { candidateSchema, loadCandidate } from "./candidate.js";
 import { environmentOf } from "./environment.js";
 import { PACKAGE_ENDPOINTS, type ProxyOptions, startProxy } from "./proxy.js";
@@ -116,6 +116,7 @@ export async function verifyCandidate(input: VerifyInput): Promise<TestResults> 
       folder: out,
       log,
       toRunner: () => {},
+      before: () => linesWithIds(checkout, baseSha),
       execute: inWorkers(input, { work: checkout, home }, join(out, "output.log")),
       ...(input.limits && { limits: input.limits }),
     });
