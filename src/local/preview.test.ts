@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stateOf } from "../core/execution.js";
 import { createRun } from "../daemon/run.js";
 import { userEnvironment } from "../daemon/service.js";
@@ -41,6 +41,8 @@ beforeEach(() => {
   mkdirSync(join(clone, "examples"), { recursive: true });
   execFileSync("cp", ["-r", demo, join(clone, "examples/demo-app")]);
   writeFileSync(join(clone, "forge.yml"), "agent: { max_usd: 0.5 }\n");
+  writeFileSync(join(clone, "package.json"), '{"packageManager":"pnpm@10.1.2"}');
+  writeFileSync(join(clone, "pnpm-lock.yaml"), "");
   git("init", "--quiet", "--initial-branch=main");
   git("add", "--all");
   git("commit", "--quiet", "--message", "base");
@@ -49,7 +51,9 @@ beforeEach(() => {
   writeFileSync(join(clone, "forge.yml"), "agent: { max_usd: 0.4 }\n");
   writeFileSync(join(clone, "mine.txt"), "mine\n");
   mkdirSync(join(root, "data"));
-  symlinkSync(join(real, "images"), join(root, "data/images"));
+  for (const name of ["images", "programs"]) {
+    symlinkSync(join(real, name), join(root, "data", name));
+  }
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -226,6 +230,73 @@ describe.skipIf(!canRun)("in a real worker", () => {
     const less = await forge(["preview", "o/r", "9"]);
     expect(less.text).toContain("asks for $0.5 for a run, and you allowed at most $0.1");
   }, 60_000);
+});
+
+describe("forge local check", () => {
+  /** Nothing of a worker is on this computer, and nothing of Forge. */
+  const bare: Partial<LocalOptions> = {
+    run: async () => ({ code: 127, stdout: "", stderr: "" }),
+    agent: undefined,
+  };
+  const failed = (text: string) => text.split("\n").filter((line) => line.startsWith("✗"));
+
+  it("AC1 of #236 reports all of it without a service, and never shows the key", async () => {
+    const offline = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no network"));
+    const change = { ...bare, data: join(root, "empty") };
+    const key = "sk-very-secret";
+    const environment = { XDG_CONFIG_HOME: join(root, "config"), ANTHROPIC_API_KEY: key };
+    const { text, calls } = await forge(["check", "o/r"], { ...change, environment });
+    const ids = text.split("\n").flatMap((line) => /^[✓✗] (\w+):/.exec(line)?.[1] ?? []);
+    expect(ids).toEqual(["isolation", "disk", "agent", "key", "toolchain", "grant"]);
+    expect(text).toContain("✓ key: there is one");
+    expect(text).not.toContain(key);
+    expect(calls).toEqual([]);
+    expect(offline).not.toHaveBeenCalled();
+    offline.mockRestore();
+    const none = await forge(["check"], { ...change, environment: { HOME: root } });
+    expect(none.code).toBe(1);
+    expect(none.text).toContain("✗ key: A local run needs a key");
+  });
+
+  it("AC2 of #236 a start stops with the same id and the same words", async () => {
+    await forge(["allow", "o/r"]);
+    const environment = { XDG_CONFIG_HOME: join(root, "config") };
+    const said = async (change: Partial<LocalOptions>) => {
+      const report = await forge(["check", "o/r"], change);
+      const start = await forge(["preview", "o/r", "9"], change);
+      expect([report.code, start.code]).toEqual([1, 1]);
+      expect(start.asked).not.toContain("Start the agent?");
+      return [failed(report.text)[0]?.slice(2), start.text.replace(/^Error: /, "")];
+    };
+    const [isolation, atStart] = await said(bare);
+    expect(isolation).toMatch(/^isolation: /);
+    expect(atStart).toBe(isolation);
+    if (canRun) {
+      const [key, stopped] = await said({ environment });
+      expect(key).toMatch(/^key: /);
+      expect(stopped).toBe(key);
+      // Of the commit, because that is what a run gets.
+      writeFileSync(join(clone, "package.json"), "{}");
+      git("commit", "--quiet", "--message", "x", "package.json");
+      baseSha = git("rev-parse", "HEAD");
+      const report = await forge(["check", "o/r"]);
+      const start = await forge(["preview", "o/r", "9"]);
+      expect(start.text).toMatch(/^Error: toolchain: /);
+      expect(`✗ ${start.text.slice("Error: ".length)}`).toBe(
+        report.text.slice(report.text.indexOf("✗"), report.text.indexOf("\n✓ grant")),
+      );
+    }
+    expect(attempts()).toEqual([]);
+  });
+
+  it("AC3 of #236 a repo that runs in CI is fine without a worker", async () => {
+    const { code, text } = await forge(["check", "o/r"], bare);
+    expect(code).toBe(0);
+    expect(failed(text)[0]).toContain("isolation: ");
+    expect(text).toContain("o/r runs in CI, which needs nothing of this.");
+    await forge(["allow", "o/r"]);
+    expect((await forge(["check", "o/r"], bare)).code).toBe(1);
+  });
 });
 
 it("shows the commands for anything else", async () => {

@@ -7,6 +7,7 @@ import type { Api } from "../github/api.js";
 import { openBlockers } from "../github/blockers.js";
 import { createGitHubClient } from "../github/client.js";
 import { digestOf } from "../github/starter.js";
+import { checkText } from "./readiness.js";
 
 /** What the gate of a local run reads. Nothing in it can write. */
 export type AdmissionGitHub = GateGitHub & {
@@ -66,7 +67,7 @@ export async function admitLocal(input: AdmissionInput): Promise<Admission> {
   const { workItem, baseBranch } = result;
   const config = parseConfig(await github.readFile("forge.yml", workItem.baseSha));
   const policy = resolveMode({ repo, wanted: "local", agent: config.agent, grants, unavailable });
-  if (!policy.allowed) return refuse(policy.reason);
+  if (!policy.allowed) return refuse(checkText({ id: policy.check, problem: policy.reason }));
   return {
     allowed: true,
     story: { repo, workItem, baseBranch, config, textDigest: digestOf(title, body) },
