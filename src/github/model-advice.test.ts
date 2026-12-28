@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { MODELS_CHECKED } from "../core/agent-guide.js";
 import { createApi } from "./api.js";
 import { readModelAdvice } from "./model-advice.js";
 import { fakeRepo } from "./repo.fake.js";
@@ -36,6 +37,15 @@ it("AC2 of #254 reads forge.yml only of the repos that a person looks at", async
     ["o/b", "agent"],
     ["o/b", "review"],
   ]);
+});
+
+it("AC2 of #255 says that the list of models is old, by the clock that it gets", async () => {
+  const read = (now: number) =>
+    readModelAdvice(apiOf(fakeRepo({}, answers)), { group: ["o/a"], shown: ["o/a"] }, now);
+  const checked = Date.parse(MODELS_CHECKED);
+  const day = 24 * 60 * 60 * 1_000;
+  expect(await read(checked + 60 * day)).not.toHaveProperty("oldList");
+  expect(await read(checked + 61 * day)).toMatchObject({ oldList: MODELS_CHECKED });
 });
 
 it("AC2 of #254 says which forge.yml it could not read", async () => {

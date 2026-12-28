@@ -1956,6 +1956,24 @@ test("AC1 AC3 AC4 of #254 gives advice with its numbers, and changes only the mo
   );
 });
 
+test("AC1 AC2 of #255 says when a person checked the models, and how to update an old list", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await expect(
+    page.getByText(/^A person checked this list of models on \w+ \d+, 20\d\d\.$/),
+  ).toBeVisible();
+  await page.route("**/repos/o/shop/model-advice", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...(await response.json()), oldList: "2026-01-05" } });
+  });
+  await page.goto(`${url}#/w/o/shop/insights`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("last checked the list of models in Forge on January 5, 2026");
+  await expect(main).toContainText("npm install --global @albertocanojaen/forge@beta");
+});
+
 test("AC3 of #215 says why there are no numbers, and what to do", async ({ page }) => {
   withShop();
   github.past = (days) =>

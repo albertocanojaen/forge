@@ -11,6 +11,17 @@ export type AgentGuide = Record<
   { models: AgentModel[]; efforts: AgentEffort[]; presets: AgentPreset[] }
 >;
 
+/**
+ * The day on which a person last compared the models below with the pages of their makers. Change it
+ * only after doing that, also when no model changed.
+ */
+export const MODELS_CHECKED = "2026-12-27";
+export const MODELS_OLD_DAYS = 60;
+
+/** If so much time went by that there can be new models and other prices. */
+export const isListOld = (now: number, checked = MODELS_CHECKED): boolean =>
+  now - Date.parse(checked) > MODELS_OLD_DAYS * 24 * 60 * 60 * 1_000;
+
 const CLAUDE: AgentModel[] = [
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", about: "The fastest and cheapest" },
   { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", about: "Fast, and good at most stories" },

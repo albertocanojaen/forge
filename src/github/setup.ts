@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AGENT_GUIDE, type AgentGuide } from "../core/agent-guide.js";
+import { AGENT_GUIDE, type AgentGuide, MODELS_CHECKED } from "../core/agent-guide.js";
 import { type Config, parseConfig, RUNTIMES } from "../core/config.js";
 import { type EditableConfig, editConfig, editModel } from "../core/edit-config.js";
 import { ExplainedError } from "../core/failure.js";
@@ -175,6 +175,8 @@ export type Settings = {
   /** The defaults of each agent, to start from when a person chooses the other one. */
   agents: Config["agent"][];
   guide: AgentGuide;
+  /** The day on which a person checked the models of the guide. */
+  modelsChecked: string;
 };
 
 /** The `forge.yml` that a run takes: that of `base_branch`, when the default branch names one. */
@@ -198,7 +200,14 @@ export async function readSettings(api: Api, repo: string): Promise<Settings> {
   const { base, source, config } = await readConfig(api, repo);
   const { agent, app } = config;
   const agents = RUNTIMES.map((runtime) => parseConfig(`agent: { runtime: ${runtime} }`).agent);
-  return { base, exists: source !== undefined, values: { agent, app }, agents, guide: AGENT_GUIDE };
+  return {
+    base,
+    exists: source !== undefined,
+    values: { agent, app },
+    agents,
+    guide: AGENT_GUIDE,
+    modelsChecked: MODELS_CHECKED,
+  };
 }
 
 /** The branch that runs work from: `base_branch` of the default branch, or that one itself. */

@@ -44,7 +44,7 @@ const COMMANDS = [
 const linesOf = (text: string) => text.split("\n").flatMap((line) => line.trim() || []);
 
 function Form({ repo, settings }: { repo: string; settings: Settings }) {
-  const { base, guide, values } = settings;
+  const { base, guide, modelsChecked, values } = settings;
   const { agent, app } = values;
   const [runtime, setRuntime] = useState(agent.runtime);
   // One for each agent, so nothing is lost when a person looks at the other one.
@@ -105,7 +105,13 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
           ))}
         </Select>
       </Field>
-      <AgentFields runtime={runtime} guide={guide[runtime]} draft={draft} onChange={change} />
+      <AgentFields
+        runtime={runtime}
+        guide={guide[runtime]}
+        modelsChecked={modelsChecked}
+        draft={draft}
+        onChange={change}
+      />
       <Fold
         title={<span className="type-section">Advanced: commands and files</span>}
         className="border-y border-line"

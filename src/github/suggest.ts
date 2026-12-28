@@ -1,4 +1,4 @@
-import { AGENT_GUIDE, type AgentGuide } from "../core/agent-guide.js";
+import { AGENT_GUIDE, type AgentGuide, MODELS_CHECKED } from "../core/agent-guide.js";
 import type { Config, Runtime, StartSetup } from "../core/config.js";
 import { type Try, triesOf } from "../core/experience.js";
 import { KINDS, type Kind } from "../core/kind.js";
@@ -24,12 +24,14 @@ export type RepoSetup = {
   file: Choice["setup"];
   /** `false` when the Forge of the workflow is too old to read a choice. */
   takesChoice: boolean;
+  /** The day on which a person checked `models`. */
+  modelsChecked: string;
 } & Pick<AgentGuide[Runtime], "models" | "efforts">;
 
 export function repoSetup({ agent, later_rounds }: Config, takesChoice: boolean): RepoSetup {
   const { models, efforts } = AGENT_GUIDE[agent.runtime];
   const file = { agent, ...(later_rounds && { later_rounds }) };
-  return { file, takesChoice, models, efforts };
+  return { file, takesChoice, modelsChecked: MODELS_CHECKED, models, efforts };
 }
 
 export function suggest(story: WorkItem, kind: Kind, config: Config, tries: Try[]): Suggestions {
