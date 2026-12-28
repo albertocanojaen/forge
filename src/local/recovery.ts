@@ -145,7 +145,7 @@ export function cleanUp(input: { data: string; journal: Journal; now: number }):
   }
   return removed;
 }
-const isBusy = ({ execution }: Entry) =>
+export const isBusy = ({ execution }: Entry) =>
   ["queued", "implementing", "verifying", "reviewing", "publishing"].includes(stateOf(execution));
 
 export const hasFiles = (data: string, { run, attempt }: Entry["execution"]) =>
