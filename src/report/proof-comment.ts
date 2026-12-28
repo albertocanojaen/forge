@@ -3,8 +3,9 @@ import { addCosts, type Cost, costOf, costText, type RunCost, writeCosts } from 
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
 import { codeBlock } from "../core/failure.js";
 import type { LocalNote } from "../core/local-note.js";
+import { compareTools } from "../core/pilot.js";
 import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
-import { MAX_RECORDS, type RunRecord, writeRecords } from "../core/run-record.js";
+import { MAX_RECORDS, type RunRecord, type Tools, writeRecords } from "../core/run-record.js";
 import { type Screenshots, SKIP_REASONS } from "../core/screenshots.js";
 import { TEST_PROBLEMS, type TestResults } from "../core/test-report.js";
 import type { WorkItem } from "../core/work-item.js";
@@ -186,6 +187,20 @@ function aboutSource(proof: Proof): string {
 const IN_WORDS = { proven: "proven", failed: "failed", no_proof: "without proof" };
 
 /** Compares both places. The status in the table is always the one of CI. */
+/** The same patch can end in another way with other tools, so a person has to see them. */
+function aboutTools(here: Tools | undefined, ci: Tools | undefined): string {
+  const lines = compareTools(here, ci).map(({ name, here, ci, same }) => {
+    const verdict =
+      same === null
+        ? "nobody knows if they are the same"
+        : same
+          ? "same"
+          : "<strong>different</strong>";
+    return `<li>${name}: ${ci} in CI, ${here} on the computer (${verdict})</li>`;
+  });
+  return `Tools of the two:\n\n<ul>\n${lines.join("\n")}\n</ul>`;
+}
+
 function aboutSources(
   proof: Proof,
   rows: CriterionResult[],
@@ -209,6 +224,7 @@ function aboutSources(
   return [
     `**Two sources:** ${about}`,
     local.commit === commit && list.length > 0 && ["<ul>", ...list, "</ul>"].join("\n"),
+    local.commit === commit && aboutTools(local.tools, proof.results.tools),
     head === commit
       ? `Newest commit of the pull request: ${head}, the one that was tested.`
       : `**Out of date:** the newest commit of the pull request is ${head}, and CI did not test that one.`,

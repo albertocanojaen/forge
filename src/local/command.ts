@@ -6,10 +6,12 @@ import { type Execution, MAX_ROUNDS, stateOf } from "../core/execution.js";
 import { type Grant, grantFor } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { workBranch } from "../core/open-pulls.js";
+import { summarizeWays, wayText } from "../core/pilot.js";
 import { budgetOf, nextRound, shareOf } from "../core/rounds.js";
 import { createRun, plain, type Run } from "../daemon/run.js";
 import { createService, unitFile, userEnvironment } from "../daemon/service.js";
-import { createApi } from "../github/api.js";
+import { type Api, createApi } from "../github/api.js";
+import { readCiRuns } from "../github/pilot.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder, repoName } from "../server/repo-list.js";
 import {
@@ -24,6 +26,7 @@ import { installClaude } from "./claude-program.js";
 import { installImage } from "./image.js";
 import { type Entry, type Journal, noRun, openJournal, remainingOf } from "./journal.js";
 import { localKey } from "./local-agent.js";
+import { localRuns } from "./pilot.js";
 import { type PreviewOptions, preview } from "./preview.js";
 import { type LocalProof, localProof, proveCandidate } from "./proof.js";
 import { type Publisher, publisherOf, publishRun, verifyInCi } from "./publish.js";
@@ -56,6 +59,7 @@ const USAGE = `Usage: forge local <command>
   list                       Show the runs of this computer
   cancel RUN                 Stop a run and its workers
   retry RUN                  Let the agent work again after a stop in the middle. It costs money
+  measure OWNER/REPO…        Compare the runs here with those in CI (--days 30). It only reads
   clean                      Delete the files of runs that are older than ${KEPT_DAYS} days
   show RUN                   Show the patch of a run and what its tests prove
 `;
@@ -79,6 +83,7 @@ export type LocalOptions = {
   wait?: (ms: number) => Promise<unknown>;
   agent?: PreviewOptions["agent"];
   data?: string;
+  api?: Api;
 };
 
 const DEFAULT_DOLLARS = 5;
@@ -113,6 +118,7 @@ export async function local(options: LocalOptions): Promise<number> {
       list,
       cancel,
       retry,
+      measure,
       clean,
       show,
     },
@@ -466,6 +472,30 @@ async function askCi(options: LocalOptions, journal: Journal, run: number): Prom
   } finally {
     lease.release();
   }
+}
+
+/** What the runs of both places say, side by side. Nothing leaves this computer. */
+async function measure(options: LocalOptions, args: string[]): Promise<number> {
+  const { log, api = createApi({ token: ghToken }), now = Date.now } = options;
+  const { data } = parts(options);
+  const at = args.indexOf("--days");
+  const days = at < 0 ? 30 : Number(args[at + 1]);
+  const names = at < 0 ? args : args.toSpliced(at, 2);
+  const repos = [...new Set(names.map((name) => repoName.safeParse(name).data?.toLowerCase()))];
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new UsageError();
+  const known = repos.filter((repo) => repo !== undefined);
+  if (known.length === 0 || known.length < repos.length) throw new UsageError();
+  const to = now();
+  const ci = await readCiRuns(api, known, days, to);
+  const here = localRuns(openJournal({ data, now }).runs(), known, to - days * 86_400_000);
+  const ways = summarizeWays([...ci.runs, ...here]);
+  log(`${known.join(", ")}: stories that changed in the last ${days} days`);
+  for (const way of ways) log(`\n${wayText(way)}`);
+  if (ways.length === 0) log("\nThere is no run yet.");
+  for (const { repo, error } of ci.problems) log(`\nWithout the runs in CI of ${repo}: ${error}`);
+  if (!ci.complete) log("\nGitHub had more than Forge read, so the numbers of CI are too low.");
+  log("\nForge only read these numbers, and sent them nowhere.");
+  return ci.problems.length > 0 ? 1 : 0;
 }
 
 async function show(options: LocalOptions, args: string[]): Promise<number> {

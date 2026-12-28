@@ -15,7 +15,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { matchCriteria } from "../core/criteria.js";
 import { screenshotsSchema } from "../core/screenshots.js";
 import { testResultsSchema } from "../core/test-report.js";
-import { verifyJob } from "./verify-job.js";
+import { toolsHere, verifyJob } from "./verify-job.js";
 
 let root: string;
 const at = (...path: string[]) => join(root, ...path);
@@ -437,4 +437,14 @@ it("AC6 of #288 leaves the same results without checks, and runs none after a fa
   expect(none.results).not.toHaveProperty("checks");
   const { results } = await verify({ install: "false", test: "true", checks: ["true"] });
   expect(results).toEqual({ problem: "install_failed" });
+});
+
+it("AC2 of #251 says which tools the commit runs with, and unknown when it cannot", () => {
+  write("base/package-lock.json", "{}");
+  const read = () => toolsHere(at("base"), { PATH: process.env.PATH });
+  expect(read()).toEqual({ node: process.versions.node, manager: null, fingerprint: null });
+  write("base/package.json", "{}");
+  expect(read().manager).toMatch(/^npm@\d+\.\d+\.\d+/);
+  write("base/package.json", '{ "packageManager": "npm" }');
+  expect(read().manager).toBeNull();
 });

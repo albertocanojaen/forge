@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
@@ -8,6 +8,8 @@ import { AGENT_SECRETS } from "../core/agent-run.js";
 import { type Config, parseConfig } from "../core/config.js";
 import { watchForCrash } from "../core/crash.js";
 import { cleanEnd, cleanMessage } from "../core/failure.js";
+import { findManager } from "../core/init.js";
+import { type Tools, toolsSchema } from "../core/run-record.js";
 import {
   SCREENSHOT_LIMITS,
   SCREENSHOTS_FILE,
@@ -50,6 +52,8 @@ export type VerifyOptions = {
   /** For the lines that the runner must read as commands. */
   toRunner?: (line: string) => void;
   limits?: { installMs: number; testMs: number };
+  /** Says what the commands run with. Leave it out when they run in another place. */
+  tools?: typeof toolsHere;
   /** Another place for the commands than this computer itself. */
   execute?: Execute;
 };
@@ -158,6 +162,8 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     return { command, status: "unfinished" };
   };
 
+  // Before any code of the agent runs.
+  const tools = options.tools?.(base, commandEnvironment(environment));
   const checks: Check[] = [];
   let results: TestResults;
   /** When the tests started, or `undefined` when they did not. */
@@ -184,7 +190,11 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   } else {
     results = problem("install_failed");
   }
-  const all = () => JSON.stringify({ ...results, ...(checks.length > 0 && { checks }) });
+  const all = () =>
+    JSON.stringify({
+      ...{ ...results, ...(checks.length > 0 && { checks }) },
+      ...(tools && { tools }),
+    });
   let text = all();
   if ("report" in results && Buffer.byteLength(text) > MAX_RESULTS_BYTES) {
     results = { report: withoutMessages(results.report) };
@@ -267,6 +277,25 @@ function readConfig(base: string): string | undefined {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
   }
+}
+
+/** What the commands run with. It asks in the base commit, which can name the version. */
+export function toolsHere(base: string, env: NodeJS.ProcessEnv): Tools {
+  let manager: string | null = null;
+  try {
+    const { packageManager } = z
+      .object({ packageManager: z.string().optional() })
+      .parse(JSON.parse(readFileSync(join(base, "package.json"), "utf8")));
+    const { name } = findManager(packageManager, { rootFiles: readdirSync(base) });
+    const version = execFileSync(name, ["--version"], {
+      ...{ cwd: base, env, encoding: "utf8", timeout: 20_000 },
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    manager = toolsSchema.shape.manager.parse(`${name}@${version.trim()}`);
+  } catch {
+    // It is unknown then, and the tests can go well without it.
+  }
+  return { node: process.versions.node, manager, fingerprint: null };
 }
 
 /** Without the files that steer the later steps of the job. */

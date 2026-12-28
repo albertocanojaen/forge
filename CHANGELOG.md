@@ -13,6 +13,7 @@ What changed for people who use Forge, the newest first. The release takes its n
 - **Review and more rounds on this computer.** `forge local review RUN` lets a second agent judge the patch, and `forge local revise RUN` lets the agent work on what is open. Both ask first and stay within the limit of the run.
 - **Let CI test a pull request without an agent.** `forge init --verify` adds a small workflow for it. It has no key, it takes the commands from the base branch, and it runs only for the newest commit of a pull request of Forge.
 - **Both sources in one comment.** In a repo with that workflow, `forge local publish` starts it, and the comment says where your computer and CI do not agree. `forge ui` offers the merge only when CI went well for the newest commit.
+- **Compare CI with this computer.** `forge local measure OWNER/REPO` shows times, retries, costs and first rounds of both. The comment on a pull request says when CI and your computer tested with other tools.
 - **See first if it can work.** `forge local check OWNER/REPO` says what is missing on this computer or in the repo, before a story costs money.
 
 ## 0.1.0-beta.4

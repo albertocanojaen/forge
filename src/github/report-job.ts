@@ -298,6 +298,8 @@ function recordsOf(env: Environment, folder: string, rounds: Round[]): RunRecord
       proven,
       criteria: story?.length ?? null,
       ...(setup && { by: setup.by }),
+      ...(tested?.tools && { tools: tested.tools }),
+      ...(work?.steps !== undefined && { steps: work.steps }),
     };
     const reviewed: RunRecord = {
       ...{ run, attempt: judged?.attempt ?? attempt, round, job: "review", ...costOf(judged) },

@@ -11,6 +11,8 @@ export const agentRunSchema = z.strictObject({
   durationMs: z.int().nonnegative(),
   /** Missing when the agent did not start. */
   used: usedSchema.optional(),
+  /** Only from OpenCode, whose limit counts them. */
+  steps: z.int().nonnegative().optional(),
 });
 
 export type AgentRun = z.infer<typeof agentRunSchema>;
@@ -266,7 +268,7 @@ function readOpenCodeExit(exit: AgentExit, maxSteps: number): Ended {
   // OpenCode says 0 for a model without a known price, and nothing of a step that was cut off.
   const sum = steps.reduce((total, step) => total + step.cost, 0);
   const cutOff = exit.timedOut || exit.exitCode !== 0 || steps.some((step) => step.cost === 0);
-  const cost = spent(sum || null, cutOff);
+  const cost = { ...spent(sum || null, cutOff), steps: steps.length };
   if (exit.timedOut || steps.length > maxSteps) {
     const limit = exit.timedOut ? "timeout_minutes" : "max_steps";
     return {

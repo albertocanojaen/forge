@@ -18,7 +18,7 @@ import { askInTerminal, init } from "./init.js";
 import { local } from "./local/command.js";
 import { replayStories } from "./replay.js";
 import { judgeJob } from "./report/judge-job.js";
-import { verifyJob } from "./report/verify-job.js";
+import { toolsHere, verifyJob } from "./report/verify-job.js";
 import { ghToken } from "./server/login.js";
 import { startUi } from "./server/ui.js";
 
@@ -115,6 +115,7 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
     folder: process.cwd(),
     log,
     toRunner: raw,
+    tools: toolsHere,
   });
 } else if (command === "review") {
   process.exitCode = await reviewJob({ environment: process.env, folder: process.cwd(), log });
