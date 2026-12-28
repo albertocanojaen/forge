@@ -134,7 +134,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     table,
     hidden.length > 0 &&
       `**${hidden.length} more criteria do not fit here:** ${count("failed")} failed, ${count("no_proof")} without proof, ${count("proven")} proven.`,
-    "**Proven** means that a test with this id passed. It does not mean that a person checked it, or that the test is a good one.",
+    "**Proven** means that a new test with this id passed. Those from before this story do not count. It does not mean that a person checked it, or that the test is a good one.",
     aboutSources(proof, rows, limit),
     aboutTests(proof),
     aboutChecks(proof, limit),

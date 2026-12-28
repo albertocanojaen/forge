@@ -2,6 +2,14 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## Next
+
+To get this in the runs, run `forge init` again in each repo after the update.
+
+### Corrected
+
+- **Only the tests of the story are proof.** Every story starts at AC1, so a test "AC1 …" of an older story could make a criterion look proven. Now a test counts only when its name is new in the story. Older tests still run, and one that fails still fails the run.
+
 ## 0.1.0-beta.5
 
 Runs on your computer are new, and only the terminal has them. The page of `forge ui` shows the runs in CI.

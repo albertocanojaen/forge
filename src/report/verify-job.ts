@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { z } from "zod";
 import { AGENT_SECRETS } from "../core/agent-run.js";
 import { type Config, parseConfig } from "../core/config.js";
 import { watchForCrash } from "../core/crash.js";
+import { olderTests } from "../core/criteria.js";
 import { cleanEnd, cleanMessage } from "../core/failure.js";
 import { findManager } from "../core/init.js";
 import { type Tools, toolsSchema } from "../core/run-record.js";
@@ -56,6 +57,8 @@ export type VerifyOptions = {
   tools?: typeof toolsHere;
   /** Another place for the commands than this computer itself. */
   execute?: Execute;
+  /** The lines with an id from before the story. Without it, they come from the base checkout. */
+  before?: () => string[];
 };
 
 export type Stage = "install" | "test" | "check";
@@ -93,12 +96,18 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   const { FORGE_BASE: base, FORGE_CHECKOUT: checkout, FORGE_COMMIT: commit } = env.data;
 
   let app: Config["app"];
+  let isOlder: ReturnType<typeof olderTests>;
   try {
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" });
     if (head.trim() !== commit) {
       throw new Error("The checkout is not the commit that Forge pushed. Start a new run.");
     }
     app = parseConfig(readConfig(base)).app;
+    // Before any code of the agent runs, because that can change the files.
+    isOlder = olderTests(
+      (options.before ?? (() => linesWithIds(base)))(),
+      linesWithIds(checkout, commit),
+    );
   } catch (error) {
     log(`Error: ${messageOf(error)}`);
     return 1;
@@ -146,7 +155,13 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
       }
       return problem("tests_incomplete");
     }
-    return !testsOk && report.failed === 0 ? problem("tests_incomplete") : { report };
+    if (!testsOk && report.failed === 0) return problem("tests_incomplete");
+    // They still have to go well, but they say nothing about this story.
+    const tests = report.tests.map((test) => ({
+      ...test,
+      criteria: test.criteria.filter((id) => !isOlder(test.name, id)),
+    }));
+    return { report: { ...report, tests } };
   };
 
   /** Runs a command of `app.checks` in the time that is left. */
@@ -238,6 +253,23 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   }
   if (!screenshots.complete) log("Forge could not look at all files, so some may be missing here.");
   return 0;
+}
+
+/** All lines with an id such as "AC1", in the files of a folder or of one of its commits. */
+export function linesWithIds(folder: string, commit?: string): string[] {
+  const pattern = ["--text", "--no-color", "-h", "-E", "-e", "AC[1-9]"];
+  const { status, stdout } = spawnSync(
+    "git",
+    ["grep", ...(commit ? [...pattern, commit] : ["--no-index", ...pattern]), "--"],
+    { cwd: folder, encoding: "utf8", maxBuffer: 200_000_000 },
+  );
+  // 1 says that there is none.
+  if (status !== 0 && status !== 1) {
+    throw new Error(
+      "Forge cannot compare the tests with those from before the story. Start a new run.",
+    );
+  }
+  return stdout.split("\n").filter(Boolean);
 }
 
 /**

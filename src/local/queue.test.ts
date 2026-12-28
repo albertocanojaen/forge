@@ -8,12 +8,14 @@ import { agentEnds, canRun, createProject, now, run, until } from "./local.fake.
 import { createQueue, type QueueOptions } from "./queue.js";
 import { liveWorkers } from "./worker.js";
 
+const testsWith = (name: string) =>
+  `require("node:fs").writeFileSync("j.xml", '<testsuite><testcase name="${name}"/></testsuite>');`;
 const files = {
   "forge.yml":
     "agent: { max_usd: 0.5 }\napp: { install: 'true', test: node tests.cjs, junit: j.xml }\n",
-  "tests.cjs": `require("node:fs").writeFileSync("j.xml", '<testsuite><testcase name="AC1 x"/></testsuite>');`,
+  "tests.cjs": testsWith("it starts"),
 };
-const WORKS = `require("node:fs").writeFileSync("a.txt", "a"); ${agentEnds()}`;
+const WORKS = `require("node:fs").writeFileSync("tests.cjs", ${JSON.stringify(testsWith("AC1 x"))}); ${agentEnds()}`;
 const grants: Grant[] = [
   { repo: "o/r", modes: ["local"], max_usd: 5, since: "2026-12-28T10:00:00Z" },
 ];

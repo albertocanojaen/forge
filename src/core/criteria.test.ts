@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { criteriaIn, criterionResultSchema, matchCriteria } from "./criteria.js";
+import { criteriaIn, criterionResultSchema, matchCriteria, olderTests } from "./criteria.js";
 import { parseJUnit, type TestResults } from "./test-report.js";
 
 type Mark = "passed" | "failed" | "skipped";
@@ -117,4 +117,63 @@ it("AC4 gives a screenshot only to the id at the start of its file name", () => 
   const [first, second] = matchCriteria(criteria("AC1", "AC2"), { problem: "no_junit" }, files);
   expect(first?.screenshots).toEqual(["AC1.png", "AC1_b.png", "evidence/AC1-AC2.png"]);
   expect(second?.screenshots).toEqual([]);
+});
+
+it.each([
+  [
+    "a new title",
+    ['test("AC1 old", f)'],
+    ['test("AC1 old", f)', 'test("AC1 new", f)'],
+    "x > AC1 new",
+    false,
+  ],
+  [
+    "an old title",
+    ['test("AC1 old", f)'],
+    ['test("AC1 old", f)', 'test("AC1 new", f)'],
+    "x > AC1 old",
+    true,
+  ],
+  ["a line that moved", ['  test("AC1 old", f)'], ['test("AC1 old", f)'], "AC1 old", true],
+  [
+    "the same title again",
+    ['it("AC1 a", f)'],
+    ['it("AC1 a", f)', 'it("AC1 a", f)'],
+    "AC1 a",
+    false,
+  ],
+  [
+    "a longer new title",
+    ['it("AC1 a", f)'],
+    ['it("AC1 a", f)', 'it("AC1 a b", f)'],
+    "AC1 a b",
+    false,
+  ],
+  [
+    "a longer old title",
+    ['it("AC1 a b", f)'],
+    ['it("AC1 a b", f)', 'it("AC1 a", f)'],
+    "AC1 a b",
+    true,
+  ],
+  ["a value in an old title", ['it.each(x)("AC1 adds %s", f)'], [], "AC1 adds 3", true],
+  ["a value in a new title", [], ["it(`AC1 adds $" + "{n}`, f)"], "AC1 adds 3", false],
+  ["an old identifier", ["def test_AC1_total(self):"], [], "test_AC1_total", true],
+  [
+    "a new identifier",
+    ["def test_AC1_total(self):"],
+    ["def test_AC1_reset(self):"],
+    "test_AC1_reset",
+    false,
+  ],
+  ["an old suite", ['describe("AC1 cart", f)'], [], "AC1 cart > shows it", true],
+  ["another id", ['it("AC10 a", f)'], [], "AC1 a", false],
+  ["a name that no line has", ['it("AC1 a", f)'], [], "AC1 b", false],
+])("AC2 AC4 of #337 knows if a test is an older one: %s", (_, before, now, name, older) => {
+  expect(olderTests(before, now)(name, "AC1")).toBe(older);
+});
+
+it("AC4 of #337 decides for each id of a name", () => {
+  const isOlder = olderTests(['it("AC1 AC2 a", f)'], ['it("AC1 AC2 a", f)', 'it("AC2 a", f)']);
+  expect(["AC1", "AC2"].map((id) => isOlder("AC1 AC2 a", id))).toEqual([true, false]);
 });

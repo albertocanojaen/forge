@@ -31,7 +31,7 @@ it("AC1 AC4 starts with the table and ends with time, cost and links", () => {
 <tr><td><code>AC1</code> <code>The total is right</code></td><td>✅ proven</td><td><code>AC1 total</code></td><td><code>AC1-cart.png</code></td></tr>
 </table>
 
-**Proven** means that a test with this id passed. It does not mean that a person checked it, or that the test is a good one.
+**Proven** means that a new test with this id passed. Those from before this story do not count. It does not mean that a person checked it, or that the test is a good one.
 
 **Tests:** 0 failed, 1 passed, 0 skipped.
 
