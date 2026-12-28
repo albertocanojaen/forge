@@ -40,7 +40,7 @@ import {
   requireEnvironment,
 } from "./readiness.js";
 import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile } from "./recovery.js";
-import { asksReview, reviewCandidate } from "./review.js";
+import { asksReview, baseConfig, reviewCandidate } from "./review.js";
 import { missingCapability, missingText } from "./worker.js";
 import { workspaceOf } from "./workspace.js";
 
@@ -575,9 +575,9 @@ async function review(options: LocalOptions, args: string[]): Promise<number> {
   if (before && "verdicts" in before.result) {
     throw new ExplainedError(`This patch has a review. See it with \`forge local show ${id}\`.`);
   }
-  const { modelKey } = await storyAgain(options, entry);
   const left = remainingOf(entry);
   if (!left) throw new ExplainedError(nothingLeft(entry));
+  const { modelKey } = await storyAgain(options, entry);
   if (!(await ask?.(`Let a second agent judge the patch, for at most ${dollars(left)}?`))) {
     log(ask ? "Nothing started." : "Nothing started, because nobody can answer here.");
     return 1;
@@ -618,16 +618,17 @@ async function revise(options: LocalOptions, [number = "", ...words]: string[]):
     );
   }
   const { budget } = entry;
-  const { story, modelKey, source } = await storyAgain(options, entry);
   const { work } = loadCandidate(workspace, execution);
   const cost = addCosts([costOf(work), ...(proof.review ? [costOf(proof.review)] : [])]);
   const left = remainingOf(entry);
+  const { later_rounds: later } = baseConfig(workspace, execution);
   const next = nextRound({
-    ...{ budget: budget.limit, findings, stronger: story.config.later_rounds !== undefined },
+    ...{ budget: budget.limit, findings, stronger: later !== undefined },
     // What this round cost is not in the rest any more.
     ...{ left: (left ?? 0) + cost.usd, costs: [{ usd: cost.usd, whole: left !== undefined }] },
   });
   if (!next || next === "too_little") throw new ExplainedError(nothingLeft(entry));
+  const { story, modelKey, source } = await storyAgain(options, entry);
   const question = `Let the agent work on this, for at most ${dollars(shareOf(next.left, proof.review !== undefined))}? The proof of now does not count after that.`;
   if (!(await ask?.(question))) {
     log(ask ? "Nothing started." : "Nothing started, because nobody can answer here.");
