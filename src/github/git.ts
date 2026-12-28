@@ -5,6 +5,9 @@ import type { Change, Link } from "../core/protected-paths.js";
 
 export type Git = ReturnType<typeof createGit>;
 
+/** In a commit that came from the computer of a person. */
+export const LOCAL_RUN = "Forge-Local-Run";
+
 const BOT = {
   name: "github-actions[bot]",
   email: "41898282+github-actions[bot]@users.noreply.github.com",

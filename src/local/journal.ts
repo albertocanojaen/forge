@@ -47,6 +47,8 @@ const entrySchema = z.strictObject({
     clone: z.string(),
     baseBranch: z.string(),
     textDigest: z.string(),
+    /** What the work branch had at the start. `null` when it did not exist. */
+    head: z.string().nullable(),
     /** Who starts it: the command that the person gave, or the service. */
     by: z.enum(["command", "service"]),
   }),
@@ -56,6 +58,10 @@ const entrySchema = z.strictObject({
     /** False when a model may have worked and nobody knows the cost. */
     whole: z.boolean(),
   }),
+  /** What Forge sent to GitHub, written down before the answer, which can get lost. */
+  publication: z
+    .strictObject({ commit: z.string(), pull: z.int().positive().optional() })
+    .optional(),
   /** Why it ended, in words of Forge. */
   reason: z.string().optional(),
 });
@@ -86,6 +92,9 @@ export type Lease = {
   again(): Execution;
   /** Leaves the run to the next process that takes it. The story stays reserved. */
   handOver(): void;
+  /** Writes down why a run waits, without another state. */
+  note(reason: string): void;
+  publish(publication: NonNullable<Entry["publication"]>): void;
   /** `undefined` when a model worked and nobody knows the cost. */
   spend(usd: number | undefined): void;
   /** Lets others work on the story, or on this run. */
@@ -250,6 +259,8 @@ export function openJournal(input: {
         write({ ...rest, execution });
         return execution;
       },
+      note: (reason) => write({ ...entry, reason }),
+      publish: (publication) => write({ ...entry, publication }),
       handOver: () => write({ ...entry, owner: NOBODY }),
       enter(to, reason) {
         const { execution } = entry;

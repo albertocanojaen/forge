@@ -12,19 +12,53 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { takeSnapshot } from "../agent/snapshot.js";
 import type { AgentRun } from "../core/agent-run.js";
+import { type Environment, fingerprintOf } from "../core/environment.js";
 import { type Execution, newExecution } from "../core/execution.js";
+import { SCREENSHOTS_FILE } from "../core/screenshots.js";
+import { RESULTS_FILE } from "../core/test-report.js";
 import { parseWorkItem, type WorkItem } from "../core/work-item.js";
 import { createRun } from "../daemon/run.js";
 import { userEnvironment } from "../daemon/service.js";
+import { digestOf } from "../github/starter.js";
 import { dataFolder } from "../server/repo-list.js";
 import type { AdmissionGitHub } from "./admission.js";
-import { acceptCandidate } from "./candidate.js";
+import { acceptCandidate, loadCandidate } from "./candidate.js";
 import { type LocalOptions, local } from "./command.js";
 import { openJournal } from "./journal.js";
 import type { Starter } from "./local-agent.js";
 import { saveStory } from "./record.js";
+import { digestOfFile, evidenceFile, evidenceFolder } from "./verify.js";
 import { missingCapability } from "./worker.js";
-import { prepareWorkspace } from "./workspace.js";
+import { prepareWorkspace, type Workspace } from "./workspace.js";
+
+const environment: Environment = {
+  ...{ version: 1, image: `sha256:${"1".repeat(64)}`, node: "24.0.0", install: "npm ci" },
+  manager: { name: "npm", version: "11.0.0" },
+  lockfile: { path: "package-lock.json", sha256: "2".repeat(64) },
+  ...{ test: "npm test", checks: [] },
+};
+/** The files of tests that ran, without a worker. They are for this patch, as real ones are. */
+function saveEvidence(workspace: Workspace, execution: Execution, workItem: WorkItem) {
+  const folder = evidenceFolder(workspace, execution);
+  mkdirSync(folder, { recursive: true });
+  const { candidate } = loadCandidate(workspace, execution);
+  const tests = workItem.criteria.map(({ id }) => ({
+    ...{ name: `${id} works`, status: "passed" as const, criteria: [id] },
+  }));
+  const report = { passed: tests.length, failed: 0, skipped: 0, tests };
+  writeFileSync(join(folder, RESULTS_FILE), JSON.stringify({ report }));
+  writeFileSync(join(folder, SCREENSHOTS_FILE), JSON.stringify({ saved: [], skipped: [] }));
+  writeFileSync(
+    evidenceFile(workspace, execution),
+    JSON.stringify({
+      ...{ version: 1, identity: candidate.identity, patch: candidate.patch.sha256 },
+      ...{ environment, fingerprint: fingerprintOf(environment) },
+      results: digestOfFile(join(folder, RESULTS_FILE)),
+      screenshots: digestOfFile(join(folder, SCREENSHOTS_FILE)),
+      at: new Date().toISOString(),
+    }),
+  );
+}
 
 export const run = createRun(userEnvironment(process.env));
 const real = dataFolder(process.env);
@@ -90,7 +124,7 @@ export function createProject(files: Record<string, string>) {
       issue: async () => ({ open: true, title: "Add a cart", body: bodyOf(criteria) }),
       permissionOf: async () => "write",
       readFile: async (path, sha) => git("show", `${sha}:${path}`),
-      branchTip: async () => baseSha,
+      branchTip: async (branch) => (branch === "main" ? baseSha : undefined),
       openPullRequests: async () => [],
       openBlockers: async () => [],
       commentsBefore: async () => [],
@@ -136,11 +170,22 @@ export function createProject(files: Record<string, string>) {
       return finish(execution, workItem, changes);
     },
     /** The same as a run that `forge local preview` left. */
-    previewed(changes: Record<string, string | null>, criteria?: string, by: Starter = "service") {
+    previewed(
+      changes: Record<string, string | null>,
+      criteria?: string,
+      by: Starter = "service",
+      head: string | null = null,
+    ) {
       const claimed = openJournal({ data, now: () => ++last }).claim({
         ...{ repository: "o/r", runtime: "claude-code", limit: 5 },
         workItem: story(criteria),
-        request: { clone: repo, baseBranch: "main", textDigest: "x", by },
+        request: {
+          clone: repo,
+          baseBranch: "main",
+          textDigest: digestOf("Add a cart", bodyOf(criteria)),
+          head,
+          by,
+        },
       });
       if (!claimed.acquired) throw new Error("Another run has the story.");
       const { lease } = claimed;
@@ -149,6 +194,15 @@ export function createProject(files: Record<string, string>) {
       lease.spend(0.1);
       lease.enter("candidate");
       return { ...one, lease };
+    },
+    /** The same as a run whose tests ran and passed, but no test really did. */
+    verified(changes: Record<string, string | null>, head: string | null = null) {
+      const one = this.previewed(changes, undefined, "command", head);
+      one.lease.enter("verifying");
+      saveEvidence(one.workspace, one.lease.get(), one.workItem);
+      one.lease.enter("verified");
+      one.lease.release();
+      return one;
     },
     attempts: () =>
       existsSync(join(data, "attempts")) ? readdirSync(join(data, "attempts")).sort() : [],

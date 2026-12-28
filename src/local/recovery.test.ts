@@ -84,7 +84,13 @@ describe("AC2 of #240", () => {
     const claimed = journal().claim({
       ...{ repository: "o/r", runtime: "claude-code", limit: 5 },
       workItem: project.candidate({ "a.txt": "a" }).workItem,
-      request: { clone: project.repo, baseBranch: "main", textDigest: "x", by: "service" },
+      request: {
+        clone: project.repo,
+        baseBranch: "main",
+        textDigest: "x",
+        head: null,
+        by: "service",
+      },
     });
     if (!claimed.acquired) throw new Error("The story is taken.");
     return claimed.lease;
@@ -104,7 +110,13 @@ describe("AC2 of #240", () => {
     const again = after.claim({
       ...{ repository: "o/r", runtime: "claude-code", limit: 5 },
       workItem: project.candidate({ "a.txt": "a" }).workItem,
-      request: { clone: project.repo, baseBranch: "main", textDigest: "x", by: "command" },
+      request: {
+        clone: project.repo,
+        baseBranch: "main",
+        textDigest: "x",
+        head: null,
+        by: "command",
+      },
     });
     expect(again).toEqual({ acquired: false, run: lease.run });
     expect(() => lease.enter("candidate")).toThrow(StaleLease);
@@ -165,7 +177,13 @@ it("AC3 of #240 deletes only old files of its own runs, and twice is the same as
     const claimed = one.claim({
       ...{ repository: "o/r", runtime: "claude-code", limit: 5 },
       workItem: { ...project.candidate({ "a.txt": String(issue) }).workItem, issue },
-      request: { clone: project.repo, baseBranch: "main", textDigest: "x", by: "command" },
+      request: {
+        clone: project.repo,
+        baseBranch: "main",
+        textDigest: "x",
+        head: null,
+        by: "command",
+      },
     });
     if (!claimed.acquired) throw new Error("The story is taken.");
     const { lease } = claimed;

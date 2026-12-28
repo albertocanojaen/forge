@@ -3,6 +3,7 @@ import { costOf, costText } from "../core/cost.js";
 import { type Execution, stateOf } from "../core/execution.js";
 import { type Grant, grantFor } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
+import { workBranch } from "../core/open-pulls.js";
 import { createRun, plain, type Run } from "../daemon/run.js";
 import { createService, unitFile, userEnvironment } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
@@ -22,6 +23,7 @@ import { type Entry, type Journal, noRun, openJournal } from "./journal.js";
 import { localKey } from "./local-agent.js";
 import { type PreviewOptions, preview } from "./preview.js";
 import { type LocalProof, localProof, proveCandidate } from "./proof.js";
+import { type Publisher, publisherOf, publishRun } from "./publish.js";
 import {
   type Check,
   checkComputer,
@@ -44,6 +46,7 @@ const USAGE = `Usage: forge local <command>
   preview OWNER/REPO NUMBER  Let the agent work on one story here. Run it in a clone of the repo
   queue OWNER/REPO NUMBER    The same, and the tests, in the service. You can close the terminal
   verify RUN                 Run the tests of the project on the patch of a run. It costs nothing
+  publish RUN                Open a draft pull request with the patch of a run
   list                       Show the runs of this computer
   cancel RUN                 Stop a run and its workers
   retry RUN                  Let the agent work again after a stop in the middle. It costs money
@@ -66,6 +69,7 @@ export type LocalOptions = {
   now?: () => number;
   /** Only for tests. */
   github?: (repo: string) => Promise<AdmissionGitHub>;
+  publisher?: (repo: string) => Promise<Publisher>;
   agent?: PreviewOptions["agent"];
   data?: string;
 };
@@ -96,6 +100,7 @@ export async function local(options: LocalOptions): Promise<number> {
       preview: previewStory,
       queue,
       verify,
+      publish,
       list,
       cancel,
       retry,
@@ -245,11 +250,15 @@ async function approve(options: LocalOptions, args: string[], by: Entry["request
   const again = await recheck(story, { github, grants: list.grants() });
   if (!again.allowed) throw new ExplainedError(again.reason);
 
+  // The commit that a person decides about. Another one at the end means that somebody worked there.
+  const head = (await github.branchTip(workBranch(story.workItem.issue))) ?? null;
   const journal = await runsOf(options);
   const { agent } = story.config;
   const claimed = journal.claim({
     ...{ repository: repo, runtime: agent.runtime, workItem: story.workItem },
-    request: { clone: folder, baseBranch: story.baseBranch, textDigest: story.textDigest, by },
+    request: {
+      ...{ clone: folder, baseBranch: story.baseBranch, textDigest: story.textDigest, head, by },
+    },
     // The policy lets only an agent with a limit through.
     limit: "max_usd" in agent ? agent.max_usd : 0,
   });
@@ -377,6 +386,45 @@ async function verify(options: LocalOptions, args: string[]): Promise<number> {
     if (!signal?.aborted) throw error;
     log("You stopped the tests. The patch is still there, and you can run them again.");
     return 130;
+  } finally {
+    lease.release();
+  }
+}
+
+async function publish(options: LocalOptions, args: string[]): Promise<number> {
+  const { log, ask } = options;
+  const { journal, workspace, execution, entry } = await findRun(options, args);
+  const { run, repository } = execution;
+  const state = stateOf(execution);
+  if (state !== "verified" && state !== "publishing") {
+    throw new ExplainedError(
+      state === "published"
+        ? `This run is pull request #${entry.publication?.pull} already.`
+        : `Run ${run} is "${state}". Only a run whose tests ran can be published.`,
+    );
+  }
+  const { candidate, patchFile } = loadCandidate(workspace, execution);
+  showProof(options, execution, localProof(workspace, execution));
+  log(`
+  Patch file:  ${patchFile}
+  Files:       ${plain(candidate.paths.slice(0, 20).join(", "))}${candidate.paths.length > 20 ? ` and ${candidate.paths.length - 20} more` : ""}
+`);
+  const patch = candidate.patch.sha256;
+  const question = `Did you read the patch ${patch.slice(0, 12)}…, and may Forge open a draft pull request with it in ${repository}?`;
+  if (!(await ask?.(question))) {
+    log(ask ? "Nothing is published." : "Nothing is published, because nobody can answer here.");
+    return 1;
+  }
+  const lease = journal.resume(run);
+  try {
+    const { list } = parts(options);
+    const pull = await publishRun({
+      ...{ lease, workspace, approved: patch, grants: list.grants(), ask },
+      github: await (options.github ?? fromGitHub)(repository),
+      ...(await (options.publisher ?? publisherOf)(repository)),
+    });
+    log(`Pull request #${pull} is there. It says that its tests ran on this computer, not in CI.`);
+    return 0;
   } finally {
     lease.release();
   }

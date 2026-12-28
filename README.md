@@ -91,11 +91,14 @@ cd my-clone
 forge local check OWNER/REPO          # says what is missing, and costs nothing
 forge local preview OWNER/REPO NUMBER # the agent makes a patch
 forge local verify RUN                # your tests on that patch, with the proof
+forge local publish RUN               # a draft pull request, when you read the patch
 ```
 
-The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. Nothing is written to GitHub or to your clone.
+The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. Nothing is written to your clone, and nothing to GitHub before `publish`.
 
 The tests run in new workers too, without a login and without the network; only the install reaches the npm and Yarn registries. To close the terminal in the meantime, use `forge local queue OWNER/REPO NUMBER`. The service of `forge daemon` then does both steps, one story after the other. It reads the key from `~/.config/forge/anthropic-key`, which only you may read (`chmod 600`). `forge local list` shows all runs, and `forge local cancel RUN` stops one.
+
+`forge local publish RUN` asks if you read the patch, and then opens a draft pull request with your login. It stops when the issue, the base branch, your permission or the patch is another one, and when the work branch has commits that the run does not know. The pull request says that its tests ran on your computer: that is no proof for others, so wait for the checks of the repo.
 
 The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.
 
