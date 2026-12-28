@@ -1,7 +1,14 @@
 import { type Cost, costText } from "../core/cost.js";
 import { ExplainedError } from "../core/failure.js";
 import type { PastStory } from "../core/history.js";
-import { byKind, byModel, type Group, type Summary, summarize } from "../core/insights.js";
+import {
+  byKind,
+  byModel,
+  type CountedStory,
+  type Group,
+  type Summary,
+  summarize,
+} from "../core/insights.js";
 import type { Api } from "./api.js";
 import { readHistory } from "./history.js";
 
@@ -25,14 +32,9 @@ export type Insights = {
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
-/** What became of the stories that changed in the last days, in all these repos together. */
-export async function readInsights(
-  api: Api,
-  repos: string[],
-  days: number,
-  now: number,
-): Promise<Insights> {
-  const stories: PastStory[] = [];
+/** The stories that changed in the last days, in all these repos together. */
+export async function readPast(api: Api, repos: string[], days: number, now: number) {
+  const stories: (PastStory & { repo: string })[] = [];
   const problems: Insights["problems"] = [];
   let complete = true;
   const since = new Date(now - days * DAY_MS);
@@ -40,7 +42,7 @@ export async function readInsights(
     repos.map(async (repo) => {
       try {
         const history = await readHistory(api, repo, since);
-        stories.push(...history.stories);
+        stories.push(...history.stories.map((story) => ({ ...story, repo })));
         complete &&= history.complete;
       } catch (error) {
         // One repo with a problem must not hide the others.
@@ -49,6 +51,22 @@ export async function readInsights(
       }
     }),
   );
+  return { stories, complete, problems };
+}
+
+export async function readInsights(
+  ...[api, repos, days, now]: Parameters<typeof readPast>
+): Promise<Insights> {
+  const { stories, complete, problems } = await readPast(api, repos, days, now);
+  return insightsOf(stories, complete, problems);
+}
+
+/** What became of these stories. A file of `forge export` gives the same numbers. */
+export function insightsOf(
+  stories: CountedStory[],
+  complete: boolean,
+  problems: Insights["problems"] = [],
+): Insights {
   return {
     all: tell(summarize(stories)),
     kinds: byKind(stories).map(tell),

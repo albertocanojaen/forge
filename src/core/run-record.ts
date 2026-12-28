@@ -50,7 +50,7 @@ export function addTokens(all: (Tokens | null)[]): Tokens | null {
   return all.length > 0 ? sum : null;
 }
 
-const recordSchema = z.strictObject({
+export const recordSchema = z.strictObject({
   run: z.int().positive(),
   attempt: z.int().positive(),
   round: z.int().min(1).max(3),
