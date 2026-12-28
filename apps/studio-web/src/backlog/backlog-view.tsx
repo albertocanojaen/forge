@@ -9,7 +9,7 @@ import type { RepoSetup } from "../../../../src/github/suggest.js";
 import type { GroupBudget } from "../../../../src/server/app.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
-import { Fold, LINK, Loading, Out, Plain, Problem, Section } from "../components/parts.js";
+import { Empty, Fold, LINK, Loading, Out, Plain, Problem, Section } from "../components/parts.js";
 import { notify } from "../components/toasts.js";
 import { BudgetWarning } from "../insights/budget.js";
 import { repoLink } from "../links.js";
@@ -210,10 +210,11 @@ export function BacklogView({ path, budget, stories }: Props) {
               </>
             )}
             {!error && issues.length === 0 && (
-              <p className="text-quiet">
-                No open issue waits here.{" "}
-                <Out href={`https://github.com/${repo}/issues/new/choose`}>Write one on GitHub</Out>
-              </p>
+              <Empty text="No open issue waits here. An agent can plan the next stories with you, and Forge creates their issues when you agree. You can also write one on GitHub.">
+                <Button asChild variant={several ? "plain" : "main"}>
+                  <a href={repoLink(repo, "plans")}>Plan with an agent</a>
+                </Button>
+              </Empty>
             )}
             {ready.length > 0 && rows(ready)}
             {rest.length > 0 && (

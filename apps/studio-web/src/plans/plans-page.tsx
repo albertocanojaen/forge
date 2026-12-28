@@ -29,6 +29,11 @@ function RepoPlan({ repo, plan: { id, issue, progress }, next, busy }: Props) {
       place={`${repo}/${id}`}
       check={`${path}/check`}
       prompt={issue ? `${path}/prompt` : "plan-prompt"}
+      about={
+        issue
+          ? "Choose an agent of this computer. It reads the issue, asks what is not clear, and writes a better text or smaller stories with you. You read that before anything changes on GitHub."
+          : "Choose an agent of this computer. It says where the project is, recommends a goal for the next sprint and asks what it needs to know. Then it writes the stories with you. You read them before Forge creates any issue on GitHub."
+      }
       later={["Stories", "Build"]}
       sum={({ stories }) => count(stories.length)}
     >

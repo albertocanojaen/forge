@@ -71,7 +71,11 @@ function TemplateDesk({ plan }: { plan: number }) {
               {busy ? "Checking" : "Check the template"}
             </Button>
           </div>
-          <AgentView place={place} state={agent} />
+          <AgentView
+            place={place}
+            state={agent}
+            about="Choose an agent of this computer. It asks for whom the template is and what a project gets from it, and writes the files with you. You read them before Forge creates a repo."
+          />
         </>
       ),
     },

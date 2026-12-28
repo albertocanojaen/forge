@@ -9,6 +9,8 @@ import { AGENTS, AgentFields, textsOf } from "./agent-fields.js";
 
 export function SettingsPage({ repo }: { repo: string }) {
   const { data, error, reload } = useLoad<Settings>(`repos/${repo}/settings`);
+  /** Another number makes the form again, with the values of the file. */
+  const [turn, setTurn] = useState(0);
   return (
     <Page>
       <PageHeader
@@ -31,7 +33,14 @@ export function SettingsPage({ repo }: { repo: string }) {
           Reading forge.yml
         </Loading>
       )}
-      {data && <Form key={data.base.sha} repo={repo} settings={data} />}
+      {data && (
+        <Form
+          key={`${data.base.sha} ${turn}`}
+          repo={repo}
+          settings={data}
+          onDiscard={() => setTurn(turn + 1)}
+        />
+      )}
     </Page>
   );
 }
@@ -45,7 +54,9 @@ const COMMANDS = [
 
 const linesOf = (text: string) => text.split("\n").flatMap((line) => line.trim() || []);
 
-function Form({ repo, settings }: { repo: string; settings: Settings }) {
+type FormProps = { repo: string; settings: Settings; onDiscard: () => void };
+
+function Form({ repo, settings, onDiscard }: FormProps) {
   const { base, guide, modelsChecked, values } = settings;
   const { agent, app } = values;
   const [runtime, setRuntime] = useState(agent.runtime);
@@ -164,16 +175,35 @@ function Form({ repo, settings }: { repo: string; settings: Settings }) {
           </Field>
         </div>
       </Fold>
-      <div>
-        {error && <Problem text={error} />}
-        {pull ? (
+      {pull ? (
+        <div>
           <PullDone pull={pull} />
-        ) : (
-          <Button type="submit" variant="main" busy={busy} disabled={!changed}>
-            {busy ? "Opening" : changed ? "Open a pull request" : "Nothing changed"}
+        </div>
+      ) : changed ? (
+        <section
+          aria-label="Your changes"
+          className="sticky bottom-0 z-1 border-t border-ink bg-bg py-4"
+        >
+          {error && <Problem text={error} />}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <span>You changed something. A pull request takes it to the repo.</span>
+            <span className="flex gap-2">
+              <Button disabled={busy} onClick={onDiscard}>
+                Discard
+              </Button>
+              <Button type="submit" variant="main" busy={busy}>
+                {busy ? "Opening" : "Open a pull request"}
+              </Button>
+            </span>
+          </div>
+        </section>
+      ) : (
+        <div>
+          <Button type="submit" variant="main" disabled>
+            Nothing changed
           </Button>
-        )}
-      </div>
+        </div>
+      )}
     </form>
   );
 }

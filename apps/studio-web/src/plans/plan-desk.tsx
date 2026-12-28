@@ -22,6 +22,8 @@ type Props<Review> = {
   /** What gives the review of a text, and the prompt. */
   check: string;
   prompt: string;
+  /** What the agent does with the person. */
+  about: string;
   /** What comes before the agent. */
   before?: (go: (step: string) => void) => Step;
   /** The names of the steps after the agent, until there is a plan. */
@@ -38,7 +40,7 @@ export const AGENT = "agent";
 const NEXT = "next";
 
 export function PlanDesk<Review>(props: Props<Review>) {
-  const { place, check: path, prompt, before: first, later, sum, children } = props;
+  const { place, check: path, prompt, about, before: first, later, sum, children } = props;
   const [text, setText] = useState("");
   const [checked, setChecked] = useState<{ review: Review; text: string }>();
   const [problem, setProblem] = useState<string>();
@@ -145,7 +147,7 @@ export function PlanDesk<Review>(props: Props<Review>) {
               </Notice>
             )
           )}
-          <AgentView place={place} state={agent} onStart={() => setStep(AGENT)} />
+          <AgentView place={place} state={agent} about={about} onStart={() => setStep(AGENT)} />
           <Fold
             title="Write or paste the plan yourself"
             open={own || undefined}

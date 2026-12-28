@@ -34,6 +34,7 @@ export const ProjectPage = ({ plan }: { plan: string | undefined }) => (
           place={`${DRAFT}/${id}`}
           check="new/check"
           prompt={`new-prompt?plan=${id}`}
+          about="Choose an agent of this computer. It asks what you want to build, recommends the decisions one by one, and writes the plan with you. You read it before Forge creates anything."
           before={(go) => ({
             id: "template",
             name: "Template",

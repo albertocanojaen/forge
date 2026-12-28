@@ -10,12 +10,14 @@ import { Screen, SIZE } from "./screen.js";
 type Props = {
   place: string;
   state: Loaded<TerminalState>;
+  /** What it does with the person. It is there until one has started. */
+  about: string;
   /** An agent starts, also when another screen asked for it. */
   onStart?: () => void;
 };
 
 /** Starts an agent of this computer, and shows its terminal and its files. */
-export function AgentView({ place, state: { data, error, reload }, onStart }: Props) {
+export function AgentView({ place, state: { data, error, reload }, about, onStart }: Props) {
   const choices = useLoad<{ agents: AgentChoice[] }>("agents");
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState<string>();
@@ -62,6 +64,7 @@ export function AgentView({ place, state: { data, error, reload }, onStart }: Pr
   const nameOf = (id: string) => agents.find((one) => one.id === id)?.name ?? id;
   return (
     <div className="grid gap-4">
+      {!data.agent && <p className="type-body max-w-[780px]">{about}</p>}
       {data.running && data.agent ? (
         <div className="flex items-center justify-between gap-4">
           <span>{nameOf(data.agent)} is running.</span>
