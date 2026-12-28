@@ -105,7 +105,7 @@ Made by Forge. Review it like any other pull request.
 
 **Review:** A second agent read the changes, the tests and the screenshots, and not what the first one said. It can be wrong too. **Estimated cost:** about $0.10.
 
-**Time of the agent:** 0 min 0 s. **Estimated cost:** about $0.10.
+**Time of the agent:** <time>. **Estimated cost:** about $0.10.
 
 **Rounds:** this is the result of round 2. All rounds with their reviews cost about $0.40.
 
