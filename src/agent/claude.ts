@@ -1,11 +1,15 @@
 import type { AgentExit } from "../core/agent-run.js";
 import type { Config } from "../core/config.js";
-import { type AgentOptions, runProgram } from "./program.js";
+import { type AgentOptions, type Program, runProgram } from "./program.js";
 
-type Limits = Extract<Config["agent"], { runtime: "claude-code" }>;
+export type ClaudeLimits = Extract<Config["agent"], { runtime: "claude-code" }>;
 
 /** Runs Claude Code once. Rejects only when it cannot start or prints too much. */
-export function runClaude(options: AgentOptions<Limits>): Promise<AgentExit> {
+export const runClaude = (options: AgentOptions<ClaudeLimits>): Promise<AgentExit> =>
+  runProgram(claudeProgram(options), options);
+
+/** The same for every place where it runs. */
+export function claudeProgram(options: AgentOptions<ClaudeLimits>): Program {
   const { limits } = options;
   const args = [
     // No hooks, skills, MCP servers or CLAUDE.md from the checkout.
@@ -28,5 +32,5 @@ export function runClaude(options: AgentOptions<Limits>): Promise<AgentExit> {
     ANTHROPIC_API_KEY: options.modelKey,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  return runProgram({ name: "Claude Code", command: "claude", args, env }, options);
+  return { name: "Claude Code", command: "claude", args, env };
 }

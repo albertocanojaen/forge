@@ -20,7 +20,7 @@ export type AgentOptions<Limits = Config["agent"]> = {
   graceMs?: number;
 };
 
-type Program = {
+export type Program = {
   /** What people call it, for error messages. */
   name: string;
   command: string;

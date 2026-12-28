@@ -2,12 +2,13 @@ import { ExplainedError } from "../core/failure.js";
 import { createRun, type Run } from "../daemon/run.js";
 import { userEnvironment } from "../daemon/service.js";
 import { dataFolder } from "../server/repo-list.js";
+import { installClaude } from "./claude-program.js";
 import { installImage } from "./image.js";
 import { missingCapability, missingText } from "./worker.js";
 
 const USAGE = `Usage: forge local <command>
 
-  setup   Get the image of the worker, and check what this computer can do
+  setup   Get the worker and its agent, and check what this computer can do
 `;
 
 export type LocalOptions = {
@@ -26,8 +27,8 @@ export async function local(options: LocalOptions): Promise<number> {
   try {
     if (command === "setup" && rest.length === 0) {
       const data = dataFolder(environment);
-      log("Getting the image of the worker, about 80 MB the first time…");
-      await installImage({ data, fetch: get });
+      log("Getting the worker and its Claude Code, about 250 MB the first time…");
+      await Promise.all([installImage({ data, fetch: get }), installClaude({ data, fetch: get })]);
       const missing = await missingCapability({ run, data });
       if (missing) throw new ExplainedError(missingText(missing));
       log("This computer can run a worker.");
