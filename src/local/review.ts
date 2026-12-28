@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync
 import { join } from "node:path";
 import { z } from "zod";
 import { reviewJob } from "../agent/review-job.js";
-import { parseConfig } from "../core/config.js";
+import { type Config, parseConfig } from "../core/config.js";
 import { costOf } from "../core/cost.js";
 import { type Execution, stateOf } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
@@ -29,11 +29,12 @@ const savedSchema = z.strictObject({
 });
 const NONE: Review = { result: { problem: "no_review" }, costUsd: null };
 
-/** If `forge.yml` of the base commit asks for a review. What the agent changes is never read here. */
-export function asksReview({ checkout }: Workspace, { baseSha }: Execution): boolean {
-  const git = createGit(join(checkout, ".git"), "", "");
-  return parseConfig(git.text(baseSha, "forge.yml")).review !== false;
+/** `forge.yml` of the base commit. What the agent changes is never read here. */
+export function baseConfig({ checkout }: Workspace, { baseSha }: Execution): Config {
+  return parseConfig(createGit(join(checkout, ".git"), "", "").text(baseSha, "forge.yml"));
 }
+export const asksReview = (workspace: Workspace, execution: Execution): boolean =>
+  baseConfig(workspace, execution).review !== false;
 
 const aboutNow = (workspace: Workspace, execution: Execution) => ({
   identity: identityOf(execution),
