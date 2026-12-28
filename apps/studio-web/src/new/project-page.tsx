@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import type { ProjectJob, ProjectReview } from "../../../../src/server/new-project.js";
 import { call, messageOf, queries, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
+import { Group, Choice as Tick } from "../components/form.js";
 import { Icon } from "../components/icon.js";
-import { Done, LINK, Page, Plain, Problem, Working } from "../components/parts.js";
+import { Code, Done, LINK, Page, Plain, Problem, Working } from "../components/parts.js";
 import { NEW_PROJECT, repoLink } from "../links.js";
 import { AGENT, PlanDesk } from "../plans/plan-desk.js";
 import { issues, PlannedStory } from "../plans/plan-review.js";
@@ -125,10 +126,13 @@ type CreateProps = {
 
 function Create({ review, text, plan, template }: CreateProps) {
   const wanted = useTemplates().data?.templates.find(({ id }) => id === template)?.name;
-  const { name, owners, repos, stories } = review;
+  const { name, owners, repos, stories, harness } = review;
   const several = repos.length > 1;
   const [owner, setOwner] = useState(owners[0] ?? "");
   const [hidden, setHidden] = useState(true);
+  const [bundles, setBundles] = useState<Record<string, string[]>>(() =>
+    Object.fromEntries(repos.map((one) => [one.name, one.bundles.map(({ id }) => id)])),
+  );
   const [problem, setProblem] = useState<string>();
   const [asked, setAsked] = useState(false);
   const repo = `${owner}/${name}`;
@@ -149,7 +153,10 @@ function Create({ review, text, plan, template }: CreateProps) {
     setAsked(true);
     setProblem(undefined);
     try {
-      await call("new/create", "POST", { text, owner, private: hidden, plan });
+      await call("new/create", "POST", {
+        ...{ text, owner, private: hidden, plan },
+        ...(harness && { bundles: { commit: harness, repos: bundles } }),
+      });
       reload();
     } catch (error) {
       setProblem(messageOf(error));
@@ -192,6 +199,45 @@ function Create({ review, text, plan, template }: CreateProps) {
           )}
           <p className="mb-2 text-quiet">These commands make it on this computer:</p>
           <Plain>{one.commands.join("\n")}</Plain>
+          {one.bundles.length > 0 && (
+            <div className="mt-5">
+              <Group title="Rules from the harness">
+                <p className="text-quiet">
+                  They fit the packages of this project, and the agents that people use read them.
+                  Take out what you do not want.
+                </p>
+                <div>
+                  {one.bundles.map(({ id, step, description, fits }) => (
+                    <Tick
+                      key={id}
+                      type="checkbox"
+                      disabled={busy}
+                      checked={bundles[one.name]?.includes(id) ?? false}
+                      onChange={({ target }) =>
+                        setBundles((old) => {
+                          const others = (old[one.name] ?? []).filter((other) => other !== id);
+                          return { ...old, [one.name]: target.checked ? [...others, id] : others };
+                        })
+                      }
+                    >
+                      <span>
+                        <span className="font-[650]">{step}</span>{" "}
+                        <span className="text-quiet">
+                          {description}. For <Code>{fits.name}</Code>
+                          {fits.folder && (
+                            <>
+                              {" "}
+                              in <Code>{fits.folder}</Code>
+                            </>
+                          )}
+                        </span>
+                      </span>
+                    </Tick>
+                  ))}
+                </div>
+              </Group>
+            </div>
+          )}
         </section>
       ))}
       <p className="text-quiet">

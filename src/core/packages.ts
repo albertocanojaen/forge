@@ -89,6 +89,14 @@ export function usedPackages(packages: PackageFacts[]): Map<string, string> {
   return used;
 }
 
+export type PackageFit = { name: string; folder: string };
+
+/** The first of these packages that the repo uses. */
+export function fitOf(names: string[], used: Map<string, string>): PackageFit | undefined {
+  const name = names.find((one) => used.has(one));
+  return name === undefined ? undefined : { name, folder: used.get(name) ?? "" };
+}
+
 export type PackageTests =
   /** Has a script "test" that starts the test runner of Node. */
   | { folder: string; kind: "node"; several: boolean }
