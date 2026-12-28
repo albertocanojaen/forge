@@ -16,7 +16,8 @@ const NEXT = {
   implementing: ["candidate", "failed", "cancelled"],
   /** There is a patch that Forge checked, and no test ran on it. */
   candidate: ["verifying", "failed", "cancelled"],
-  verifying: ["verified", "failed", "cancelled"],
+  /** Back to the patch when no test could run, because the tests cost nothing and can run again. */
+  verifying: ["verified", "candidate", "failed", "cancelled"],
   /** The tests ran. The proof says what they proved. */
   verified: ["implementing", "publishing", "failed", "cancelled"],
   publishing: ["published", "failed", "cancelled"],

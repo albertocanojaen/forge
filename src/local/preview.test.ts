@@ -18,7 +18,7 @@ import { userEnvironment } from "../daemon/service.js";
 import { dataFolder } from "../server/repo-list.js";
 import type { AdmissionGitHub } from "./admission.js";
 import { type LocalOptions, local } from "./command.js";
-import { readExecution } from "./preview.js";
+import { readExecution } from "./record.js";
 import { liveWorkers, missingCapability } from "./worker.js";
 
 const env = userEnvironment(process.env);
@@ -105,8 +105,7 @@ const attempts = () => {
   const folder = join(root, "data/attempts");
   return existsSync(folder) ? readdirSync(folder).map((name) => join(folder, name)) : [];
 };
-const state = (attempt: string) =>
-  readExecution({ root: attempt, checkout: "", results: join(attempt, "results") });
+const state = (attempt: string) => readExecution({ results: join(attempt, "results") });
 /** The files of the person and their state in Git. */
 const own = () => [
   git("status", "--porcelain"),

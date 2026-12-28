@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { costOf, costText } from "../core/cost.js";
+import { type Execution, stateOf } from "../core/execution.js";
 import { type Grant, grantFor } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { createRun, plain, type Run } from "../daemon/run.js";
@@ -14,10 +15,12 @@ import {
   createAdmissionGitHub,
   recheck,
 } from "./admission.js";
+import { loadCandidate } from "./candidate.js";
 import { installClaude } from "./claude-program.js";
 import { installImage } from "./image.js";
 import { localKey } from "./local-agent.js";
 import { type PreviewOptions, preview } from "./preview.js";
+import { type LocalProof, localProof, proveCandidate } from "./proof.js";
 import {
   type Check,
   checkComputer,
@@ -27,7 +30,9 @@ import {
   requireAll,
   requireEnvironment,
 } from "./readiness.js";
+import { readExecution } from "./record.js";
 import { missingCapability, missingText } from "./worker.js";
+import { workspaceOf } from "./workspace.js";
 
 const USAGE = `Usage: forge local <command>
 
@@ -36,6 +41,8 @@ const USAGE = `Usage: forge local <command>
   allow OWNER/REPO [DOLLARS] Let stories of this repo run here, for at most so much each (default 5)
   forbid OWNER/REPO          Take that back
   preview OWNER/REPO NUMBER  Let the agent work on one story here. Run it in a clone of the repo
+  verify RUN                 Run the tests of the project on the patch of a run. It costs nothing
+  show RUN                   Show the patch of a run and what its tests prove
 `;
 
 export type LocalOptions = {
@@ -75,7 +82,7 @@ export async function local(options: LocalOptions): Promise<number> {
   const { log } = options;
   const [command = "", ...rest] = options.args;
   const commands: Record<string, (options: LocalOptions, args: string[]) => Promise<number>> = {
-    ...{ setup, check, allow, forbid, preview: previewStory },
+    ...{ setup, check, allow, forbid, preview: previewStory, verify, show },
   };
   try {
     const action = Object.hasOwn(commands, command) ? commands[command] : undefined;
@@ -233,7 +240,7 @@ async function previewStory(options: LocalOptions, args: string[]): Promise<numb
   }
   const { candidate, patchFile } = done.result;
   log(`
-The patch is ready, and no test ran on it yet.
+The patch is ready, and no test ran on it yet. Run them with: forge local verify ${done.execution.run}
 
   Patch:   ${patchFile}
   SHA-256: ${candidate.patch.sha256}
@@ -242,4 +249,73 @@ The patch is ready, and no test ran on it yet.
 
 Your repo and GitHub are as they were. To look at the patch: git apply --stat ${patchFile}`);
   return 0;
+}
+
+/** A run of this computer, by the number that `forge local preview` gave. */
+function findRun(options: LocalOptions, args: string[]) {
+  const number = z.coerce.number().int().positive().safeParse(args[0]);
+  if (!number.success || args.length !== 1) throw new UsageError();
+  const { data } = parts(options);
+  const workspace = workspaceOf(data, { run: number.data, attempt: 1 });
+  return { workspace, execution: readExecution(workspace) };
+}
+
+async function verify(options: LocalOptions, args: string[]): Promise<number> {
+  const { environment, log, signal, now = Date.now } = options;
+  const { workspace, execution } = findRun(options, args);
+  const state = stateOf(execution);
+  if (state !== "candidate" && state !== "verifying") {
+    throw new ExplainedError(
+      state === "verified"
+        ? `The tests of this run are done. See them with \`forge local show ${execution.run}\`.`
+        : `This run is "${state}", so there is no patch to test. Start the story again.`,
+    );
+  }
+  const { run, data } = parts(options);
+  requireAll((await checkComputer({ run, data, environment })).filter(({ id }) => id !== "key"));
+  log("The tests run. Stop them with Ctrl+C.");
+  try {
+    const done = await proveCandidate({
+      ...{ run, environment, data, workspace, execution, signal, now },
+      log: (line) => log(plain(line)),
+    });
+    return showProof(options, done.execution, done.proof);
+  } catch (error) {
+    if (!signal?.aborted) throw error;
+    log("You stopped the tests. The patch is still there, and you can run them again.");
+    return 130;
+  }
+}
+
+async function show(options: LocalOptions, args: string[]): Promise<number> {
+  const { workspace, execution } = findRun(options, args);
+  const state = stateOf(execution);
+  if (state === "verified") return showProof(options, execution, localProof(workspace, execution));
+  options.log(`Run ${execution.run} of ${execution.repository}#${execution.issue}: ${state}`);
+  if (state === "candidate") {
+    const { patchFile } = loadCandidate(workspace, execution);
+    options.log(
+      `  Patch: ${patchFile}\n  No test ran on it yet: forge local verify ${execution.run}`,
+    );
+  }
+  return 0;
+}
+
+const MARKS = { proven: "✅ proven", failed: "❌ failed", no_proof: "⚠️ no proof" };
+
+function showProof({ log }: LocalOptions, execution: Execution, proof: LocalProof): number {
+  const { criteria, failed, evidence, file } = proof;
+  const { repository, issue, run, baseSha } = execution;
+  log(`
+Local evidence, not from CI. No CI ran on this patch.
+
+${criteria.map(({ id, status, text }) => `  ${MARKS[status]}  ${id} ${plain(text).replace(/\s+/g, " ").slice(0, 100)}`).join("\n")}
+
+  Source:      ${repository}#${issue}, run ${run}
+  Base:        ${baseSha}
+  Patch:       ${evidence?.patch ?? "unknown"}
+  Environment: ${evidence?.fingerprint ?? "unknown"}
+  Proof:       ${file}`);
+  if (failed) log(`\nNot a success. Stage "${failed.stage}": ${plain(failed.reason)}`);
+  return failed || criteria.some(({ status }) => status !== "proven") ? 1 : 0;
 }

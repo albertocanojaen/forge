@@ -6,7 +6,9 @@ What changed for people who use Forge, the newest first. The release takes its n
 
 ### New
 
-- **Try a story on this computer.** In WSL2 or Linux, `forge local preview OWNER/REPO NUMBER` lets Claude Code work on one story here and gives you its patch. It works in a worker without your files, your logins and the network, and it can reach only the model service. You allow each repo once, and say yes to each run. It runs no tests yet, and writes nothing to GitHub or to your repo. The runs in CI stay as they are.
+- **Try a story on this computer.** In WSL2 or Linux, `forge local preview OWNER/REPO NUMBER` lets Claude Code work on one story here and gives you its patch. It works in a worker without your files, your logins and the network, and it can reach only the model service. You allow each repo once, and say yes to each run. It writes nothing to GitHub or to your repo. The runs in CI stay as they are.
+- **Test that patch on this computer.** `forge local verify RUN` applies the patch to a fresh copy, installs the packages and runs your tests, each step in a new worker. The install reaches only the npm and Yarn registries, and the tests have no network. The proof has the same table as on a pull request and says that it is not from CI.
+- **See first if it can work.** `forge local check OWNER/REPO` says what is missing on this computer or in the repo, before a story costs money.
 
 ## 0.1.0-beta.4
 

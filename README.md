@@ -87,10 +87,15 @@ In WSL2 or Linux, Claude Code can work on one story here, and you get its patch 
 sudo apt install bubblewrap
 forge local setup                     # gets the worker, about 250 MB
 export ANTHROPIC_API_KEY=...
-cd my-clone && forge local preview OWNER/REPO NUMBER
+cd my-clone
+forge local check OWNER/REPO          # says what is missing, and costs nothing
+forge local preview OWNER/REPO NUMBER # the agent makes a patch
+forge local verify RUN                # your tests on that patch, with the proof
 ```
 
-The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. No test runs on the patch yet, and nothing is written to GitHub or to your clone.
+The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. Nothing is written to GitHub or to your clone.
+
+The tests run in new workers too, without a login and without the network; only the install reaches the npm and Yarn registries. The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.
 
 ### Skills and rules for your agents
 
