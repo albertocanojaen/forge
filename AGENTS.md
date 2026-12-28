@@ -26,6 +26,7 @@ One package. Do not add a workspace or a second package.
 - `src/server/`: the local server of `forge ui`.
 - `apps/studio-web/`: the React page of `forge ui`. It is built into `dist/ui`, imports only types from `src/`, and uses the root `package.json`. `design/` in it has the sample data of the kit and is not built.
 - `src/daemon/`: installs and runs the service in WSL2.
+- `src/local/`: runs a story on this computer, in a worker that sees nothing else of it.
 - `src/cli.ts`: one command per CI job, and the commands for people; thin, it only connects the parts above.
 - `templates/`: what `forge ui` makes new projects from. `node scripts/try-template.mjs FOLDER TEMPLATE [PART...]` makes a real one and runs its checks.
 - `examples/demo-app/`: the small app that Forge is tried on.
