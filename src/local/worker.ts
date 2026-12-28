@@ -95,6 +95,8 @@ export function startWorker(options: WorkerOptions, environment: NodeJS.ProcessE
     // Only what systemd-run needs to find systemd. bubblewrap gives none of it to the worker.
     env: hostEnvironment(environment),
     stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
+    // Ctrl+C in a terminal goes to Forge alone, which ends the worker and writes that down.
+    detached: true,
   });
   const filter = child.stdio[FILTER_FD] as Writable;
   // It can be gone before it reads this. Its exit code says why.

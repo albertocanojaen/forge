@@ -1,44 +1,214 @@
+import { z } from "zod";
+import { costOf, costText } from "../core/cost.js";
+import { type Grant, grantFor } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
-import { createRun, type Run } from "../daemon/run.js";
+import { createRun, plain, type Run } from "../daemon/run.js";
 import { userEnvironment } from "../daemon/service.js";
-import { dataFolder } from "../server/repo-list.js";
+import { createApi } from "../github/api.js";
+import { ghToken } from "../server/login.js";
+import { configFile, createRepoList, dataFolder, repoName } from "../server/repo-list.js";
+import {
+  type AdmissionGitHub,
+  type Admitted,
+  admitLocal,
+  createAdmissionGitHub,
+  recheck,
+} from "./admission.js";
 import { installClaude } from "./claude-program.js";
 import { installImage } from "./image.js";
+import { localKey } from "./local-agent.js";
+import { type PreviewOptions, preview } from "./preview.js";
 import { missingCapability, missingText } from "./worker.js";
 
 const USAGE = `Usage: forge local <command>
 
-  setup   Get the worker and its agent, and check what this computer can do
+  setup                      Get the worker and its agent, and check what this computer can do
+  allow OWNER/REPO [DOLLARS] Let stories of this repo run here, for at most so much each (default 5)
+  forbid OWNER/REPO          Take that back
+  preview OWNER/REPO NUMBER  Let the agent work on one story here. Run it in a clone of the repo
 `;
 
 export type LocalOptions = {
   args: string[];
   environment: NodeJS.ProcessEnv;
+  /** Where the command runs. For \`preview\`, a clone of the repo. */
+  folder: string;
   log: (line: string) => void;
+  /** Leave it out when nobody can answer. Then nothing starts. */
+  ask?: ((question: string) => Promise<boolean>) | undefined;
+  /** Ends when the person stops the command. */
+  signal?: AbortSignal;
   run?: Run;
   fetch?: typeof fetch;
+  now?: () => number;
+  /** Only for tests. */
+  github?: (repo: string) => Promise<AdmissionGitHub>;
+  agent?: PreviewOptions["agent"];
+  data?: string;
 };
+
+const DEFAULT_DOLLARS = 5;
+/** Before the first local run of a repo. A person has to read it once. */
+export const WARNING = `Before you allow this, know that:
+
+- The text of an issue goes to a model. Somebody who can write issues can try to steer it.
+- The model service gets the source code of the repo, and the story.
+- The agent works in a worker without your files, your logins and the network. It gets only the
+  key of the model, and it can reach only the model service.
+- Each run costs money of that key, up to the limit.`;
+
+const fromGitHub = async (repo: string) =>
+  createAdmissionGitHub({ api: createApi({ token: ghToken }), repo, token: await ghToken() });
 
 /** `forge local`: everything that runs a story on this computer. */
 export async function local(options: LocalOptions): Promise<number> {
-  const { args, environment, log, fetch: get = fetch } = options;
-  const { run = createRun(userEnvironment(environment)) } = options;
-  const [command, ...rest] = args;
+  const { log } = options;
+  const [command = "", ...rest] = options.args;
+  const commands: Record<string, (options: LocalOptions, args: string[]) => Promise<number>> = {
+    ...{ setup, allow, forbid, preview: previewStory },
+  };
   try {
-    if (command === "setup" && rest.length === 0) {
-      const data = dataFolder(environment);
-      log("Getting the worker and its Claude Code, about 250 MB the first time…");
-      await Promise.all([installImage({ data, fetch: get }), installClaude({ data, fetch: get })]);
-      const missing = await missingCapability({ run, data });
-      if (missing) throw new ExplainedError(missingText(missing));
-      log("This computer can run a worker.");
-      return 0;
-    }
+    const action = Object.hasOwn(commands, command) ? commands[command] : undefined;
+    if (action) return await action(options, rest);
   } catch (error) {
+    if (error instanceof UsageError) {
+      log(USAGE);
+      return 2;
+    }
     if (!(error instanceof ExplainedError)) throw error;
-    log(`Error: ${error.message}`);
+    log(`Error: ${plain(error.message)}`);
     return 1;
   }
   log(USAGE);
   return 2;
+}
+class UsageError extends Error {}
+
+function parts(options: LocalOptions) {
+  const { environment, run = createRun(userEnvironment(environment)) } = options;
+  const { data = dataFolder(environment) } = options;
+  return { run, data, list: createRepoList(configFile(environment)) };
+}
+
+async function setup(options: LocalOptions, args: string[]): Promise<number> {
+  if (args.length > 0) throw new UsageError();
+  const { log, fetch: get = fetch } = options;
+  const { run, data } = parts(options);
+  log("Getting the worker and its Claude Code, about 250 MB the first time…");
+  await Promise.all([installImage({ data, fetch: get }), installClaude({ data, fetch: get })]);
+  const missing = await missingCapability({ run, data });
+  if (missing) throw new ExplainedError(missingText(missing));
+  log("This computer can run a worker.");
+  return 0;
+}
+
+const repoIn = (text: string | undefined) => {
+  const repo = repoName.safeParse(text);
+  if (!repo.success) throw new UsageError();
+  return repo.data;
+};
+
+async function allow(options: LocalOptions, args: string[]): Promise<number> {
+  const dollars = z.coerce.number().positive().max(10_000);
+  const limit = dollars.safeParse(args[1] ?? DEFAULT_DOLLARS);
+  if (!limit.success || args.length > 2) throw new UsageError();
+  const grant = await askGrant(options, repoIn(args[0]), limit.data);
+  if (!grant) return 1;
+  options.log(`Allowed. \`forge local forbid ${grant.repo}\` takes it back.`);
+  return 0;
+}
+
+async function askGrant(options: LocalOptions, repo: string, dollars: number) {
+  const { ask, log, now = Date.now } = options;
+  log(WARNING);
+  log("");
+  const question = `Let stories of ${repo} run on this computer, for at most $${dollars} each?`;
+  if (!(await ask?.(question))) {
+    log(ask ? "Nothing is allowed." : "Nothing is allowed, because nobody can answer here.");
+    return undefined;
+  }
+  const since = new Date(now()).toISOString();
+  const grant: Grant = { repo, modes: ["local"], max_usd: dollars, since };
+  parts(options).list.setGrant(repo, grant);
+  return grant;
+}
+
+async function forbid(options: LocalOptions, args: string[]): Promise<number> {
+  if (args.length !== 1) throw new UsageError();
+  const repo = repoIn(args[0]);
+  parts(options).list.setGrant(repo);
+  options.log(`Stories of ${repo} do not run on this computer any more.`);
+  return 0;
+}
+
+/** What a person sees before they say yes. The title is untrusted, so it is plain and short. */
+export function describe({ repo, workItem, baseBranch, config }: Admitted): string {
+  const { agent } = config;
+  const limit = "max_usd" in agent ? `$${agent.max_usd}` : "none in dollars";
+  const lines = {
+    Repo: repo,
+    Issue: `#${workItem.issue} ${plain(workItem.title).replace(/\s+/g, " ").slice(0, 200)}`,
+    Criteria: workItem.criteria.map(({ id }) => id).join(", "),
+    Base: `${baseBranch} at ${workItem.baseSha}`,
+    Agent: `${agent.runtime}, ${plain(agent.model)}`,
+    Limit: `${limit}, ${agent.timeout_minutes} minutes`,
+  };
+  return Object.entries(lines)
+    .map(([name, value]) => `  ${`${name}:`.padEnd(10)} ${value}`)
+    .join("\n");
+}
+
+async function previewStory(options: LocalOptions, args: string[]): Promise<number> {
+  const { environment, folder, log, ask, signal, now = Date.now } = options;
+  const repo = repoIn(args[0]);
+  const number = z.coerce.number().int().positive().safeParse(args[1]);
+  if (!number.success || args.length !== 2) throw new UsageError();
+  const { run, data, list } = parts(options);
+  // The checks that need nobody come first, so a person never agrees to what cannot start.
+  const missing = await missingCapability({ run, data });
+  const unavailable = missing && missingText(missing);
+  if (unavailable) throw new ExplainedError(unavailable);
+  const modelKey = localKey(environment);
+  if (!grantFor(list.grants(), repo) && !(await askGrant(options, repo, DEFAULT_DOLLARS))) return 1;
+
+  const github = await (options.github ?? fromGitHub)(repo);
+  const admission = await admitLocal({
+    ...{ github, repo, issue: number.data, grants: list.grants(), unavailable },
+  });
+  if (!admission.allowed) throw new ExplainedError(admission.reason);
+  const { story } = admission;
+  log(describe(story));
+  log("");
+  if (!(await ask?.("Start the agent?"))) {
+    log(ask ? "Nothing started." : "Nothing started, because nobody can answer here.");
+    return 1;
+  }
+  // A person can take long to answer.
+  const again = await recheck(story, { github, grants: list.grants(), unavailable });
+  if (!again.allowed) throw new ExplainedError(again.reason);
+
+  log("The agent works. Stop it with Ctrl+C.");
+  const done = await preview({
+    ...{ run, environment, data, source: folder, story, modelKey, signal, now },
+    ...(options.agent && { agent: options.agent }),
+  });
+  const { record, workspace } = done;
+  const cost = costText(
+    costOf({ costUsd: record.usd, ...(!record.whole && { costIncomplete: true }) }),
+  );
+  if (!done.ok) {
+    log(`No patch: ${plain(done.reason)}\n\nCost: ${cost}. The files are in ${workspace.root}`);
+    return signal?.aborted ? 130 : 1;
+  }
+  const { candidate, patchFile } = done.result;
+  log(`
+The patch is ready, and no test ran on it yet.
+
+  Patch:   ${patchFile}
+  SHA-256: ${candidate.patch.sha256}
+  Changes: ${candidate.paths.length} ${candidate.paths.length === 1 ? "file" : "files"}
+  Cost:    ${cost}
+
+Your repo and GitHub are as they were. To look at the patch: git apply --stat ${patchFile}`);
+  return 0;
 }

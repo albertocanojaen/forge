@@ -66,7 +66,21 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
 } else if (command === "daemon") {
   process.exitCode = await daemon({ args, environment: process.env, log: print, ask });
 } else if (command === "local") {
-  process.exitCode = await local({ args, environment: process.env, log: print });
+  // The first Ctrl+C ends the worker, and what is left says so. The second one ends Forge.
+  const stop = new AbortController();
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(name, () => stop.abort());
+  }
+  const folder = process.cwd();
+  const { signal } = stop;
+  process.exitCode = await local({
+    args,
+    environment: process.env,
+    folder,
+    log: print,
+    ask,
+    signal,
+  });
 } else if (command === "check") {
   process.exitCode = check({
     args,
