@@ -45,13 +45,13 @@ export function triesOf(stories: PastStory[]): Try[] {
 
 /** The stories of a kind that started with this agent, the oldest first. */
 export const triesWith = (tries: Try[], kind: Kind, agent: Agent): Try[] =>
-  tries.filter(
-    (one) =>
-      one.kind === kind &&
-      one.runtime === agent.runtime &&
-      one.model === agent.model &&
-      one.effort === (("effort" in agent && agent.effort) || null),
-  );
+  tries.filter((one) => one.kind === kind && isWith(one, agent));
+
+/** If a story started with this agent, model and effort. */
+export const isWith = ({ runtime, model, effort }: Try, agent: Agent): boolean =>
+  runtime === agent.runtime &&
+  model === agent.model &&
+  effort === (("effort" in agent && agent.effort) || null);
 
 /** If the last stories all needed another round. */
 export const keepsFailing = (tries: Try[]): boolean =>
