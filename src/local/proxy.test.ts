@@ -14,6 +14,7 @@ async function ask(options: ProxyOptions, path: string, method = "CONNECT") {
         const call = request({ socketPath: socket, method, path });
         call.on("response", ({ statusCode }) => resolve({ status: statusCode, said: "", denied }));
         call.on("connect", ({ statusCode }, connection) => {
+          // Nothing comes with the answer, because this service speaks only after "ping".
           if (statusCode !== 200) return resolve({ status: statusCode, said: "", denied });
           connection.on("data", (chunk) =>
             resolve({ status: statusCode, said: String(chunk), denied }),
@@ -58,6 +59,38 @@ it("AC2 of #224 opens only the endpoint that a person allowed", async () => {
     service.close();
   }
 });
+
+it("gives everything that the service said before it closed", async () => {
+  const text = "x".repeat(3_000_000);
+  const service = createServer((socket) => socket.on("error", () => {}).end(text));
+  await new Promise<void>((ready) => service.listen(0, "127.0.0.1", ready));
+  const { port } = service.address() as AddressInfo;
+  const proxy = await startProxy({
+    ...{ endpoint: { host: "model.test", port }, resolve: async () => ["127.0.0.1"] },
+    allowsAddress: () => true,
+  });
+  try {
+    const length = await new Promise<number>((resolve, reject) => {
+      const path = `model.test:${port}`;
+      const call = request({ socketPath: proxy.socket, method: "CONNECT", path });
+      call.on("connect", (_response, connection, head) => {
+        let read = head.length;
+        // A slow reader, so that the end comes long before the last bytes.
+        connection.on("data", (chunk) => {
+          read += chunk.length;
+          connection.pause();
+          setTimeout(() => connection.resume(), 1);
+        });
+        connection.on("close", () => resolve(read));
+      });
+      call.on("error", reject).end();
+    });
+    expect(length).toBe(text.length);
+  } finally {
+    proxy.close();
+    service.close();
+  }
+}, 20_000);
 
 it("AC2 of #224 refuses the right name when it points to a private address", async () => {
   const endpoint = { host: "api.anthropic.com", port: 443 };

@@ -118,8 +118,9 @@ export async function startProxy(options: ProxyOptions): Promise<ModelProxy> {
       service.write(head);
       service.pipe(client).pipe(service);
     });
-    client.on("close", () => service.destroy());
-    service.on("close", () => client.destroy());
+    // Not `destroy`, because the last bytes of the other side can still be on their way.
+    client.on("close", () => service.end());
+    service.on("close", () => client.end());
   });
 
   const close = () => {

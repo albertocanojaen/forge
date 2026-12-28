@@ -74,8 +74,10 @@ const { request } = require("node:http");
 const { connect } = require("node:net");
 const through = (path) => new Promise((done) => {
   const call = request({ host: "127.0.0.1", port: 3128, method: "CONNECT", path });
-  call.on("connect", ({ statusCode }, socket) => {
+  call.on("connect", ({ statusCode }, socket, head) => {
     if (statusCode !== 200) return done(statusCode);
+    // The first words can come together with the answer.
+    if (head.length > 0) return done(String(head));
     socket.on("data", (chunk) => done(String(chunk)));
   });
   call.on("error", (error) => done(error.code)).end();
