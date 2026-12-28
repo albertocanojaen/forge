@@ -10,7 +10,7 @@ import {
   workflow,
 } from "./workflow.fake.js";
 
-/** Without what is different in each run: folders, ids of commits and how long something took. */
+/** Without what is different in each run: folders, ids of commits, the version of Node and how long something took. */
 function stable(text: string): string {
   const seen: string[] = [];
   return text
@@ -20,6 +20,7 @@ function stable(text: string): string {
       if (!seen.includes(id)) seen.push(id);
       return `<commit ${seen.indexOf(id) + 1}>`;
     })
+    .replace(/("node\\?": ?\\?")\d+\.\d+\.\d+/g, "$1<version>")
     .replace(/("(?:durationMs|ms)\\?": ?)\d+/g, "$1<time>")
     .replace(/(\*\*Time of the agent:\*\* )\d+ min \d+ s/g, "$1<time>");
 }

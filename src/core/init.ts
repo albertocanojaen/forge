@@ -13,6 +13,8 @@ export const INIT_PATHS = {
   config: "forge.yml",
   story: ".github/ISSUE_TEMPLATE/story.md",
 } as const;
+/** Only in a repo that wants CI to test what a person publishes from a computer. */
+export const VERIFY_WORKFLOW = ".github/workflows/forge-verify.yml";
 
 export type RepoFacts = {
   /** The text of `package.json`. */
@@ -42,7 +44,7 @@ const packageSchema = z.object({
   devDependencies: z.record(z.string(), z.string()).default({}),
 });
 
-const MANAGERS = {
+export const MANAGERS = {
   npm: { locks: ["package-lock.json", "npm-shrinkwrap.json"], test: "npm test", args: " --" },
   // Before version 10, `pnpm test` reads the added flags itself.
   pnpm: { locks: ["pnpm-lock.yaml"], test: "pnpm run test", args: "" },
@@ -111,8 +113,10 @@ export function planInit(options: {
   story: string;
   /** Where the work happens, when that is not the default branch. */
   baseBranch?: string | undefined;
+  /** With the workflow that only verifies. */
+  verify?: boolean;
 }): InitPlan {
-  const { facts, commit, story, baseBranch } = options;
+  const { facts, commit, story, baseBranch, verify } = options;
   // The Forge repo uses SHA-256, so 40 characters would be a shortened id, which can be ambiguous.
   if (!/^[0-9a-f]{64}$/.test(commit)) {
     throw new Error(
@@ -155,6 +159,7 @@ export function planInit(options: {
         content: `# Settings of Forge. All keys: https://github.com/${FORGE_REPO}/blob/${commit}/docs/MVP.md#configuration\n${stringify(config, { lineWidth: 0 })}`,
       },
       { path: INIT_PATHS.story, content: story },
+      ...(verify ? [{ path: VERIFY_WORKFLOW, content: verifyWorkflow(commit) }] : []),
     ],
     todo: [
       ...manager.todo,
@@ -169,7 +174,7 @@ export function planInit(options: {
   };
 }
 
-function readPackage(source: string) {
+export function readPackage(source: string) {
   let json: unknown;
   try {
     json = JSON.parse(source.replace(/^\uFEFF/, ""));
@@ -182,7 +187,10 @@ function readPackage(source: string) {
   throw new Error(`package.json has a wrong value at: ${keys}. Fix it and run again.`);
 }
 
-function findManager(field: string | undefined, { rootFiles, yarnLock }: RepoFacts) {
+export function findManager(
+  field: string | undefined,
+  { rootFiles, yarnLock }: Pick<RepoFacts, "rootFiles" | "yarnLock">,
+) {
   const locked = (Object.keys(MANAGERS) as Manager[]).filter((name) =>
     MANAGERS[name].locks.some((file) => rootFiles.includes(file)),
   );
@@ -395,6 +403,33 @@ jobs:
       OPENCODE_API_KEY: \${{ secrets.OPENCODE_API_KEY }}
       OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
       FORGE_PROJECT_TOKEN: \${{ secrets.FORGE_PROJECT_TOKEN }}
+`;
+}
+
+/** It gives no secret on, because the jobs need none. */
+function verifyWorkflow(commit: string): string {
+  return `# Runs the tests of a pull request of Forge again. It starts no agent and has no key.
+name: Forge verify
+run-name: "Forge verify #\${{ inputs.pull }} \${{ inputs.commit }}"
+on:
+  workflow_dispatch:
+    inputs:
+      pull:
+        description: The number of the pull request
+        required: true
+        type: string
+      commit:
+        description: The full id of its newest commit
+        required: true
+        type: string
+permissions: {}
+jobs:
+  verify:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: ${FORGE_REPO}/.github/workflows/verify.yml@${commit}
 `;
 }
 

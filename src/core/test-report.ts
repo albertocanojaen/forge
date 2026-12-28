@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { criteriaIn } from "./criteria.js";
+import { toolsSchema } from "./run-record.js";
 
 /** In characters. */
 export const MAX_TEST_MESSAGE = 1_000;
@@ -274,12 +275,37 @@ export type Check = z.infer<typeof checkSchema>;
 /** Only there when `app.checks` has commands and the install went well. */
 const checks = z.array(checkSchema).min(1).max(MAX_CHECKS).optional();
 
+/** What CI ran them with. Code of the agent ran next to this file, so it is no proof. */
+const tools = toolsSchema.optional();
+
 export const testResultsSchema = z.union([
-  z.strictObject({ report: testReportSchema, checks }),
+  z.strictObject({ report: testReportSchema, checks, tools }),
   z.strictObject({
     problem: z.enum(Object.keys(TEST_PROBLEMS) as [TestProblem, ...TestProblem[]]),
     checks,
+    tools,
   }),
 ]);
 
 export type TestResults = z.infer<typeof testResultsSchema>;
+
+export type FailedStage = { stage: "install" | "tests" | "report" | "checks"; reason: string };
+
+/** The first stage that did not go well. Without one, everything passed. */
+export function failedStage(results: TestResults): FailedStage | undefined {
+  if ("problem" in results) {
+    const { problem } = results;
+    const stage =
+      problem === "install_failed"
+        ? "install"
+        : problem === "crashed" || problem === "tests_incomplete"
+          ? "tests"
+          : "report";
+    return { stage, reason: TEST_PROBLEMS[problem] };
+  }
+  const { failed, passed } = results.report;
+  if (failed > 0) return { stage: "tests", reason: `${failed} tests failed.` };
+  if (passed === 0) return { stage: "tests", reason: "No test passed." };
+  const open = results.checks?.find(({ status }) => status !== "passed");
+  return open && { stage: "checks", reason: `${JSON.stringify(open.command)} ${open.status}.` };
+}

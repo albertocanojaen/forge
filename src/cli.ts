@@ -4,20 +4,28 @@ import { reviewJob } from "./agent/review-job.js";
 import { check } from "./check.js";
 import { COMMANDS } from "./core/commands.js";
 import { withoutCommands } from "./core/failure.js";
-import { daemon } from "./daemon/daemon.js";
+import { daemon, systemService } from "./daemon/daemon.js";
+import { createRun } from "./daemon/run.js";
+import { userEnvironment } from "./daemon/service.js";
 import { exportNumbers } from "./export.js";
+import { admitJob } from "./github/admit-job.js";
 import { createApi } from "./github/api.js";
 import { boardJob } from "./github/board-job.js";
+import { concludeJob } from "./github/conclude-job.js";
 import { gateJob } from "./github/gate-job.js";
 import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
+import { readRun } from "./github/starter.js";
 import { harness } from "./harness.js";
-import { askInTerminal, init } from "./init.js";
+import { askInTerminal, init, packedCommit } from "./init.js";
+import { local } from "./local/command.js";
 import { replayStories } from "./replay.js";
 import { judgeJob } from "./report/judge-job.js";
-import { verifyJob } from "./report/verify-job.js";
+import { toolsHere, verifyJob } from "./report/verify-job.js";
 import { ghToken } from "./server/login.js";
+import { configFile, createRepoList, dataFolder } from "./server/repo-list.js";
 import { startUi } from "./server/ui.js";
+import { createUpdater, OWN_VERSION, UPDATE_MS, update } from "./update.js";
 
 const HELP = `Usage: forge <command>
 
@@ -27,7 +35,8 @@ ${Object.entries(COMMANDS)
   .join("\n")}
 
 Options:
-  -h, --help  Show this help
+  -h, --help     Show this help
+  -v, --version  Show the version
 `;
 
 const [command, ...args] = process.argv.slice(2);
@@ -48,6 +57,8 @@ const isHelp = (word: string | undefined) => word === "--help" || word === "-h";
 // The harness has a help of its own.
 if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   process.stdout.write(HELP);
+} else if (command === "--version" || command === "-v") {
+  print(OWN_VERSION);
 } else if (command === "init") {
   process.exitCode = await init({
     args,
@@ -64,6 +75,38 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   if (!server) process.exitCode = 1;
 } else if (command === "daemon") {
   process.exitCode = await daemon({ args, environment: process.env, log: print, ask });
+} else if (command === "local") {
+  // The first Ctrl+C ends the worker, and what is left says so. The second one ends Forge.
+  const stop = new AbortController();
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(name, () => stop.abort());
+  }
+  const folder = process.cwd();
+  const { signal } = stop;
+  process.exitCode = await local({
+    args,
+    environment: process.env,
+    folder,
+    log: print,
+    ask,
+    signal,
+  });
+} else if (command === "update") {
+  const { env } = process;
+  const api = createApi({ token: ghToken });
+  process.exitCode = await update({
+    args,
+    log: print,
+    ask,
+    updater: createUpdater({
+      run: createRun(userEnvironment(env), UPDATE_MS),
+      service: systemService(env),
+      data: dataFolder(env),
+    }),
+    repos: createRepoList(configFile(env)).read,
+    sourceOf: async (repo) => (await readRun(api, repo)).forge,
+    commit: packedCommit,
+  });
 } else if (command === "check") {
   process.exitCode = check({
     args,
@@ -96,6 +139,7 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
     folder: process.cwd(),
     log,
     toRunner: raw,
+    tools: toolsHere,
   });
 } else if (command === "review") {
   process.exitCode = await reviewJob({ environment: process.env, folder: process.cwd(), log });
@@ -103,6 +147,10 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   process.exitCode = judgeJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "report") {
   process.exitCode = await reportJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "admit") {
+  process.exitCode = await admitJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "conclude") {
+  process.exitCode = await concludeJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "board") {
   await boardJob({ environment: process.env, log });
 } else {

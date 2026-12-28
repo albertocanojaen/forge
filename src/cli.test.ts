@@ -21,6 +21,8 @@ const commands = [
   "harness",
   "ui",
   "daemon",
+  "local",
+  "update",
   "check",
   "replay",
   "export",
@@ -31,6 +33,8 @@ const commands = [
   "review",
   "judge",
   "report",
+  "admit",
+  "conclude",
   "board",
 ];
 
@@ -52,7 +56,7 @@ describe("the built CLI", () => {
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [join(outDir, "cli.js"), ...args], { encoding: "utf8", env: {} });
 
-  it.each(["init", "ui", "daemon", "check", "replay", "export"])(
+  it.each(["init", "ui", "daemon", "local", "update", "check", "replay", "export"])(
     "AC2 of #23 shows the help for %s --help",
     (name) => {
       const { status, stdout } = run(name, "--help");

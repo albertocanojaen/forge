@@ -13,6 +13,7 @@ import {
   Problem,
   Section,
 } from "./components/parts.js";
+import { VersionPart } from "./version.js";
 
 type Background = ServiceState & { log: string };
 
@@ -57,6 +58,7 @@ export function BackgroundPage() {
           </Button>
         )}
       </PageHeader>
+      <VersionPart onChange={reload} />
       {problem && <Problem text={problem} />}
       {error && <Problem text={error} retry={reload} />}
       {!data && !error && <Loading>Asking the service</Loading>}

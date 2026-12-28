@@ -10,7 +10,7 @@ export function findOwnWork(git: Git, tip: string, issue: number) {
   if (!last) return undefined;
   const work = last.parents[1] ?? last.id;
   const [base = ""] = last.parents[1] ? git.parentsOf(work) : last.parents;
-  return { work, base };
+  return { id: last.id, work, base };
 }
 
 /**

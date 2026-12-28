@@ -7,10 +7,14 @@ import { createApi } from "../github/api.js";
 import { decide } from "../github/autopilot.js";
 import { createStarter } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
+import { createAdmissionGitHub } from "../local/admission.js";
+import { createQueue } from "../local/queue.js";
 import { ghToken } from "../server/login.js";
-import { configFile, createRepoList } from "../server/repo-list.js";
+import { configFile, createRepoList, dataFolder } from "../server/repo-list.js";
+import { createUpdater, OWN_VERSION } from "../update.js";
 import { createAutopilot } from "./autopilot.js";
 import { createRun, plain, type Run } from "./run.js";
+import { writeRunning } from "./running.js";
 import {
   createService,
   notInstalled,
@@ -19,7 +23,7 @@ import {
   unitText,
   userEnvironment,
 } from "./service.js";
-import { createWatch } from "./watch.js";
+import { createWatch, textOf } from "./watch.js";
 import {
   endKeepAwake,
   existsScript,
@@ -32,6 +36,8 @@ import {
 
 const USAGE = "Usage: forge daemon install | start | stop | status | logs | uninstall";
 const ROUND_SECONDS = 300;
+/** It reads only files of this computer, unless a story waits. */
+const QUEUE_SECONDS = 5;
 
 export type DaemonOptions = {
   args: string[];
@@ -78,6 +84,12 @@ export async function daemon(options: DaemonOptions): Promise<number> {
         if (!installed) throw notInstalled();
         log(`Forge: ${state}${since && ` since ${since}`}`);
         log(await windowsStatus(options, run));
+        const data = dataFolder(environment);
+        const { version, isOld } = await createUpdater({ run, service, data }).serviceVersion();
+        if (state === "running") {
+          log(`Version: ${version ?? "older than 0.1.0-beta.5"}, installed: ${OWN_VERSION}`);
+          if (isOld) log("Run `forge daemon install` to start it with the installed version.");
+        }
         return state === "running" ? 0 : 1;
       }
       case "logs":
@@ -218,10 +230,31 @@ async function watchForever(
     stop: (repo) => list.setAutopilot(repo, (old) => old && { ...old, stopped: true }),
     log,
   });
-  log("Forge started");
+  writeRunning(dataFolder(environment), OWN_VERSION);
+  log(`Forge ${OWN_VERSION} started`);
+  void runQueue(environment, log, list);
   for (;;) {
     await round();
     await startNext();
     await sleep(ROUND_SECONDS * 1_000);
+  }
+}
+
+/** Next to the watch, because a local run can take longer than its rounds. */
+async function runQueue(
+  environment: NodeJS.ProcessEnv,
+  log: DaemonOptions["log"],
+  list: ReturnType<typeof createRepoList>,
+): Promise<never> {
+  const queue = createQueue({
+    ...{ run: createRun(userEnvironment(environment)), data: dataFolder(environment) },
+    ...{ environment, grants: list.grants, log },
+    github: async (repo) =>
+      createAdmissionGitHub({ api: createApi({ token: ghToken }), repo, token: await ghToken() }),
+  });
+  await queue.begin().catch((error: unknown) => log(`Local runs: ${textOf(error)}`));
+  for (;;) {
+    await queue.round();
+    await sleep(QUEUE_SECONDS * 1_000);
   }
 }

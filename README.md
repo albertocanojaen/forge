@@ -79,6 +79,37 @@ Before the first run, check that:
 The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. To work from a branch such as `staging`, set [`base_branch`](docs/MVP.md#another-base-branch) there. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
 
+### Try a story on this computer
+
+In WSL2 or Linux, Claude Code can work on one story here, and you get its patch before anything is on GitHub:
+
+```sh
+sudo apt install bubblewrap
+forge local setup                     # gets the worker, about 250 MB
+export ANTHROPIC_API_KEY=...
+cd my-clone
+forge local check OWNER/REPO          # says what is missing, and costs nothing
+forge local preview OWNER/REPO NUMBER # the agent makes a patch
+forge local verify RUN                # your tests on that patch, with the proof
+forge local publish RUN               # a draft pull request, when you read the patch
+```
+
+The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. Nothing is written to your clone, and nothing to GitHub before `publish`.
+
+The tests run in new workers too, without a login and without the network; only the install reaches the npm and Yarn registries. To close the terminal in the meantime, use `forge local queue OWNER/REPO NUMBER`. The service of `forge daemon` then does both steps, one story after the other. It reads the key from `~/.config/forge/anthropic-key`, which only you may read (`chmod 600`). `forge local list` shows all runs, and `forge local cancel RUN` stops one.
+
+When `forge.yml` has `review`, a second agent can judge the patch with `forge local review RUN`, and the service does it after the tests. Without that review, the proof says that it is not complete. `forge local revise RUN "what to change"` gives the agent one more round on its own patch, with what the tests and the review found. A run has at most three rounds, and all of them with their reviews stay within one limit: `max_usd`, or twice that with a review, as in CI.
+
+`forge local publish RUN` asks if you read the patch, and then opens a draft pull request with your login. It stops when the issue, the base branch, your permission or the patch is another one, and when the work branch has commits that the run does not know. The pull request says that its tests ran on your computer: that is no proof for others, so wait for the checks of the repo.
+
+To let CI test it too, run `forge init --verify` once and merge the new file `.github/workflows/forge-verify.yml`. On the page Actions of your repo, start "Forge verify" with the number of the pull request and its newest commit. It runs your tests on exactly that commit, without an agent and without a key, and writes the proof on the pull request.
+
+`forge local measure OWNER/REPO` puts the runs in CI, on this computer, and on both next to each other: how long they waited and worked, how many were started again, what they cost, how often the first round proved everything, and the tools of the tests. What nobody knows it calls unknown. Dollars, AI credits and steps are never added together. It only reads, and sends the numbers nowhere.
+
+With that file, `forge local publish` starts the workflow for you. The comment then shows both sources and where they do not agree. `forge ui` merges such a pull request only after CI went well for its newest commit; GitHub itself does not know this rule.
+
+The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.
+
 ### Skills and rules for your agents
 
 `forge harness` gives the agents that you use yourself, such as Claude Code, Copilot or OpenCode, what they need for one step of the work: skills, agents, rules, prompts and MCP servers. They come in bundles from [forge-harness](https://github.com/albertocanojaen/forge-harness), or from a catalog of your own with `--from OWNER/NAME`.
@@ -155,7 +186,7 @@ Without `extends` and `base/`, all files of the repo are the template. It needs 
 - **Blockers in other repos** are checked on the local page, but not when a person adds the label by hand.
 - **Node itself crashes sometimes** in tests with PGlite, which the template `product` uses. It is [a bug without a fix](https://github.com/nodejs/node/issues/67556). Run the tests again.
 - **Other tools have a command `forge` too**, such as Foundry and the one of Atlassian. The first one in your `PATH` runs.
-- **After an update**, run `forge daemon install` again if you use the service. It goes on with the old version until then. The workflow in your repo also keeps its version until you run `forge init` again.
+- **To update**, run `forge update`, or open "Background" in `forge ui`. It shows the new version and asks, and then the service of `forge daemon` runs it too. It lists the repos whose workflow still uses another Forge; those change only when you merge it. `forge update VERSION` goes back to an older one. From a version before 0.1.0-beta.5, run `npm install --global @albertocanojaen/forge@beta` and then `forge daemon install`, if you use the service.
 
 ## Help and problems
 

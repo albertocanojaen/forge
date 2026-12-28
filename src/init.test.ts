@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { parse } from "yaml";
 import { init } from "./init.js";
 
 const commit = "0123456789abcdef".repeat(4);
@@ -147,4 +148,24 @@ it("does not run in the repo of Forge itself", async () => {
   writeFileSync(join(folder, paths[0] ?? ""), own);
   expect((await run(async () => true)).code).toBe(1);
   expect(read(paths[0] ?? "")).toBe(own);
+});
+
+it("AC1 of #248 writes the workflow that only verifies when a person asks, and keeps it up to date", async () => {
+  const path = ".github/workflows/forge-verify.yml";
+  await run(undefined, ["--commit", commit, "--verify"]);
+  const own = parse(readFileSync(join(import.meta.dirname, "..", path), "utf8"));
+  const written = parse(read(path));
+  // This repo has the same one, but calls its own files.
+  expect(written).toEqual({
+    ...own,
+    jobs: {
+      verify: {
+        ...own.jobs.verify,
+        uses: `albertocanojaen/forge/.github/workflows/verify.yml@${commit}`,
+      },
+    },
+  });
+  const later = "fedcba9876543210".repeat(4);
+  await run(async () => true, ["--commit", later]);
+  expect(read(path)).toContain(`verify.yml@${later}\n`);
 });

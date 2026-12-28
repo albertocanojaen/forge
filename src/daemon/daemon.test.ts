@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { OWN_VERSION } from "../update.js";
 import { daemon } from "./daemon.js";
 import type { Run, RunResult } from "./run.js";
+import { writeRunning } from "./running.js";
 import { unitText, userEnvironment } from "./service.js";
 
 let home: string;
@@ -41,7 +43,12 @@ async function forge(command: string, fakes: Fakes = {}) {
   const questions: string[] = [];
   const code = await daemon({
     args: command.split(" "),
-    environment: { HOME: home, PATH: "/bin", ...(distro ? { WSL_DISTRO_NAME: distro } : {}) },
+    environment: {
+      HOME: home,
+      XDG_DATA_HOME: join(home, "data"),
+      PATH: "/bin",
+      ...(distro ? { WSL_DISTRO_NAME: distro } : {}),
+    },
     log: (line) => lines.push(line),
     ask:
       yes === undefined
@@ -168,6 +175,18 @@ describe("an installed service", () => {
     }
     const log = await forge("logs", { answers: { journalctl: { stdout: "a\u001b[2J\nb\n" } } });
     expect(log.text).toBe("a[2J\nb");
+  });
+
+  it("AC6 of #331 says which version the service runs, and when that is not the installed one", async () => {
+    await forge("install");
+    const answers = { show: { stdout: "ActiveState=active\nMainPID=7\n" } };
+    const old = await forge("status", { answers });
+    expect(old.text).toContain("Version: older than 0.1.0-beta.5, installed: ");
+    expect(old.text).toContain("Run `forge daemon install`");
+    writeRunning(join(home, "data/forge"), OWN_VERSION, 7);
+    const { text } = await forge("status", { answers });
+    expect(text).toContain(`Version: ${OWN_VERSION}, installed: ${OWN_VERSION}`);
+    expect(text).not.toContain("Run `forge daemon install`");
   });
 
   it("AC1 removes the service and the Windows task", async () => {

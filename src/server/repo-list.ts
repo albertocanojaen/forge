@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
+import { type Grant, grantSchema } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import type { Group } from "../github/starter.js";
 
@@ -35,6 +36,8 @@ const schema = z.looseObject({
   autopilot: z.array(autopilotSchema).optional(),
   /** The repos where a person lets Forge count the tokens of their own sessions of Claude Code. */
   sessions: z.array(repoName).optional(),
+  /** The repos whose stories a person lets run on this computer. */
+  local: z.array(grantSchema).optional(),
   /** Repos to make new projects from, at the commit that the person saw. */
   templates: z
     .array(z.object({ repo: repoName, sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/) }))
@@ -118,6 +121,12 @@ export function createRepoList(file: string) {
         const others = autopilot.filter((one) => !isSame(one.repo, repo));
         return { autopilot: next ? [...others, next] : others };
       }),
+    grants: () => read().local ?? [],
+    /** Without a grant, no story of this repo runs on this computer any more. */
+    setGrant: (repo: string, grant?: Grant) =>
+      change(({ local = [] }) => ({
+        local: [...local.filter((one) => !isSame(one.repo, repo)), ...(grant ? [grant] : [])],
+      })),
     countsSessions: (repo: string) => (read().sessions ?? []).some((one) => isSame(one, repo)),
     setSessions: (repo: string, on: boolean) =>
       change(({ sessions = [] }) => ({

@@ -13,6 +13,8 @@ export type ServiceState = {
   state: "running" | "stopped" | "failed";
   /** Since when, as systemd writes it, or "" when it never ran. */
   since: string;
+  /** Only while it runs. */
+  pid?: number;
 };
 
 /** The environment for `systemctl --user`, which a shell of WSL does not always have. */
@@ -27,7 +29,7 @@ export function unitFile(environment: NodeJS.ProcessEnv): string {
 }
 
 /** Only names of folders. A token must not get into a file. */
-const KEPT = ["PATH", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"];
+const KEPT = ["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "GH_CONFIG_DIR"];
 
 export function unitText(input: {
   node: string;
@@ -107,16 +109,17 @@ export function createService(run: Run, file: string) {
       await systemctl("daemon-reload");
       return true;
     },
-    async change(action: "start" | "stop"): Promise<void> {
+    async change(action: "start" | "stop" | "restart"): Promise<void> {
       if (!isOurs()) throw notInstalled();
       await systemctl(action, UNIT);
     },
     async state(): Promise<ServiceState> {
       if (!isOurs()) return { installed: false, state: "stopped", since: "" };
-      const names = "ActiveState,StateChangeTimestamp";
+      const names = "ActiveState,StateChangeTimestamp,MainPID";
       const output = await systemctl("show", UNIT, `--property=${names}`);
       const value = (name: string) => new RegExp(`^${name}=(.*)$`, "m").exec(output)?.[1] ?? "";
       const active = value("ActiveState");
+      const pid = Number(value("MainPID"));
       return {
         installed: true,
         state: ["active", "reloading"].includes(active)
@@ -125,6 +128,7 @@ export function createService(run: Run, file: string) {
             ? "failed"
             : "stopped",
         since: value("StateChangeTimestamp"),
+        ...(pid > 0 && { pid }),
       };
     },
     /** The newest lines, oldest first. */

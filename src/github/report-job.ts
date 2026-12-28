@@ -19,13 +19,13 @@ import { SCREENSHOTS_FILE, screenshotsSchema } from "../core/screenshots.js";
 import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
 import { workItemSchema } from "../core/work-item.js";
 import { PROOF_MARKER, proofComment } from "../report/proof-comment.js";
-import { readUntrustedFile } from "../report/untrusted-file.js";
+import { readUntrustedJson } from "../report/untrusted-file.js";
 import { createGitHubClient, type ReportGitHub, tokenSchema } from "./client.js";
 
 // More than the largest list that the schema of the screenshots allows.
-const MAX_LIST_BYTES = 2_000_000;
+export const MAX_LIST_BYTES = 2_000_000;
 /** Who writes with the token of the workflow. People cannot have a name with brackets. */
-const FORGE_AUTHOR = "github-actions[bot]";
+export const FORGE_AUTHOR = "github-actions[bot]";
 
 const envSchema = z.object({
   /** The jobs in the order they run, such as "build=success gate=failure". */
@@ -210,7 +210,7 @@ async function postProof(
 ) {
   const { environment, folder, issue, runUrl, cost, records, rounds, last } = run;
   const { commit, pull } = last;
-  const workItem = readFile(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
+  const workItem = readUntrustedJson(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
   if (!commit || !pull || workItem?.issue !== issue) {
     throw new Error("The pull request, its commit or a good work-item.json is missing.");
   }
@@ -221,7 +221,12 @@ async function postProof(
   // "skipped" means that the repo did not turn the review on.
   const review: Review | undefined = /^(skipped)?$/.test(last.review)
     ? undefined
-    : (readFile(last.folder, join("review", REVIEW_FILE), MAX_RESULTS_BYTES, reviewSchema) ?? {
+    : (readUntrustedJson(
+        last.folder,
+        join("review", REVIEW_FILE),
+        MAX_RESULTS_BYTES,
+        reviewSchema,
+      ) ?? {
         result: { problem: "no_review" },
         costUsd: null,
       });
@@ -234,8 +239,8 @@ async function postProof(
   const old = onPull?.find(({ body }) => body.trimEnd().endsWith(PROOF_MARKER));
   const earlier = [...(onIssue ?? []), ...(old ? [old] : [])].map(({ body }) => body);
   // Code of the agent ran in `verify`, so a file that is not exactly right does not count.
-  const tested = readFile(last.folder, results, MAX_RESULTS_BYTES, testResultsSchema);
-  const worked = readFile(last.folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema);
+  const tested = readUntrustedJson(last.folder, results, MAX_RESULTS_BYTES, testResultsSchema);
+  const worked = readUntrustedJson(last.folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema);
   const body = proofComment({
     answer: worked && cleanReason(worked.summary, environment),
     ...(rounds.length > 1 && {
@@ -252,7 +257,7 @@ async function postProof(
     records: mergeRecords([...earlier.flatMap(readRecords), ...records]),
     criteria: workItem.criteria,
     results: tested ?? { problem: "bad_results" },
-    screenshots: readFile(last.folder, screenshots, MAX_LIST_BYTES, screenshotsSchema),
+    screenshots: readUntrustedJson(last.folder, screenshots, MAX_LIST_BYTES, screenshotsSchema),
     run: worked,
     commit,
     runUrl,
@@ -269,13 +274,18 @@ async function postProof(
 function recordsOf(env: Environment, folder: string, rounds: Round[]): RunRecord[] {
   const run = Number(env.GITHUB_RUN_ID);
   const attempt = Number(env.GITHUB_RUN_ATTEMPT);
-  const workItem = readFile(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
+  const workItem = readUntrustedJson(folder, "work-item.json", MAX_RESULTS_BYTES, workItemSchema);
   const { criteria: story, setup } = workItem ?? {};
   return rounds.flatMap(({ number: round, folder, implement, review }): RunRecord[] => {
-    const work = readFile(folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema);
-    const judged = readFile(folder, join("review", REVIEW_FILE), MAX_RESULTS_BYTES, reviewSchema);
+    const work = readUntrustedJson(folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema);
+    const judged = readUntrustedJson(
+      folder,
+      join("review", REVIEW_FILE),
+      MAX_RESULTS_BYTES,
+      reviewSchema,
+    );
     const results = join("verify", RESULTS_FILE);
-    const tested = readFile(folder, results, MAX_RESULTS_BYTES, testResultsSchema);
+    const tested = readUntrustedJson(folder, results, MAX_RESULTS_BYTES, testResultsSchema);
     const proven =
       story && tested && "report" in tested
         ? matchCriteria(story, tested, []).filter(({ status }) => status === "proven").length
@@ -288,6 +298,8 @@ function recordsOf(env: Environment, folder: string, rounds: Round[]): RunRecord
       proven,
       criteria: story?.length ?? null,
       ...(setup && { by: setup.by }),
+      ...(tested?.tools && { tools: tested.tools }),
+      ...(work?.steps !== undefined && { steps: work.steps }),
     };
     const reviewed: RunRecord = {
       ...{ run, attempt: judged?.attempt ?? attempt, round, job: "review", ...costOf(judged) },
@@ -300,14 +312,6 @@ function recordsOf(env: Environment, folder: string, rounds: Round[]): RunRecord
       ...(/^(skipped)?$/.test(review) ? [] : [reviewed]),
     ];
   });
-}
-
-function readFile<T>(folder: string, path: string, maxBytes: number, schema: z.ZodType<T>) {
-  try {
-    return schema.parse(JSON.parse(readUntrustedFile(folder, path, maxBytes) ?? ""));
-  } catch {
-    return undefined;
-  }
 }
 
 function messageOf(error: unknown): string {

@@ -1,0 +1,187 @@
+name: Forge verification
+
+# Runs the tests of one commit of a pull request, and starts no agent. Called by a small workflow,
+# here forge-verify.yml, that a person or `forge local publish` starts. It asks for no secret, so there
+# is none that the tests could find. The steps of `build` and `verify` are those of forge.yml.
+on:
+  workflow_call:
+
+permissions: {}
+
+# One after the other for each pull request, so that the comment is about the newest one.
+concurrency:
+  group: forge-verify-${{ github.event.inputs.pull }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact-id }}
+    steps:
+      # With an empty value, the checkout below would take the code of the repo that calls.
+      - run: |
+          if [ -z "$REPOSITORY" ] || [ -z "$COMMIT" ]; then
+            echo "::error::GitHub did not say which version of Forge this is. Run Forge on github.com, not on GitHub Enterprise Server."
+            exit 1
+          fi
+        env:
+          REPOSITORY: ${{ job.workflow_repository }}
+          COMMIT: ${{ job.workflow_sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable pnpm # uses the version pinned in package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm prune --prod
+      - run: tar -czf forge.tgz package.json dist node_modules
+      - id: save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: forge-cli
+          path: forge.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Nothing in the request is trusted. This job asks GitHub about each part, and only what it writes
+  # goes on.
+  admit:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact-id }}
+      base_sha: ${{ steps.admit.outputs.base_sha }}
+      commit: ${{ steps.admit.outputs.commit }}
+      pull: ${{ steps.admit.outputs.pull }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/forge
+      - run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
+      - id: admit
+        run: node "$RUNNER_TEMP/forge/dist/cli.js" admit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - id: save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: work-item
+          path: work-item.json
+          if-no-files-found: error
+
+  # Runs code of the pull request, so it has no secret and no saved token, and the next job does not
+  # trust what it leaves.
+  verify:
+    needs: [build, admit]
+    runs-on: ubuntu-latest
+    # Must be longer than the limits in src/report/verify-job.ts together.
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact-id }}
+      screenshots: ${{ steps.images.outputs.artifact-id }}
+    env:
+      COMMIT: ${{ needs.admit.outputs.commit }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The commands and paths come from here and not from the pull request. `admit` stops the run when
+      # one of the two is not a commit id, so neither can be empty here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit.outputs.base_sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          path: checkout
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/forge
+      - run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
+      - run: corepack enable pnpm
+      - run: node "$RUNNER_TEMP/forge/dist/cli.js" verify
+        env:
+          FORGE_BASE: base
+          FORGE_CHECKOUT: checkout
+          FORGE_COMMIT: ${{ env.COMMIT }}
+      - id: save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: |
+            test-results.json
+            screenshots.json
+          if-no-files-found: error
+      # On their own, so that the job that can write never downloads them. The test results count
+      # without them, so a failed upload must not stop the run.
+      - id: images
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+
+  # Writes the comment, and runs nothing of the repo. It ends well only when the tests did.
+  conclude:
+    needs: [build, admit, verify]
+    if: ${{ always() && needs.admit.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.admit.outputs.artifact }}
+      # In its own folder, so that it cannot replace a file of Forge.
+      - if: ${{ needs.verify.outputs.artifact }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          path: verify
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/forge
+      - run: tar -xzf "$RUNNER_TEMP/forge/forge.tgz" -C "$RUNNER_TEMP/forge"
+      - run: node "$RUNNER_TEMP/forge/dist/cli.js" conclude
+        env:
+          FORGE_COMMIT: ${{ needs.admit.outputs.commit }}
+          FORGE_PULL: ${{ needs.admit.outputs.pull }}
+          FORGE_RESULTS: ${{ needs.verify.outputs.artifact }}
+          FORGE_SCREENSHOTS: ${{ needs.verify.outputs.screenshots }}
+          GITHUB_TOKEN: ${{ github.token }}

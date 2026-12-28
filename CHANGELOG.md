@@ -2,6 +2,27 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## 0.1.0-beta.5
+
+Runs on your computer are new, and only the terminal has them. The page of `forge ui` shows the runs in CI.
+
+To update from an older version, run `npm install --global @albertocanojaen/forge@beta`, and then `forge daemon install` if you use the service. From this version on, `forge update` does both.
+
+Your workflows can stay as they are. Run `forge init` again in a repo to also record which tools CI tested with.
+
+### New
+
+- **Update with one command.** `forge update` installs the newest version after a yes, starts the service again with it, and lists the repos whose workflow uses another Forge. `forge update VERSION` goes back. `forge --version` and `forge daemon status` say what is installed and what runs. The page "Background" of `forge ui` does the same, and the sidebar says when a newer version is there.
+- **Try a story on this computer.** In WSL2 or Linux, `forge local preview OWNER/REPO NUMBER` lets Claude Code work on one story here and gives you its patch. It works in a worker without your files, your logins and the network, and it can reach only the model service. You allow each repo once, and say yes to each run. It writes nothing to GitHub or to your repo. The runs in CI stay as they are.
+- **Test that patch on this computer.** `forge local verify RUN` applies the patch to a fresh copy, installs the packages and runs your tests, each step in a new worker. The install reaches only the npm and Yarn registries, and the tests have no network. The proof has the same table as on a pull request and says that it is not from CI.
+- **Close the terminal and come back later.** `forge local queue OWNER/REPO NUMBER` gives an approved story to the service of `forge daemon`, which makes the patch and runs the tests. It works on one story at a time and looks at the issue and your permission again before the agent starts. `forge local list`, `show` and `cancel` work from any terminal. After a restart of WSL no agent starts again by itself: `forge local retry RUN` asks you first.
+- **Publish it when you read it.** `forge local publish RUN` opens a draft pull request with the patch that you said yes to. It names the commit and says that the evidence is from your computer, not from CI. It never replaces commits of a person or of a run in CI.
+- **Review and more rounds on this computer.** `forge local review RUN` lets a second agent judge the patch, and `forge local revise RUN` lets the agent work on what is open. Both ask first and stay within the limit of the run.
+- **Let CI test a pull request without an agent.** `forge init --verify` adds a small workflow for it. It has no key, it takes the commands from the base branch, and it runs only for the newest commit of a pull request of Forge.
+- **Both sources in one comment.** In a repo with that workflow, `forge local publish` starts it, and the comment says where your computer and CI do not agree. `forge ui` offers the merge only when CI went well for the newest commit.
+- **Compare CI with this computer.** `forge local measure OWNER/REPO` shows times, retries, costs and first rounds of both. The comment on a pull request says when CI and your computer tested with other tools.
+- **See first if it can work.** `forge local check OWNER/REPO` says what is missing on this computer or in the repo, before a story costs money.
+
 ## 0.1.0-beta.4
 
 Only `forge ui` and the command line have something new, so your workflows can stay as they are.
