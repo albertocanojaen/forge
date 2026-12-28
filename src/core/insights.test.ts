@@ -114,3 +114,10 @@ it("AC4 of #214 the model of the review does not change the group", () => {
     "claude-code/a",
   ]);
 });
+
+it("AC3 of #255 counts the real cost of a model that is not in the list", () => {
+  const stories = times(5, () => story("merged", [round({ model: "brand-new-9", usd: 0.7 })]));
+  expect(byModel(stories)).toMatchObject([
+    { name: "claude-code/brand-new-9", merged: 5, costOfMerged: { usd: 0.7, whole: true } },
+  ]);
+});

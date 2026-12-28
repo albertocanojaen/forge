@@ -2,6 +2,7 @@ import type { Kind } from "../../../../src/core/kind.js";
 import type { BacklogIssue, RunLimit } from "../../../../src/github/starter.js";
 import type { ChosenSetup, RepoSetup, Suggestion } from "../../../../src/github/suggest.js";
 import { Card, Field, Select } from "../components/form.js";
+import { ModelsChecked } from "../components/models-checked.js";
 import { costOf } from "./cost.js";
 
 /** What a person picked for one story. Without anything, it is what ForgeDev suggests. */
@@ -177,6 +178,9 @@ export function SetupChoice(props: {
               </Select>
             </Field>
           )}
+          <div className="col-span-full">
+            <ModelsChecked date={repoSetup.modelsChecked} />
+          </div>
         </div>
       )}
     </div>
