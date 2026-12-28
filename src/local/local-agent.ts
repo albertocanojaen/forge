@@ -103,7 +103,8 @@ export function workerAgent(local: LocalAgentOptions) {
           { from: instructionsFile, to: instructions },
         ],
       });
-      if (exit.exitCode === 0 && !exit.timedOut) replaceFiles(checkout, into);
+      // What a reviewer leaves is thrown away.
+      if (exit.exitCode === 0 && !exit.timedOut && !options.readOnly) replaceFiles(checkout, into);
       return exit;
     } finally {
       proxy.close();

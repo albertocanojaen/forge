@@ -45,6 +45,9 @@ export const identityOf = (execution: Execution): Candidate["identity"] => ({
   round: execution.round,
 });
 
+export const forgetCandidate = (results: string) =>
+  rmSync(join(results, CANDIDATE), { recursive: true, force: true });
+
 export const patchFileOf = ({ results }: Workspace): string => join(results, PATCH);
 
 function readArtifact(folder: string, name: string, maxBytes: number) {
@@ -80,7 +83,7 @@ function readRun(bytes: Buffer): AgentRun {
 export function acceptCandidate(workspace: Workspace, execution: Execution): LoadedCandidate {
   const { root, checkout, results } = workspace;
   const file = join(results, CANDIDATE);
-  rmSync(file, { recursive: true, force: true });
+  forgetCandidate(results);
   const run = readArtifact(results, RUN, MAX_RUN);
   const work = readRun(run.bytes);
   const patch = readArtifact(results, PATCH, MAX_PATCH);

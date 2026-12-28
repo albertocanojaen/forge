@@ -21,7 +21,9 @@ const NEXT = {
   /** Back to the patch when no test could run, because the tests cost nothing and can run again. */
   verifying: ["verified", "candidate", "failed", "cancelled"],
   /** The tests ran. The proof says what they proved. */
-  verified: ["implementing", "publishing", "failed", "cancelled"],
+  verified: ["reviewing", "implementing", "publishing", "failed", "cancelled"],
+  /** A second agent judges the patch. It costs money, and it changes nothing. */
+  reviewing: ["verified", "failed", "cancelled"],
   publishing: ["published", "failed", "cancelled"],
   published: [],
   failed: [],
@@ -30,7 +32,7 @@ const NEXT = {
 export type ExecutionState = keyof typeof NEXT;
 const STATES = Object.keys(NEXT) as [ExecutionState, ...ExecutionState[]];
 
-const MAX_ROUNDS = 3;
+export const MAX_ROUNDS = 3;
 const eventSchema = z.strictObject({
   /** The same event can arrive twice. It has the same id then. */
   id: z.string().regex(/^[\w.:-]{1,100}$/),

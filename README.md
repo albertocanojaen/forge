@@ -98,6 +98,8 @@ The agent works in a worker without your files, your logins and the network. It 
 
 The tests run in new workers too, without a login and without the network; only the install reaches the npm and Yarn registries. To close the terminal in the meantime, use `forge local queue OWNER/REPO NUMBER`. The service of `forge daemon` then does both steps, one story after the other. It reads the key from `~/.config/forge/anthropic-key`, which only you may read (`chmod 600`). `forge local list` shows all runs, and `forge local cancel RUN` stops one.
 
+When `forge.yml` has `review`, a second agent can judge the patch with `forge local review RUN`, and the service does it after the tests. Without that review, the proof says that it is not complete. `forge local revise RUN "what to change"` gives the agent one more round on its own patch, with what the tests and the review found. A run has at most three rounds, and all of them with their reviews stay within one limit: `max_usd`, or twice that with a review, as in CI.
+
 `forge local publish RUN` asks if you read the patch, and then opens a draft pull request with your login. It stops when the issue, the base branch, your permission or the patch is another one, and when the work branch has commits that the run does not know. The pull request says that its tests ran on your computer: that is no proof for others, so wait for the checks of the repo.
 
 To let CI test it too, run `forge init --verify` once and merge the new file `.github/workflows/forge-verify.yml`. On the page Actions of your repo, start "Forge verify" with the number of the pull request and its newest commit. It runs your tests on exactly that commit, without an agent and without a key, and writes the proof on the pull request.

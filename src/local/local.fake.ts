@@ -29,7 +29,7 @@ import type { Starter } from "./local-agent.js";
 import { saveStory } from "./record.js";
 import { digestOfFile, evidenceFile, evidenceFolder } from "./verify.js";
 import { missingCapability } from "./worker.js";
-import { prepareWorkspace, type Workspace } from "./workspace.js";
+import { prepareWorkspace, type Workspace, workspaceOf } from "./workspace.js";
 
 const environment: Environment = {
   ...{ version: 1, image: `sha256:${"1".repeat(64)}`, node: "24.0.0", install: "npm ci" },
@@ -145,7 +145,11 @@ export function createProject(files: Record<string, string>) {
     const lines: string[] = [];
     const asked: string[] = [];
     const environment = {
-      ...{ ...process.env, XDG_CONFIG_HOME: join(root, "config"), ANTHROPIC_API_KEY: "k" },
+      ...{
+        ...process.env,
+        XDG_CONFIG_HOME: join(root, "config"),
+        ANTHROPIC_API_KEY: "sk-not-a-real-key",
+      },
     };
     const code = await local({
       ...{ args, folder: repo, log: (line) => lines.push(line), run, data, environment, now },
@@ -194,6 +198,15 @@ export function createProject(files: Record<string, string>) {
       lease.spend(0.1);
       lease.enter("candidate");
       return { ...one, lease };
+    },
+    /** The tests of a patch pass, but no test really ran. */
+    pass(run: number) {
+      const lease = openJournal({ data, now: () => ++last }).resume(run);
+      const workspace = workspaceOf(data, lease.get());
+      lease.enter("verifying");
+      saveEvidence(workspace, lease.get(), story());
+      lease.enter("verified");
+      lease.release();
     },
     /** The same as a run whose tests ran and passed, but no test really did. */
     verified(changes: Record<string, string | null>, head: string | null = null) {

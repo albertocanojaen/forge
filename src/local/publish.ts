@@ -297,7 +297,7 @@ export async function verifyInCi(
 /** Says on GitHub where the evidence comes from. It has no text of a test or of the agent. */
 function aboutLocal(lease: Lease, commit: string, proof: LocalProof): string {
   const { run } = lease.get();
-  const { evidence, criteria, failed } = proof;
+  const { evidence, criteria, failed, review } = proof;
   if (!evidence) throw stop("There is no proof for this patch any more.");
   const count = (status: string) => criteria.filter((one) => one.status === status).length;
   const { patch, fingerprint } = evidence;
@@ -307,6 +307,13 @@ function aboutLocal(lease: Lease, commit: string, proof: LocalProof): string {
       `- Commit: ${commit}`,
       `- Local run: ${run}`,
       `- Criteria there: ${count("proven")} proven, ${count("failed")} failed, ${count("no_proof")} without proof`,
+      ...(review
+        ? [
+            "verdicts" in review.result
+              ? `- Review there: a second agent accepted ${review.result.verdicts.filter(({ verdict }) => verdict === "accepted").length} of ${criteria.length} criteria`
+              : "- Review there: none, although `forge.yml` asks for one",
+          ]
+        : []),
       ...(failed ? [`- Not a success there: the stage "${failed.stage}"`] : []),
       `- Patch (SHA-256): \`${patch}\``,
       `- Environment (SHA-256): \`${fingerprint}\``,

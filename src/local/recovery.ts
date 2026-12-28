@@ -61,7 +61,7 @@ export async function cancelRun(input: { run: Run; journal: Journal; id: number 
   try {
     await stopWorkers(run, id);
     // The agent may have cost something that nobody wrote down.
-    if (stateOf(entry.execution) === "implementing") lease.spend(undefined);
+    if (["implementing", "reviewing"].includes(stateOf(entry.execution))) lease.spend(undefined);
     lease.enter("cancelled", "You stopped the run.");
     return lease.entry();
   } finally {
@@ -82,6 +82,7 @@ export async function reconcile(input: { run: Run; journal: Journal }): Promise<
     const isLeft =
       state === "implementing" ||
       state === "verifying" ||
+      state === "reviewing" ||
       (state === "queued" && request.by === "command");
     if (!isLeft || journal.isAlive(entry)) continue;
     let lease: Lease;
@@ -99,6 +100,12 @@ export async function reconcile(input: { run: Run; journal: Journal }): Promise<
         lease.enter(
           "interrupted",
           `Forge stopped while the agent worked, so nobody knows what it cost. Start it again with \`forge local retry ${execution.run}\`, or end it with \`forge local cancel ${execution.run}\`.`,
+        );
+      } else if (state === "reviewing") {
+        lease.spend(undefined);
+        lease.enter(
+          "verified",
+          "Forge stopped during the review, so there is none, and nobody knows what it cost.",
         );
       } else if (state === "verifying") {
         lease.enter("candidate", "Forge stopped during the tests. They can run again.");
@@ -139,7 +146,7 @@ export function cleanUp(input: { data: string; journal: Journal; now: number }):
   return removed;
 }
 const isBusy = ({ execution }: Entry) =>
-  ["queued", "implementing", "verifying", "publishing"].includes(stateOf(execution));
+  ["queued", "implementing", "verifying", "reviewing", "publishing"].includes(stateOf(execution));
 
 export const hasFiles = (data: string, { run, attempt }: Entry["execution"]) =>
   existsSync(join(attemptsFolder(data), `${run}-${attempt}`));

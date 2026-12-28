@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Config, Runtime } from "./config.js";
 import { MODES, type Mode } from "./execution.js";
+import { budgetOf } from "./rounds.js";
 
 /**
  * What a person allowed on this computer for one repo. It lives in the settings of that person and
@@ -24,6 +25,8 @@ export type PolicyInput = {
   wanted?: Mode | undefined;
   /** Of `forge.yml` in the base commit. */
   agent: Config["agent"];
+  /** If `forge.yml` asks for a review, which can cost as much as the agent. */
+  review?: boolean;
   grants: Grant[];
   /** Why this computer cannot run a worker, or `undefined` when it can. */
   unavailable?: string | undefined;
@@ -41,7 +44,7 @@ export const grantFor = (grants: Grant[], repo: string): Grant | undefined =>
  * another place or another agent, because the person did not choose that.
  */
 export function resolveMode(input: PolicyInput): Policy {
-  const { repo, wanted = "ci", agent, grants, unavailable } = input;
+  const { repo, wanted = "ci", agent, review = false, grants, unavailable } = input;
   const { runtime } = agent;
   if (wanted === "ci") return { allowed: true, mode: "ci", runtime };
 
@@ -58,8 +61,10 @@ export function resolveMode(input: PolicyInput): Policy {
       reason: `forge.yml chooses the agent "${runtime}", and a local run supports only ${LOCAL_RUNTIMES.map((name) => `"${name}"`).join(", ")}. Start the story in CI with the label, or change the agent.`,
     };
   }
-  if (!("max_usd" in agent) || agent.max_usd > grant.max_usd) {
-    const asked = "max_usd" in agent ? `$${agent.max_usd}` : "no limit in dollars";
+  const most = "max_usd" in agent ? budgetOf(agent.max_usd, review) : undefined;
+  if (most === undefined || most > grant.max_usd) {
+    const asked =
+      most === undefined ? "no limit in dollars" : `$${most}${review ? ", with its review," : ""}`;
     return {
       ...{ allowed: false, check: "limit" },
       reason: `forge.yml asks for ${asked} for a run, and you allowed at most $${grant.max_usd} for ${repo}. Lower agent.max_usd, or allow more with \`forge local allow ${repo}\`.`,

@@ -23,7 +23,7 @@ import { environmentOf } from "./environment.js";
 import { PACKAGE_ENDPOINTS, type ProxyOptions, startProxy } from "./proxy.js";
 import { PROXY_URL, runInWorker } from "./run-worker.js";
 import { HOME, requireWorker, type WorkerLimits } from "./worker.js";
-import { checkOut, removeTree, type Workspace } from "./workspace.js";
+import { checkOutPatch, removeTree, type Workspace } from "./workspace.js";
 
 /** More than the agent gets, because it installs and builds. `diskMb` is only for `/tmp`. */
 const LIMITS: WorkerLimits = { memoryMb: 6_144, cpus: 4, processes: 2_048, diskMb: 2_048 };
@@ -98,10 +98,7 @@ export async function verifyCandidate(input: VerifyInput): Promise<TestResults> 
   const bin = join(home, ".local/bin");
   for (const folder of [checkout, base, bin]) mkdirSync(folder, { recursive: true });
   try {
-    const inCheckout = checkOut({ source: workspace.checkout, baseSha, checkout });
-    inCheckout("apply", "--index", "--whitespace=nowarn", patchFile);
-    inCheckout("commit", "--quiet", "--no-verify", "--no-gpg-sign", "--message", "candidate");
-    const commit = inCheckout("rev-parse", "HEAD");
+    const commit = checkOutPatch({ source: workspace.checkout, baseSha, checkout, patchFile });
     refuseOtherTools(checkout, git, baseSha);
     writeFileSync(join(base, "forge.yml"), createGit(git, "", "").text(baseSha, "forge.yml") ?? "");
     // As `corepack enable pnpm` in CI. The first one lets `corepack enable yarn` work here too.

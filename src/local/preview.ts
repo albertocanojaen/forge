@@ -1,18 +1,25 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { implementJob } from "../agent/implement-job.js";
 import { type AgentRun, agentRunSchema } from "../core/agent-run.js";
 import { type Execution, recordOf } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
+import { BEFORE, ROUND_FILE, type Round } from "../core/rounds.js";
 import type { RunRecord } from "../core/run-record.js";
 import type { Run } from "../daemon/run.js";
 import type { Admitted } from "./admission.js";
-import { acceptCandidate, type LoadedCandidate } from "./candidate.js";
+import { acceptCandidate, forgetCandidate, type LoadedCandidate } from "./candidate.js";
 import { type Lease, StaleLease } from "./journal.js";
 import { type LocalAgentOptions, workerAgent } from "./local-agent.js";
 import { saveStory } from "./record.js";
 import { watchLease } from "./recovery.js";
-import { prepareWorkspace, type Workspace } from "./workspace.js";
+import {
+  checkOut,
+  prepareWorkspace,
+  removeTree,
+  type Workspace,
+  workspaceOf,
+} from "./workspace.js";
 
 export type PreviewOptions = {
   run: Run;
@@ -24,6 +31,8 @@ export type PreviewOptions = {
   /** Of a run that was claimed for this story. */
   lease: Lease;
   modelKey: string;
+  /** What a later round works on. It goes on from the patch of the round before. */
+  round?: Round | undefined;
   signal?: AbortSignal | undefined;
   now?: () => number;
   /** Only for tests. */
@@ -43,7 +52,7 @@ export const workerIdOf = ({ run, attempt, round }: Execution) => `${run}-${atte
  * the tests, and it writes nothing to GitHub or to the repo of the person.
  */
 export async function preview(options: PreviewOptions): Promise<Preview> {
-  const { run, environment, data, source, story, lease, modelKey, signal, now } = options;
+  const { run, environment, data, source, story, lease, modelKey, signal, now, round } = options;
   const watch = watchLease(lease, signal);
   const { workItem } = story;
   const { get } = lease;
@@ -64,8 +73,13 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
     return { ...finish(), ok: false as const, reason: "You stopped the run." };
   };
   try {
-    workspace = prepareWorkspace({ data, id: get(), source, baseSha: workItem.baseSha });
-    saveStory(workspace, workItem);
+    if (round) {
+      workspace = workspaceOf(data, get());
+      prepareRound(workspace, { source, baseSha: workItem.baseSha, round });
+    } else {
+      workspace = prepareWorkspace({ data, id: get(), source, baseSha: workItem.baseSha });
+      saveStory(workspace, workItem);
+    }
     lease.enter("implementing");
     isPaid = true;
     const said: string[] = [];
@@ -74,6 +88,7 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
       environment: {
         ...{ FORGE_CHECKOUT: workspace.checkout, ANTHROPIC_API_KEY: modelKey },
         PATH: environment.PATH,
+        ...(round && { ROUND: `-${get().round}` }),
       },
       folder: workspace.results,
       log: (line) => said.push(line),
@@ -104,6 +119,25 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
   } finally {
     watch.end();
   }
+}
+
+/**
+ * Makes a workspace ready for one more round. The patch of the round before goes to the agent and
+ * counts no more: its record is gone, so nothing can test, review or publish it.
+ */
+function prepareRound(
+  { checkout, results }: Workspace,
+  { source, baseSha, round }: { source: string; baseSha: string; round: Round },
+) {
+  const before = join(results, BEFORE);
+  rmSync(before, { recursive: true, force: true });
+  mkdirSync(before);
+  forgetCandidate(results);
+  renameSync(join(results, "changes.patch"), join(before, "changes.patch"));
+  writeFileSync(join(before, ROUND_FILE), JSON.stringify(round));
+  removeTree(checkout);
+  mkdirSync(checkout);
+  checkOut({ source, baseSha, checkout });
 }
 
 function readWork({ results }: Workspace): AgentRun | undefined {

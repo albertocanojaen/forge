@@ -10,6 +10,7 @@ import { type PreviewOptions, preview } from "./preview.js";
 import { proveCandidate } from "./proof.js";
 import { checkComputer, isFailed, requireAll, requireEnvironment } from "./readiness.js";
 import { cleanUp, reconcile } from "./recovery.js";
+import { asksReview, reviewCandidate } from "./review.js";
 import { workspaceOf } from "./workspace.js";
 
 export type QueueOptions = {
@@ -26,7 +27,7 @@ export type QueueOptions = {
 };
 
 const isWorking = ({ execution }: Entry) =>
-  ["implementing", "verifying"].includes(stateOf(execution));
+  ["implementing", "verifying", "reviewing"].includes(stateOf(execution));
 
 /** The local runs of the service: one after the other, each one approved by a person before. */
 export function createQueue(options: QueueOptions) {
@@ -75,6 +76,14 @@ export function createQueue(options: QueueOptions) {
       });
       if (!done.ok) return say(id, `made no patch. ${done.reason}`);
       await prove(lease);
+      const workspace = workspaceOf(data, lease.get());
+      if (!asksReview(workspace, lease.get())) return;
+      // The limit that the person said yes to has room for it.
+      const review = await reviewCandidate({
+        ...{ run, environment, data, workspace, lease, now, ...(agent && { agent }) },
+        modelKey: localKey(environment, "service"),
+      });
+      say(id, "problem" in review.result ? "there is no review" : "the review is done");
     } catch (error) {
       if (stateOf(lease.get()) === "queued" && !(error instanceof StaleLease)) {
         lease.enter("cancelled", textOf(error));
