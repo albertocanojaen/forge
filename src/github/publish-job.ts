@@ -3,15 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
-import { parseConfig } from "../core/config.js";
 import { ExplainedError, FAILURE_FILE } from "../core/failure.js";
 import { openPullsProblem, workBranch } from "../core/open-pulls.js";
-import { findBadNames, findProblems, type Problem, quote } from "../core/protected-paths.js";
-import { brokenText, findBroken } from "../core/restrictions.js";
+import { quote } from "../core/protected-paths.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { createGitHubClient, type PublishGitHub, tokenSchema } from "./client.js";
 import { findOwnWork } from "./earlier-work.js";
 import { createGit } from "./git.js";
+import { createPatchRules, list } from "./patch-rules.js";
 
 const envSchema = z.object({
   /** Where the run works from, as `gate` found it. The PR goes to this branch. */
@@ -132,35 +131,8 @@ function pushPatch(
 ): string {
   const tip = git.remoteTip(branch);
   git.fetch(tip ? [baseSha, tip, base.tip] : [baseSha], { history: tip !== undefined });
-  const { guardrails, restrictions } = parseConfig(git.readFile(baseSha, "forge.yml"));
-  const patterns = guardrails.protected_paths;
-  const refuseBroken = (tree: string, changed: { path: string }[]) => {
-    if (restrictions.length === 0) return;
-    const broken = findBroken(
-      restrictions,
-      changed.map(({ path }) => ({
-        path,
-        before: git.text(baseSha, path),
-        after: git.text(tree, path),
-      })),
-    );
-    if (broken.length === 0) return;
-    throw new ExplainedError(
-      `The changes break a restriction of this project, so nothing was pushed. Change the issue so that it can be done without that, and run again. If the restriction is wrong, change it in \`forge.yml\` first.\n\n${brokenText(broken)}`,
-    );
-  };
-
-  // Git gives no clear reason when it refuses a path, so look at the names first.
-  const before = git.files(baseSha);
-  refuseProblems(findBadNames(git.patchPaths(patchFile), before.links, patterns));
-  const tree = git.applyPatch(baseSha, patchFile);
-  const changes = git.changes(baseSha, tree);
-  if (changes.length === 0) throw new ExplainedError("The patch changes nothing. Run Forge again.");
-  const check = ({ links, paths }: ReturnType<typeof git.files>, all = changes) =>
-    refuseProblems(findProblems({ changes: all, links, files: paths, patterns }));
-  check(before);
-  check(git.files(tree));
-  refuseBroken(tree, changes);
+  const { apply, check, refuseBroken } = createPatchRules(git, baseSha);
+  const { tree, changes } = apply(patchFile);
 
   const message = (text: string) => `${text} #${issue}\n\nForge-Issue: ${issue}`;
   const work = git.commit(tree, [baseSha], message("Implement issue"));
@@ -203,18 +175,11 @@ function pushPatch(
   // Check all that the PR will show, except what people changed. People can add links too.
   const known = new Set([...changes, ...git.changes(oldWork, tip)].map(({ path }) => path));
   const shown = git.changes(baseSha, merged.tree).filter(({ path }) => !known.has(path));
-  check(git.files(merged.tree), [...changes, ...shown]);
+  check(merged.tree, [...changes, ...shown]);
   refuseBroken(merged.tree, changes);
   const update = git.commit(merged.tree, [tip, work], message("Update the work on issue"));
   git.push(update, branch);
   return update;
-}
-
-function refuseProblems(problems: Problem[]) {
-  if (problems.length === 0) return;
-  throw new ExplainedError(
-    `These paths cannot be changed by a run, so nothing was pushed. Change them by hand, or change the issue so that it does not need them, and run again.\n\n${list(problems.map(({ path, reason }) => `${quote(path)} ${reason}`))}`,
-  );
 }
 
 /** GitHub closes an issue only from a pull request to the default branch, so do not promise it. */
@@ -231,15 +196,6 @@ const MAX_TITLE = 256;
 function plainTitle(title: string): string {
   const text = title.slice(0, 200).replace(/[@#]|GH-|\/(?=\d)/gi, "$&\u200b");
   return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text;
-}
-
-/** Untrusted text goes in code spans, so it cannot mention people or close issues. */
-function list(lines: string[]): string {
-  const more = lines.length > 20 ? `\n- and ${lines.length - 20} more` : "";
-  return `${lines
-    .slice(0, 20)
-    .map((line) => `- \`${line}\``)
-    .join("\n")}${more}`;
 }
 
 function messageOf(error: unknown): string {
