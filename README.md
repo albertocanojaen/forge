@@ -186,7 +186,7 @@ Without `extends` and `base/`, all files of the repo are the template. It needs 
 - **Blockers in other repos** are checked on the local page, but not when a person adds the label by hand.
 - **Node itself crashes sometimes** in tests with PGlite, which the template `product` uses. It is [a bug without a fix](https://github.com/nodejs/node/issues/67556). Run the tests again.
 - **Other tools have a command `forge` too**, such as Foundry and the one of Atlassian. The first one in your `PATH` runs.
-- **To update**, run `forge update`. It shows the new version and asks, and then the service of `forge daemon` runs it too. It lists the repos whose workflow still uses another Forge; those change only when you merge it. `forge update VERSION` goes back to an older one. From a version before 0.1.0-beta.5, run `npm install --global @albertocanojaen/forge@beta` and then `forge daemon install`, if you use the service.
+- **To update**, run `forge update`, or open "Background" in `forge ui`. It shows the new version and asks, and then the service of `forge daemon` runs it too. It lists the repos whose workflow still uses another Forge; those change only when you merge it. `forge update VERSION` goes back to an older one. From a version before 0.1.0-beta.5, run `npm install --global @albertocanojaen/forge@beta` and then `forge daemon install`, if you use the service.
 
 ## Help and problems
 

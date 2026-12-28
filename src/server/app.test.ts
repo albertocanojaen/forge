@@ -5,8 +5,10 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
 import { createTerminals } from "../agent/terminal.js";
 import { countCalls } from "../core/sessions.js";
+import type { ServiceVersion } from "../core/version.js";
 import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
+import type { Updater } from "../update.js";
 import { createApp } from "./app.js";
 import { ghToken } from "./login.js";
 import type { Projects } from "./new-project.js";
@@ -29,6 +31,27 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
+let newest: string | undefined;
+let updates: string[];
+beforeEach(() => {
+  newest = undefined;
+  updates = [];
+});
+const state: ServiceVersion = { running: true, version: "0.1.0-beta.4", isOld: false };
+const fakeUpdater: Updater = {
+  installed: () => "0.1.0-beta.4",
+  newest: async () => newest,
+  look: async () => ({ own: "0.1.0-beta.4", installed: "0.1.0-beta.4", service: state }),
+  serviceVersion: async () => state,
+  requireNpm: async () => {},
+  requireQuiet: () => {},
+  restart: async () => state,
+  update: async (version) => {
+    updates.push(version);
+    return state;
+  },
+};
+
 type Fakes = { body?: unknown; token?: () => Promise<string>; github?: typeof fetch };
 async function call(path: string, method = "GET", { token, github, body: sent }: Fakes = {}) {
   const app = createApp({
@@ -41,6 +64,7 @@ async function call(path: string, method = "GET", { token, github, body: sent }:
     page: new Map(),
     repos: createRepoList(file),
     own: { commit: "c".repeat(64), story: "story\n" },
+    updater: fakeUpdater,
     service: createService(async () => ({ code: 1, stdout: "", stderr: "" }), join(folder, "unit")),
     terminals: createTerminals({ root: folder, environment: {} }),
     projects: noProjects,
@@ -226,6 +250,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     page: new Map(),
     repos: createRepoList(file),
     own: { commit: "", story: "" },
+    updater: fakeUpdater,
     service: createService(async () => ({ code: 1, stdout: "", stderr: "" }), folder),
     api: createApi({ token: async () => "t" }),
     terminals,
@@ -312,4 +337,16 @@ it("AC1 of #217 keeps the budget of a group, and has none for a repo without a g
   expect((await save({ name: "Shop", budget: 0 }, "Shop")).status).toBe(502);
   await save({ name: "Shop", repos: ["o/web"] }, "Shop");
   expect((await call("budget?workspace=Shop")).body).toEqual({});
+});
+
+it("AC2 of #332 installs only the version that is the newest now", async () => {
+  newest = "0.1.0-beta.5";
+  for (const version of ["0.1.0-beta.6", "latest", ""]) {
+    const { status, body } = await call("version", "POST", { body: { version } });
+    expect(status).not.toBe(200);
+    expect(body.error).toContain("is not the newest version any more");
+  }
+  expect(updates).toEqual([]);
+  expect((await call("version", "POST", { body: { version: newest } })).status).toBe(200);
+  expect(updates).toEqual(["0.1.0-beta.5"]);
 });

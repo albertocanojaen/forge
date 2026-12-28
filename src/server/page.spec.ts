@@ -11,11 +11,13 @@ import { writeCosts } from "../core/cost.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { fakeCatalog } from "../core/harness.fake.js";
 import { type RunRecord, writeRecords } from "../core/run-record.js";
+import type { VersionState } from "../core/version.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
 import { proofComment } from "../report/proof-comment.js";
+import type { Updater } from "../update.js";
 import { startUi } from "./ui.js";
 
 const web = "https://github.com/o/shop";
@@ -294,7 +296,29 @@ const answer: typeof fetch = async (address, init) => {
   return Response.json({ data: { repository } });
 };
 
+let version: VersionState;
+const fakeUpdater = (): Updater => ({
+  installed: () => version.installed,
+  newest: async () => version.newest,
+  look: async () => version,
+  serviceVersion: async () => version.service,
+  requireNpm: async () => {},
+  requireQuiet: () => {},
+  restart: async () => {
+    const service = { running: true, version: version.installed, isOld: false };
+    version = { ...version, service };
+    return service;
+  },
+  update: async (installed) => {
+    const { own, service } = version;
+    version = { own, installed, service: { ...service, isOld: true } };
+    return version.service;
+  },
+});
+
 test.beforeEach(async () => {
+  const [own, service] = ["0.1.0-beta.4", { running: false, version: undefined, isOld: false }];
+  version = { own, installed: own, service };
   github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
   strangers = [];
@@ -342,6 +366,7 @@ test.beforeEach(async () => {
     config: join(folder, "config.yaml"),
     sessions: { folder: join(folder, "sessions"), repoOf: async () => "o/shop" },
     api: createApi({ token, fetch: answer }),
+    updater: fakeUpdater(),
     service: createService(
       async (program, args) => {
         if (args.includes("start")) active = true;
@@ -964,6 +989,43 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   await expect(page.getByRole("status")).toContainText("Stopped");
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toContainText("Running");
+});
+
+test("AC1 AC2 AC3 of #332 updates Forge after a second click, and says what still runs the old one", async ({
+  page,
+}) => {
+  withShop();
+  const [own, newest] = [version.installed, "0.1.0-beta.5"];
+  const service = { running: true, version: own, isOld: false };
+  version = { own, installed: own, service, newest, notes: `${web}/releases/tag/v${newest}` };
+  await page.goto(`${url}#/background`);
+  await page.getByRole("link", { name: `Update to ${newest}` }).click();
+  await expect(page.getByText(`Forge ${own} is installed.`)).toContainText(
+    `Forge ${newest} is available.`,
+  );
+  await expect(page.getByRole("link", { name: "What is new" })).toHaveAttribute(
+    "href",
+    /v0.1.0-beta.5$/,
+  );
+  await page.getByRole("button", { name: `Update to ${newest}` }).click();
+  expect(version.installed).toBe(own);
+  await page.getByRole("button", { name: "Not now" }).click();
+  await page.getByRole("button", { name: `Update to ${newest}` }).click();
+  await page.getByRole("button", { name: `Install ${newest} and restart the service` }).click();
+  await expect(page.getByRole("alert")).toContainText(`This page still runs Forge ${own}.`);
+  await expect(page.getByText(`The service still runs Forge ${own}.`)).toBeVisible();
+  await page.getByRole("button", { name: `Start it with ${newest}` }).click();
+  await expect(page.getByText("The service still runs")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Update to" })).toHaveCount(0);
+});
+
+test("AC4 of #332 says why it cannot update, and the rest of the page works", async ({ page }) => {
+  withShop();
+  version = { ...version, newest: "0.1.0-beta.5", problem: "Run 7 works on o/shop#1." };
+  await page.goto(`${url}#/background`);
+  await expect(page.getByText("Run 7 works on o/shop#1.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Update to" })).toHaveCount(0);
+  await expect(page.getByText("forge daemon install")).toBeVisible();
 });
 
 const PLAN = `brief: A shop

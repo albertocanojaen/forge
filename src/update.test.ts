@@ -9,7 +9,7 @@ import type { Run } from "./daemon/run.js";
 import { writeRunning } from "./daemon/running.js";
 import { createService, unitText } from "./daemon/service.js";
 import { openJournal } from "./local/journal.js";
-import { createUpdater, update } from "./update.js";
+import { createUpdater, OWN_VERSION, update } from "./update.js";
 
 let root: string;
 let folder: string;
@@ -201,4 +201,27 @@ it("updates nothing that npm did not install", async () => {
   expect(code).toBe(1);
   expect(text).toContain("npm did not install it there");
   expect(installs()).toEqual([]);
+});
+
+it("AC4 of #332 gives the page what works, and says why it cannot update", async () => {
+  const look = (answer: () => Response) =>
+    createUpdater({
+      ...{ run, data: data(), folder, node: join(root, "node"), wait: async () => {} },
+      ...{ service: createService(run, join(root, "unit")), fetch: async () => answer() },
+    }).look();
+  const good = () => Response.json({ beta: "0.1.0-beta.5" });
+  const service = { running: true, version: undefined, isOld: true };
+  expect(await look(good)).toEqual({
+    ...{ own: OWN_VERSION, installed: "0.1.0-beta.4", service, newest: "0.1.0-beta.5" },
+    notes: "https://github.com/albertocanojaen/forge/releases/tag/v0.1.0-beta.5",
+  });
+  const offline = await look(() => new Response("", { status: 503 }));
+  expect(offline).toMatchObject({ installed: "0.1.0-beta.4", service });
+  expect(offline.problem).toContain("could not ask npm");
+  folder = join(root, "source");
+  mkdirSync(folder);
+  put("0.1.0-beta.4");
+  const other = await look(good);
+  expect(other).toMatchObject({ newest: "0.1.0-beta.5" });
+  expect(other.problem).toContain("npm did not install it there");
 });
