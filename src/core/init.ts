@@ -1,5 +1,7 @@
 import { parse, stringify } from "yaml";
 import { z } from "zod";
+import { type Config, ConfigError, parseConfig } from "./config.js";
+import { updateConfig } from "./edit-config.js";
 import { BLOCKED_LABEL } from "./failure.js";
 import { READY_LABEL } from "./gate.js";
 import { type PackageFacts, testsOf, withoutValues } from "./packages.js";
@@ -15,6 +17,8 @@ export const INIT_PATHS = {
 } as const;
 /** Only in a repo that wants CI to test what a person publishes from a computer. */
 export const VERIFY_WORKFLOW = ".github/workflows/forge-verify.yml";
+/** Only in a repo with restrictions. */
+export const RESTRICTIONS_WORKFLOW = ".github/workflows/restrictions.yml";
 
 export type RepoFacts = {
   /** The text of `package.json`. */
@@ -27,12 +31,18 @@ export type RepoFacts = {
   packages?: PackageFacts[];
   /** The text of the workflow that is there already. */
   workflow?: string | undefined;
+  /** The text of the `forge.yml` that is there already. */
+  config?: string | undefined;
+  /** The text of the workflow for the restrictions. */
+  restrictions?: string | undefined;
 };
 
 export type InitPlan = {
   /** What was found in the repo. */
   found: string[];
   files: { path: string; content: string }[];
+  /** The commands of `forge.yml`. */
+  app: Config["app"];
   /** What a person still has to do: first for this repo, then for every repo. */
   todo: string[];
 };
@@ -150,21 +160,39 @@ export function planInit(options: {
       junit: tests.junit ?? JUNIT,
     },
   };
+  const fresh = `# Settings of Forge. All keys: https://github.com/${FORGE_REPO}/blob/${commit}/docs/MVP.md#configuration\n${stringify(config, { lineWidth: 0 })}`;
+  let kept: string | undefined;
+  let problem: string | undefined;
+  try {
+    // An empty file has nothing to keep.
+    if (facts.config?.trim()) {
+      kept = updateConfig(facts.config, { commit, app: config.app, baseBranch });
+    }
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    problem = error.message;
+  }
+  const settings = kept ?? fresh;
+  // Its commands were chosen before, so what was found now is no advice for them.
+  const hasCommands = kept !== undefined && parse(facts.config ?? "")?.app !== undefined;
+  const restrictions = facts.restrictions?.replace(OWN_CHECK, `$1${commit}`);
   return {
     found: [manager.found, tests.found],
+    app: parseConfig(settings).app,
     files: [
       { path: INIT_PATHS.workflow, content: workflow(commit) },
-      {
-        path: INIT_PATHS.config,
-        content: `# Settings of Forge. All keys: https://github.com/${FORGE_REPO}/blob/${commit}/docs/MVP.md#configuration\n${stringify(config, { lineWidth: 0 })}`,
-      },
+      ...(problem ? [] : [{ path: INIT_PATHS.config, content: settings }]),
       { path: INIT_PATHS.story, content: story },
       ...(verify ? [{ path: VERIFY_WORKFLOW, content: verifyWorkflow(commit) }] : []),
+      ...(restrictions !== undefined && OWN_CHECK.test(restrictions)
+        ? [{ path: RESTRICTIONS_WORKFLOW, content: restrictions }]
+        : []),
     ],
     todo: [
       ...manager.todo,
-      ...tests.todo,
-      ...(checks.length > 0
+      ...(problem ? [`${problem}\n   Forge did not change this file.`] : []),
+      ...(hasCommands ? [] : tests.todo),
+      ...(checks.length > 0 && !hasCommands
         ? [
             `Try these once: ${checks.join(", ")}. Forge runs them after the tests of each story. Remove those from app.checks in forge.yml that fail now or need a secret, or the agent is paid to solve that.`,
           ]
@@ -433,9 +461,12 @@ jobs:
 `;
 }
 
+/** The version of Forge in the workflow for the restrictions. */
+const OWN_CHECK = new RegExp(`(${FORGE_REPO}/\\.github/workflows/check\\.yml@)[0-9a-f]{64}`);
+
 /** For a project with restrictions, so that they hold for the pull requests of people too. */
 export const restrictionsWorkflow = (commit: string) => ({
-  path: ".github/workflows/restrictions.yml",
+  path: RESTRICTIONS_WORKFLOW,
   content: `# Fails when a pull request breaks a restriction of forge.yml.
 name: Restrictions
 on:

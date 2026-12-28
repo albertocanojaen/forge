@@ -3,7 +3,7 @@ import { AGENT_GUIDE, type AgentGuide, MODELS_CHECKED } from "../core/agent-guid
 import { type Config, parseConfig, RUNTIMES } from "../core/config.js";
 import { type EditableConfig, editConfig, editModel } from "../core/edit-config.js";
 import { ExplainedError } from "../core/failure.js";
-import { INIT_PATHS, lineDiff, planInit } from "../core/init.js";
+import { INIT_PATHS, lineDiff, planInit, RESTRICTIONS_WORKFLOW } from "../core/init.js";
 import { type ModelAdvice, setupOf } from "../core/model-advice.js";
 import { findPackages, type PackageFacts, type PackageReader } from "../core/packages.js";
 import { type Api, NoAccessError } from "./api.js";
@@ -77,21 +77,27 @@ export async function readSetup(
     throw new ExplainedError(`.github in ${repo} is not a folder. Replace it and try again.`);
   }
   const read = (path: string) => readText(api, repo, base.sha, path);
+  const paths: string[] = [...Object.values(INIT_PATHS), RESTRICTIONS_WORKFLOW];
   const [packageJson = "", pnpmWorkspace, yarnLock, ...old] = await Promise.all([
     read("package.json"),
     names.includes("pnpm-workspace.yaml") ? read("pnpm-workspace.yaml") : undefined,
     // A very large one is not read, and then the command for newer versions is used.
     names.includes("yarn.lock") ? read("yarn.lock").catch(() => undefined) : undefined,
-    ...Object.values(INIT_PATHS).map(read),
+    ...paths.map(read),
   ]);
-  const before = new Map(Object.values(INIT_PATHS).map((path, i) => [path as string, old[i]]));
+  const before = new Map(paths.map((path, i) => [path, old[i]]));
   const reader = readerOf(api, repo, base.sha);
   const packages = await findPackages({ packageJson, pnpmWorkspace }, reader);
   const baseBranch = work === main ? undefined : work;
   let plan: ReturnType<typeof planInit>;
   try {
     const workflow = before.get(INIT_PATHS.workflow);
-    const facts = { packageJson, rootFiles: names, yarnLock, packages, workflow };
+    const config = before.get(INIT_PATHS.config);
+    const restrictions = before.get(RESTRICTIONS_WORKFLOW);
+    const facts = {
+      ...{ packageJson, rootFiles: names, yarnLock, packages },
+      ...{ workflow, config, restrictions },
+    };
     plan = planInit({ facts, baseBranch, ...own });
   } catch (error) {
     // Its messages are for people.
@@ -100,8 +106,9 @@ export async function readSetup(
   const files = plan.files.map(({ path, content }): SetupFile => {
     const text = before.get(path)?.replaceAll("\r\n", "\n");
     if (text === undefined) return { path, content, state: "new" };
-    if (text === content) return { path, content, state: "same" };
-    return { path, content, state: "different", diff: lineDiff(text, content) };
+    const next = content.replaceAll("\r\n", "\n");
+    if (text === next) return { path, content, state: "same" };
+    return { path, content, state: "different", diff: lineDiff(text, next) };
   });
   const todo = baseBranch
     ? [
@@ -109,9 +116,8 @@ export async function readSetup(
         ...plan.todo,
       ]
     : plan.todo;
-  const config = plan.files.find(({ path }) => path === INIT_PATHS.config)?.content;
-  const { app } = parseConfig(config);
-  return { base, defaultBranch: main, work, suggested, found: plan.found, app, files, todo };
+  const { found, app } = plan;
+  return { base, defaultBranch: main, work, suggested, found, app, files, todo };
 }
 
 const readerOf = (api: Api, repo: string, sha: string): PackageReader => ({

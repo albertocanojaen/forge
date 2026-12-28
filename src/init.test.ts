@@ -48,18 +48,21 @@ it("AC1 AC3 writes the three files without a question and ends with the steps", 
 });
 
 it("AC2 shows the difference and overwrites only after a yes", async () => {
-  writeFileSync(join(folder, "forge.yml"), "version: 1\nmine: true\n");
+  const story = paths[2] ?? "";
+  await run();
+  writeFileSync(join(folder, story), `mine\n${read(story)}`);
   const nobody = await run();
-  expect(nobody.output).toContain("-mine: true\n+app:");
+  expect(nobody.output).toContain("\n-mine\n");
   expect(nobody.output).toContain("run this in a terminal");
   await run(async () => false);
-  expect(read("forge.yml")).toContain("mine: true");
+  expect(read(story)).toContain("mine\n");
   await run(async () => true);
-  expect(read("forge.yml")).not.toContain("mine: true");
+  expect(read(story)).not.toContain("mine\n");
 });
 
 it("AC2 keeps a file that changed while the question was open", async () => {
-  writeFileSync(join(folder, "forge.yml"), "old");
+  await run();
+  writeFileSync(join(folder, "forge.yml"), "agent: { max_usd: 1 }\n");
   const { code, output } = await run(async () => {
     writeFileSync(join(folder, "forge.yml"), "newer");
     return true;
@@ -100,7 +103,7 @@ it("AC2 accepts Windows line ends, and says what to do when a file cannot be wri
   writeFileSync(join(folder, "forge.yml"), read("forge.yml").replaceAll("\n", "\r\n"));
   expect((await run()).output).toContain("Already right: forge.yml");
 
-  writeFileSync(join(folder, "forge.yml"), "old");
+  writeFileSync(join(folder, "forge.yml"), "agent: { max_usd: 1 }\n");
   const changed = await run(async () => {
     writeFileSync(join(folder, "forge.yml"), "new");
     return true;
@@ -168,4 +171,53 @@ it("AC1 of #248 writes the workflow that only verifies when a person asks, and k
   const later = "fedcba9876543210".repeat(4);
   await run(async () => true, ["--commit", later]);
   expect(read(path)).toContain(`verify.yml@${later}\n`);
+});
+
+const later = "fedcba9876543210".repeat(4);
+const update = (ask = async () => true) => run(ask, ["--commit", later]);
+
+it("AC1 of #352 keeps every setting and comment, and changes only the version", async () => {
+  await run();
+  const [first = "", ...rest] = read("forge.yml").split("\n");
+  const mine = `${rest.join("\n")}# Ours\nagent:   { max_usd: 1 } # low\nrestrictions:\n  - { id: a, rule: No blob/${commit}/docs/MVP.md }\n`;
+  writeFileSync(join(folder, "forge.yml"), `${first}\n${mine}`);
+  expect((await run()).output).toContain("Already right: forge.yml");
+
+  const { code, output } = await update();
+  expect(code).toBe(0);
+  expect(read("forge.yml")).toBe(`${first.replace(commit, later)}\n${mine}`);
+  expect(output).not.toContain("Try these once");
+});
+
+it("AC1 of #352 adds only the commands to a file without them", async () => {
+  writeFileSync(join(folder, "forge.yml"), "# Ours\nagent: { max_usd: 1 }\n");
+  await update();
+  expect(read("forge.yml")).toMatch(
+    /^# Ours\nagent: \{ max_usd: 1 \}\napp:\n {2}install: npm ci\n/,
+  );
+});
+
+it("AC2 of #352 gives the workflow for the restrictions the new version, and only there", async () => {
+  const path = ".github/workflows/restrictions.yml";
+  await run();
+  expect(existsSync(join(folder, path))).toBe(false);
+  const old = `# Ours\njobs:\n  a:\n    uses: albertocanojaen/forge/.github/workflows/check.yml@${commit}\n`;
+  writeFileSync(join(folder, path), old);
+  await update();
+  expect(read(path)).toBe(old.replace(commit, later));
+  // One of somebody else has the same name.
+  writeFileSync(join(folder, path), "on: push\n");
+  expect((await update()).output).not.toContain(path);
+  expect(read(path)).toBe("on: push\n");
+});
+
+it("AC3 of #352 says what is wrong in the settings, and does not replace them", async () => {
+  await run();
+  writeFileSync(join(folder, "forge.yml"), "agent: { max_usd: many }\n");
+  const { code, output } = await update();
+  expect(code).toBe(0);
+  expect(output).toMatch(/Still to do:\n1\. forge\.yml is not valid[\s\S]*max_usd/);
+  expect(output).toContain("Forge did not change this file");
+  expect(read("forge.yml")).toBe("agent: { max_usd: many }\n");
+  expect(read(paths[0] ?? "")).toContain(later);
 });

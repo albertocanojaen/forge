@@ -13,7 +13,14 @@ import {
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { INIT_PATHS, type InitPlan, lineDiff, planInit, VERIFY_WORKFLOW } from "./core/init.js";
+import {
+  INIT_PATHS,
+  type InitPlan,
+  lineDiff,
+  planInit,
+  RESTRICTIONS_WORKFLOW,
+  VERIFY_WORKFLOW,
+} from "./core/init.js";
 import { findPackages } from "./core/packages.js";
 import { readUntrustedFile } from "./report/untrusted-file.js";
 
@@ -48,7 +55,7 @@ export async function init(options: InitOptions): Promise<number> {
 
     for (const { path, content, old } of files) {
       // Git on Windows can change the line ends.
-      if (old?.replaceAll("\r\n", "\n") === content) {
+      if (old?.replaceAll("\r\n", "\n") === content.replaceAll("\r\n", "\n")) {
         log(`Already right: ${path}`);
         continue;
       }
@@ -131,6 +138,8 @@ async function planFor(folder: string, commit: string, wanted = false): Promise<
     yarnLock: readUntrustedFile(folder, "yarn.lock", MAX_LOCK_BYTES),
     packages,
     workflow: readTarget(folder, INIT_PATHS.workflow),
+    config: readTarget(folder, INIT_PATHS.config),
+    restrictions: readTarget(folder, RESTRICTIONS_WORKFLOW),
   };
   // A repo that has it gets the new version too.
   const verify = wanted || readTarget(folder, VERIFY_WORKFLOW) !== undefined;
