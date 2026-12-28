@@ -11,6 +11,8 @@ export type PushInput = {
   branch: string;
   base: { name: string; tip: string };
   patchFile: string;
+  /** When a run in CI started. Work that a person published from a computer after that stays. */
+  startedAt?: string | undefined;
   /** For work from the computer of a person: the number of its run there. */
   localRun?: number;
   /** What the branch must have now, or `null` for no branch. Without it, any tip is fine. */
@@ -24,13 +26,20 @@ export type PushInput = {
  * has then. The push never forces, so of two publishers only one can move the branch.
  */
 export function pushPatch(input: PushInput): string {
-  const { git, workItem, branch, base, patchFile, localRun, expected, onCommit } = input;
+  const { git, workItem, branch, base, patchFile, startedAt, localRun, expected, onCommit } = input;
   const { issue, baseSha } = workItem;
   const tip = git.remoteTip(branch);
   if (expected !== undefined && (tip ?? null) !== expected) throw movedError(branch);
   const push = (commit: string) => {
     onCommit?.(commit);
-    git.push(commit, branch);
+    try {
+      git.push(commit, branch);
+    } catch (error) {
+      const now = git.remoteTip(branch);
+      if (now === commit) return;
+      if (now === tip) throw error;
+      throw movedError(branch);
+    }
   };
   git.fetch(tip ? [baseSha, tip, base.tip] : [baseSha], { history: tip !== undefined });
   const { apply, check, refuseBroken } = createPatchRules(git, baseSha);
@@ -48,6 +57,11 @@ export function pushPatch(input: PushInput): string {
   if (!last) {
     throw new ExplainedError(
       `The branch \`${branch}\` exists, but Forge cannot find its own last commit there. Rename or delete the branch and run again.`,
+    );
+  }
+  if (startedAt && git.localRunOf(last.id) && git.dateOf(last.id) > Date.parse(startedAt)) {
+    throw new ExplainedError(
+      `A person published a local run of this story while this run worked, so nothing was pushed. Look at the pull request of \`${branch}\`. To replace that work, run again.`,
     );
   }
   // Where the branch is now on main. An older base would undo what the branch got from main.

@@ -242,6 +242,62 @@ it("AC4 of #246 says which commit the local evidence is about, and that it is no
   ]);
 });
 
+it("AC1 of #247 waits for a run in CI", async () => {
+  running = true;
+  const one = project.verified({ "a.txt": "ONE\n" });
+  expect((await publish(one.execution.run)).text).toContain("in CI works on this story now");
+  expect(tip()).toBeNull();
+});
+
+it("AC2 of #247 finds a pull request whose answer got lost, and opens no other one", async () => {
+  lost = "createPullRequest";
+  const one = project.verified({ "a.txt": "ONE\n" });
+  expect((await publish(one.execution.run)).code).toBe(1);
+  const pushed = tip();
+  expect(pulls).toHaveLength(1);
+  const again = await publish(one.execution.run);
+  expect(again.text).toContain("Pull request #40 is there.");
+  expect(again.code).toBe(0);
+  expect([pulls.length, comments.length, tip()]).toEqual([1, 0, pushed]);
+});
+
+it("AC2 of #247 goes on after a push whose answer got lost, without a second push", async () => {
+  before.createPullRequest = () => {
+    before = {};
+    throw new ExplainedError("The computer went off.");
+  };
+  const one = project.verified({ "a.txt": "ONE\n" });
+  expect((await publish(one.execution.run)).code).toBe(1);
+  const pushed = tip();
+  expect(pushed).not.toBeNull();
+  expect(entryOf(one.execution.run)?.publication).toEqual({ commit: pushed });
+  expect((await publish(one.execution.run)).code).toBe(0);
+  expect(tip()).toBe(pushed);
+  expect(git("rev-list", "--count", `${project.baseSha}..${BRANCH}`)).toBe("1");
+});
+
+it("AC2 of #247 does not open a pull request again that a person closed", async () => {
+  lost = "createPullRequest";
+  const one = project.verified({ "a.txt": "ONE\n" });
+  await publish(one.execution.run);
+  if (pulls[0]) pulls[0].open = false;
+  const again = await publish(one.execution.run);
+  expect(again.code).toBe(1);
+  expect(again.text).toContain("is closed or merged");
+  expect(pulls).toHaveLength(1);
+});
+
+it("AC3 of #247 keeps commits of a person that came after a lost answer", async () => {
+  lost = "createPullRequest";
+  const one = project.verified({ "a.txt": "ONE\n" });
+  await publish(one.execution.run);
+  const theirs = push();
+  const again = await publish(one.execution.run);
+  expect(again.code).toBe(1);
+  expect(again.text).toContain("commits that this run does not know");
+  expect(tip()).toBe(theirs);
+});
+
 it("adds a commit and one comment to the open pull request of earlier work", async () => {
   const first = project.verified({ "a.txt": "ONE\n" });
   await publish(first.execution.run);
