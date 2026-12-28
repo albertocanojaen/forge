@@ -20,6 +20,7 @@ import {
 } from "../core/plan.js";
 import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
+import type { Updater } from "../core/version.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { canWrite, type Decision, decide } from "../github/autopilot.js";
@@ -66,6 +67,8 @@ export type AppOptions = {
   own: Package;
   /** What `forge daemon` installed. */
   service: Service;
+  /** Looks for a newer Forge. */
+  updater: Updater;
   /** The agents that a person talks to on the page. */
   terminals: Terminals;
   projects: Projects;
@@ -260,6 +263,7 @@ export function createApp({
   api,
   own,
   service,
+  updater,
   terminals,
   projects,
   maker,
@@ -438,6 +442,28 @@ export function createApp({
   app.get("/:token/api/daemon", async (c) => {
     const state = await service.state();
     return c.json({ ...state, log: state.installed ? await service.log(200) : "" });
+  });
+  app.post("/:token/api/daemon/restart", async (c) => {
+    updater.requireQuiet();
+    await updater.restart();
+    return c.json({});
+  });
+  app.get("/:token/api/version", async (c) => c.json(await updater.look()));
+  let updating = false;
+  app.post("/:token/api/version", async (c) => {
+    const { version } = await bodyOf(c, z.strictObject({ version: z.string() }));
+    if (updating) throw new ExplainedError("An update runs already. Wait for its end.");
+    updating = true;
+    try {
+      // The page may be old, and only what it can show now may be installed.
+      if (version !== (await updater.newest())) {
+        throw new ExplainedError(`${version} is not the newest version any more. Look again.`);
+      }
+      await updater.update(version);
+      return c.json(await updater.look());
+    } finally {
+      updating = false;
+    }
   });
   for (const action of ["start", "stop"] as const) {
     app.post(`/:token/api/daemon/${action}`, async (c) => {

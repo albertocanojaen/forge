@@ -5,7 +5,16 @@ import { z } from "zod";
 import { stateOf } from "./core/execution.js";
 import { ExplainedError } from "./core/failure.js";
 import { INIT_PATHS } from "./core/init.js";
-import { compareVersions, isVersion, NPM_NAME, newestFor, notesUrl } from "./core/version.js";
+import {
+  compareVersions,
+  isVersion,
+  NPM_NAME,
+  newestFor,
+  notesUrl,
+  type ServiceVersion,
+  type Updater,
+  type VersionState,
+} from "./core/version.js";
 import { plain, type Run } from "./daemon/run.js";
 import { readRunning } from "./daemon/running.js";
 import type { Service } from "./daemon/service.js";
@@ -45,17 +54,9 @@ export type UpdaterOptions = {
   node?: string;
   wait?: (ms: number) => Promise<unknown>;
 };
-export type ServiceVersion = {
-  running: boolean;
-  /** `undefined` when it does not say it, so it is from before beta 5. */
-  version: string | undefined;
-  /** It runs, and not with the installed files. */
-  isOld: boolean;
-};
-export type Updater = ReturnType<typeof createUpdater>;
 
 /** Looks for a newer Forge, and puts it in the place of this one. */
-export function createUpdater(options: UpdaterOptions) {
+export function createUpdater(options: UpdaterOptions): Updater {
   const { run, service, data, folder = PACKAGE, node = process.execPath } = options;
   const { fetch: send = fetch, wait = sleep } = options;
   const own = join(dirname(node), "npm");
@@ -98,24 +99,52 @@ export function createUpdater(options: UpdaterOptions) {
     return { running, version, isOld: running && version !== installed() };
   }
 
+  /** The newest version, or `undefined` when this one is. Asks only npm, and tells it nothing. */
+  async function newest(): Promise<string | undefined> {
+    try {
+      const response = await send(TAGS, { signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) throw new Error(`the answer was ${response.status}`);
+      const tags = z.record(z.string(), z.string()).parse(await response.json());
+      return newestFor(installed(), tags);
+    } catch {
+      throw new ExplainedError(
+        "Forge could not ask npm for the newest version. Check the connection and try again.",
+      );
+    }
+  }
+
+  /** Lets the service go on with the installed files, and gives what runs then. */
+  async function restart(): Promise<ServiceVersion> {
+    await service.change("restart");
+    // It writes its version first. systemd starts one that stops at once again after half a
+    // minute, so this sees that too.
+    await wait(3_000);
+    return serviceVersion();
+  }
+
   return {
     installed,
+    restart,
+    newest,
+    /** For the page. What does not work is a part of the answer, so the rest still shows. */
+    async look(): Promise<VersionState> {
+      const state = { own: OWN_VERSION, installed: installed(), service: await serviceVersion() };
+      let version: string | undefined;
+      try {
+        version = await newest();
+        if (!version) return state;
+        await requireNpm();
+        requireQuiet();
+        return { ...state, newest: version, notes: notesUrl(version) };
+      } catch (error) {
+        if (!(error instanceof ExplainedError)) throw error;
+        const more = version && { newest: version, notes: notesUrl(version) };
+        return { ...state, ...more, problem: error.message };
+      }
+    },
     serviceVersion,
     requireNpm,
     requireQuiet,
-    /** The newest version, or `undefined` when this one is. Asks only npm, and tells it nothing. */
-    async newest(): Promise<string | undefined> {
-      try {
-        const response = await send(TAGS, { signal: AbortSignal.timeout(10_000) });
-        if (!response.ok) throw new Error(`the answer was ${response.status}`);
-        const tags = z.record(z.string(), z.string()).parse(await response.json());
-        return newestFor(installed(), tags);
-      } catch {
-        throw new ExplainedError(
-          "Forge could not ask npm for the newest version. Check the connection and try again.",
-        );
-      }
-    },
     /** Installs a version, and lets a service that runs go on with it. */
     async update(version: string): Promise<ServiceVersion> {
       if (!isVersion(version)) {
@@ -143,10 +172,7 @@ export function createUpdater(options: UpdaterOptions) {
         throw new ExplainedError(`npm did not install ${exact}: ${why}\n${rest}`);
       }
       if (!running) return serviceVersion();
-      await service.change("restart");
-      // One that stops at once is restarted by systemd after half a minute, so this sees it.
-      await wait(3_000);
-      const after = await serviceVersion();
+      const after = await restart();
       if (!after.running) {
         throw new ExplainedError(
           `Forge ${version} is installed, but its service does not run. See \`forge daemon logs\`. To go back, run \`${back}\`, or \`npm install --global ${NPM_NAME}@${before}\` and \`forge daemon install\`.`,

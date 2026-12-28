@@ -28,3 +28,38 @@ export function newestFor(current: string, tags: Record<string, string>): string
 
 export const notesUrl = (version: string) =>
   `https://github.com/albertocanojaen/forge/releases/tag/v${version}`;
+
+export type ServiceVersion = {
+  running: boolean;
+  /** `undefined` when it does not say it, so it is from before beta 5. */
+  version: string | undefined;
+  /** It runs, and not with the installed files. */
+  isOld: boolean;
+};
+
+export type VersionState = {
+  /** Of the process that answers. After an update it is older than the installed one. */
+  own: string;
+  installed: string;
+  service: ServiceVersion;
+  /** Only when there is a newer one. */
+  newest?: string;
+  notes?: string;
+  /** Why Forge cannot look or update now. */
+  problem?: string;
+};
+
+export type Updater = {
+  installed(): string;
+  newest(): Promise<string | undefined>;
+  look(): Promise<VersionState>;
+  serviceVersion(): Promise<ServiceVersion>;
+  /** Throws when npm did not install this Forge. */
+  requireNpm(): Promise<void>;
+  /** Throws while a local run works or waits. */
+  requireQuiet(): void;
+  /** Lets the service go on with the installed files. */
+  restart(): Promise<ServiceVersion>;
+  /** Installs a version, and lets a service that runs go on with it. */
+  update(version: string): Promise<ServiceVersion>;
+};

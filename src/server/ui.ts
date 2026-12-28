@@ -6,12 +6,15 @@ import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { newProjectPrompt } from "../core/plan.js";
 import { templatePrompt } from "../core/template-prompt.js";
+import type { Updater } from "../core/version.js";
 import { systemService } from "../daemon/daemon.js";
-import type { Service } from "../daemon/service.js";
+import { createRun } from "../daemon/run.js";
+import { type Service, userEnvironment } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
 import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
 import { EXAMPLE } from "../templates.js";
+import { createUpdater, UPDATE_MS } from "../update.js";
 import { createApp, type PageFiles } from "./app.js";
 import { ghToken } from "./login.js";
 import { createProjects, type ProjectOptions } from "./new-project.js";
@@ -44,6 +47,7 @@ export type UiOptions = {
   api?: Api;
   own?: Package;
   service?: Service;
+  updater?: Updater;
   terminals?: Terminals;
   /** Other ways to create projects, for tests. */
   projects?: Partial<ProjectOptions>;
@@ -94,7 +98,10 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       ...(options.templateUrl && { urlOf: options.templateUrl }),
     });
     const logs = options.sessions ?? { folder: sessionsFolder(process.env), repoOf: repoOfFolder };
+    const service = options.service ?? systemService(process.env);
+    const run = createRun(userEnvironment(process.env), UPDATE_MS);
     const app = createApp({
+      updater: options.updater ?? createUpdater({ run, service, data }),
       sessions: (repo, since) => readSessions(logs, repo, since),
       token,
       page,
@@ -104,7 +111,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       own,
       projects,
       maker,
-      service: options.service ?? systemService(process.env),
+      service,
       terminals,
       environment: options.environment ?? process.env,
       log,

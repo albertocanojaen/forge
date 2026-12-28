@@ -6,6 +6,7 @@ import { hasHarnessUpdate, useChecks } from "./health/checks.js";
 import { ADD_REPO, BACKGROUND, groupLink, NEW_GROUP, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
 import { isWorking, needsYou, STATES, useStories } from "./repo/state.js";
+import { useVersion } from "./version.js";
 
 type Props = {
   /** The part of the address after "#". */
@@ -31,6 +32,7 @@ export function AppSidebar({ path, repo: current }: Props) {
   const named = groups.data?.workspaces ?? [];
   const free = all.filter((repo) => !named.some((one) => has(one.repos, repo)));
   const error = repos.error ?? groups.error;
+  const newest = useVersion().data?.newest;
   const row = (repo: string, index: number) => (
     <RepoSpace
       key={repo}
@@ -47,7 +49,13 @@ export function AppSidebar({ path, repo: current }: Props) {
       computer={
         <Computer
           href={BACKGROUND}
-          state={repos.error ? "Forge has stopped" : `Online, port ${location.port}`}
+          state={
+            repos.error
+              ? "Forge has stopped"
+              : newest
+                ? `Update to ${newest}`
+                : `Online, port ${location.port}`
+          }
         />
       }
       theme={<ThemeMenu />}
