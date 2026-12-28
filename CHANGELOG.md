@@ -2,7 +2,13 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Not released yet
+## 0.1.0-beta.5
+
+Runs on your computer are new, and only the terminal has them. The page of `forge ui` shows the runs in CI.
+
+To update from an older version, run `npm install --global @albertocanojaen/forge@beta`, and then `forge daemon install` if you use the service. From this version on, `forge update` does both.
+
+Your workflows can stay as they are. Run `forge init` again in a repo to also record which tools CI tested with.
 
 ### New
 
