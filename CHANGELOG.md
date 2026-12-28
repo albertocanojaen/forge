@@ -19,6 +19,7 @@ To update from beta 5, run `forge update`. Then run `forge init` again in each r
 ### Corrected
 
 - **Only the tests of the story are proof.** Every story starts at AC1, so a test "AC1 …" of an older story could make a criterion look proven. Now a test counts only when its name is new in the story. Older tests still run, and one that fails still fails the run.
+- **One name for the key of GitHub.** New projects from a template use `GITHUB_MCP_TOKEN`, as the harness does. Projects that are there already keep `GITHUB_PERSONAL_ACCESS_TOKEN`.
 
 ## 0.1.0-beta.5
 
