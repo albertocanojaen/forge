@@ -7,6 +7,7 @@ What changed for people who use Forge, the newest first. The release takes its n
 ### New
 
 - **Connect Notion from the page.** In `forge ui`, the tab "Keys" of "Configuration" says if Codex and Claude Code on this computer are connected to Notion. "Connect" starts the login of that agent, which keeps it. Forge never sees it.
+- **See which bundles fit your repo.** The tab "Harness" shows the bundles for the packages of your repo first, with the package that Forge found. You still choose what to add. It needs version 0.12.0 of the harness or newer.
 
 ### Corrected
 

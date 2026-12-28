@@ -118,6 +118,70 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
       setPreview({ error: messageOf(error) });
     }
   };
+  const fitting = bundles.filter(({ fits }) => fits);
+  const others = bundles.filter(({ fits }) => !fits);
+  const listOf = (some: HarnessState["bundles"]) => (
+    <ul className="border-t border-ink">
+      {some.map(({ id, step, description, conflicts, mcps, fits }) => {
+        const on = Object.hasOwn(chosen, id);
+        const other = conflicts.find((one) => names.includes(one));
+        const servers = chosen[id]?.mcps ?? [];
+        return (
+          <li key={id} className="border-b border-line py-2.5">
+            <Tick
+              type="checkbox"
+              checked={on}
+              disabled={!on && other !== undefined}
+              onChange={() => {
+                const { [id]: _, ...rest } = chosen;
+                change(on ? rest : { ...rest, [id]: { mcps: [] } });
+              }}
+            >
+              <span>
+                <span className="font-[650]">{step}</span>{" "}
+                <span className="text-quiet">
+                  {description}
+                  {other && !on && `. Not together with ${other}`}
+                  {fits && (
+                    <>
+                      . Found <Code>{fits.name}</Code>
+                      {fits.folder && (
+                        <>
+                          {" "}
+                          in <Code>{fits.folder}</Code>
+                        </>
+                      )}
+                    </>
+                  )}
+                </span>
+              </span>
+            </Tick>
+            {on && mcps.length > 0 && (
+              <div className="pl-[26px]">
+                {mcps.map((mcp) => (
+                  <Tick
+                    key={mcp.id}
+                    type="checkbox"
+                    checked={servers.includes(mcp.id)}
+                    onChange={(event) =>
+                      change({
+                        ...chosen,
+                        [id]: { mcps: toggled(servers, mcp.id, event.target.checked) },
+                      })
+                    }
+                  >
+                    <span>
+                      With {mcp.id} <span className="text-quiet">{mcp.description}</span>
+                    </span>
+                  </Tick>
+                ))}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
     <div className="mt-7 grid gap-8">
       {installed && !installed.newest && (
@@ -143,57 +207,13 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
           ))}
         </div>
       </Group>
-      <Group title="Steps of the work">
-        <ul className="border-t border-ink">
-          {bundles.map(({ id, step, description, conflicts, mcps }) => {
-            const on = Object.hasOwn(chosen, id);
-            const other = conflicts.find((one) => names.includes(one));
-            const servers = chosen[id]?.mcps ?? [];
-            return (
-              <li key={id} className="border-b border-line py-2.5">
-                <Tick
-                  type="checkbox"
-                  checked={on}
-                  disabled={!on && other !== undefined}
-                  onChange={() => {
-                    const { [id]: _, ...rest } = chosen;
-                    change(on ? rest : { ...rest, [id]: { mcps: [] } });
-                  }}
-                >
-                  <span>
-                    <span className="font-[650]">{step}</span>{" "}
-                    <span className="text-quiet">
-                      {description}
-                      {other && !on && `. Not together with ${other}`}
-                    </span>
-                  </span>
-                </Tick>
-                {on && mcps.length > 0 && (
-                  <div className="pl-[26px]">
-                    {mcps.map((mcp) => (
-                      <Tick
-                        key={mcp.id}
-                        type="checkbox"
-                        checked={servers.includes(mcp.id)}
-                        onChange={(event) =>
-                          change({
-                            ...chosen,
-                            [id]: { mcps: toggled(servers, mcp.id, event.target.checked) },
-                          })
-                        }
-                      >
-                        <span>
-                          With {mcp.id} <span className="text-quiet">{mcp.description}</span>
-                        </span>
-                      </Tick>
-                    ))}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </Group>
+      {fitting.length > 0 && (
+        <Group title="For the packages of this repo">
+          <p className="mb-3 text-quiet">Nothing is added before you choose it.</p>
+          {listOf(fitting)}
+        </Group>
+      )}
+      <Group title={fitting.length > 0 ? "Others" : "Steps of the work"}>{listOf(others)}</Group>
       {levels.length > 0 && (
         <Group title="What the agents may cost">
           <div className="grid grid-cols-3 gap-4 @max-md:grid-cols-1">
