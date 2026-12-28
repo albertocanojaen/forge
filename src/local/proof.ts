@@ -15,6 +15,7 @@ import { readUntrustedFile } from "../report/untrusted-file.js";
 import { identityOf, loadCandidate } from "./candidate.js";
 import { type Lease, StaleLease } from "./journal.js";
 import { readStory, writeWhole } from "./record.js";
+import { watchLease } from "./recovery.js";
 import {
   digestOfFile,
   type Evidence,
@@ -129,16 +130,21 @@ export async function proveCandidate(
   input: Omit<VerifyInput, "execution"> & { lease: Lease },
 ): Promise<{ execution: Execution; proof: LocalProof }> {
   const { workspace, lease } = input;
+  const watch = watchLease(lease, input.signal);
   // A computer that went off in the middle of the tests leaves it like this.
   if (stateOf(lease.get()) === "verifying") lease.enter("candidate");
   lease.enter("verifying");
   let results: TestResults;
   try {
-    results = await verifyCandidate({ ...input, execution: lease.get() });
+    results = await verifyCandidate({
+      ...{ ...input, execution: lease.get(), signal: watch.signal, look: watch.look },
+    });
   } catch (error) {
     if (error instanceof StaleLease) throw error;
     lease.enter("candidate", input.signal?.aborted ? "You stopped the tests." : messageOf(error));
     throw error;
+  } finally {
+    watch.end();
   }
   const failed = failedStage(results);
   const { stage, reason } = failed ?? {};

@@ -13,7 +13,9 @@ export type Mode = (typeof MODES)[number];
 /** What can come after each state. Nothing comes after the last three. */
 const NEXT = {
   queued: ["implementing", "failed", "cancelled"],
-  implementing: ["candidate", "failed", "cancelled"],
+  implementing: ["candidate", "interrupted", "failed", "cancelled"],
+  /** Forge stopped while the agent worked. Nobody knows the cost, so only a person can go on. */
+  interrupted: ["failed", "cancelled"],
   /** There is a patch that Forge checked, and no test ran on it. */
   candidate: ["verifying", "failed", "cancelled"],
   /** Back to the patch when no test could run, because the tests cost nothing and can run again. */

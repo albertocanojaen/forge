@@ -18,7 +18,7 @@ import {
 import { loadCandidate } from "./candidate.js";
 import { installClaude } from "./claude-program.js";
 import { installImage } from "./image.js";
-import { type Entry, noRun, openJournal } from "./journal.js";
+import { type Entry, type Journal, noRun, openJournal } from "./journal.js";
 import { localKey } from "./local-agent.js";
 import { type PreviewOptions, preview } from "./preview.js";
 import { type LocalProof, localProof, proveCandidate } from "./proof.js";
@@ -31,6 +31,7 @@ import {
   requireAll,
   requireEnvironment,
 } from "./readiness.js";
+import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile } from "./recovery.js";
 import { missingCapability, missingText } from "./worker.js";
 import { workspaceOf } from "./workspace.js";
 
@@ -43,6 +44,9 @@ const USAGE = `Usage: forge local <command>
   preview OWNER/REPO NUMBER  Let the agent work on one story here. Run it in a clone of the repo
   verify RUN                 Run the tests of the project on the patch of a run. It costs nothing
   list                       Show the runs of this computer
+  cancel RUN                 Stop a run and its workers
+  retry RUN                  Let the agent work again after a stop in the middle. It costs money
+  clean                      Delete the files of runs that are older than ${KEPT_DAYS} days
   show RUN                   Show the patch of a run and what its tests prove
 `;
 
@@ -83,7 +87,19 @@ export async function local(options: LocalOptions): Promise<number> {
   const { log } = options;
   const [command = "", ...rest] = options.args;
   const commands: Record<string, (options: LocalOptions, args: string[]) => Promise<number>> = {
-    ...{ setup, check, allow, forbid, preview: previewStory, verify, list, show },
+    ...{
+      setup,
+      check,
+      allow,
+      forbid,
+      preview: previewStory,
+      verify,
+      list,
+      cancel,
+      retry,
+      clean,
+      show,
+    },
   };
   try {
     const action = Object.hasOwn(commands, command) ? commands[command] : undefined;
@@ -198,7 +214,7 @@ export function describe({ repo, workItem, baseBranch, config }: Admitted): stri
 }
 
 async function previewStory(options: LocalOptions, args: string[]): Promise<number> {
-  const { environment, folder, log, ask, signal, now = Date.now } = options;
+  const { environment, folder, log, ask } = options;
   const repo = repoIn(args[0]);
   const number = z.coerce.number().int().positive().safeParse(args[1]);
   if (!number.success || args.length !== 2) throw new UsageError();
@@ -226,11 +242,16 @@ async function previewStory(options: LocalOptions, args: string[]): Promise<numb
   const again = await recheck(story, { github, grants: list.grants() });
   if (!again.allowed) throw new ExplainedError(again.reason);
 
-  const journal = openJournal({ data, now });
+  const journal = await runsOf(options);
   const { agent } = story.config;
   const claimed = journal.claim({
     ...{ repository: repo, runtime: agent.runtime, workItem: story.workItem },
-    request: { clone: folder, baseBranch: story.baseBranch, textDigest: story.textDigest },
+    request: {
+      clone: folder,
+      baseBranch: story.baseBranch,
+      textDigest: story.textDigest,
+      by: "command",
+    },
     // The policy lets only an agent with a limit through.
     limit: "max_usd" in agent ? agent.max_usd : 0,
   });
@@ -239,12 +260,23 @@ async function previewStory(options: LocalOptions, args: string[]): Promise<numb
       `Run ${claimed.run} works on this story already, so no other one started. See it with \`forge local show ${claimed.run}\`.`,
     );
   }
-  const { lease } = claimed;
+  return workOn(options, { lease: claimed.lease, story, modelKey, source: folder });
+}
+
+/** Lets the agent work, and says what it left. */
+async function workOn(
+  options: LocalOptions,
+  work: Pick<PreviewOptions, "lease" | "story" | "modelKey" | "source">,
+): Promise<number> {
+  const { environment, log, signal, now } = options;
+  const { run, data } = parts(options);
+  const { lease } = work;
   log(`The agent works in run ${lease.run}. Stop it with Ctrl+C.`);
   let done: Awaited<ReturnType<typeof preview>>;
   try {
     done = await preview({
-      ...{ run, environment, data, source: folder, story, modelKey, signal, now, lease },
+      ...{ run, environment, data, signal, ...work },
+      ...(now && { now }),
       ...(options.agent && { agent: options.agent }),
     });
   } finally {
@@ -273,12 +305,22 @@ Your repo and GitHub are as they were. To look at the patch: git apply --stat ${
   return 0;
 }
 
+/** The journal, after a look at the runs that another process left in the middle. */
+async function runsOf(options: LocalOptions): Promise<Journal> {
+  const { run, data } = parts(options);
+  const journal = openJournal({ data, ...(options.now && { now: options.now }) });
+  for (const { execution, reason = "" } of await reconcile({ run, journal })) {
+    options.log(`Run ${execution.run}: ${plain(reason)}`);
+  }
+  return journal;
+}
+
 /** A run of this computer, by the number that `forge local preview` gave. */
-function findRun(options: LocalOptions, args: string[]) {
+async function findRun(options: LocalOptions, args: string[]) {
   const number = z.coerce.number().int().positive().safeParse(args[0]);
   if (!number.success || args.length !== 1) throw new UsageError();
   const { data } = parts(options);
-  const journal = openJournal({ data, ...(options.now && { now: options.now }) });
+  const journal = await runsOf(options);
   const entry = journal.read(number.data);
   if (!entry) throw noRun(number.data);
   const { execution } = entry;
@@ -287,7 +329,7 @@ function findRun(options: LocalOptions, args: string[]) {
 
 async function verify(options: LocalOptions, args: string[]): Promise<number> {
   const { environment, log, signal, now = Date.now } = options;
-  const { journal, workspace, execution } = findRun(options, args);
+  const { journal, workspace, execution } = await findRun(options, args);
   const state = stateOf(execution);
   if (state !== "candidate" && state !== "verifying") {
     throw new ExplainedError(
@@ -316,8 +358,12 @@ async function verify(options: LocalOptions, args: string[]): Promise<number> {
 }
 
 async function show(options: LocalOptions, args: string[]): Promise<number> {
-  const { workspace, execution, entry } = findRun(options, args);
+  const { workspace, execution, entry } = await findRun(options, args);
   const state = stateOf(execution);
+  if (!hasFiles(parts(options).data, execution)) {
+    options.log(`${lineOf(entry)}\n  Its files are deleted.`);
+    return 0;
+  }
   if (state === "verified") return showProof(options, execution, localProof(workspace, execution));
   options.log(lineOf(entry));
   if (state === "candidate") {
@@ -329,10 +375,63 @@ async function show(options: LocalOptions, args: string[]): Promise<number> {
   return 0;
 }
 
-async function list(options: LocalOptions, args: string[]): Promise<number> {
+async function cancel(options: LocalOptions, args: string[]): Promise<number> {
+  const { journal, execution } = await findRun(options, args);
+  const { run } = parts(options);
+  options.log(lineOf(await cancelRun({ run, journal, id: execution.run })));
+  return 0;
+}
+
+/** Only a person can say that the agent may cost money again. */
+async function retry(options: LocalOptions, args: string[]): Promise<number> {
+  const { environment, log, ask } = options;
+  const { journal, execution, entry } = await findRun(options, args);
+  const { run: id, repository, issue, baseSha } = execution;
+  const state = stateOf(execution);
+  if (state !== "interrupted") {
+    throw new ExplainedError(`Run ${id} is "${state}". Only a run that was interrupted can go on.`);
+  }
+  const { run, data, list } = parts(options);
+  requireAll(await checkComputer({ run, data, environment }));
+  const modelKey = localKey(environment);
+  const github = await (options.github ?? fromGitHub)(repository);
+  const admission = await admitLocal({ github, repo: repository, issue, grants: list.grants() });
+  if (!admission.allowed) throw new ExplainedError(admission.reason);
+  const { story } = admission;
+  const { textDigest, clone } = entry.request;
+  if (story.textDigest !== textDigest || story.workItem.baseSha !== baseSha) {
+    throw new ExplainedError(
+      `The issue or its branch changed after this run started. End it with \`forge local cancel ${id}\`, and start the story again.`,
+    );
+  }
+  log(describe(story));
+  const { limit } = entry.budget;
+  const question = `The first try may have cost up to $${limit}. Pay for another one, for at most $${limit} more?`;
+  if (!(await ask?.(question))) {
+    log(ask ? "Nothing started." : "Nothing started, because nobody can answer here.");
+    return 1;
+  }
+  const lease = journal.resume(id);
+  lease.again();
+  return workOn(options, { lease, story, modelKey, source: clone });
+}
+
+async function clean(options: LocalOptions, args: string[]): Promise<number> {
   if (args.length > 0) throw new UsageError();
   const { data } = parts(options);
-  const journal = openJournal({ data, ...(options.now && { now: options.now }) });
+  const now = (options.now ?? Date.now)();
+  const removed = cleanUp({ data, journal: await runsOf(options), now });
+  options.log(
+    removed.length > 0
+      ? `The files of these runs are gone: ${removed.join(", ")}`
+      : "Nothing to do.",
+  );
+  return 0;
+}
+
+async function list(options: LocalOptions, args: string[]): Promise<number> {
+  if (args.length > 0) throw new UsageError();
+  const journal = await runsOf(options);
   const runs = journal.runs();
   options.log(runs.length > 0 ? runs.map(lineOf).join("\n") : "There are no runs yet.");
   for (const file of journal.quarantined) {
