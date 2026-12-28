@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
+import { writeLocalNote } from "../core/local-note.js";
 import { createApi } from "./api.js";
-import { branchesOf, mergePull, openRelease, readMerges } from "./merges.js";
+import { blockerOf, branchesOf, mergePull, openRelease, readMerges } from "./merges.js";
 
 const node = (number: number, head: string, base: string, change: object = {}) => ({
   ...{ id: `P${number}`, number, title: `Pull ${number}`, isDraft: true, mergeable: "MERGEABLE" },
@@ -13,7 +14,7 @@ const rollup = (state?: string) => ({
   commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
 });
 
-function setUp(nodes: object[], files: object[] = [{}]) {
+function setUp(nodes: object[], files: object[] = [{}], runs?: object[]) {
   const writes: unknown[] = [];
   const api = createApi({
     token: async () => "t",
@@ -26,11 +27,14 @@ function setUp(nodes: object[], files: object[] = [{}]) {
           defaultBranchRef: { name: "develop" },
           main: { name: "main" },
           config: null,
+          verify: runs ? { __typename: "Blob" } : null,
           pullRequests: { nodes },
         };
         return Response.json({ data: { repository } });
       }
       if (method !== "GET") writes.push([method, path, input?.variables ?? input]);
+      if (path.includes("/forge-verify.yml/runs?")) return Response.json({ workflow_runs: runs });
+      if (path === "repos/o/r") return Response.json({ default_branch: "develop" });
       if (path.includes("/compare/")) return Response.json({ ahead_by: 3, files });
       if (path.endsWith("/merge")) return Response.json({ merged: true });
       return Response.json({ number: 9, html_url: "https://github.com/o/r/pull/9" });
@@ -106,4 +110,57 @@ it("finds the branches of a repo that Forge did not create", () => {
   });
   expect(branchesOf("main", undefined, true)).toEqual({ work: "main" });
   expect(branchesOf("develop", "not: valid", true)).toEqual({ work: "develop", release: "main" });
+});
+
+const note = writeLocalNote({
+  ...{ version: 1, run: 5, commit: "a".repeat(40) },
+  ...{ patch: "b".repeat(64), fingerprint: "c".repeat(64) },
+  criteria: [{ id: "AC1", status: "proven" }],
+});
+const runOf = (change: object = {}) => ({
+  ...{ id: 70, html_url: "https://github.com/o/r/actions/runs/70", head_branch: "develop" },
+  ...{ display_title: "Forge verify #1 sha1", status: "completed", conclusion: "success" },
+  ...change,
+});
+const local = node(1, "forge/issue-1", "develop", { body: `Made here.\n\n${note}` });
+
+it.each<[string, object[], string | undefined]>([
+  ["passed", [runOf()], undefined],
+  ["is missing", [], "did not test"],
+  ["still works", [runOf({ status: "in_progress", conclusion: null })], "still tests"],
+  ["failed", [runOf({ conclusion: "failure" })], "did not confirm"],
+  ["was cancelled", [runOf({ conclusion: "cancelled" })], "did not confirm"],
+  ["is about an old commit", [runOf({ display_title: "Forge verify #1 sha0" })], "did not test"],
+  ["is about another one", [runOf({ display_title: "Forge verify #11 sha1" })], "did not test"],
+  ["is of another branch", [runOf({ head_branch: "mine" })], "did not test"],
+  ["failed after a good one", [runOf({ conclusion: "failure" }), runOf()], "did not confirm"],
+])(
+  "AC2 of #249 offers the merge only after a good run in CI: the run %s",
+  async (_name, runs, why) => {
+    const { api, writes } = setUp([local], [], runs);
+    const [pull] = (await readMerges(api, "o/r")).pulls;
+    if (!pull) throw new Error("No pull request");
+    const seen = { number: 1, sha: "sha1", unchecked: true };
+    if (why) {
+      expect(blockerOf(pull)).toContain(why);
+      await expect(mergePull(api, "o/r", seen)).rejects.toThrow(why);
+      expect(writes).toEqual([]);
+    } else {
+      expect(blockerOf(pull)).toBeUndefined();
+      await mergePull(api, "o/r", seen);
+      expect(writes.length).toBeGreaterThan(0);
+    }
+  },
+);
+
+it("AC2 of #249 changes nothing for work of CI, or without the workflow", async () => {
+  const comment = { comments: { nodes: [{ body: note }] } };
+  for (const [pull, runs, expected] of [
+    [node(1, "forge/issue-1", "develop"), [], undefined],
+    [local, undefined, undefined],
+    [node(1, "forge/issue-1", "develop", comment), [], "missing"],
+  ] as const) {
+    const { api } = setUp([pull], [], runs && [...runs]);
+    expect((await readMerges(api, "o/r")).pulls[0]?.verification).toBe(expected);
+  }
 });

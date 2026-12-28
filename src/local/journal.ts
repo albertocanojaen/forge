@@ -60,7 +60,12 @@ const entrySchema = z.strictObject({
   }),
   /** What Forge sent to GitHub, written down before the answer, which can get lost. */
   publication: z
-    .strictObject({ commit: z.string(), pull: z.int().positive().optional() })
+    .strictObject({
+      commit: z.string(),
+      pull: z.int().positive().optional(),
+      /** The run in CI that tests this commit. */
+      verification: z.strictObject({ run: z.int().positive(), url: z.url() }).optional(),
+    })
     .optional(),
   /** Why it ended, in words of Forge. */
   reason: z.string().optional(),

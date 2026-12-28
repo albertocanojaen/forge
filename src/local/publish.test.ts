@@ -6,6 +6,7 @@ import { stateOf } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
 import { readLocalNote } from "../core/local-note.js";
 import { NoDraftsError } from "../github/api.js";
+import { isFor, type Verification } from "../github/verifications.js";
 import { openJournal } from "./journal.js";
 import { createProject } from "./local.fake.js";
 import type { PublishApi, PullRequest } from "./publish.js";
@@ -22,6 +23,9 @@ let pulls: (PullRequest & { title: string; draft: boolean })[];
 let comments: string[];
 let drafts: boolean;
 let running: boolean;
+let hybrid: boolean;
+/** The runs that verify, the newest first, with the commit of each one. */
+let verifications: (Verification & { commit: string })[];
 /** Something that happens on GitHub right before a call. */
 let before: Partial<Record<keyof PublishApi, () => void>>;
 /** The answer of this call gets lost, and what it did stays. */
@@ -42,6 +46,7 @@ beforeEach(async () => {
   remote = join(project.root, "remote.git");
   project.git("clone", "--quiet", "--bare", project.repo, remote);
   [pulls, comments, drafts, running, before, lost] = [[], [], true, false, {}, undefined];
+  [hybrid, verifications] = [false, []];
   expect((await project.forge(["allow", "o/r"])).code).toBe(0);
 });
 afterEach(() => project.remove());
@@ -57,6 +62,14 @@ const api: PublishApi = {
   comments: async () => comments,
   comment: async (_pull, body) => void comments.push(body),
   isRunning: async () => running,
+  canVerify: async () => hybrid,
+  startVerification: async (pull, commit) => {
+    const run = 70 + verifications.length;
+    const url = `https://github.com/o/r/actions/runs/${run}`;
+    const title = `Forge verify #${pull} ${commit}`;
+    verifications.unshift({ run, url, title, state: "running", commit });
+  },
+  verifications: async (pull, commit) => verifications.filter((one) => isFor(one, pull, commit)),
 };
 const watched = new Proxy(api, {
   get: (target, name: keyof PublishApi) =>
@@ -74,6 +87,7 @@ const watched = new Proxy(api, {
 const publish = (run: number, change: Parameters<typeof project.forge>[2] = {}) =>
   project.forge(["publish", String(run)], "", {
     publisher: async () => ({ api: watched, url: `file://${remote}`, token: "secret-token" }),
+    wait: async () => {},
     ...change,
   });
 const entryOf = (run: number) => openJournal({ data: project.data, now: Date.now }).read(run);
@@ -236,10 +250,8 @@ it("AC4 of #246 says which commit the local evidence is about, and that it is no
     ...{ commit: tip(), run: one.execution.run, patch: one.loaded.candidate.patch.sha256 },
     criteria: [{ id: "AC1", status: "proven" }],
   });
-  // Nothing in what publishes can start a workflow or say that a check passed.
-  expect(Object.keys(api).sort()).toEqual([
-    ...["comment", "comments", "createPullRequest", "isRunning", "pullRequests"],
-  ]);
+  // This repo has no workflow for it, so none started.
+  expect(verifications).toEqual([]);
 });
 
 it("AC1 of #247 waits for a run in CI", async () => {
@@ -308,4 +320,47 @@ it("adds a commit and one comment to the open pull request of earlier work", asy
   expect(git("show", `${BRANCH}:a.txt`)).toBe("one\ntwo\nthree");
   expect(pulls).toHaveLength(1);
   expect(comments.map((text) => readLocalNote(text)?.commit)).toEqual([tip()]);
+});
+
+it("AC1 of #249 asks CI to test exactly the published commit, and writes down its run", async () => {
+  hybrid = true;
+  const one = project.verified({ "a.txt": "ONE\n" });
+  const { code, text } = await publish(one.execution.run);
+  expect(code).toBe(0);
+  expect(text).toContain("CI tests this commit: https://github.com/o/r/actions/runs/70");
+  expect(verifications.map(({ commit }) => commit)).toEqual([tip()]);
+  expect(entryOf(one.execution.run)?.publication).toEqual({
+    ...{ commit: tip(), pull: 40 },
+    verification: { run: 70, url: "https://github.com/o/r/actions/runs/70" },
+  });
+  // The same command again starts nothing while that run works, or after it went well.
+  await publish(one.execution.run);
+  if (verifications[0]) verifications[0].state = "passed";
+  await publish(one.execution.run);
+  expect([verifications.length, pulls.length]).toEqual([1, 1]);
+  // After a bad end it can be worth another try.
+  if (verifications[0]) verifications[0].state = "failed";
+  await publish(one.execution.run);
+  expect(entryOf(one.execution.run)?.publication?.verification?.run).toBe(71);
+});
+
+it("AC1 of #249 finds the run of a request whose answer got lost, and keeps the pull request", async () => {
+  [hybrid, lost] = [true, "startVerification"];
+  const one = project.verified({ "a.txt": "ONE\n" });
+  const first = await publish(one.execution.run);
+  expect(first.code).toBe(1);
+  expect(first.text).toContain("The pull request is there, but CI may not test it.");
+  expect(first.text).toContain(`forge local publish ${one.execution.run}`);
+  expect((await publish(one.execution.run)).code).toBe(0);
+  expect(verifications).toHaveLength(1);
+});
+
+it("AC1 of #249 asks nothing for a pull request that has newer commits", async () => {
+  const one = project.verified({ "a.txt": "ONE\n" });
+  await publish(one.execution.run);
+  hybrid = true;
+  if (pulls[0]) pulls[0].head = push() ?? "";
+  const again = await publish(one.execution.run);
+  expect(again.text).toContain("has newer commits");
+  expect(verifications).toEqual([]);
 });

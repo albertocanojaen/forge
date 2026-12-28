@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { mergeCosts, readCosts } from "../core/cost.js";
 import { ExplainedError } from "../core/failure.js";
+import { readLocalNote } from "../core/local-note.js";
 import { mergeRecords, readRecords } from "../core/run-record.js";
 import { SCREENSHOTS_FILE, screenshotsSchema } from "../core/screenshots.js";
 import {
@@ -74,13 +75,27 @@ export async function concludeJob(options: ConcludeOptions): Promise<number> {
       testResultsSchema,
     ) ?? { problem: "bad_results" };
 
-    const own = (await github.listComments(number)).filter(({ author }) => author === FORGE_AUTHOR);
+    const [comments, pull] = await Promise.all([
+      github.listComments(number),
+      github.pullRequest(number),
+    ]);
+    const { sha: head } = pull.head;
+    const own = comments.filter(({ author }) => author === FORGE_AUTHOR);
     const old = own.find(({ body }) => body.trimEnd().endsWith(PROOF_MARKER));
+    if (head !== commit && old?.body.includes(`\nTested commit: ${head}\n`)) {
+      // Somebody ran an old run again.
+      throw new ExplainedError(`The comment is about ${head}, which is newer. It stays.`);
+    }
+    const notes = [pull.body, ...comments.map(({ body }) => body)].flatMap(
+      (text) => readLocalNote(text) ?? [],
+    );
+    const local = notes.findLast((one) => one.commit === commit) ?? notes.at(-1);
     const costs = mergeCosts(old ? readCosts(old.body) : []);
     const page = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
     const link = (id: string | undefined) => id && `${page}/artifacts/${id}`;
     const body = proofComment({
       ...{ criteria: workItem.criteria, results, commit, run: undefined, verifyOnly: true },
+      ...(local && { sources: { local, head } }),
       screenshots: read(join("verify", SCREENSHOTS_FILE), MAX_LIST_BYTES, screenshotsSchema),
       runUrl: `${page}/attempts/${env.GITHUB_RUN_ATTEMPT}`,
       resultsUrl: link(env.FORGE_RESULTS),
@@ -90,10 +105,9 @@ export async function concludeJob(options: ConcludeOptions): Promise<number> {
     });
     await (old ? github.updateComment(old.id, body) : github.comment(number, body));
 
-    const { head, open } = await github.pullRequest(number);
     const problem =
       failedStage(results)?.reason ??
-      (open && head.sha === commit ? undefined : `#${number} has another newest commit now.`);
+      (pull.open && head === commit ? undefined : `#${number} has another newest commit now.`);
     log(problem ? `Not verified: ${problem}` : `Commit ${commit} of #${number} is verified.`);
     return problem ? 1 : 0;
   } catch (error) {

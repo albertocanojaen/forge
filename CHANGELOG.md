@@ -11,6 +11,7 @@ What changed for people who use Forge, the newest first. The release takes its n
 - **Close the terminal and come back later.** `forge local queue OWNER/REPO NUMBER` gives an approved story to the service of `forge daemon`, which makes the patch and runs the tests. It works on one story at a time and looks at the issue and your permission again before the agent starts. `forge local list`, `show` and `cancel` work from any terminal. After a restart of WSL no agent starts again by itself: `forge local retry RUN` asks you first.
 - **Publish it when you read it.** `forge local publish RUN` opens a draft pull request with the patch that you said yes to. It names the commit and says that the evidence is from your computer, not from CI. It never replaces commits of a person or of a run in CI.
 - **Let CI test a pull request without an agent.** `forge init --verify` adds a small workflow for it. It has no key, it takes the commands from the base branch, and it runs only for the newest commit of a pull request of Forge.
+- **Both sources in one comment.** In a repo with that workflow, `forge local publish` starts it, and the comment says where your computer and CI do not agree. `forge ui` offers the merge only when CI went well for the newest commit.
 - **See first if it can work.** `forge local check OWNER/REPO` says what is missing on this computer or in the repo, before a story costs money.
 
 ## 0.1.0-beta.4
