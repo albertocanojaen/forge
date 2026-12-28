@@ -62,7 +62,7 @@ Made by Forge. Review it like any other pull request.
 
 **Tests failed:** 1 failed, 0 passed, 0 skipped.
 
-**Time of the agent:** 0 min 0 s. **Estimated cost:** unknown.
+**Time of the agent:** <time>. **Estimated cost:** unknown.
 
 Tested commit: <commit 4>
 

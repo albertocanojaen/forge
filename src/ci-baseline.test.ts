@@ -21,7 +21,7 @@ function stable(text: string): string {
       return `<commit ${seen.indexOf(id) + 1}>`;
     })
     .replace(/("(?:durationMs|ms)\\?": ?)\d+/g, "$1<time>")
-    .replace(/(\*\*Duration:\*\* )[^\n\\]+/g, "$1<time>");
+    .replace(/(\*\*Time of the agent:\*\* )\d+ min \d+ s/g, "$1<time>");
 }
 
 const CASES: [name: string, scenario: Scenario, outcomes: string[] | undefined][] = [
