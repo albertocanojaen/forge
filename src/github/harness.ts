@@ -24,7 +24,7 @@ import {
   todoOf,
   writeHarness,
 } from "../core/harness.js";
-import { usedPackages } from "../core/packages.js";
+import { fitOf, type PackageFit, usedPackages } from "../core/packages.js";
 import { type Api, NoAccessError } from "./api.js";
 import { type Base, listFolder, openPull, readBase, readText, readTexts } from "./repo-files.js";
 import { packagesAt, readSettings } from "./setup.js";
@@ -87,7 +87,7 @@ export type HarnessState = {
   > & {
     agents: Partial<Record<Environment, AgentSetup[]>>;
     /** The package of this repo that it is for, and the folder that names it. */
-    fits?: { name: string; folder: string } | undefined;
+    fits?: PackageFit | undefined;
   })[];
 };
 
@@ -150,10 +150,7 @@ export async function readHarness(api: Api, repo: string, from?: string): Promis
     bundles: index.bundles.map(({ packages, environments, ...bundle }) => ({
       ...{ id: bundle.id, step: bundle.step, description: bundle.description },
       ...{ conflicts: bundle.conflicts, mcps: bundle.mcps },
-      fits: packages.flatMap((name) => {
-        const folder = used.get(name);
-        return folder === undefined ? [] : [{ name, folder }];
-      })[0],
+      fits: fitOf(packages, used),
       agents: Object.fromEntries(
         Object.entries(environments).map(([name, { agents }]) => [name, agents]),
       ),

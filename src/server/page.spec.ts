@@ -55,6 +55,8 @@ let github: {
   patched?: { title: string; body: string };
 };
 let shop: ReturnType<typeof fakeRepo>;
+/** The harness of Forge, only in a test that has one. */
+let harness: ReturnType<typeof fakeRepo> | undefined;
 /** The open issues of the milestone. */
 let strangers: object[];
 /** What the repo has. A person can merge something while the page is open. */
@@ -121,6 +123,8 @@ const proof = proofComment({
 });
 
 const answer: typeof fetch = async (address, init) => {
+  if (harness && `${address} ${init?.body ?? ""}`.includes("forge-harness"))
+    return harness.send(address, init);
   if (github.sha && String(address).includes("/git/ref/")) {
     return Response.json({ object: { sha: github.sha } });
   }
@@ -330,6 +334,7 @@ test.beforeEach(async () => {
     "package.json": '{ "scripts": { "test": "vitest run" } }',
     "forge.yml": "agent: { max_usd: 2 }\n",
   };
+  harness = undefined;
   shop = fakeRepo(files, {
     pulls: [],
     "actions/secrets": { secrets: [] },
@@ -1165,12 +1170,12 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   const unit = unitText({ node: "/node", cli: "/cli.js", environment: {} });
   writeFileSync(join(folder, "forge.service"), unit);
   await page.reload();
-  await expect(page.getByRole("status")).toHaveText("Runningsince today");
+  await expect(page.getByRole("main").getByRole("status")).toHaveText("Runningsince today");
   await expect(page.getByRole("main").locator("pre")).toHaveText("o/shop #1 <b>is running</b>");
   await page.getByRole("button", { name: "Stop" }).click();
-  await expect(page.getByRole("status")).toContainText("Stopped");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Stopped");
   await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByRole("status")).toContainText("Running");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Running");
 });
 
 test("AC1 AC2 AC3 of #332 updates Forge after a second click, and says what still runs the old one", async ({
@@ -1516,6 +1521,26 @@ test("AC1 to AC4 of #115 plan a project and create it only after a yes", async (
   await expect(page.getByRole("navigation").getByTitle("ann/tea-shop")).toBeVisible();
   await page.getByRole("link", { name: "ann/tea-shop", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Files of Forge" })).toBeVisible();
+});
+
+test("AC1 of #346 selects the bundles for a new project, and creates it with those that stay", async ({
+  page,
+}) => {
+  const remote = join(folder, "remote.git");
+  execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
+  harness = fakeRepo(fakeCatalog({ packages: ["react"] }));
+  await page.goto(`${url}#/new/project`);
+  await step(page, "Plan").click();
+  await checkPlan(page, NEW_PLAN);
+  await step(page, "Create").click();
+  const bundle = page.getByRole("checkbox", { name: "Build Build a story. For react" });
+  await expect(bundle).toBeChecked();
+  await bundle.uncheck();
+  await bundle.check();
+  await page.getByRole("button", { name: "Create ann/tea-shop" }).click();
+  await expect(page.getByRole("status").last()).toContainText("ann/tea-shop is ready");
+  const files = execFileSync("git", ["-C", remote, "ls-tree", "-r", "--name-only", "main"]);
+  expect(String(files)).toContain(".forge/harness.yml");
 });
 
 test("AC5 of #115 shows what went wrong, and tries again", async ({ page }) => {

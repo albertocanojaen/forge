@@ -16,7 +16,7 @@ import {
   parsePlan,
 } from "../core/plan.js";
 import type { Restriction } from "../core/restrictions.js";
-import { mcpOf, restrictionsOf, withNeeds } from "../core/template.js";
+import { compose, mcpOf, restrictionsOf, withNeeds } from "../core/template.js";
 import type { Api } from "../github/api.js";
 import {
   createLabels,
@@ -34,6 +34,12 @@ import type { Package } from "../github/setup.js";
 import { scaffold } from "../scaffold.js";
 import type { OwnTemplate } from "../templates.js";
 import type { OwnTemplates } from "./own-templates.js";
+import {
+  addBundles,
+  type BundleChoice,
+  type SuggestedBundle,
+  suggestBundles,
+} from "./project-bundles.js";
 import type { RepoList } from "./repo-list.js";
 
 /** What stays on disk, so that another try goes on where the last one stopped. */
@@ -60,6 +66,8 @@ export type ReviewedRepo = {
   restrictions: Restriction[];
   /** Those that the plan chose. */
   mcp: McpServer[];
+  /** Those of the harness for the packages of this repo. A person can leave some out. */
+  bundles: SuggestedBundle[];
 };
 export type ProjectReview = {
   /** Of the repo, or of the workspace when there are several. */
@@ -68,6 +76,8 @@ export type ProjectReview = {
   owners: string[];
   repos: ReviewedRepo[];
   decisions: Plan["decisions"];
+  /** The commit of the harness. Without one, GitHub could not give it. */
+  harness?: string | undefined;
   stories: (ReviewedStory & { repo?: string | undefined })[];
 };
 export type ProjectJob = {
@@ -85,6 +95,7 @@ export type ProjectRequest = {
   private: boolean;
   /** The draft that it is from. */
   plan?: number;
+  bundles?: BundleChoice | undefined;
 };
 
 const NO_RULES =
@@ -134,12 +145,13 @@ export function createProjects(options: ProjectOptions) {
   }
 
   /** The work for one repo, in steps that can each be done again. */
-  function workOn(owner: string, plan: Plan, project: NewRepo) {
+  function workOn(owner: string, plan: Plan, project: NewRepo, chosen?: BundleChoice) {
     const repo = `${owner}/${project.name}`;
     const folder = join(root, ...repo.toLowerCase().split("/"));
     const app = join(folder, project.name);
     const file = join(folder, "state.json");
     const { from } = templates.choice(project.template);
+    const picked = chosen?.repos[project.name] ?? [];
     const source = createHash("sha256")
       .update(
         JSON.stringify([
@@ -150,6 +162,7 @@ export function createProjects(options: ProjectOptions) {
           plan.restrictions,
           plan.product,
           own,
+          ...(chosen && picked.length > 0 ? [chosen.commit, picked] : []),
         ]),
       )
       .digest("hex");
@@ -179,6 +192,10 @@ export function createProjects(options: ProjectOptions) {
         if (saved.pushed || same) return;
         const template = templates.read(project.template);
         await make({ parent: folder, plan: { ...plan, project }, template, own, onStep });
+        if (chosen && picked.length > 0) {
+          onStep("Adding the bundles of the harness");
+          await addBundles(api, app, chosen.commit, picked);
+        }
         save({ commit: await firstCommit(app, person), source });
       },
       async publish(person: Person, hidden: boolean, onStep: (step: string) => void) {
@@ -213,10 +230,10 @@ export function createProjects(options: ProjectOptions) {
   async function create(
     job: ProjectJob,
     { plan, name, all }: Checked,
-    { private: hidden, plan: draft }: ProjectRequest,
+    { private: hidden, plan: draft, bundles }: ProjectRequest,
   ) {
     const onStep = (step: string) => void job.steps.push(step);
-    const works = all.map((project) => workOn(job.owner, plan, project));
+    const works = all.map((project) => workOn(job.owner, plan, project, bundles));
 
     onStep("Looking at GitHub");
     const person = await readPerson(api);
@@ -255,10 +272,21 @@ export function createProjects(options: ProjectOptions) {
     /** What would be created. Only reads. */
     async review(text: string): Promise<ProjectReview> {
       const { plan, name, all } = read(text);
+      const [owners, harness] = await Promise.all([
+        readOwners(api),
+        suggestBundles(
+          api,
+          all.map(({ name, template, parts }) => ({
+            name,
+            files: () => compose(templates.read(template), parts, name),
+          })),
+        ),
+      ]);
       return {
         name,
         brief: plan.brief,
-        owners: await readOwners(api),
+        owners,
+        harness: harness?.commit,
         repos: all.map((project) => {
           const { manifest, from } = templates.choice(project.template);
           return {
@@ -272,6 +300,7 @@ export function createProjects(options: ProjectOptions) {
             commands: manifest.commands,
             restrictions: restrictionsOf(manifest, project.parts, addedTo(plan, project.name)),
             mcp: mcpOf(manifest, project.parts, project.mcp),
+            bundles: harness?.of.get(project.name) ?? [],
           };
         }),
         decisions: plan.decisions,

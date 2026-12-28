@@ -219,6 +219,12 @@ const projectSchema = z.strictObject({
   private: z.boolean(),
   /** Which of the drafts it is from. */
   plan: z.int().positive().default(1),
+  bundles: z
+    .strictObject({
+      commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+      repos: z.record(z.string(), z.array(z.string())),
+    })
+    .optional(),
 });
 const templateSchema = z.strictObject({
   id: z.string().regex(/^[0-9a-f]{64}$/),
