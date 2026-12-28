@@ -20,6 +20,7 @@ import {
 } from "../core/plan.js";
 import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
+import type { Updater } from "../core/version.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import { canWrite, type Decision, decide } from "../github/autopilot.js";
@@ -47,7 +48,6 @@ import {
 import { openSpec } from "../github/spec.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
-import type { Updater } from "../update.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
 import type { TemplateMaker } from "./template-maker.js";

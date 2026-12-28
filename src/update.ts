@@ -12,6 +12,7 @@ import {
   newestFor,
   notesUrl,
   type ServiceVersion,
+  type Updater,
   type VersionState,
 } from "./core/version.js";
 import { plain, type Run } from "./daemon/run.js";
@@ -53,10 +54,9 @@ export type UpdaterOptions = {
   node?: string;
   wait?: (ms: number) => Promise<unknown>;
 };
-export type Updater = ReturnType<typeof createUpdater>;
 
 /** Looks for a newer Forge, and puts it in the place of this one. */
-export function createUpdater(options: UpdaterOptions) {
+export function createUpdater(options: UpdaterOptions): Updater {
   const { run, service, data, folder = PACKAGE, node = process.execPath } = options;
   const { fetch: send = fetch, wait = sleep } = options;
   const own = join(dirname(node), "npm");

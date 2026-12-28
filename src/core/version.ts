@@ -48,3 +48,18 @@ export type VersionState = {
   /** Why Forge cannot look or update now. */
   problem?: string;
 };
+
+export type Updater = {
+  installed(): string;
+  newest(): Promise<string | undefined>;
+  look(): Promise<VersionState>;
+  serviceVersion(): Promise<ServiceVersion>;
+  /** Throws when npm did not install this Forge. */
+  requireNpm(): Promise<void>;
+  /** Throws while a local run works or waits. */
+  requireQuiet(): void;
+  /** Lets the service go on with the installed files. */
+  restart(): Promise<ServiceVersion>;
+  /** Installs a version, and lets a service that runs go on with it. */
+  update(version: string): Promise<ServiceVersion>;
+};

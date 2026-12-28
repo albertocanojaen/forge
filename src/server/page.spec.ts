@@ -11,13 +11,12 @@ import { writeCosts } from "../core/cost.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { fakeCatalog } from "../core/harness.fake.js";
 import { type RunRecord, writeRecords } from "../core/run-record.js";
-import type { VersionState } from "../core/version.js";
+import type { Updater, VersionState } from "../core/version.js";
 import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
 import { proofComment } from "../report/proof-comment.js";
-import type { Updater } from "../update.js";
 import { startUi } from "./ui.js";
 
 const web = "https://github.com/o/shop";
