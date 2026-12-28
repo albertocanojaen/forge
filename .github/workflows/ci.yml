@@ -101,6 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2 # the first parent is the base branch
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -118,9 +119,22 @@ jobs:
         working-directory: ${{ runner.temp }}/try/try-it
         env:
           DATABASE_URL: postgresql://app:app@localhost:5432/app
+      # The two tests with a real server take 6 minutes, so a pull request runs them only when it can
+      # break them. When nobody can tell, they run.
+      - id: server
+        if: matrix.choice == 'product web worker storage login mobile'
+        run: |
+          needed=true
+          if [ "$EVENT" = pull_request ]; then
+            needed="$(node scripts/needs-server-tests.mjs HEAD^1)" || needed=true
+          fi
+          echo "Server tests needed: $needed"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
       # The real images, a release, a broken release and a backup. This computer is the server.
-      - if: matrix.choice == 'product web worker storage login mobile'
+      - if: matrix.choice == 'product web worker storage login mobile' && steps.server.outputs.needed != 'false'
         run: scripts/try-deploy.sh "$RUNNER_TEMP/try/try-it" "$RUNNER_TEMP/server"
       # Then it becomes a real one, with both environments and a login over SSH.
-      - if: matrix.choice == 'product web worker storage login mobile'
+      - if: matrix.choice == 'product web worker storage login mobile' && steps.server.outputs.needed != 'false'
         run: scripts/try-server.sh "$RUNNER_TEMP/try/try-it"
