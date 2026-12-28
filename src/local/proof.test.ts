@@ -2,13 +2,12 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { matchCriteria } from "../core/criteria.js";
-import { stateOf } from "../core/execution.js";
 import type { TestResults } from "../core/test-report.js";
 import { PROOF_MARKER, proofComment } from "../report/proof-comment.js";
 import { local } from "./command.js";
+import { openJournal } from "./journal.js";
 import { canRun, createProject, run } from "./local.fake.js";
 import { localProof, proveCandidate, readEvidence } from "./proof.js";
-import { readExecution } from "./record.js";
 import { digestOfFile, evidenceFolder } from "./verify.js";
 
 const criteria =
@@ -28,10 +27,10 @@ process.exit(1);`,
 };
 
 let project: ReturnType<typeof createProject>;
-let one: ReturnType<typeof project.candidate>;
+let one: ReturnType<typeof project.previewed>;
 beforeEach(() => {
   project = createProject(base);
-  one = project.candidate({ "a.txt": "a" }, criteria);
+  one = project.previewed({ "a.txt": "a" }, criteria);
 });
 afterEach(() => project.remove());
 
@@ -40,17 +39,8 @@ const prove = () =>
     ...{ run, environment: process.env, data: project.data, ...one },
     ...{ log: () => {}, now: () => Date.parse("2026-12-28T10:00:00Z") },
   });
-/** Up to the patch, as `forge local preview` leaves it. */
-async function reach() {
-  const { createRecorder } = await import("./record.js");
-  const { enter } = createRecorder(one.workspace, one.execution, () => 0);
-  enter("implementing");
-  one.execution = enter("candidate");
-}
-
 describe.skipIf(!canRun)("after real tests", () => {
   beforeEach(async () => {
-    await reach();
     one.execution = (await prove()).execution;
   });
 
@@ -160,8 +150,9 @@ describe.skipIf(!canRun)("after real tests", () => {
 
 describe.skipIf(!canRun)("the command", () => {
   it("runs the tests again after an install that failed, and not after tests that ran", async () => {
-    one = project.candidate({ "install.cjs": "process.exit(1)" }, criteria);
-    await reach();
+    one.lease.release();
+    one = project.previewed({ "install.cjs": "process.exit(1)" }, criteria);
+    one.lease.release();
     const forge = async (...args: string[]) => {
       const lines: string[] = [];
       const code = await local({
@@ -174,8 +165,8 @@ describe.skipIf(!canRun)("the command", () => {
     expect((await forge("show", id)).text).toContain(`forge local verify ${id}`);
     const first = await forge("verify", id);
     expect(first).toMatchObject({ code: 1, text: expect.stringContaining('Stage "install"') });
-    expect(stateOf(readExecution(one.workspace))).toBe("candidate");
+    expect(openJournal({ data: project.data }).state(one.execution.run)).toBe("candidate");
     expect((await forge("verify", id)).text).toContain('Stage "install"');
-    expect((await forge("show", "123")).text).toContain("There is no record of this run");
+    expect((await forge("show", "123")).text).toContain("There is no run 123 on this computer");
   }, 30_000);
 });

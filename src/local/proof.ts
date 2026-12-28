@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
 import { fingerprintOf } from "../core/environment.js";
 import { type Execution, stateOf } from "../core/execution.js";
+import { ExplainedError } from "../core/failure.js";
 import { SCREENSHOTS_FILE, type Screenshots, screenshotsSchema } from "../core/screenshots.js";
 import {
   MAX_RESULTS_BYTES,
@@ -12,7 +13,8 @@ import {
 import { proofComment } from "../report/proof-comment.js";
 import { readUntrustedFile } from "../report/untrusted-file.js";
 import { identityOf, loadCandidate } from "./candidate.js";
-import { createRecorder, readStory, writeWhole } from "./record.js";
+import { type Lease, StaleLease } from "./journal.js";
+import { readStory, writeWhole } from "./record.js";
 import {
   digestOfFile,
   type Evidence,
@@ -124,21 +126,27 @@ export function localProof(workspace: Workspace, execution: Execution): LocalPro
  * was, because the tests cost nothing and can run again.
  */
 export async function proveCandidate(
-  input: Omit<VerifyInput, "now"> & { now: () => number },
+  input: Omit<VerifyInput, "execution"> & { lease: Lease },
 ): Promise<{ execution: Execution; proof: LocalProof }> {
-  const { workspace, now } = input;
-  const { get, enter } = createRecorder(workspace, input.execution, now);
+  const { workspace, lease } = input;
   // A computer that went off in the middle of the tests leaves it like this.
-  if (stateOf(get()) === "verifying") enter("candidate");
-  enter("verifying");
+  if (stateOf(lease.get()) === "verifying") lease.enter("candidate");
+  lease.enter("verifying");
   let results: TestResults;
   try {
-    results = await verifyCandidate({ ...input, execution: get() });
+    results = await verifyCandidate({ ...input, execution: lease.get() });
   } catch (error) {
-    enter("candidate");
+    if (error instanceof StaleLease) throw error;
+    lease.enter("candidate", input.signal?.aborted ? "You stopped the tests." : messageOf(error));
     throw error;
   }
-  const ran = "report" in results || failedStage(results)?.stage !== "install";
-  enter(ran ? "verified" : "candidate");
-  return { execution: get(), proof: localProof(workspace, get()) };
+  const failed = failedStage(results);
+  const { stage, reason } = failed ?? {};
+  // The proof comes first, so a run that is "verified" always has one.
+  const proof = localProof(workspace, lease.get());
+  lease.enter(stage === "install" ? "candidate" : "verified", reason);
+  return { execution: lease.get(), proof };
 }
+
+const messageOf = (error: unknown) =>
+  error instanceof ExplainedError ? error.message : "Forge had an error.";
