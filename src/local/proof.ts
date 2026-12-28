@@ -2,7 +2,9 @@ import { join } from "node:path";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
 import { fingerprintOf } from "../core/environment.js";
 import { type Execution, stateOf } from "../core/execution.js";
-import { ExplainedError } from "../core/failure.js";
+import { cleanMessage, ExplainedError } from "../core/failure.js";
+import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
+import { findingsOf } from "../core/rounds.js";
 import { SCREENSHOTS_FILE, type Screenshots, screenshotsSchema } from "../core/screenshots.js";
 import {
   type FailedStage,
@@ -18,6 +20,7 @@ import { identityOf, loadCandidate } from "./candidate.js";
 import { type Lease, StaleLease } from "./journal.js";
 import { readStory, writeWhole } from "./record.js";
 import { watchLease } from "./recovery.js";
+import { readReview } from "./review.js";
 import {
   digestOfFile,
   type Evidence,
@@ -96,6 +99,12 @@ export type LocalProof = {
   failed: FailedStage | undefined;
   evidence: Evidence | undefined;
   results: TestResults;
+  /** `undefined` when `forge.yml` does not ask for one. */
+  review: Review | undefined;
+  /** What the next round would work on. Untrusted text. */
+  open: string[];
+  /** Why this is no complete verdict, or an empty list. */
+  missing: string[];
 };
 
 export const proofFile = (workspace: Workspace, execution: Execution) =>
@@ -106,9 +115,10 @@ export function localProof(workspace: Workspace, execution: Execution): LocalPro
   const { criteria } = readStory(workspace, execution);
   const { candidate, work } = loadCandidate(workspace, execution);
   const { results, screenshots, evidence, problem } = readEvidence(workspace, execution);
+  const review = readReview(workspace, execution);
   const { repository, issue, run, baseSha } = execution;
   const text = proofComment({
-    ...{ criteria, results, screenshots, run: work },
+    ...{ criteria, results, screenshots, run: work, review },
     local: {
       ...{ repository, issue, run, baseSha, patch: candidate.patch.sha256, problem },
       fingerprint: evidence?.fingerprint ?? "unknown",
@@ -116,9 +126,22 @@ export function localProof(workspace: Workspace, execution: Execution): LocalPro
   });
   const file = proofFile(workspace, execution);
   writeWhole(file, `${text}\n`);
+  const failed = failedStage(results);
+  const matched = matchCriteria(criteria, results, screenshots?.saved ?? []);
+  const verdicts = review && "verdicts" in review.result ? review.result.verdicts : [];
+  const missing = [
+    ...(failed ? [`Stage "${failed.stage}": ${failed.reason}`] : []),
+    ...matched.flatMap(({ id, status }) => (status === "no_proof" ? [`${id} has no proof.`] : [])),
+    ...(review && "problem" in review.result
+      ? [`There is no review. ${REVIEW_PROBLEMS[review.result.problem]}`]
+      : []),
+    ...verdicts.flatMap(({ id, verdict }) =>
+      verdict === "accepted" ? [] : [`The reviewer did not accept ${id}.`],
+    ),
+  ];
   return {
-    ...{ file, evidence, results, failed: failedStage(results) },
-    criteria: matchCriteria(criteria, results, screenshots?.saved ?? []),
+    ...{ file, evidence, results, failed, review, missing, criteria: matched },
+    open: findingsOf(results, review, cleanMessage),
   };
 }
 

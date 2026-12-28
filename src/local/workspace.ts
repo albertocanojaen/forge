@@ -66,6 +66,16 @@ export function checkOut(input: { source: string; baseSha: string; checkout: str
   return git;
 }
 
+/** The same with a patch in a commit on top, whose id it gives. */
+export function checkOutPatch(
+  input: Parameters<typeof checkOut>[0] & { patchFile: string },
+): string {
+  const git = checkOut(input);
+  git("apply", "--index", "--whitespace=nowarn", input.patchFile);
+  git("commit", "--quiet", "--no-verify", "--no-gpg-sign", "--message", "candidate");
+  return git("rev-parse", "HEAD");
+}
+
 /** Makes the folder of a new attempt, with one commit of `source` in it. */
 export function prepareWorkspace(input: {
   data: string;

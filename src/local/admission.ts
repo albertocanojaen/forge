@@ -66,7 +66,10 @@ export async function admitLocal(input: AdmissionInput): Promise<Admission> {
   if (!result.allowed) return result;
   const { workItem, baseBranch } = result;
   const config = parseConfig(await github.readFile("forge.yml", workItem.baseSha));
-  const policy = resolveMode({ repo, wanted: "local", agent: config.agent, grants, unavailable });
+  const policy = resolveMode({
+    ...{ repo, wanted: "local", agent: config.agent, review: config.review !== false },
+    ...{ grants, unavailable },
+  });
   if (!policy.allowed) return refuse(checkText({ id: policy.check, problem: policy.reason }));
   return {
     allowed: true,

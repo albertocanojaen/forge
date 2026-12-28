@@ -1,10 +1,12 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
-import { costOf, costText } from "../core/cost.js";
-import { type Execution, stateOf } from "../core/execution.js";
+import type { Config } from "../core/config.js";
+import { addCosts, costOf, costText } from "../core/cost.js";
+import { type Execution, MAX_ROUNDS, stateOf } from "../core/execution.js";
 import { type Grant, grantFor } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { workBranch } from "../core/open-pulls.js";
+import { budgetOf, nextRound, shareOf } from "../core/rounds.js";
 import { createRun, plain, type Run } from "../daemon/run.js";
 import { createService, unitFile, userEnvironment } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
@@ -20,7 +22,7 @@ import {
 import { loadCandidate } from "./candidate.js";
 import { installClaude } from "./claude-program.js";
 import { installImage } from "./image.js";
-import { type Entry, type Journal, noRun, openJournal } from "./journal.js";
+import { type Entry, type Journal, noRun, openJournal, remainingOf } from "./journal.js";
 import { localKey } from "./local-agent.js";
 import { type PreviewOptions, preview } from "./preview.js";
 import { type LocalProof, localProof, proveCandidate } from "./proof.js";
@@ -35,6 +37,7 @@ import {
   requireEnvironment,
 } from "./readiness.js";
 import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile } from "./recovery.js";
+import { asksReview, baseConfig, reviewCandidate } from "./review.js";
 import { missingCapability, missingText } from "./worker.js";
 import { workspaceOf } from "./workspace.js";
 
@@ -47,6 +50,8 @@ const USAGE = `Usage: forge local <command>
   preview OWNER/REPO NUMBER  Let the agent work on one story here. Run it in a clone of the repo
   queue OWNER/REPO NUMBER    The same, and the tests, in the service. You can close the terminal
   verify RUN                 Run the tests of the project on the patch of a run. It costs nothing
+  review RUN                 Let a second agent judge the patch, when forge.yml asks for it. It costs money
+  revise RUN [TEXT]          Let the agent work on what is still open, or on what you write. It costs money
   publish RUN                Open a draft pull request with the patch of a run
   list                       Show the runs of this computer
   cancel RUN                 Stop a run and its workers
@@ -102,6 +107,8 @@ export async function local(options: LocalOptions): Promise<number> {
       preview: previewStory,
       queue,
       verify,
+      review,
+      revise,
       publish,
       list,
       cancel,
@@ -208,19 +215,23 @@ async function forbid(options: LocalOptions, args: string[]): Promise<number> {
 /** What a person sees before they say yes. The title is untrusted, so it is plain and short. */
 export function describe({ repo, workItem, baseBranch, config }: Admitted): string {
   const { agent } = config;
-  const limit = "max_usd" in agent ? `$${agent.max_usd}` : "none in dollars";
+  const limit = "max_usd" in agent ? `$${limitOf(config)}` : "none in dollars";
   const lines = {
     Repo: repo,
     Issue: `#${workItem.issue} ${plain(workItem.title).replace(/\s+/g, " ").slice(0, 200)}`,
     Criteria: workItem.criteria.map(({ id }) => id).join(", "),
     Base: `${baseBranch} at ${workItem.baseSha}`,
     Agent: `${agent.runtime}, ${plain(agent.model)}`,
-    Limit: `${limit}, ${agent.timeout_minutes} minutes`,
+    Limit: `${limit}${config.review === false ? "" : " with the review"}, ${agent.timeout_minutes} minutes`,
   };
   return Object.entries(lines)
     .map(([name, value]) => `  ${`${name}:`.padEnd(10)} ${value}`)
     .join("\n");
 }
+
+/** For all rounds and reviews of a run together, as in CI. */
+const limitOf = ({ agent, review }: Config) =>
+  "max_usd" in agent ? budgetOf(agent.max_usd, review !== false) : 0;
 
 /** Asks the person for one run, and claims the story for it. `undefined` when they say no. */
 async function approve(options: LocalOptions, args: string[], by: Entry["request"]["by"]) {
@@ -262,7 +273,7 @@ async function approve(options: LocalOptions, args: string[], by: Entry["request
       ...{ clone: folder, baseBranch: story.baseBranch, textDigest: story.textDigest, head, by },
     },
     // The policy lets only an agent with a limit through.
-    limit: "max_usd" in agent ? agent.max_usd : 0,
+    limit: limitOf(story.config),
   });
   if (!claimed.acquired) {
     throw new ExplainedError(
@@ -302,7 +313,7 @@ async function queue(options: LocalOptions, args: string[]): Promise<number> {
 /** Lets the agent work, and says what it left. */
 async function workOn(
   options: LocalOptions,
-  work: Pick<PreviewOptions, "lease" | "story" | "modelKey" | "source">,
+  work: Pick<PreviewOptions, "lease" | "story" | "modelKey" | "source" | "round">,
 ): Promise<number> {
   const { environment, log, signal, now } = options;
   const { run, data } = parts(options);
@@ -484,26 +495,14 @@ async function cancel(options: LocalOptions, args: string[]): Promise<number> {
 
 /** Only a person can say that the agent may cost money again. */
 async function retry(options: LocalOptions, args: string[]): Promise<number> {
-  const { environment, log, ask } = options;
+  const { log, ask } = options;
   const { journal, execution, entry } = await findRun(options, args);
-  const { run: id, repository, issue, baseSha } = execution;
+  const { run: id } = execution;
   const state = stateOf(execution);
   if (state !== "interrupted") {
     throw new ExplainedError(`Run ${id} is "${state}". Only a run that was interrupted can go on.`);
   }
-  const { run, data, list } = parts(options);
-  requireAll(await checkComputer({ run, data, environment }));
-  const modelKey = localKey(environment);
-  const github = await (options.github ?? fromGitHub)(repository);
-  const admission = await admitLocal({ github, repo: repository, issue, grants: list.grants() });
-  if (!admission.allowed) throw new ExplainedError(admission.reason);
-  const { story } = admission;
-  const { textDigest, clone } = entry.request;
-  if (story.textDigest !== textDigest || story.workItem.baseSha !== baseSha) {
-    throw new ExplainedError(
-      `The issue or its branch changed after this run started. End it with \`forge local cancel ${id}\`, and start the story again.`,
-    );
-  }
+  const { story, modelKey, source } = await storyAgain(options, entry);
   log(describe(story));
   const { limit } = entry.budget;
   const question = `The first try may have cost up to $${limit}. Pay for another one, for at most $${limit} more?`;
@@ -513,7 +512,116 @@ async function retry(options: LocalOptions, args: string[]): Promise<number> {
   }
   const lease = journal.resume(id);
   lease.again();
-  return workOn(options, { lease, story, modelKey, source: clone });
+  return workOn(options, { lease, story, modelKey, source });
+}
+
+/** What a run needs before a model works for it again. It must still be the approved story. */
+async function storyAgain(options: LocalOptions, { execution, request }: Entry) {
+  const { environment } = options;
+  const { run: id, repository, issue, baseSha } = execution;
+  const { run, data, list } = parts(options);
+  requireAll(await checkComputer({ run, data, environment }));
+  const github = await (options.github ?? fromGitHub)(repository);
+  const admission = await admitLocal({ github, repo: repository, issue, grants: list.grants() });
+  if (!admission.allowed) throw new ExplainedError(admission.reason);
+  const { story } = admission;
+  if (story.textDigest !== request.textDigest || story.workItem.baseSha !== baseSha) {
+    throw new ExplainedError(
+      `The issue or its branch changed after this run started. End it with \`forge local cancel ${id}\`, and start the story again.`,
+    );
+  }
+  return { story, modelKey: localKey(environment), source: request.clone };
+}
+
+async function review(options: LocalOptions, args: string[]): Promise<number> {
+  const { environment, log, ask, signal, agent } = options;
+  const { journal, workspace, execution, entry } = await findRun(options, args);
+  const { run: id } = execution;
+  requireVerified(execution);
+  if (!asksReview(workspace, execution)) {
+    throw new ExplainedError("forge.yml does not ask for a review. Set `review` there first.");
+  }
+  const { review: before } = localProof(workspace, execution);
+  if (before && "verdicts" in before.result) {
+    throw new ExplainedError(`This patch has a review. See it with \`forge local show ${id}\`.`);
+  }
+  const left = remainingOf(entry);
+  if (!left) throw new ExplainedError(nothingLeft(entry));
+  const { modelKey } = await storyAgain(options, entry);
+  if (!(await ask?.(`Let a second agent judge the patch, for at most ${dollars(left)}?`))) {
+    log(ask ? "Nothing started." : "Nothing started, because nobody can answer here.");
+    return 1;
+  }
+  const { run, data } = parts(options);
+  const lease = journal.resume(id);
+  try {
+    log("The reviewer works. Stop it with Ctrl+C.");
+    await reviewCandidate({
+      ...{ run, environment, data, workspace, lease, modelKey, signal, ...(agent && { agent }) },
+    });
+  } finally {
+    lease.release();
+  }
+  return showProof(options, lease.get(), localProof(workspace, lease.get()));
+}
+
+/** One more round. What the person wrote comes first, and then what the tests and the review say. */
+async function revise(options: LocalOptions, [number = "", ...words]: string[]): Promise<number> {
+  const { log, ask } = options;
+  const { journal, workspace, execution, entry } = await findRun(options, [number]);
+  const { run: id, round } = execution;
+  requireVerified(execution);
+  const proof = localProof(workspace, execution);
+  const wish = words.join(" ").trim().slice(0, 2_000);
+  const findings = [...(wish ? [`A person asks for this: ${wish}`] : []), ...proof.open];
+  if (findings.length === 0) {
+    throw new ExplainedError(
+      `Nothing is open. To change something, say what: forge local revise ${id} "Use the blue button"`,
+    );
+  }
+  log(
+    `Still open:\n${findings.map((one) => `  - ${plain(one).replace(/\n/g, "\n    ")}`).join("\n")}\n`,
+  );
+  if (round >= MAX_ROUNDS) {
+    throw new ExplainedError(
+      `This run had its ${MAX_ROUNDS} rounds, so no other one starts. Finish it by hand, or make the story clearer and start it again.`,
+    );
+  }
+  const { budget } = entry;
+  const { work } = loadCandidate(workspace, execution);
+  const cost = addCosts([costOf(work), ...(proof.review ? [costOf(proof.review)] : [])]);
+  const left = remainingOf(entry);
+  const { later_rounds: later } = baseConfig(workspace, execution);
+  const next = nextRound({
+    ...{ budget: budget.limit, findings, stronger: later !== undefined },
+    // What this round cost is not in the rest any more.
+    ...{ left: (left ?? 0) + cost.usd, costs: [{ usd: cost.usd, whole: left !== undefined }] },
+  });
+  if (!next || next === "too_little") throw new ExplainedError(nothingLeft(entry));
+  const { story, modelKey, source } = await storyAgain(options, entry);
+  const question = `Let the agent work on this, for at most ${dollars(shareOf(next.left, proof.review !== undefined))}? The proof of now does not count after that.`;
+  if (!(await ask?.(question))) {
+    log(ask ? "Nothing started." : "Nothing started, because nobody can answer here.");
+    return 1;
+  }
+  const lease = journal.resume(id);
+  return workOn(options, { lease, story, modelKey, source, round: next });
+}
+
+const dollars = (usd: number) => `$${usd.toFixed(2)}`;
+const nothingLeft = ({ budget: { limit, spent, whole } }: Entry) =>
+  whole
+    ? `No agent starts, because ${dollars(Math.max(0, limit - spent))} of $${limit} is left, which is too little. What is open stays as it is, and a person has to look now.`
+    : "No agent starts, because nobody knows what this run cost, so nobody knows what is left. A person has to look now.";
+
+function requireVerified(execution: Execution) {
+  const state = stateOf(execution);
+  if (state === "verified") return;
+  throw new ExplainedError(
+    state === "candidate"
+      ? `No test ran on this patch yet. Run them first: forge local verify ${execution.run}`
+      : `Run ${execution.run} is "${state}". This needs a run whose tests ran, and that is not published.`,
+  );
 }
 
 async function clean(options: LocalOptions, args: string[]): Promise<number> {
@@ -550,7 +658,7 @@ function lineOf({ execution, budget, reason }: Entry): string {
 const MARKS = { proven: "✅ proven", failed: "❌ failed", no_proof: "⚠️ no proof" };
 
 function showProof({ log }: LocalOptions, execution: Execution, proof: LocalProof): number {
-  const { criteria, failed, evidence, file } = proof;
+  const { criteria, failed, evidence, file, missing, review } = proof;
   const { repository, issue, run, baseSha } = execution;
   log(`
 Local evidence, not from CI. No CI ran on this patch.
@@ -562,6 +670,17 @@ ${criteria.map(({ id, status, text }) => `  ${MARKS[status]}  ${id} ${plain(text
   Patch:       ${evidence?.patch ?? "unknown"}
   Environment: ${evidence?.fingerprint ?? "unknown"}
   Proof:       ${file}`);
+  if (review && "verdicts" in review.result) {
+    const lines = review.result.verdicts.map(
+      ({ id, verdict, reason }) =>
+        `  ${verdict === "accepted" ? "✅ accepted" : "❌ not accepted"}  ${id} ${plain(reason).replace(/\s+/g, " ").slice(0, 300)}`,
+    );
+    log(`\nReview by a second agent, which can be wrong too:\n\n${lines.join("\n")}`);
+  }
+  if (missing.length === 0) return 0;
   if (failed) log(`\nNot a success. Stage "${failed.stage}": ${plain(failed.reason)}`);
-  return failed || criteria.some(({ status }) => status !== "proven") ? 1 : 0;
+  log(`\nNot complete:\n${missing.map((one) => `  - ${plain(one)}`).join("\n")}`);
+  if (review && "problem" in review.result) log(`\nTo get a review: forge local review ${run}`);
+  if (proof.open.length > 0) log(`\nTo work on it once more: forge local revise ${run}`);
+  return 1;
 }

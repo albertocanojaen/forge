@@ -62,6 +62,8 @@ export type ReviewOptions = {
   folder: string;
   log: (line: string) => void;
   runAgent?: typeof startAgent;
+  /** Dollars that are left for it, when that can be less than `forge.yml` allows. */
+  mostUsd?: number;
 };
 
 /**
@@ -69,7 +71,7 @@ export type ReviewOptions = {
  * It always writes `review.json`, except when the job itself is set up wrong.
  */
 export async function reviewJob(options: ReviewOptions): Promise<number> {
-  const { environment, folder, log, runAgent = startAgent } = options;
+  const { environment, folder, log, runAgent = startAgent, mostUsd = Infinity } = options;
   const outFile = join(folder, REVIEW_FILE);
   rmSync(outFile, { force: true });
   const env = envSchema.safeParse(environment);
@@ -129,8 +131,9 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
 
     const instructionsFile = join(temp, "rules.md");
     writeFileSync(instructionsFile, REVIEW_RULES);
+    const most = limitsOf({ ...config, agent: reviewerFor(config, workItem.setup) }, round);
     const limits = halfOf(
-      limitsOf({ ...config, agent: reviewerFor(config, workItem.setup) }, round),
+      "max_usd" in most ? { ...most, max_usd: Math.min(most.max_usd, mostUsd) } : most,
     );
     let problem: string | undefined;
     for (const attempt of [1, 2]) {

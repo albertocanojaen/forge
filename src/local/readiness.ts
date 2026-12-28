@@ -120,15 +120,17 @@ export function checkRepo(input: {
     const { node, manager } = environment;
     return `Node ${node}, ${manager.name} ${manager.version}, fingerprint ${fingerprintOf(environment)}`;
   });
-  let agent: Config["agent"];
+  let config: Config;
   try {
     const { git, baseSha } = commitIn(clone, "HEAD");
-    agent = parseConfig(createGit(git, "", "").text(baseSha, "forge.yml")).agent;
+    config = parseConfig(createGit(git, "", "").text(baseSha, "forge.yml"));
   } catch {
     // The toolchain needs the same file, and says what is wrong with it.
     return [toolchain];
   }
-  const policy = resolveMode({ repo, wanted: "local", agent, grants });
+  const policy = resolveMode({
+    ...{ repo, wanted: "local", agent: config.agent, review: config.review !== false, grants },
+  });
   return [
     toolchain,
     policy.allowed
