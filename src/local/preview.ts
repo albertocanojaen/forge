@@ -1,40 +1,16 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { implementJob } from "../agent/implement-job.js";
 import { type AgentRun, agentRunSchema } from "../core/agent-run.js";
-import {
-  advance,
-  type Execution,
-  type ExecutionState,
-  newExecution,
-  parseExecution,
-  recordOf,
-} from "../core/execution.js";
+import { type Execution, newExecution, recordOf } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
 import type { RunRecord } from "../core/run-record.js";
 import type { Run } from "../daemon/run.js";
 import type { Admitted } from "./admission.js";
 import { acceptCandidate, type LoadedCandidate } from "./candidate.js";
 import { type LocalAgentOptions, workerAgent } from "./local-agent.js";
+import { createRecorder, saveStory } from "./record.js";
 import { prepareWorkspace, type Workspace } from "./workspace.js";
-
-const EXECUTION = "execution.json";
-
-/** In one step, so a stop never leaves half of a record. */
-export function saveExecution({ results }: Workspace, execution: Execution): void {
-  const file = join(results, EXECUTION);
-  writeFileSync(`${file}.new`, `${JSON.stringify(execution, null, 2)}\n`, { mode: 0o600 });
-  renameSync(`${file}.new`, file);
-}
-export function readExecution({ results }: Workspace): Execution {
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(join(results, EXECUTION), "utf8"));
-  } catch {
-    throw new ExplainedError("There is no record of this run on this computer.");
-  }
-  return parseExecution(value);
-}
 
 export type PreviewOptions = {
   run: Run;
@@ -66,22 +42,18 @@ export const workerIdOf = ({ run, attempt, round }: Execution) => `${run}-${atte
 export async function preview(options: PreviewOptions): Promise<Preview> {
   const { run, environment, data, source, story, modelKey, signal, now = Date.now } = options;
   const { repo: repository, workItem, config } = story;
-  let execution = newExecution({
+  const execution = newExecution({
     ...{ repository, mode: "local", runtime: config.agent.runtime, run: now(), workItem },
   });
   const workspace = prepareWorkspace({ data, id: execution, source, baseSha: workItem.baseSha });
-  const enter = (to: ExecutionState) => {
-    const id = `${execution.attempt}.${execution.events.length}.${to}`;
-    execution = advance(execution, { id, to, at: new Date(now()).toISOString() });
-    saveExecution(workspace, execution);
-  };
+  const { get, enter } = createRecorder(workspace, execution, now);
   let work: AgentRun | undefined;
   const finish = () => ({
-    ...{ execution, workspace },
+    ...{ execution: get(), workspace },
     record: recordOf(execution, work, { proven: null, criteria: workItem.criteria.length }),
   });
   try {
-    writeFileSync(join(workspace.results, "work-item.json"), JSON.stringify(workItem));
+    saveStory(workspace, workItem);
     enter("implementing");
     const said: string[] = [];
     await implementJob({

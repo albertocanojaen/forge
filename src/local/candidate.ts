@@ -35,7 +35,7 @@ export const candidateSchema = z.strictObject({
 export type Candidate = z.infer<typeof candidateSchema>;
 export type LoadedCandidate = { candidate: Candidate; patchFile: string; work: AgentRun };
 
-const identityOf = (execution: Execution): Candidate["identity"] => ({
+export const identityOf = (execution: Execution): Candidate["identity"] => ({
   repository: execution.repository,
   issue: execution.issue,
   digest: execution.digest,

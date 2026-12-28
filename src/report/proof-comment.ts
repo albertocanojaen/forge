@@ -15,7 +15,30 @@ export const ANSWER = "**The agent says, and Forge did not check it:**";
 /** GitHub takes 65,536 characters. */
 const MAX_COMMENT = 60_000;
 
-export type Proof = {
+/** Where the tests ran. Only one of the two, so nobody can take one for the other. */
+type InCi = {
+  local?: undefined;
+  /** The commit that was tested. */
+  commit: string;
+  runUrl: string;
+  /** Pages of the artifacts, or `undefined` when there is none. */
+  resultsUrl: string | undefined;
+  screenshotsUrl: string | undefined;
+};
+type OnThisComputer = {
+  local: {
+    repository: string;
+    issue: number;
+    run: number;
+    baseSha: string;
+    /** SHA-256 of the patch and of the environment. */
+    patch: string;
+    fingerprint: string;
+    /** What is wrong with the results, so that they do not count. */
+    problem?: string | undefined;
+  };
+};
+export type Proof = (InCi | OnThisComputer) & {
   criteria: WorkItem["criteria"];
   results: TestResults;
   /** `undefined` when the list is missing or broken. That is not the same as no screenshots. */
@@ -43,12 +66,6 @@ export type Proof = {
   };
   /** When a round with the stronger setup did not start, because too little money was left. */
   short?: boolean;
-  /** The commit that was tested. */
-  commit: string;
-  runUrl: string;
-  /** Pages of the artifacts, or `undefined` when there is none. */
-  resultsUrl: string | undefined;
-  screenshotsUrl: string | undefined;
 };
 
 /** How much to show: names in one list, characters in one text, rows, and runs in the hidden line. */
@@ -76,7 +93,7 @@ export function proofComment(proof: Proof): string {
 }
 
 function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
-  const { screenshots, commit, runUrl, resultsUrl, screenshotsUrl } = proof;
+  const { screenshots } = proof;
   const noScreenshot = screenshots?.complete ? "none" : "unknown";
   const hidden = rows.slice(limit.rows);
   // HTML and not Markdown, because no text can end a cell of it once "<" and "&" are escaped. It
@@ -98,18 +115,14 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
   ].join("\n");
   const count = (status: CriterionResult["status"]) =>
     hidden.filter((row) => row.status === status).length;
-  const links = [
-    `[Open the run](${runUrl})`,
-    ...(resultsUrl ? [`[All test results](${resultsUrl})`] : []),
-    ...(screenshotsUrl ? [`[All screenshots](${screenshotsUrl})`] : []),
-  ];
   return [
+    proof.local && aboutPlace(proof.local),
     table,
     hidden.length > 0 &&
       `**${hidden.length} more criteria do not fit here:** ${count("failed")} failed, ${count("no_proof")} without proof, ${count("proven")} proven.`,
     "**Proven** means that a test with this id passed. It does not mean that a person checked it, or that the test is a good one.",
-    aboutTests(proof.results),
-    aboutChecks(proof.results.checks, limit),
+    aboutTests(proof),
+    aboutChecks(proof, limit),
     aboutScreenshots(proof, limit),
     aboutReview(proof.review),
     aboutRun(proof.run),
@@ -117,27 +130,61 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     proof.short &&
       "**No stronger round:** something is still open, but less money was left than this round cost, so the stronger setup in `later_rounds` did not start. A person has to look now. To give it more, raise `agent.max_usd` in `forge.yml` or make the story smaller, and run again.",
     aboutStory(proof.costs),
-    `Tested commit: ${commit}`,
-    links.join(" · "),
+    aboutSource(proof),
     proof.answer && `${ANSWER}\n\n${codeBlock(proof.answer)}`,
     proof.costs && writeRecords(proof.records ?? [], limit.records),
     proof.costs && writeCosts(proof.costs),
-    PROOF_MARKER,
+    // Only the proof of CI has it, so no program takes the other one for it.
+    !proof.local && PROOF_MARKER,
   ]
     .filter(Boolean)
     .join("\n\n");
 }
 
-function aboutTests(results: TestResults): string {
+/** First, because everything after it looks like the proof of CI. */
+const aboutPlace = ({ problem }: OnThisComputer["local"]) =>
+  [
+    "**Local evidence, not from CI.** These tests ran in a worker on the computer of a person. No CI ran on this patch, so nothing here says that CI goes well.",
+    problem && `**The results do not count:** ${problem}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+function aboutSource(proof: Proof): string {
+  if (proof.local) {
+    const { repository, issue, run, baseSha, patch, fingerprint } = proof.local;
+    return [
+      `Source: story ${issue} of \`${repository}\`, local run ${run}`,
+      `Base commit: ${baseSha}`,
+      `Patch (SHA-256): \`${patch}\``,
+      `Environment (SHA-256): \`${fingerprint}\``,
+    ].join("\n\n");
+  }
+  const { commit, runUrl, resultsUrl, screenshotsUrl } = proof;
+  const links = [
+    `[Open the run](${runUrl})`,
+    ...(resultsUrl ? [`[All test results](${resultsUrl})`] : []),
+    ...(screenshotsUrl ? [`[All screenshots](${screenshotsUrl})`] : []),
+  ];
+  return `Tested commit: ${commit}\n\n${links.join(" · ")}`;
+}
+
+/** Where a person reads more. */
+const logOf = ({ local }: Proof) =>
+  local ? "the file `output.log` of the local run" : "the log of `verify` in the run";
+
+function aboutTests(proof: Proof): string {
+  const { results } = proof;
   if ("problem" in results) {
-    return `**There are no test results, so nothing counts as proven.** ${TEST_PROBLEMS[results.problem]} Read the log of \`verify\` in the run.`;
+    return `**There are no test results, so nothing counts as proven.** ${TEST_PROBLEMS[results.problem]} Read ${logOf(proof)}.`;
   }
   const { passed, failed, skipped } = results.report;
   const title = failed > 0 ? "Tests failed" : passed > 0 ? "Tests" : "No test passed";
   return `**${title}:** ${failed} failed, ${passed} passed, ${skipped} skipped.`;
 }
 
-function aboutChecks(checks: TestResults["checks"], limit: Limit): string | undefined {
+function aboutChecks(proof: Proof, limit: Limit): string | undefined {
+  const { checks } = proof.results;
   if (!checks) return undefined;
   const open = checks.filter(({ status }) => status !== "passed");
   if (open.length === 0) return `**Checks:** all ${checks.length} went well.`;
@@ -146,19 +193,20 @@ function aboutChecks(checks: TestResults["checks"], limit: Limit): string | unde
     return `<li>${plain(command, limit.characters)}: ${what}</li>`;
   });
   return [
-    "**Checks that did not go well.** The criteria above are only about the tests, so solve this before you merge. The log of `verify` in the run says more.",
+    `**Checks that did not go well.** The criteria above are only about the tests, so solve this before you merge. ${logOf(proof).replace("the", "The")} says more.`,
     ["<ul>", ...items, "</ul>"].join("\n"),
   ].join("\n\n");
 }
 
-function aboutScreenshots({ screenshots, screenshotsUrl }: Proof, limit: Limit): string {
+function aboutScreenshots(proof: Proof, limit: Limit): string {
+  const { screenshots } = proof;
   if (!screenshots) {
     return "**Screenshots:** unknown, because the list of them is missing or not valid.";
   }
   const { saved, skipped, complete } = screenshots;
   const notes = [
     ...(complete ? [] : ["Forge could not look at all files, so some may be missing here."]),
-    ...(saved.length > 0 && !screenshotsUrl
+    ...(saved.length > 0 && !proof.local && !proof.screenshotsUrl
       ? ["The files could not be uploaded, so there are only names."]
       : []),
   ];
