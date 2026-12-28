@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AgentGuide, AgentModel, AgentPreset } from "../../../../src/core/agent-guide.js";
 import { Card, Field, Group, Input, Select } from "../components/form.js";
+import { ModelsChecked } from "../components/models-checked.js";
 import { Code } from "../components/parts.js";
 
 type Runtime = keyof AgentGuide;
@@ -69,6 +70,7 @@ const isSame = (draft: Draft, preset: AgentPreset) =>
 type Props = {
   runtime: Runtime;
   guide: AgentGuide[Runtime];
+  modelsChecked: string;
   draft: Draft;
   onChange: (change: Draft) => void;
 };
@@ -77,6 +79,7 @@ type Props = {
 export function AgentFields({
   runtime,
   guide: { models, efforts, presets },
+  modelsChecked,
   draft,
   onChange,
 }: Props) {
@@ -106,6 +109,7 @@ export function AgentFields({
         value={draft.model ?? ""}
         onChange={(model) => onChange({ model })}
       />
+      {models.length > 1 && <ModelsChecked date={modelsChecked} />}
       {efforts.length > 0 && (
         <Group title="Effort">
           <p className="text-quiet">

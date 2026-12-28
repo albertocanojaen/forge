@@ -126,3 +126,14 @@ it("AC4 of #254 gives no card and no guess with too few stories", () => {
   expect(advise({ tries: [...tries(12, HAIKU, { kind: "unknown" }), ...tries(12)] })).toEqual([]);
   expect(advise({ stories: many(4, HAIKU) })).toEqual([]);
 });
+
+it("AC3 of #255 guesses nothing about a model that is not in the list", () => {
+  const model = "brand-new-9";
+  // Cheaper than the one of the file, but nobody checked what it is.
+  expect(advise({ tries: [...tries(12, model, { usd: 0.1 }), ...tries(12)] })).toEqual([]);
+  expect(advise({ file: `agent: { model: ${model} }` })).toEqual([]);
+  // As the model of the file, its real cost still counts in a comparison.
+  const own = tries(12, model, { usd: 0.9 });
+  const [card] = advise({ file: `agent: { model: ${model} }`, tries: [...own, ...tries(12)] });
+  expect(card?.text).toContain("cost about $0.50 instead of about $0.90");
+});

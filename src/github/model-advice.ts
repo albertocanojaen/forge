@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isListOld, MODELS_CHECKED } from "../core/agent-guide.js";
 import { ConfigError } from "../core/config.js";
 import { triesOf } from "../core/experience.js";
 import { ExplainedError } from "../core/failure.js";
@@ -16,6 +17,8 @@ export type AdviceOnModels = {
   cards: ModelAdvice[];
   /** The repos whose `forge.yml` could not be read. */
   problems: { repo: string; error: string }[];
+  /** The day on which a person checked the models that Forge knows, when that is long ago. */
+  oldList?: string;
 };
 
 /** Learns from all repos of a group, and gives advice for the ones that a person looks at. */
@@ -43,6 +46,7 @@ export async function readModelAdvice(
   const tries = triesOf(all.flatMap(([, stories]) => stories));
   const storiesOf = new Map(all.map(([repo, stories]) => [repo.toLowerCase(), stories]));
   return {
+    ...(isListOld(now) && { oldList: MODELS_CHECKED }),
     cards: configs.flatMap((one) => {
       if (one.error !== undefined) return [];
       const stories = storiesOf.get(one.repo.toLowerCase()) ?? [];
