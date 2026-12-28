@@ -18,6 +18,7 @@ import {
 import { loadCandidate } from "./candidate.js";
 import { installClaude } from "./claude-program.js";
 import { installImage } from "./image.js";
+import { type Entry, noRun, openJournal } from "./journal.js";
 import { localKey } from "./local-agent.js";
 import { type PreviewOptions, preview } from "./preview.js";
 import { type LocalProof, localProof, proveCandidate } from "./proof.js";
@@ -30,7 +31,6 @@ import {
   requireAll,
   requireEnvironment,
 } from "./readiness.js";
-import { readExecution } from "./record.js";
 import { missingCapability, missingText } from "./worker.js";
 import { workspaceOf } from "./workspace.js";
 
@@ -42,6 +42,7 @@ const USAGE = `Usage: forge local <command>
   forbid OWNER/REPO          Take that back
   preview OWNER/REPO NUMBER  Let the agent work on one story here. Run it in a clone of the repo
   verify RUN                 Run the tests of the project on the patch of a run. It costs nothing
+  list                       Show the runs of this computer
   show RUN                   Show the patch of a run and what its tests prove
 `;
 
@@ -82,7 +83,7 @@ export async function local(options: LocalOptions): Promise<number> {
   const { log } = options;
   const [command = "", ...rest] = options.args;
   const commands: Record<string, (options: LocalOptions, args: string[]) => Promise<number>> = {
-    ...{ setup, check, allow, forbid, preview: previewStory, verify, show },
+    ...{ setup, check, allow, forbid, preview: previewStory, verify, list, show },
   };
   try {
     const action = Object.hasOwn(commands, command) ? commands[command] : undefined;
@@ -225,17 +226,38 @@ async function previewStory(options: LocalOptions, args: string[]): Promise<numb
   const again = await recheck(story, { github, grants: list.grants() });
   if (!again.allowed) throw new ExplainedError(again.reason);
 
-  log("The agent works. Stop it with Ctrl+C.");
-  const done = await preview({
-    ...{ run, environment, data, source: folder, story, modelKey, signal, now },
-    ...(options.agent && { agent: options.agent }),
+  const journal = openJournal({ data, now });
+  const { agent } = story.config;
+  const claimed = journal.claim({
+    ...{ repository: repo, runtime: agent.runtime, workItem: story.workItem },
+    request: { clone: folder, baseBranch: story.baseBranch, textDigest: story.textDigest },
+    // The policy lets only an agent with a limit through.
+    limit: "max_usd" in agent ? agent.max_usd : 0,
   });
-  const { record, workspace } = done;
+  if (!claimed.acquired) {
+    throw new ExplainedError(
+      `Run ${claimed.run} works on this story already, so no other one started. See it with \`forge local show ${claimed.run}\`.`,
+    );
+  }
+  const { lease } = claimed;
+  log(`The agent works in run ${lease.run}. Stop it with Ctrl+C.`);
+  let done: Awaited<ReturnType<typeof preview>>;
+  try {
+    done = await preview({
+      ...{ run, environment, data, source: folder, story, modelKey, signal, now, lease },
+      ...(options.agent && { agent: options.agent }),
+    });
+  } finally {
+    lease.release();
+  }
+  const { record } = done;
   const cost = costText(
     costOf({ costUsd: record.usd, ...(!record.whole && { costIncomplete: true }) }),
   );
   if (!done.ok) {
-    log(`No patch: ${plain(done.reason)}\n\nCost: ${cost}. The files are in ${workspace.root}`);
+    log(
+      `No patch: ${plain(done.reason)}\n\nCost: ${cost}. The files are in ${workspaceOf(data, done.execution).root}`,
+    );
     return signal?.aborted ? 130 : 1;
   }
   const { candidate, patchFile } = done.result;
@@ -256,13 +278,16 @@ function findRun(options: LocalOptions, args: string[]) {
   const number = z.coerce.number().int().positive().safeParse(args[0]);
   if (!number.success || args.length !== 1) throw new UsageError();
   const { data } = parts(options);
-  const workspace = workspaceOf(data, { run: number.data, attempt: 1 });
-  return { workspace, execution: readExecution(workspace) };
+  const journal = openJournal({ data, ...(options.now && { now: options.now }) });
+  const entry = journal.read(number.data);
+  if (!entry) throw noRun(number.data);
+  const { execution } = entry;
+  return { journal, entry, execution, workspace: workspaceOf(data, execution) };
 }
 
 async function verify(options: LocalOptions, args: string[]): Promise<number> {
   const { environment, log, signal, now = Date.now } = options;
-  const { workspace, execution } = findRun(options, args);
+  const { journal, workspace, execution } = findRun(options, args);
   const state = stateOf(execution);
   if (state !== "candidate" && state !== "verifying") {
     throw new ExplainedError(
@@ -273,10 +298,11 @@ async function verify(options: LocalOptions, args: string[]): Promise<number> {
   }
   const { run, data } = parts(options);
   requireAll((await checkComputer({ run, data, environment })).filter(({ id }) => id !== "key"));
+  const lease = journal.resume(execution.run);
   log("The tests run. Stop them with Ctrl+C.");
   try {
     const done = await proveCandidate({
-      ...{ run, environment, data, workspace, execution, signal, now },
+      ...{ run, environment, data, workspace, lease, signal, now },
       log: (line) => log(plain(line)),
     });
     return showProof(options, done.execution, done.proof);
@@ -284,14 +310,16 @@ async function verify(options: LocalOptions, args: string[]): Promise<number> {
     if (!signal?.aborted) throw error;
     log("You stopped the tests. The patch is still there, and you can run them again.");
     return 130;
+  } finally {
+    lease.release();
   }
 }
 
 async function show(options: LocalOptions, args: string[]): Promise<number> {
-  const { workspace, execution } = findRun(options, args);
+  const { workspace, execution, entry } = findRun(options, args);
   const state = stateOf(execution);
   if (state === "verified") return showProof(options, execution, localProof(workspace, execution));
-  options.log(`Run ${execution.run} of ${execution.repository}#${execution.issue}: ${state}`);
+  options.log(lineOf(entry));
   if (state === "candidate") {
     const { patchFile } = loadCandidate(workspace, execution);
     options.log(
@@ -299,6 +327,25 @@ async function show(options: LocalOptions, args: string[]): Promise<number> {
     );
   }
   return 0;
+}
+
+async function list(options: LocalOptions, args: string[]): Promise<number> {
+  if (args.length > 0) throw new UsageError();
+  const { data } = parts(options);
+  const journal = openJournal({ data, ...(options.now && { now: options.now }) });
+  const runs = journal.runs();
+  options.log(runs.length > 0 ? runs.map(lineOf).join("\n") : "There are no runs yet.");
+  for (const file of journal.quarantined) {
+    options.log(`A damaged record does not count any more. It is kept in ${file}`);
+  }
+  return 0;
+}
+
+function lineOf({ execution, budget, reason }: Entry): string {
+  const { run, repository, issue } = execution;
+  const cost = `$${budget.spent.toFixed(2)}${budget.whole ? "" : " or more"} of $${budget.limit}`;
+  const why = reason ? `. ${plain(reason).replace(/\s+/g, " ").slice(0, 200)}` : "";
+  return `${run}  ${repository}#${issue}  ${stateOf(execution)}, ${cost}${why}`;
 }
 
 const MARKS = { proven: "✅ proven", failed: "❌ failed", no_proof: "⚠️ no proof" };

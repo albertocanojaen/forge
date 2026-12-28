@@ -12,12 +12,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { takeSnapshot } from "../agent/snapshot.js";
 import type { AgentRun } from "../core/agent-run.js";
-import { newExecution } from "../core/execution.js";
-import { parseWorkItem } from "../core/work-item.js";
+import { type Execution, newExecution } from "../core/execution.js";
+import { parseWorkItem, type WorkItem } from "../core/work-item.js";
 import { createRun } from "../daemon/run.js";
 import { userEnvironment } from "../daemon/service.js";
 import { dataFolder } from "../server/repo-list.js";
 import { acceptCandidate } from "./candidate.js";
+import { openJournal } from "./journal.js";
+import { saveStory } from "./record.js";
 import { missingCapability } from "./worker.js";
 import { prepareWorkspace } from "./workspace.js";
 
@@ -55,25 +57,49 @@ export function createProject(files: Record<string, string>) {
   const baseSha = git("rev-parse", "HEAD");
   // Tests run next to each other, and systemd knows all their workers.
   let last = process.pid * 1_000_000 + Math.floor(Math.random() * 100_000);
+  const story = (criteria = "- AC1: It works.") =>
+    parseWorkItem({
+      ...{ issue: 9, title: "Add a cart", baseSha },
+      body: `## Acceptance criteria\n\n${criteria}`,
+    });
+  function finish(
+    execution: Execution,
+    workItem: WorkItem,
+    changes: Record<string, string | null>,
+  ) {
+    const workspace = prepareWorkspace({ data, id: execution, source: repo, baseSha });
+    write(workspace.checkout, changes);
+    const snapshot = takeSnapshot(workspace.checkout, join(workspace.root, "base.git"), baseSha);
+    const work: AgentRun = { status: "ok", summary: "Done.", costUsd: 0.1, durationMs: 5 };
+    writeFileSync(join(workspace.results, "run.json"), JSON.stringify(work));
+    writeFileSync(join(workspace.results, "changes.patch"), snapshot.diff());
+    saveStory(workspace, workItem);
+    return { workItem, execution, workspace, loaded: acceptCandidate(workspace, execution) };
+  }
   return {
     ...{ root, repo, data, baseSha, git },
     /** A run whose agent made these changes, up to the checked patch. */
-    candidate(changes: Record<string, string | null>, criteria = "- AC1: It works.") {
-      const body = `## Acceptance criteria\n\n${criteria}`;
-      const workItem = parseWorkItem({ issue: 9, title: "Add a cart", body, baseSha });
+    candidate(changes: Record<string, string | null>, criteria?: string) {
+      const workItem = story(criteria);
       const execution = newExecution({
         ...{ repository: "o/r", mode: "local", runtime: "claude-code", run: ++last, workItem },
       });
-      const workspace = prepareWorkspace({ data, id: execution, source: repo, baseSha });
-      write(workspace.checkout, changes);
-      const snapshot = takeSnapshot(workspace.checkout, join(workspace.root, "base.git"), baseSha);
-      const work: AgentRun = { status: "ok", summary: "Done.", costUsd: 0.1, durationMs: 5 };
-      write(workspace.results, {
-        "run.json": JSON.stringify(work),
-        "work-item.json": JSON.stringify(workItem),
+      return finish(execution, workItem, changes);
+    },
+    /** The same as a run that `forge local preview` left. */
+    previewed(changes: Record<string, string | null>, criteria?: string) {
+      const claimed = openJournal({ data, now: () => ++last }).claim({
+        ...{ repository: "o/r", runtime: "claude-code", limit: 5 },
+        workItem: story(criteria),
+        request: { clone: repo, baseBranch: "main", textDigest: "x" },
       });
-      writeFileSync(join(workspace.results, "changes.patch"), snapshot.diff());
-      return { workItem, execution, workspace, loaded: acceptCandidate(workspace, execution) };
+      if (!claimed.acquired) throw new Error("Another run has the story.");
+      const { lease } = claimed;
+      const one = finish(lease.get(), story(criteria), changes);
+      lease.enter("implementing");
+      lease.spend(0.1);
+      lease.enter("candidate");
+      return { ...one, lease };
     },
     attempts: () =>
       existsSync(join(data, "attempts")) ? readdirSync(join(data, "attempts")).sort() : [],

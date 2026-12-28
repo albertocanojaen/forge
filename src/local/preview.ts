@@ -2,14 +2,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { implementJob } from "../agent/implement-job.js";
 import { type AgentRun, agentRunSchema } from "../core/agent-run.js";
-import { type Execution, newExecution, recordOf } from "../core/execution.js";
+import { type Execution, recordOf } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
 import type { RunRecord } from "../core/run-record.js";
 import type { Run } from "../daemon/run.js";
 import type { Admitted } from "./admission.js";
 import { acceptCandidate, type LoadedCandidate } from "./candidate.js";
+import { type Lease, StaleLease } from "./journal.js";
 import { type LocalAgentOptions, workerAgent } from "./local-agent.js";
-import { createRecorder, saveStory } from "./record.js";
+import { saveStory } from "./record.js";
 import { prepareWorkspace, type Workspace } from "./workspace.js";
 
 export type PreviewOptions = {
@@ -19,6 +20,8 @@ export type PreviewOptions = {
   /** A repo on this computer that has the base commit. Nothing in it changes. */
   source: string;
   story: Admitted;
+  /** Of a run that was claimed for this story. */
+  lease: Lease;
   modelKey: string;
   signal?: AbortSignal | undefined;
   now?: () => number;
@@ -27,7 +30,6 @@ export type PreviewOptions = {
 };
 export type Preview = {
   execution: Execution;
-  workspace: Workspace;
   /** What the agent did, in the format of CI. */
   record: RunRecord;
 } & ({ ok: true; result: LoadedCandidate } | { ok: false; reason: string });
@@ -40,21 +42,30 @@ export const workerIdOf = ({ run, attempt, round }: Execution) => `${run}-${atte
  * the tests, and it writes nothing to GitHub or to the repo of the person.
  */
 export async function preview(options: PreviewOptions): Promise<Preview> {
-  const { run, environment, data, source, story, modelKey, signal, now = Date.now } = options;
-  const { repo: repository, workItem, config } = story;
-  const execution = newExecution({
-    ...{ repository, mode: "local", runtime: config.agent.runtime, run: now(), workItem },
-  });
-  const workspace = prepareWorkspace({ data, id: execution, source, baseSha: workItem.baseSha });
-  const { get, enter } = createRecorder(workspace, execution, now);
+  const { run, environment, data, source, story, lease, modelKey, signal, now } = options;
+  const { workItem } = story;
+  const { get } = lease;
+  let workspace: Workspace | undefined;
   let work: AgentRun | undefined;
   const finish = () => ({
-    ...{ execution: get(), workspace },
-    record: recordOf(execution, work, { proven: null, criteria: workItem.criteria.length }),
+    execution: get(),
+    record: recordOf(get(), work, { proven: null, criteria: workItem.criteria.length }),
   });
+  /** What it cost counts also when nobody knows it, because then nothing more may be spent. */
+  let isPaid = false;
+  const pay = () => {
+    if (isPaid) lease.spend(work && !work.costIncomplete ? (work.costUsd ?? undefined) : undefined);
+    isPaid = false;
+  };
+  const stopped = () => {
+    lease.enter("cancelled", "You stopped the run.");
+    return { ...finish(), ok: false as const, reason: "You stopped the run." };
+  };
   try {
+    workspace = prepareWorkspace({ data, id: get(), source, baseSha: workItem.baseSha });
     saveStory(workspace, workItem);
-    enter("implementing");
+    lease.enter("implementing");
+    isPaid = true;
     const said: string[] = [];
     await implementJob({
       // Only what this job needs. The login of the person for GitHub is not in it.
@@ -65,25 +76,26 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
       folder: workspace.results,
       log: (line) => said.push(line),
       runAgent: workerAgent({
-        ...{ run, environment, data, signal, id: workerIdOf(execution), ...options.agent },
+        ...{ run, environment, data, signal, id: workerIdOf(get()), ...options.agent },
       }),
-      now,
+      ...(now && { now }),
     });
     work = readWork(workspace);
-    if (signal?.aborted) {
-      enter("cancelled");
-      return { ...finish(), ok: false, reason: "You stopped the run." };
-    }
+    pay();
+    if (signal?.aborted) return stopped();
     if (work?.status !== "ok") {
-      enter("failed");
       const reason = work?.summary ?? (said.join("\n") || "The agent did not start.");
+      lease.enter("failed", reason);
       return { ...finish(), ok: false, reason };
     }
-    const result = acceptCandidate(workspace, execution);
-    enter("candidate");
+    const result = acceptCandidate(workspace, get());
+    lease.enter("candidate");
     return { ...finish(), ok: true, result };
   } catch (error) {
-    enter(signal?.aborted ? "cancelled" : "failed");
+    if (error instanceof StaleLease) throw error;
+    pay();
+    if (signal?.aborted) return stopped();
+    lease.enter("failed", error instanceof ExplainedError ? error.message : "Forge had an error.");
     if (!(error instanceof ExplainedError)) throw error;
     return { ...finish(), ok: false, reason: error.message };
   }

@@ -18,7 +18,7 @@ import { userEnvironment } from "../daemon/service.js";
 import { dataFolder } from "../server/repo-list.js";
 import type { AdmissionGitHub } from "./admission.js";
 import { type LocalOptions, local } from "./command.js";
-import { readExecution } from "./record.js";
+import { openJournal } from "./journal.js";
 import { liveWorkers, missingCapability } from "./worker.js";
 
 const env = userEnvironment(process.env);
@@ -105,7 +105,14 @@ const attempts = () => {
   const folder = join(root, "data/attempts");
   return existsSync(folder) ? readdirSync(folder).map((name) => join(folder, name)) : [];
 };
-const state = (attempt: string) => readExecution({ results: join(attempt, "results") });
+const entry = (attempt: string) => {
+  const found = openJournal({ data: join(root, "data") }).read(
+    Number(attempt.split("/").at(-1)?.split("-")[0]),
+  );
+  if (!found) throw new Error("no such run");
+  return found;
+};
+const state = (attempt: string) => entry(attempt).execution;
 /** The files of the person and their state in Git. */
 const own = () => [
   git("status", "--porcelain"),
