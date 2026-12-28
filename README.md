@@ -79,6 +79,19 @@ Before the first run, check that:
 The defaults expect pnpm; for npm, Yarn or Bun, change the commands in a [`forge.yml`](docs/MVP.md#configuration) in the root of your repo. To work from a branch such as `staging`, set [`base_branch`](docs/MVP.md#another-base-branch) there. If a permission is missing, the run does not start, and its page under Actions names the permission.
 
 
+### Try a story on this computer
+
+In WSL2 or Linux, Claude Code can work on one story here, and you get its patch before anything is on GitHub:
+
+```sh
+sudo apt install bubblewrap
+forge local setup                     # gets the worker, about 250 MB
+export ANTHROPIC_API_KEY=...
+cd my-clone && forge local preview OWNER/REPO NUMBER
+```
+
+The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. No test runs on the patch yet, and nothing is written to GitHub or to your clone.
+
 ### Skills and rules for your agents
 
 `forge harness` gives the agents that you use yourself, such as Claude Code, Copilot or OpenCode, what they need for one step of the work: skills, agents, rules, prompts and MCP servers. They come in bundles from [forge-harness](https://github.com/albertocanojaen/forge-harness), or from a catalog of your own with `--from OWNER/NAME`.

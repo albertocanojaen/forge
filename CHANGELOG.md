@@ -2,6 +2,12 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## Not released yet
+
+### New
+
+- **Try a story on this computer.** In WSL2 or Linux, `forge local preview OWNER/REPO NUMBER` lets Claude Code work on one story here and gives you its patch. It works in a worker without your files, your logins and the network, and it can reach only the model service. You allow each repo once, and say yes to each run. It runs no tests yet, and writes nothing to GitHub or to your repo. The runs in CI stay as they are.
+
 ## 0.1.0-beta.4
 
 Only `forge ui` and the command line have something new, so your workflows can stay as they are.
