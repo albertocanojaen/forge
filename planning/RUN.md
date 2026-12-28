@@ -56,7 +56,7 @@ From M4 on, each story has the label of one track, so that Codex and Claude Code
 
 ## New issues
 
-When you find work outside the current issue, create one issue in the format of `.github/ISSUE_TEMPLATE/story.md`, with the label `agent`, the milestone "Later" and `--project "Forge"`. The maintainer decides if it moves into the MVP. If the MVP cannot work without it, stop and ask.
+When you find work outside the current issue, create one issue in the format of `.github/ISSUE_TEMPLATE/story.md`, with the label `agent`, the milestone "M8 Scale and teams" and `--project "Forge"`. The maintainer decides if it moves to an earlier one. If the MVP cannot work without it, stop and ask.
 
 ## Never
 

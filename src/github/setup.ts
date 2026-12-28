@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { AGENT_GUIDE, type AgentGuide } from "../core/agent-guide.js";
+import { AGENT_GUIDE, type AgentGuide, MODELS_CHECKED } from "../core/agent-guide.js";
 import { type Config, parseConfig, RUNTIMES } from "../core/config.js";
-import { type EditableConfig, editConfig } from "../core/edit-config.js";
+import { type EditableConfig, editConfig, editModel } from "../core/edit-config.js";
 import { ExplainedError } from "../core/failure.js";
 import { INIT_PATHS, lineDiff, planInit } from "../core/init.js";
+import { type ModelAdvice, setupOf } from "../core/model-advice.js";
 import { findPackages, type PackageFacts, type PackageReader } from "../core/packages.js";
 import { type Api, NoAccessError } from "./api.js";
 import {
@@ -174,10 +175,12 @@ export type Settings = {
   /** The defaults of each agent, to start from when a person chooses the other one. */
   agents: Config["agent"][];
   guide: AgentGuide;
+  /** The day on which a person checked the models of the guide. */
+  modelsChecked: string;
 };
 
-/** The settings that a run takes: those of `base_branch`, when the default branch names one. */
-export async function readSettings(api: Api, repo: string): Promise<Settings> {
+/** The `forge.yml` that a run takes: that of `base_branch`, when the default branch names one. */
+export async function readConfig(api: Api, repo: string) {
   const main = await readBase(api, repo);
   const first = await readText(api, repo, main.sha, INIT_PATHS.config);
   const work = parseConfig(first).base_branch;
@@ -189,9 +192,22 @@ export async function readSettings(api: Api, repo: string): Promise<Settings> {
       `The branch \`${other}\` has no \`forge.yml\`, and a run takes its settings from there. Bring the file from \`${main.branch}\` to \`${other}\` and try again.`,
     );
   }
-  const { agent, app }: Config = parseConfig(source);
+  const config: Config = parseConfig(source);
+  return { base, source, config };
+}
+
+export async function readSettings(api: Api, repo: string): Promise<Settings> {
+  const { base, source, config } = await readConfig(api, repo);
+  const { agent, app } = config;
   const agents = RUNTIMES.map((runtime) => parseConfig(`agent: { runtime: ${runtime} }`).agent);
-  return { base, exists: source !== undefined, values: { agent, app }, agents, guide: AGENT_GUIDE };
+  return {
+    base,
+    exists: source !== undefined,
+    values: { agent, app },
+    agents,
+    guide: AGENT_GUIDE,
+    modelsChecked: MODELS_CHECKED,
+  };
 }
 
 /** The branch that runs work from: `base_branch` of the default branch, or that one itself. */
@@ -218,9 +234,32 @@ export async function openSettings(
   repo: string,
   { base, values }: { base: Base; values: EditableConfig },
 ) {
-  const path = INIT_PATHS.config;
-  const source = await readText(api, repo, base.sha, path);
-  const content = editConfig(source, values);
+  const source = await readText(api, repo, base.sha, INIT_PATHS.config);
+  return openConfig(api, repo, base, source, editConfig(source, values));
+}
+
+/** Opens a PR that changes one model, when the file still has the one that the person saw. */
+export async function openModel(
+  api: Api,
+  repo: string,
+  { part, from, to }: Pick<ModelAdvice, "part" | "from" | "to">,
+) {
+  const { base, source, config } = await readConfig(api, repo);
+  const has = part === "agent" ? setupOf(config.agent) : config[part];
+  const now = typeof has === "object" ? has : undefined;
+  if (now?.model !== from.model || (now.effort ?? null) !== from.effort) {
+    throw new ExplainedError("`forge.yml` changed after this advice. Reload the page.");
+  }
+  return openConfig(api, repo, base, source, editModel(source, { part, to }));
+}
+
+async function openConfig(
+  api: Api,
+  repo: string,
+  base: Base,
+  source: string | undefined,
+  content: string,
+) {
   if (content === (source ?? "")) {
     throw new ExplainedError("These are the settings that the repo has now. Change one first.");
   }
@@ -232,7 +271,7 @@ export async function openSettings(
   );
   return openPull(api, repo, {
     base,
-    files: [{ path, content }],
+    files: [{ path: INIT_PATHS.config, content }],
     name: "settings",
     title: "Change the settings of Forge",
     body: `Made with the local page of Forge.\n\n${fence}diff\n${diff.join("\n")}\n${fence}`,

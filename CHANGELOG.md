@@ -2,6 +2,16 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## 0.1.0-beta.4
+
+Only `forge ui` and the command line have something new, so your workflows can stay as they are.
+
+### New
+
+- **Advice on models.** Insights says when a cheaper setup does as well for a kind of work, when no run uses the model of `forge.yml`, and when that model is old. A button opens a pull request that changes only that setting. With too few stories to compare, it says nothing.
+- **Numbers for a team.** `forge export OWNER/REPO` writes the numbers of Insights to a file, without titles, people, comments or code. `forge export --read FILE` shows what such a file says. Forge sends it nowhere.
+- **How old the list of models is.** Where you choose a model, the page says on which day a person checked the list. After 60 days, Insights says how to update Forge.
+
 ## 0.1.0-beta.3
 
 To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version. Update the workflow and `forge ui` together: an older `forge ui` cannot read a run with a chosen setup.

@@ -1,0 +1,126 @@
+=== results
+success success success success success success success success success success success success success
+=== writes
+POST /repos/o/r/pulls
+POST /repos/o/r/issues/41/comments
+DELETE /repos/o/r/issues/9/labels/forge%3Ablocked
+=== agent-run-2/changes.patch
+diff --git a/a.txt b/a.txt
+index <commit 1>..<commit 2> 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-old
++new
+diff --git a/c.txt b/c.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..<commit 3>
+--- /dev/null
++++ b/c.txt
+@@ -0,0 +1 @@
++fixed
+
+=== agent-run-2/run.json
+{
+  "status": "ok",
+  "summary": "Done.",
+  "costUsd": 0.1,
+  "attempt": 2,
+  "durationMs": <time>,
+  "used": {
+    "runtime": "claude-code",
+    "model": "claude-sonnet-5-6",
+    "effort": null,
+    "tokens": null
+  }
+}
+
+=== agent-run/changes.patch
+diff --git a/a.txt b/a.txt
+index <commit 1>..<commit 2> 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-old
++new
+
+=== agent-run/run.json
+{
+  "status": "ok",
+  "summary": "Done.",
+  "costUsd": 0.1,
+  "attempt": 2,
+  "durationMs": <time>,
+  "used": {
+    "runtime": "claude-code",
+    "model": "claude-sonnet-5-6",
+    "effort": null,
+    "tokens": null
+  }
+}
+
+=== review-2/review.json
+{"result":{"verdicts":[{"id":"AC1","verdict":"accepted","reason":"It must be fixed"}]},"costUsd":0.1,"attempt":2,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null}}
+=== review/review.json
+{"result":{"verdicts":[{"id":"AC1","verdict":"not_accepted","reason":"It must be fixed"}]},"costUsd":0.1,"attempt":2,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null}}
+=== round/round.json
+{"left":9.8,"findings":["The reviewer did not accept AC1: It must be fixed"]}
+=== test-results-2/screenshots.json
+{"saved":[],"skipped":[],"complete":true}
+=== test-results-2/test-results.json
+{"report":{"passed":1,"failed":0,"skipped":0,"tests":[{"name":"AC1 x","status":"passed","criteria":["AC1"]}]}}
+=== test-results/screenshots.json
+{"saved":[],"skipped":[],"complete":true}
+=== test-results/test-results.json
+{"report":{"passed":1,"failed":0,"skipped":0,"tests":[{"name":"AC1 x","status":"passed","criteria":["AC1"]}]}}
+=== work-item/work-item.json
+{
+  "issue": 9,
+  "title": "\"'; touch pwned-1 #' \" `touch pwned-2` $(touch pwned-3)",
+  "story": "\"'; touch pwned-1 #' \" `touch pwned-2` $(touch pwned-3)",
+  "criteria": [
+    {
+      "id": "AC1",
+      "text": "\"'; touch pwned-1 #' \" `touch pwned-2` $(touch pwned-3)"
+    }
+  ],
+  "readFirst": "",
+  "outOfScope": "",
+  "baseSha": "<commit 4>"
+}
+
+=== comment 1
+Closes #9
+
+Made by Forge. Review it like any other pull request.
+=== comment 2
+<table>
+<tr><th>Criterion</th><th>Status</th><th>Tests</th><th>Screenshots</th><th>Review</th></tr>
+<tr><td><code>AC1</code> <code>"'; touch pwned-1 #' " `touch pwned-2` $(touch pwned-3)</code></td><td>✅ proven</td><td><code>AC1 x</code></td><td>none</td><td>✅ accepted<br><code>It must be fixed</code></td></tr>
+</table>
+
+**Proven** means that a test with this id passed. It does not mean that a person checked it, or that the test is a good one.
+
+**Tests:** 0 failed, 1 passed, 0 skipped.
+
+**Review:** A second agent read the changes, the tests and the screenshots, and not what the first one said. It can be wrong too. **Estimated cost:** about $0.10.
+
+**Time of the agent:** <time>. **Estimated cost:** about $0.10.
+
+**Rounds:** this is the result of round 2. All rounds with their reviews cost about $0.40.
+
+Tested commit: <commit 5>
+
+[Open the run](https://github.example/o/r/actions/runs/77/attempts/2) · [All test results](https://github.example/o/r/actions/runs/77/artifacts/8)
+
+**The agent says, and Forge did not check it:**
+
+```text
+Done.
+```
+
+<!-- forge:runs [{"run":77,"attempt":2,"round":1,"job":"implement","usd":0.1,"whole":true,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null},"status":"ok","ms":<time>,"proven":1,"criteria":1},{"run":77,"attempt":2,"round":1,"job":"review","usd":0.1,"whole":true,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null},"status":"ok","ms":null,"proven":null,"criteria":null},{"run":77,"attempt":2,"round":2,"job":"implement","usd":0.1,"whole":true,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null},"status":"ok","ms":<time>,"proven":1,"criteria":1},{"run":77,"attempt":2,"round":2,"job":"review","usd":0.1,"whole":true,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null},"status":"ok","ms":null,"proven":null,"criteria":null}] -->
+
+<!-- forge:costs [{"run":77,"attempt":2,"usd":0.4,"whole":true}] -->
+
+<!-- forge:proof -->

@@ -16,6 +16,7 @@ let run = 0;
 const tries = (count: number, model: "haiku" | "sonnet", change: Partial<Try> = {}): Try[] =>
   Array.from({ length: count }, () => ({
     ...{ kind: "feature", runtime: "claude-code", solved: true, criteria: 5, run: ++run },
+    merged: true,
     ...(model === "haiku"
       ? { model: "claude-haiku-5-5", effort: "medium", usd: 0.1 }
       : { model: "claude-sonnet-5-6", effort: null, usd: 0.5 }),
@@ -101,7 +102,7 @@ it("reads how a story went from its first round and its whole cost", () => {
   expect(triesOf([past([record({}), review])])).toEqual([
     {
       ...{ kind: "bug", runtime: "claude-code", model: "m", effort: "high" },
-      ...{ solved: true, usd: 1.5, criteria: 2, run: 5 },
+      ...{ solved: true, usd: 1.5, criteria: 2, run: 5, merged: true },
     },
   ]);
   const second = record({ round: 2 });

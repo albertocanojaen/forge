@@ -22,7 +22,7 @@ const story = (
   change: Partial<PastStory> = {},
 ): PastStory => ({
   ...{ number: next++, title: "x", url: "https://x", kind: "feature", state, msToMerge: null },
-  costs: records.map(({ run, attempt, usd, whole }) => ({ run, attempt, usd, whole })),
+  costs: records.map(({ run, attempt, usd, whole }) => ({ run, attempt, usd: usd ?? 0, whole })),
   records,
   ...change,
 });
@@ -112,5 +112,12 @@ it("AC4 of #214 the model of the review does not change the group", () => {
   const review = { ...round({ model: "b" }), job: "review", run: work.run } as const;
   expect(byModel([story("merged", [work, review])]).map(({ name }) => name)).toEqual([
     "claude-code/a",
+  ]);
+});
+
+it("AC3 of #255 counts the real cost of a model that is not in the list", () => {
+  const stories = times(5, () => story("merged", [round({ model: "brand-new-9", usd: 0.7 })]));
+  expect(byModel(stories)).toMatchObject([
+    { name: "claude-code/brand-new-9", merged: 5, costOfMerged: { usd: 0.7, whole: true } },
   ]);
 });

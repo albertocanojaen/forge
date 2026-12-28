@@ -10,6 +10,7 @@ import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
 import { KINDS } from "../core/kind.js";
 import { MAX_MESSAGE } from "../core/messages.js";
+import { MODEL_PARTS } from "../core/model-advice.js";
 import {
   issueForAgent,
   PLAN_PROMPT,
@@ -30,11 +31,19 @@ import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { readInsights } from "../github/insights.js";
 import { readKeys } from "../github/keys.js";
 import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
+import { readModelAdvice } from "../github/model-advice.js";
 import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
 import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
-import { openSettings, openSetup, type Package, readSettings, readSetup } from "../github/setup.js";
+import {
+  openModel,
+  openSettings,
+  openSetup,
+  type Package,
+  readSettings,
+  readSetup,
+} from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
@@ -121,6 +130,13 @@ const settingsSchema = z.strictObject({
       checks: z.array(z.string()),
     }),
   }),
+});
+
+const effortSchema = z.enum(EFFORTS).nullable();
+const modelSchema = z.strictObject({
+  part: z.enum(MODEL_PARTS),
+  from: z.strictObject({ model: z.string(), effort: effortSchema }),
+  to: z.strictObject({ model: z.string(), effort: effortSchema.optional() }),
 });
 
 const wishSchema = z.strictObject({
@@ -339,6 +355,19 @@ export function createApp({
   );
   app.get("/:token/api/repos/:owner/:name/insights", async (c) =>
     c.json(await readInsights(api, [repoOf(c)], daysOf(c), Date.now())),
+  );
+
+  app.get("/:token/api/model-advice", async (c) => {
+    const { repos: group } = spaceOf(c);
+    return c.json(await readModelAdvice(api, { group, shown: group }, Date.now()));
+  });
+  app.get("/:token/api/repos/:owner/:name/model-advice", async (c) => {
+    const repo = repoOf(c);
+    const { repos: group } = repos.groupOf(repo);
+    return c.json(await readModelAdvice(api, { group, shown: [repo] }, Date.now()));
+  });
+  app.post("/:token/api/repos/:owner/:name/model-advice", async (c) =>
+    c.json(await openModel(api, repoOf(c), await bodyOf(c, modelSchema))),
   );
 
   const budgetOf = async (group: Group) =>
