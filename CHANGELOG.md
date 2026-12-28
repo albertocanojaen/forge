@@ -2,6 +2,22 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## 0.1.0-beta.3
+
+To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version. Update the workflow and `forge ui` together: an older `forge ui` cannot read a run with a chosen setup.
+
+### New
+
+- **ForgeDev suggests a setup.** Before a story starts, the backlog shows which model and effort ForgeDev would take, why, and the largest cost, next to the setup of `forge.yml`. You take one of the two, or another model with the same limits. No choice goes above the limits in `forge.yml`, and a sensitive story never gets the cheapest model. Stories that start by themselves still use `forge.yml`.
+- **ForgeDev learns from results.** It starts with fixed rules and uses no model. After 10 finished stories of a kind with the cheaper setup and 10 with the one of `forge.yml`, it compares them. After 3 stories in a row that needed another round, it goes back to the stronger one.
+- **Does it save money?** `forge replay OWNER/REPO` goes through your finished stories and shows what ForgeDev would have chosen. It starts no agent, counts a cost only when that setup really ran, and gives a verdict from 10 stories of each setup.
+- **The kind of a story.** When nothing says what kind of work a story is, the page asks before the start and puts a label on the issue.
+- **Lint and build as part of the proof.** `app.checks` in `forge.yml` names commands that must go well after the tests, such as `[pnpm lint, pnpm build]`. When one fails, the next round gets the end of its output, and the proof names it. `forge init` finds them for a new repo. In a repo that has a `forge.yml`, add them there or on the settings page.
+
+### Corrected
+
+- In a new project from the template `web`, a test that uses a module of Node no longer breaks the build.
+
 ## 0.1.0-beta.2
 
 To get what is new in the runs, run `forge init` again in each repo after the update. It moves the workflow to this version.
