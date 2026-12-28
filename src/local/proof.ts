@@ -1,10 +1,11 @@
 import { join } from "node:path";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
 import { fingerprintOf } from "../core/environment.js";
-import { type Execution, stateOf } from "../core/execution.js";
+import { type Execution, recordOf, stateOf } from "../core/execution.js";
 import { cleanMessage, ExplainedError } from "../core/failure.js";
 import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
 import { findingsOf } from "../core/rounds.js";
+import type { Tools } from "../core/run-record.js";
 import { SCREENSHOTS_FILE, type Screenshots, screenshotsSchema } from "../core/screenshots.js";
 import {
   type FailedStage,
@@ -173,9 +174,22 @@ export async function proveCandidate(
   const { stage, reason } = failed ?? {};
   // The proof comes first, so a run that is "verified" always has one.
   const proof = localProof(workspace, lease.get());
+  const { work } = loadCandidate(workspace, lease.get());
+  const { criteria } = proof;
+  const proven = criteria.filter(({ status }) => status === "proven").length;
+  const counts = { proven: "report" in results ? proven : null, criteria: criteria.length };
+  lease.record({
+    ...recordOf(lease.get(), work, counts),
+    ...(proof.evidence && { tools: toolsOf(proof.evidence) }),
+  });
   lease.enter(stage === "install" ? "candidate" : "verified", reason);
   return { execution: lease.get(), proof };
 }
+
+export const toolsOf = ({ environment, fingerprint }: Evidence): Tools => {
+  const { node, manager } = environment;
+  return { node, manager: `${manager.name}@${manager.version}`, fingerprint };
+};
 
 const messageOf = (error: unknown) =>
   error instanceof ExplainedError ? error.message : "Forge had an error.";

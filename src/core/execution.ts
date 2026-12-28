@@ -160,6 +160,7 @@ export function recordOf(
     status: work?.status ?? null,
     ...{ usd, whole: usd !== null && !work?.costIncomplete },
     ms: work?.durationMs ?? null,
+    ...(work?.steps !== undefined && { steps: work.steps }),
     ...{ proven, criteria },
   };
 }

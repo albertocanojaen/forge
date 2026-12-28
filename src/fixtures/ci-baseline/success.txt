@@ -31,7 +31,7 @@ index <commit 1>..<commit 2> 100644
 === test-results/screenshots.json
 {"saved":["AC1-cart.png"],"skipped":[],"complete":true}
 === test-results/test-results.json
-{"report":{"passed":1,"failed":0,"skipped":0,"tests":[{"name":"AC1 x","status":"passed","criteria":["AC1"]}]}}
+{"report":{"passed":1,"failed":0,"skipped":0,"tests":[{"name":"AC1 x","status":"passed","criteria":["AC1"]}]},"tools":{"node":"<version>","manager":null,"fingerprint":null}}
 === work-item/work-item.json
 {
   "issue": 9,
@@ -74,7 +74,7 @@ Tested commit: <commit 4>
 "'; touch pwned-1 #' " `touch pwned-2` $(touch pwned-3)
 ```
 
-<!-- forge:runs [{"run":77,"attempt":2,"round":1,"job":"implement","usd":0,"whole":false,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null},"status":"ok","ms":<time>,"proven":1,"criteria":1}] -->
+<!-- forge:runs [{"run":77,"attempt":2,"round":1,"job":"implement","usd":0,"whole":false,"used":{"runtime":"claude-code","model":"claude-sonnet-5-6","effort":null,"tokens":null},"status":"ok","ms":<time>,"proven":1,"criteria":1,"tools":{"node":"<version>","manager":null,"fingerprint":null}}] -->
 
 <!-- forge:costs [{"run":77,"attempt":2,"usd":0,"whole":false}] -->
 

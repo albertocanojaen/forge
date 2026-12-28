@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { criterionResultSchema } from "./criteria.js";
+import { toolsSchema } from "./run-record.js";
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const noteSchema = z.strictObject({
@@ -9,6 +10,7 @@ const noteSchema = z.strictObject({
   commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
   patch: sha256,
   fingerprint: sha256,
+  tools: toolsSchema.optional(),
   criteria: z
     .array(criterionResultSchema.pick({ id: true, status: true }))
     .min(1)

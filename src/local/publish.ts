@@ -20,7 +20,7 @@ import { ghToken } from "../server/login.js";
 import { type AdmissionGitHub, recheck } from "./admission.js";
 import { loadCandidate } from "./candidate.js";
 import type { Lease } from "./journal.js";
-import { type LocalProof, localProof } from "./proof.js";
+import { type LocalProof, localProof, toolsOf } from "./proof.js";
 import type { Workspace } from "./workspace.js";
 
 export type PullRequest = {
@@ -321,6 +321,7 @@ function aboutLocal(lease: Lease, commit: string, proof: LocalProof): string {
     writeLocalNote({
       ...{ version: 1, run, commit, patch, fingerprint },
       criteria: criteria.map(({ id, status }) => ({ id, status })),
+      ...(evidence && { tools: toolsOf(evidence) }),
     }),
   ].join("\n\n");
 }

@@ -50,6 +50,25 @@ export function addTokens(all: (Tokens | null)[]): Tokens | null {
   return all.length > 0 ? sum : null;
 }
 
+/** What the tests ran with. `null` always means that nobody knows. */
+export const toolsSchema = z.strictObject({
+  node: z
+    .string()
+    .regex(/^\d{1,4}(\.\d{1,6}){2}$/)
+    .nullable(),
+  /** Such as "pnpm@10.1.0". */
+  manager: z
+    .string()
+    .regex(/^(npm|pnpm|yarn|bun)@\d[\w.-]{0,60}$/)
+    .nullable(),
+  /** Of the whole environment. Only a run on a computer of a person has one. */
+  fingerprint: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullable(),
+});
+export type Tools = z.infer<typeof toolsSchema>;
+
 export const recordSchema = z
   .strictObject({
     run: z.int().positive(),
@@ -69,6 +88,10 @@ export const recordSchema = z
     criteria: count.nullable(),
     /** Who chose the setup. Missing when it was the one of `forge.yml`, and for a review. */
     by: z.enum(["forgedev", "person"]).optional(),
+    /** Missing when nobody wrote them down, and for a review. */
+    tools: toolsSchema.optional(),
+    /** How many times the model answered. Only OpenCode says it. */
+    steps: count.optional(),
   })
   .refine(({ usd, whole }) => usd !== null || !whole);
 /** One run of an agent for a story. It has no text of the story or of the agent. */

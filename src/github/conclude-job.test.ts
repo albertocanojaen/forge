@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { addCosts, readCosts, writeCosts } from "../core/cost.js";
-import { type LocalNote, writeLocalNote } from "../core/local-note.js";
+import { type LocalNote, readLocalNote, writeLocalNote } from "../core/local-note.js";
 import { PROOF_MARKER } from "../report/proof-comment.js";
 import { readProof } from "../report/read-comments.js";
 import type { Comment } from "./client.js";
@@ -140,4 +140,29 @@ it("AC2 of #249 fails without results, and keeps what the story cost", async () 
   expect(text).toContain("There are no test results");
   expect(readCosts(text)).toEqual(readCosts(old));
   expect(comments[0]?.body).toBe(old);
+});
+
+it("AC2 of #251 shows other tools for the same commit, and what nobody knows", async () => {
+  const here = { node: "24.0.0", manager: "npm@11.0.0", fingerprint: "b".repeat(64) };
+  const note = readLocalNote(noteOf(COMMIT));
+  if (!note) throw new Error("no note");
+  body = writeLocalNote({ ...note, tools: here });
+  const file = join(folder, "verify/test-results.json");
+  const results = JSON.parse(readFileSync(file, "utf8"));
+  const tools = { ...here, node: "24.1.0", fingerprint: null };
+  write("verify/test-results.json", { ...results, tools });
+  const { text } = await conclude();
+  expect(text).toContain(
+    "<li>Node: 24.1.0 in CI, 24.0.0 on the computer (<strong>different</strong>)</li>",
+  );
+  expect(text).toContain(
+    "<li>Package manager: npm@11.0.0 in CI, npm@11.0.0 on the computer (same)</li>",
+  );
+  expect(text).toContain("<li>Environment: unknown in CI, ");
+  expect(text).toContain("(nobody knows if they are the same)");
+  expect(readProof(text)?.criteria).toHaveLength(2);
+
+  // Another commit is another candidate, so its tools say nothing here.
+  body = writeLocalNote({ ...note, commit: OTHER, tools: here });
+  expect((await conclude()).text).not.toContain("Tools of the two");
 });

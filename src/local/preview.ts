@@ -58,10 +58,12 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
   const { get } = lease;
   let workspace: Workspace | undefined;
   let work: AgentRun | undefined;
-  const finish = () => ({
-    execution: get(),
-    record: recordOf(get(), work, { proven: null, criteria: workItem.criteria.length }),
-  });
+  let hasStarted = false;
+  const finish = () => {
+    const record = recordOf(get(), work, { proven: null, criteria: workItem.criteria.length });
+    if (hasStarted) lease.record(record);
+    return { execution: get(), record };
+  };
   /** What it cost counts also when nobody knows it, because then nothing more may be spent. */
   let isPaid = false;
   const pay = () => {
@@ -82,6 +84,7 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
     }
     lease.enter("implementing");
     isPaid = true;
+    hasStarted = true;
     const said: string[] = [];
     await implementJob({
       // Only what this job needs. The login of the person for GitHub is not in it.

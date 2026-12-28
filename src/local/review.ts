@@ -129,6 +129,11 @@ export async function reviewCandidate(input: ReviewInput): Promise<Review> {
     const cost = costOf(review);
     lease.spend(cost.whole ? cost.usd : undefined);
     isPaid = false;
+    lease.record({
+      ...{ run: execution.run, attempt: execution.attempt, round: execution.round, job: "review" },
+      ...{ ...cost, used: review.used ?? null, ms: null, proven: null, criteria: null },
+      status: "verdicts" in review.result ? "ok" : "failed",
+    });
     if (signal?.aborted) {
       lease.enter("verified", "You stopped the review, so there is none.");
       return NONE;

@@ -24,6 +24,7 @@ import {
   stateOf,
 } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
+import { mergeRecords, type RunRecord, recordSchema } from "../core/run-record.js";
 import type { WorkItem } from "../core/work-item.js";
 
 const ownerSchema = z.strictObject({ boot: z.string(), pid: z.int(), started: z.string() });
@@ -67,6 +68,8 @@ const entrySchema = z.strictObject({
       verification: z.strictObject({ run: z.int().positive(), url: z.url() }).optional(),
     })
     .optional(),
+  /** What each agent did, in the format of CI. It stays when the files of the run are deleted. */
+  records: z.array(recordSchema).max(100).optional(),
   /** Why it ended, in words of Forge. */
   reason: z.string().optional(),
 });
@@ -102,6 +105,8 @@ export type Lease = {
   publish(publication: NonNullable<Entry["publication"]>): void;
   /** `undefined` when a model worked and nobody knows the cost. */
   spend(usd: number | undefined): void;
+  /** The last one about the same work counts. */
+  record(one: RunRecord): void;
   /** Lets others work on the story, or on this run. */
   release(): void;
 };
@@ -284,6 +289,8 @@ export function openJournal(input: {
         const budget = { limit, spent: spent + (usd ?? 0), whole: whole && usd !== undefined };
         write({ ...entry, budget });
       },
+      record: (one) =>
+        write({ ...entry, records: mergeRecords([...(entry.records ?? []), one]).slice(-100) }),
       release() {
         if (isMine()) tryWrite(folder, number + 1, { ...claim, released: true });
       },
