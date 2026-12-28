@@ -95,7 +95,9 @@ forge local verify RUN                # your tests on that patch, with the proof
 
 The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. Nothing is written to GitHub or to your clone.
 
-The tests run in new workers too, without a login and without the network; only the install reaches the npm and Yarn registries. The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.
+The tests run in new workers too, without a login and without the network; only the install reaches the npm and Yarn registries. To close the terminal in the meantime, use `forge local queue OWNER/REPO NUMBER`. The service of `forge daemon` then does both steps, one story after the other. It reads the key from `~/.config/forge/anthropic-key`, which only you may read (`chmod 600`). `forge local list` shows all runs, and `forge local cancel RUN` stops one.
+
+The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.
 
 ### Skills and rules for your agents
 

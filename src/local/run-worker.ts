@@ -4,7 +4,7 @@ import type { Readable } from "node:stream";
 import { z } from "zod";
 import type { AgentExit } from "../core/agent-run.js";
 import { ExplainedError } from "../core/failure.js";
-import type { Run } from "../daemon/run.js";
+import { plain, type Run } from "../daemon/run.js";
 import type { ModelProxy } from "./proxy.js";
 import {
   RESULT_FD,
@@ -130,8 +130,10 @@ export async function runInWorker(options: WorkerRun): Promise<AgentExit> {
     await closed;
     if (problem || result instanceof ResultError) {
       const why = result instanceof ResultError && !signal?.aborted ? `: ${result.message}` : "";
+      // Of systemd or bubblewrap, when the worker did not even start.
+      const said = child.exitCode ? plain(output.stderr).slice(-300) : "";
       throw new ExplainedError(
-        `The worker ${problem ?? "ended"}${why}. Nothing of it is used. Run again.`,
+        `The worker ${problem ?? "ended"}${why}.${said && ` It said: ${said}`} Nothing of it is used. Run again.`,
       );
     }
     const { exitCode, timedOut } = result.end;

@@ -9,7 +9,7 @@ import type { Run } from "../daemon/run.js";
 import { createGit } from "../github/git.js";
 import { claudeFile } from "./claude-program.js";
 import { environmentOf } from "./environment.js";
-import { localKey } from "./local-agent.js";
+import { localKey, type Starter } from "./local-agent.js";
 import { missingCapability, missingText } from "./worker.js";
 
 type PolicyCheck = Extract<Policy, { allowed: false }>["check"];
@@ -38,13 +38,15 @@ export type ComputerInput = {
   run: Run;
   data: string;
   environment: NodeJS.ProcessEnv;
+  /** Who starts the run. */
+  by?: Starter;
   /** Of the disk with the folder of Forge, in bytes. */
   freeBytes?: number;
 };
 
 /** What this computer needs for any local run. It asks no service and shows no key. */
 export async function checkComputer(input: ComputerInput): Promise<Check[]> {
-  const { run, data, environment, freeBytes = freeAt(data) } = input;
+  const { run, data, environment, by, freeBytes = freeAt(data) } = input;
   const missing = await missingCapability({ run, data });
   const gb = (bytes: number) => `${(bytes / 1e9).toFixed(0)} GB`;
   return [
@@ -61,7 +63,7 @@ export async function checkComputer(input: ComputerInput): Promise<Check[]> {
       ? { id: "agent", found: "Claude Code for the worker is here" }
       : { id: "agent", problem: "Claude Code for the worker is missing. Run `forge local setup`." },
     attempt("key", () => {
-      localKey(environment);
+      localKey(environment, by);
       return "there is one, and nobody asked the service if it works";
     }),
   ];

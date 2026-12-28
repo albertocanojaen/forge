@@ -27,7 +27,7 @@ export function unitFile(environment: NodeJS.ProcessEnv): string {
 }
 
 /** Only names of folders. A token must not get into a file. */
-const KEPT = ["PATH", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"];
+const KEPT = ["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "GH_CONFIG_DIR"];
 
 export function unitText(input: {
   node: string;

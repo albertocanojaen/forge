@@ -76,7 +76,9 @@ export async function admitLocal(input: AdmissionInput): Promise<Admission> {
 
 /** Right before a worker starts: everything again, and the same text and commit as approved. */
 export async function recheck(
-  approved: Admitted,
+  approved: Pick<Admitted, "repo" | "baseBranch" | "textDigest"> & {
+    workItem: Pick<WorkItem, "issue" | "baseSha">;
+  },
   input: Omit<AdmissionInput, "repo" | "issue">,
 ): Promise<Admission> {
   const { repo, workItem, textDigest, baseBranch } = approved;
