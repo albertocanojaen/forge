@@ -21,6 +21,7 @@ import type { AdmissionGitHub } from "./admission.js";
 import { acceptCandidate } from "./candidate.js";
 import { type LocalOptions, local } from "./command.js";
 import { openJournal } from "./journal.js";
+import type { Starter } from "./local-agent.js";
 import { saveStory } from "./record.js";
 import { missingCapability } from "./worker.js";
 import { prepareWorkspace } from "./workspace.js";
@@ -30,6 +31,10 @@ const real = dataFolder(process.env);
 /** In CI the job \`worker\` must run these tests, so there a missing worker is an error. */
 export const canRun =
   process.env.FORGE_WORKER_TEST === "1" || !(await missingCapability({ run, data: real }));
+
+const shift = Math.floor(Math.random() * 1_000_000_000);
+/** The clock of this file of tests. The number of a run comes from it, and systemd knows all runs. */
+export const now = () => Date.now() + shift;
 
 /** A project whose commands are scripts of Node, and what it takes to work on it here. */
 export function createProject(files: Record<string, string>) {
@@ -58,7 +63,7 @@ export function createProject(files: Record<string, string>) {
   git("commit", "--quiet", "--message", "base");
   const baseSha = git("rev-parse", "HEAD");
   // Tests run next to each other, and systemd knows all their workers.
-  let last = process.pid * 1_000_000 + Math.floor(Math.random() * 100_000);
+  let last = now() * 10;
   const bodyOf = (criteria = "- AC1: It works.") => `## Acceptance criteria\n\n${criteria}`;
   const story = (criteria?: string) =>
     parseWorkItem({ ...{ issue: 9, title: "Add a cart", baseSha }, body: bodyOf(criteria) });
@@ -109,7 +114,7 @@ export function createProject(files: Record<string, string>) {
       ...{ ...process.env, XDG_CONFIG_HOME: join(root, "config"), ANTHROPIC_API_KEY: "k" },
     };
     const code = await local({
-      ...{ args, folder: repo, log: (line) => lines.push(line), run, data, environment },
+      ...{ args, folder: repo, log: (line) => lines.push(line), run, data, environment, now },
       ask: async (question) => {
         asked.push(question);
         return true;
@@ -131,11 +136,11 @@ export function createProject(files: Record<string, string>) {
       return finish(execution, workItem, changes);
     },
     /** The same as a run that `forge local preview` left. */
-    previewed(changes: Record<string, string | null>, criteria?: string) {
+    previewed(changes: Record<string, string | null>, criteria?: string, by: Starter = "service") {
       const claimed = openJournal({ data, now: () => ++last }).claim({
         ...{ repository: "o/r", runtime: "claude-code", limit: 5 },
         workItem: story(criteria),
-        request: { clone: repo, baseBranch: "main", textDigest: "x", by: "command" },
+        request: { clone: repo, baseBranch: "main", textDigest: "x", by },
       });
       if (!claimed.acquired) throw new Error("Another run has the story.");
       const { lease } = claimed;

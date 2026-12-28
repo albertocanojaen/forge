@@ -19,6 +19,7 @@ import { dataFolder } from "../server/repo-list.js";
 import type { AdmissionGitHub } from "./admission.js";
 import { type LocalOptions, local } from "./command.js";
 import { openJournal } from "./journal.js";
+import { now } from "./local.fake.js";
 import { liveWorkers, missingCapability } from "./worker.js";
 
 const env = userEnvironment(process.env);
@@ -89,7 +90,7 @@ async function forge(args: string[], change: Partial<LocalOptions> = {}, script 
     },
   });
   const code = await local({
-    ...{ args, folder: clone, log: (line) => lines.push(line), run, data: join(root, "data") },
+    ...{ args, folder: clone, log: (line) => lines.push(line), run, data: join(root, "data"), now },
     environment: { ...process.env, XDG_CONFIG_HOME: join(root, "config"), ANTHROPIC_API_KEY: "k" },
     ask: async (question) => {
       asked.push(question);

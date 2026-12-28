@@ -4,7 +4,7 @@ import { type Execution, stateOf } from "../core/execution.js";
 import { type Grant, grantFor } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { createRun, plain, type Run } from "../daemon/run.js";
-import { userEnvironment } from "../daemon/service.js";
+import { createService, unitFile, userEnvironment } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder, repoName } from "../server/repo-list.js";
@@ -42,6 +42,7 @@ const USAGE = `Usage: forge local <command>
   allow OWNER/REPO [DOLLARS] Let stories of this repo run here, for at most so much each (default 5)
   forbid OWNER/REPO          Take that back
   preview OWNER/REPO NUMBER  Let the agent work on one story here. Run it in a clone of the repo
+  queue OWNER/REPO NUMBER    The same, and the tests, in the service. You can close the terminal
   verify RUN                 Run the tests of the project on the patch of a run. It costs nothing
   list                       Show the runs of this computer
   cancel RUN                 Stop a run and its workers
@@ -93,6 +94,7 @@ export async function local(options: LocalOptions): Promise<number> {
       allow,
       forbid,
       preview: previewStory,
+      queue,
       verify,
       list,
       cancel,
@@ -213,17 +215,18 @@ export function describe({ repo, workItem, baseBranch, config }: Admitted): stri
     .join("\n");
 }
 
-async function previewStory(options: LocalOptions, args: string[]): Promise<number> {
+/** Asks the person for one run, and claims the story for it. `undefined` when they say no. */
+async function approve(options: LocalOptions, args: string[], by: Entry["request"]["by"]) {
   const { environment, folder, log, ask } = options;
   const repo = repoIn(args[0]);
   const number = z.coerce.number().int().positive().safeParse(args[1]);
   if (!number.success || args.length !== 2) throw new UsageError();
   const { run, data, list } = parts(options);
   // The checks that need nobody come first, so a person never agrees to what cannot start.
-  requireAll(await checkComputer({ run, data, environment }));
-  const modelKey = localKey(environment);
-  if (!grantFor(list.grants(), repo) && !(await askGrant(options, repo, DEFAULT_DOLLARS))) return 1;
-
+  requireAll(await checkComputer({ run, data, environment, by }));
+  if (!grantFor(list.grants(), repo) && !(await askGrant(options, repo, DEFAULT_DOLLARS))) {
+    return undefined;
+  }
   const github = await (options.github ?? fromGitHub)(repo);
   const admission = await admitLocal({
     ...{ github, repo, issue: number.data, grants: list.grants() },
@@ -236,7 +239,7 @@ async function previewStory(options: LocalOptions, args: string[]): Promise<numb
   log("");
   if (!(await ask?.("Start the agent?"))) {
     log(ask ? "Nothing started." : "Nothing started, because nobody can answer here.");
-    return 1;
+    return undefined;
   }
   // A person can take long to answer.
   const again = await recheck(story, { github, grants: list.grants() });
@@ -246,21 +249,43 @@ async function previewStory(options: LocalOptions, args: string[]): Promise<numb
   const { agent } = story.config;
   const claimed = journal.claim({
     ...{ repository: repo, runtime: agent.runtime, workItem: story.workItem },
-    request: {
-      clone: folder,
-      baseBranch: story.baseBranch,
-      textDigest: story.textDigest,
-      by: "command",
-    },
+    request: { clone: folder, baseBranch: story.baseBranch, textDigest: story.textDigest, by },
     // The policy lets only an agent with a limit through.
     limit: "max_usd" in agent ? agent.max_usd : 0,
   });
   if (!claimed.acquired) {
     throw new ExplainedError(
-      `Run ${claimed.run} works on this story already, so no other one started. See it with \`forge local show ${claimed.run}\`.`,
+      `Run ${claimed.run} has this story already, so no other one started. See it with \`forge local show ${claimed.run}\`.`,
     );
   }
-  return workOn(options, { lease: claimed.lease, story, modelKey, source: folder });
+  return { lease: claimed.lease, story };
+}
+
+async function previewStory(options: LocalOptions, args: string[]): Promise<number> {
+  const approved = await approve(options, args, "command");
+  if (!approved) return 1;
+  const modelKey = localKey(options.environment);
+  return workOn(options, { ...approved, modelKey, source: options.folder });
+}
+
+async function queue(options: LocalOptions, args: string[]): Promise<number> {
+  const { log, environment } = options;
+  const approved = await approve(options, args, "service");
+  if (!approved) return 1;
+  const { lease } = approved;
+  lease.handOver();
+  log(`Run ${lease.run} waits for the service, and you can close this terminal.
+
+  See it:  forge local show ${lease.run}
+  Stop it: forge local cancel ${lease.run}`);
+  const service = createService(parts(options).run, unitFile(environment));
+  const { state } = await service.state().catch(() => ({ state: "stopped" }));
+  if (state !== "running") {
+    log(
+      "\nThe service does not run now. Start it with `forge daemon start`, or install it first with `forge daemon install`.",
+    );
+  }
+  return 0;
 }
 
 /** Lets the agent work, and says what it left. */

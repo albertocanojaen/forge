@@ -26,13 +26,16 @@ const KEY = AGENT_SECRETS["claude-code"];
 export const keyFile = (environment: NodeJS.ProcessEnv): string =>
   join(dirname(configFile(environment)), "anthropic-key");
 
+/** The command that a person gave, or the service, which sees no variable of a terminal. */
+export type Starter = "command" | "service";
+
 /**
  * The key for local runs: of the variable, or of the file. Never a login of Claude Code on this
  * computer. The errors say where it should be and nothing of what is there.
  */
-export function localKey(environment: NodeJS.ProcessEnv): string {
+export function localKey(environment: NodeJS.ProcessEnv, by: Starter = "command"): string {
   const file = keyFile(environment);
-  let key = environment[KEY];
+  let key = by === "command" ? environment[KEY] : undefined;
   if (!key && existsSync(file)) {
     if ((statSync(file).mode & 0o077) !== 0) {
       throw new ExplainedError(
@@ -43,7 +46,9 @@ export function localKey(environment: NodeJS.ProcessEnv): string {
   }
   if (!key) {
     throw new ExplainedError(
-      `A local run needs a key of the Anthropic API. Set ${KEY}, or write the key to ${file} with \`chmod 600\`, and run again.`,
+      by === "command"
+        ? `A local run needs a key of the Anthropic API. Set ${KEY}, or write the key to ${file} with \`chmod 600\`, and run again.`
+        : `The service needs a key of the Anthropic API, and sees no variable of your terminal. Write the key to ${file} with \`chmod 600\`, and run again.`,
     );
   }
   // Other characters cannot be in a header, and an error about them would show the key.

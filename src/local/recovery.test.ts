@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stateOf } from "../core/execution.js";
 import { type Owner, openJournal, remainingOf, StaleLease } from "./journal.js";
-import { agentEnds, canRun, createProject, run, until } from "./local.fake.js";
+import { agentEnds, canRun, createProject, now, run, until } from "./local.fake.js";
 import { cancelRun, cleanUp, KEPT_DAYS, reconcile } from "./recovery.js";
 import { runInWorker } from "./run-worker.js";
 import { liveWorkers } from "./worker.js";
@@ -22,14 +22,14 @@ afterEach(() => project.remove());
 
 const HANGS =
   'require("node:child_process").spawn("sleep", ["99"], { detached: true }); setInterval(() => {}, 9);';
-const journal = () => openJournal({ data: project.data });
+const journal = () => openJournal({ data: project.data, now });
 const newest = () => journal().runs()[0];
 const workersOf = async (id = newest()?.execution.run) =>
   (await liveWorkers(run)).filter((name) => name.startsWith(`${id}-`));
 /** The same files, for a process that sees all others as gone, as after a restart. */
 const afterRestart = () => {
   const owner: Owner = { boot: "next", pid: 1, started: "1" };
-  return openJournal({ data: project.data, owner, isAlive: ({ boot }) => boot === "next" });
+  return openJournal({ data: project.data, now, owner, isAlive: ({ boot }) => boot === "next" });
 };
 
 describe.skipIf(!canRun)("AC1 of #240", () => {
@@ -175,8 +175,8 @@ it("AC3 of #240 deletes only old files of its own runs, and twice is the same as
     writeFileSync(join(folder, "results/changes.patch"), "x");
     return { lease, folder };
   };
-  const now = 100 * day;
-  const [old, active, fresh] = [claim(1, 1), claim(2, 2), claim(3, now - day)];
+  const today = 100 * day;
+  const [old, active, fresh] = [claim(1, 1), claim(2, 2), claim(3, today - day)];
   for (const { lease } of [old, fresh]) {
     lease.enter("failed");
     lease.release();
@@ -187,7 +187,7 @@ it("AC3 of #240 deletes only old files of its own runs, and twice is the same as
   );
   for (const folder of strange) mkdirSync(folder);
   const before = project.attempts();
-  const clean = () => cleanUp({ data: project.data, journal: journal(), now });
+  const clean = () => cleanUp({ data: project.data, journal: journal(), now: today });
   expect(clean()).toEqual([old.lease.run]);
   const left = before.filter((name) => name !== `${old.lease.run}-1`);
   expect(project.attempts()).toEqual(left);
