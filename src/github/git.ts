@@ -160,6 +160,11 @@ export function createGit(folder: string, url: string, token: string) {
       const args = parents.flatMap((parent) => ["-p", parent]);
       return git("commit-tree", tree, ...args, "-m", message).trim();
     },
+    /** The local run that made a commit, or "" for one of CI. */
+    localRunOf: (commit: string) =>
+      git("log", "-1", `--format=%(trailers:key=${LOCAL_RUN},valueonly)`, commit).trim(),
+    /** When it was made, in milliseconds. */
+    dateOf: (commit: string) => Number(git("log", "-1", "--format=%ct", commit)) * 1_000,
     /** The commits in the history of `tip` that Forge made with this trailer, newest first. */
     ownCommits(tip: string, key: string, value: string): { id: string; parents: string[] }[] {
       const format = `--format=%H%x09%P%x09%ce%x09%(trailers:key=${key},valueonly,separator=%x2C)`;

@@ -14,7 +14,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { PublishGitHub } from "./client.js";
+import { createGit } from "./git.js";
 import { publishJob } from "./publish-job.js";
+import { pushPatch } from "./push-patch.js";
 
 const TOKEN = "secret-token";
 const BRANCH = "forge/issue-8";
@@ -84,14 +86,14 @@ function patchOf(change: () => void): Buffer {
   return patch;
 }
 
-async function publish(patch: Buffer | string, { run = {}, item = {} } = {}) {
+async function publish(patch: Buffer | string, { run = {}, item = {}, startedAt = "" } = {}) {
   const folder = join(root, "artifacts");
   mkdirSync(folder, { recursive: true });
   const save = (name: string, value: unknown) =>
     writeFileSync(join(folder, name), JSON.stringify(value));
   const criteria = [{ id: "AC1", text: "x" }];
   const text = { title: "Show $(touch pwned) `x`", story: "", readFirst: "", outOfScope: "" };
-  save("event.json", { issue: { number: 8 } });
+  save("event.json", { issue: { number: 8, ...(startedAt && { updated_at: startedAt }) } });
   save("work-item.json", { issue: 8, ...text, criteria, baseSha, ...item });
   save("run.json", { status: "ok", summary: "", costUsd: 0, durationMs: 1, ...run });
   writeFileSync(join(folder, "changes.patch"), patch);
@@ -576,4 +578,50 @@ it("AC4 refuses a work item with another real commit than the one of the gate", 
   expect((await publish(patch, { item: { baseSha: older } })).code).toBe(1);
   expect(branches()).toEqual(["refs/heads/main"]);
   expect(pulls).toEqual([]);
+});
+
+/** What `forge local publish` does with the branch. */
+function publishLocally(patch: Buffer, onCommit = () => {}) {
+  const folder = mkdtempSync(join(root, "local-"));
+  const patchFile = join(folder, "changes.patch");
+  writeFileSync(patchFile, patch);
+  mkdirSync(join(folder, "git"));
+  const local = createGit(join(folder, "git"), `file://${remote()}`, TOKEN);
+  local.init(baseSha);
+  return pushPatch({
+    ...{ git: local, workItem: { issue: 8, baseSha }, branch: BRANCH, patchFile, onCommit },
+    ...{ base: { name: "main", tip: baseSha }, localRun: 5 },
+  });
+}
+const tipNow = () => git("--git-dir", remote(), "rev-parse", BRANCH).trim();
+
+it("AC1 of #247 lets only one of two publishers that push at the same time move the branch", async () => {
+  const [mine, theirs] = ["mine", "theirs"].map((text) => patchOf(() => write("a.txt", text)));
+  let winner = "";
+  // CI pushes when this computer has looked at the branch already and is about to push.
+  expect(() =>
+    publishLocally(mine as Buffer, () => {
+      winner = publishLocally(theirs as Buffer);
+    }),
+  ).toThrow("Somebody else changed `forge/issue-8` at this moment");
+  expect(tipNow()).toBe(winner);
+  expect(show("a.txt")).toBe("theirs");
+});
+
+it("AC1 of #247 keeps local work that a person published while CI worked", async () => {
+  const local = publishLocally(patchOf(() => write("a.txt", "local")));
+  const patch = patchOf(() => write("a.txt", "ci"));
+  const hour = 3_600_000;
+  const early = new Date(Date.now() - hour).toISOString();
+  expect((await publish(patch, { startedAt: early })).code).toBe(1);
+  expect(reasons[0]).toContain(
+    "A person published a local run of this story while this run worked",
+  );
+  expect(tipNow()).toBe(local);
+  expect(pulls).toEqual([]);
+
+  // Somebody who adds the label later wants new work on top of it.
+  const late = new Date(Date.now() + hour).toISOString();
+  expect((await publish(patch, { startedAt: late })).code).toBe(0);
+  expect(show("a.txt")).toBe("ci");
 });

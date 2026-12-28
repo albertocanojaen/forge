@@ -27,6 +27,8 @@ const envSchema = z.object({
 const eventSchema = z.object({
   issue: z.object({
     number: z.int().positive(),
+    /** When the label came, by the clock of GitHub. */
+    updated_at: z.iso.datetime().optional(),
   }),
 });
 
@@ -53,9 +55,11 @@ export async function publishJob(options: PublishOptions): Promise<number> {
   const env = parsed.data;
 
   let workItem: WorkItem;
+  let startedAt: string | undefined;
   try {
     const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
     const event = eventSchema.parse(read(env.GITHUB_EVENT_PATH));
+    startedAt = event.issue.updated_at;
     workItem = workItemSchema.parse(read(join(folder, "work-item.json")));
     const { status } = agentRunSchema.parse(read(join(folder, "run.json")));
     // The event and the commit do not come from files, so those cannot choose another issue or config.
@@ -99,6 +103,7 @@ export async function publishJob(options: PublishOptions): Promise<number> {
     const [open] = pulls;
     const commit = pushPatch({
       ...{ git, workItem, branch, patchFile, base: { name: base, tip: baseTip } },
+      startedAt,
     });
     const number =
       open?.number ??
