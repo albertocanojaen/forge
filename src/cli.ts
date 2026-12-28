@@ -13,6 +13,7 @@ import { publishJob } from "./github/publish-job.js";
 import { reportJob } from "./github/report-job.js";
 import { harness } from "./harness.js";
 import { askInTerminal, init } from "./init.js";
+import { local } from "./local/command.js";
 import { replayStories } from "./replay.js";
 import { judgeJob } from "./report/judge-job.js";
 import { verifyJob } from "./report/verify-job.js";
@@ -64,6 +65,8 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   if (!server) process.exitCode = 1;
 } else if (command === "daemon") {
   process.exitCode = await daemon({ args, environment: process.env, log: print, ask });
+} else if (command === "local") {
+  process.exitCode = await local({ args, environment: process.env, log: print });
 } else if (command === "check") {
   process.exitCode = check({
     args,
