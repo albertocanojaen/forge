@@ -40,6 +40,8 @@ export type GateInput = {
   baseSha: string;
   defaultBranch: string;
   github: GateGitHub;
+  /** For a person who starts a run without a label: how to try again. */
+  again?: string;
 };
 
 /**
@@ -96,13 +98,14 @@ export async function runGate(input: GateInput): Promise<GateResult> {
 
   // The `report` job puts the reason on the issue.
   const refuse = (reason: string): GateResult => ({ allowed: false, reason });
+  const { again = `Remove the label \`${READY_LABEL}\` and add it again` } = input;
 
   let permission: string;
   try {
     permission = await github.permissionOf(sender.login, sender.id);
   } catch {
     return refuse(
-      `Forge did not start, because it could not check if @${sender.login} has write access to this repo. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
+      `Forge did not start, because it could not check if @${sender.login} has write access to this repo. ${again} to retry.`,
     );
   }
   if (!CAN_WRITE.includes(permission)) {
@@ -128,7 +131,7 @@ export async function runGate(input: GateInput): Promise<GateResult> {
       return refuse(`Forge did not start. ${error.message}`);
     }
     return refuse(
-      `Forge did not start, because it could not read \`forge.yml\` or this issue. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
+      `Forge did not start, because it could not read \`forge.yml\` or this issue. ${again} to retry.`,
     );
   }
 
@@ -159,12 +162,12 @@ export async function runGate(input: GateInput): Promise<GateResult> {
     waitsFor = await github.openBlockers(issue.body ?? "");
   } catch {
     return refuse(
-      `Forge did not start, because it could not check what this issue waits for. Remove the label \`${READY_LABEL}\` and add it again to retry.`,
+      `Forge did not start, because it could not check what this issue waits for. ${again} to retry.`,
     );
   }
   if (waitsFor.length > 0) {
     return refuse(
-      `Forge did not start, because this issue waits for ${waitsFor.join(", ")}. Finish that first, or correct "Blocked by" in the issue. Then remove the label \`${READY_LABEL}\` and add it again.`,
+      `Forge did not start, because this issue waits for ${waitsFor.join(", ")}. Finish that first, or correct "Blocked by" in the issue. ${again} after that.`,
     );
   }
 
@@ -175,7 +178,7 @@ export async function runGate(input: GateInput): Promise<GateResult> {
     pulls = await github.openPullRequests(branch);
   } catch {
     return refuse(
-      `Forge did not start, because it could not look for open pull requests of \`${branch}\`. Check that the workflow gives \`pull-requests\` access, remove the label \`${READY_LABEL}\` and add it again to retry.`,
+      `Forge did not start, because it could not look for open pull requests of \`${branch}\`. Check that the workflow gives \`pull-requests\` access. ${again} to retry.`,
     );
   }
   const problem = openPullsProblem(pulls, branch, baseBranch);
