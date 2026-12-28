@@ -17,17 +17,33 @@ const look = cva(
   },
 );
 
-type Props = ComponentProps<"button"> & VariantProps<typeof look> & { asChild?: boolean };
+type Props = ComponentProps<"button"> &
+  VariantProps<typeof look> & {
+    asChild?: boolean;
+    /** Its work goes on. It turns, and nobody can press it again. */
+    busy?: boolean | undefined;
+  };
 
 /** With `asChild` the child gets the look, for a link that looks like a button. */
-export function Button({ variant, asChild, className, ...rest }: Props) {
-  const Part = asChild ? Slot.Root : "button";
+export function Button({ variant, asChild, busy, disabled, className, children, ...rest }: Props) {
+  if (asChild) {
+    return (
+      <Slot.Root className={cn(look({ variant }), className)} {...rest}>
+        {children}
+      </Slot.Root>
+    );
+  }
   return (
-    <Part
-      {...(!asChild && { type: "button" })}
+    <button
+      type="button"
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
       className={cn(look({ variant }), className)}
       {...rest}
-    />
+    >
+      {busy && <Icon name="busy" size={16} className="motion-safe:animate-spin" />}
+      {children}
+    </button>
   );
 }
 

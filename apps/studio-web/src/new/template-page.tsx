@@ -67,7 +67,7 @@ function TemplateDesk({ plan }: { plan: number }) {
           {problem && <Problem text={problem} />}
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border border-line px-4 py-3">
             <p className="text-quiet">When it is written, let Forge read it. That runs nothing.</p>
-            <Button variant={review ? "plain" : "main"} disabled={busy} onClick={check}>
+            <Button variant={review ? "plain" : "main"} busy={busy} onClick={check}>
               {busy ? "Checking" : "Check the template"}
             </Button>
           </div>
@@ -170,7 +170,7 @@ function Create({ review, plan }: { review: TemplateReview; plan: number }) {
         </Done>
       ) : (
         <div>
-          <Button variant="main" disabled={busy || !repo} onClick={create}>
+          <Button variant="main" busy={busy} disabled={!repo} onClick={create}>
             {busy ? "Creating" : `Create ${owner}/${repo}`}
           </Button>
         </div>

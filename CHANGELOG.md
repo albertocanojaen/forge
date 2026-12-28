@@ -6,6 +6,11 @@ What changed for people who use Forge, the newest first. The release takes its n
 
 To get this in the runs, run `forge init` again in each repo after the update.
 
+### New
+
+- **See what was sent, and take it back.** In `forge ui`, the button that you press turns until the answer is there, and a notification says what worked. After you remove a repo or a group, or switch off automatic starts, "Undo" brings all of it back.
+- **A tab to remove a repo.** It is in "Configuration" under "Remove", and no longer at the end of "Agent". The tabs of a page stay on the screen when you scroll.
+
 ### Corrected
 
 - **Only the tests of the story are proof.** Every story starts at AC1, so a test "AC1 …" of an older story could make a criterion look proven. Now a test counts only when its name is new in the story. Older tests still run, and one that fails still fails the run.

@@ -52,7 +52,7 @@ function Card({ card }: { card: ModelAdvice }) {
         {!pull && (
           <Button
             className="flex-none"
-            disabled={busy}
+            busy={busy}
             aria-label={`Open a pull request: ${title}`}
             onClick={() => send({ part, from, to })}
           >

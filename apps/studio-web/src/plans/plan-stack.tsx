@@ -4,6 +4,7 @@ import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input } from "../components/form.js";
 import { Fold, LINK, Loading, Page, PageHeader, Problem } from "../components/parts.js";
+import { notify } from "../components/toasts.js";
 import { TopBar } from "../components/top-bar.js";
 
 type Props = {
@@ -30,7 +31,7 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
   const { data, error, reload } = useLoad<{ plans: ListedPlan[] }>(path, () => 20);
   const [title, setTitle] = useState<string>();
   const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"start" | "next" | "finish">();
   if (!data) {
     return (
       <Page>
@@ -47,37 +48,45 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
   const open = plans.filter(({ done }) => !done);
   const old = plans.filter(({ done }) => done);
   const current = chosen ? plans.find(({ id }) => String(id) === chosen) : (open[0] ?? plans[0]);
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
+  const run = async (what: "start" | "next" | "finish", work: () => Promise<void>) => {
+    setBusy(what);
     setProblem(undefined);
     try {
       await work();
     } catch (reason) {
       setProblem(messageOf(reason));
     } finally {
-      setBusy(false);
+      setBusy(undefined);
       reload();
     }
   };
   const start = () =>
-    run(async () => {
+    run("start", async () => {
       const { id } = await call<{ id: number }>(path, "POST", { title });
       setTitle(undefined);
       location.hash = link(id);
     });
   const next = ({ id }: ListedPlan) =>
-    run(async () => {
+    run("next", async () => {
       const title = suggest(plans.length + 1);
       const { id: newest } = await call<{ id: number }>(path, "POST", { title });
       // After the new one is there, so that an error here loses nothing.
       await call(`${path}/${id}`, "POST", { done: true });
       location.hash = link(newest);
     });
-  const finish = ({ id, done }: ListedPlan) =>
-    run(async () => {
+  const finish = ({ id, done, title }: ListedPlan) =>
+    run("finish", async () => {
       await call(`${path}/${id}`, "POST", { done: !done });
       // It stays open on the page, also when it is in the other list now.
       location.hash = link(id);
+      if (!done) {
+        notify(`${title} is done.`, {
+          undo: async () => {
+            await call(`${path}/${id}`, "POST", { done: false });
+            reload();
+          },
+        });
+      }
     });
   return (
     <>
@@ -111,8 +120,14 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
                 onChange={(event) => setTitle(event.target.value)}
               />
             </Field>
-            <Button type="submit" variant="main" className="h-11" disabled={busy}>
-              {busy ? "Starting" : "Start"}
+            <Button
+              type="submit"
+              variant="main"
+              className="h-11"
+              busy={busy === "start"}
+              disabled={busy !== undefined}
+            >
+              {busy === "start" ? "Starting" : "Start"}
             </Button>
             <Button className="h-11" onClick={() => setTitle(undefined)}>
               Cancel
@@ -123,11 +138,15 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
         {current ? (
           <div key={current.id}>
             <PageHeader title={current.title}>
-              <Button disabled={busy} onClick={() => finish(current)}>
+              <Button
+                busy={busy === "finish"}
+                disabled={busy !== undefined}
+                onClick={() => finish(current)}
+              >
                 {current.done ? "Open it again" : "Mark as done"}
               </Button>
             </PageHeader>
-            {children(current, { next: () => next(current), busy })}
+            {children(current, { next: () => next(current), busy: busy === "next" })}
           </div>
         ) : (
           <Problem text={`There is no such ${noun}. Choose one from the list.`} />

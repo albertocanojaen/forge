@@ -411,9 +411,67 @@ test("AC1 adds a repo from the list, which is still there after a reload", async
   await page.reload();
   await expect(page.getByRole("navigation").getByTitle("o/shop")).toBeVisible();
   await page.getByRole("link", { name: /^Configuration/ }).click();
-  await page.getByRole("link", { name: "Agent", exact: true }).click();
+  await page.getByRole("link", { name: "Remove", exact: true }).click();
   await page.getByRole("button", { name: "Remove from list" }).click();
   await expect(page.getByRole("heading", { name: "New workspace" })).toBeVisible();
+});
+
+test("AC3 AC4 of #339 removes a repo in its own tab, and Undo brings back its group too", async ({
+  page,
+}) => {
+  const list =
+    "repos: [o/shop, o/site]\nworkspaces:\n  - { name: Shops, repos: [o/shop], parallel: 3 }\n";
+  writeFileSync(join(folder, "config.yaml"), list);
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await expect(page.getByRole("heading", { name: "Agent" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove from list" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Remove", exact: true }).click();
+  await page.getByRole("button", { name: "Remove from list" }).click();
+  const group = page.getByRole("region", { name: "Shops" });
+  await expect(group.getByTitle("o/shop")).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("o/shop is no longer in your list.");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(group.getByTitle("o/shop")).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("It is back as before.");
+  await page.getByRole("button", { name: "Close the notification" }).click();
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("AC1 AC2 of #339 turns only the pressed button, and the notification waits for the pointer", async ({
+  page,
+}) => {
+  await page.clock.install();
+  let answer = () => {};
+  const asked = new Promise<void>((done) => {
+    answer = done;
+  });
+  await page.route("**/api/repos/o/shop", async (route) => {
+    await asked;
+    await route.continue();
+  });
+  await page.goto(`${url}`);
+  const add = page.getByRole("button", { name: "Add o/shop" });
+  await add.click();
+  await expect(add).toBeDisabled();
+  await expect(add).toHaveAttribute("aria-busy", "true");
+  await expect(page.locator("[aria-busy]")).toHaveCount(1);
+  answer();
+  const said = page.getByRole("status").filter({ hasText: "o/shop is in your list." });
+  await said.hover();
+  await page.clock.runFor(20_000);
+  await expect(said).toBeVisible();
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(8_000);
+  await expect(said).toHaveCount(0);
+});
+
+test("AC5 of #339 keeps the sections on the screen", async ({ page }) => {
+  withShop();
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await page.getByRole("button", { name: "Nothing changed" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("heading", { name: "Agent" })).not.toBeInViewport();
+  await expect(page.getByRole("link", { name: "Harness", exact: true })).toBeInViewport();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

@@ -3,6 +3,7 @@ import { call, messageOf } from "../api.js";
 import { Button } from "../components/button.js";
 import { Field, Input } from "../components/form.js";
 import { Loading, Page, Plain, Problem, Section } from "../components/parts.js";
+import { notify } from "../components/toasts.js";
 import { encodePath, NEW_PROJECT, NEW_TEMPLATE, TEMPLATES } from "../links.js";
 import { Start } from "./start.js";
 import { DRAFT, saveStart, useTemplates } from "./templates.js";
@@ -11,26 +12,28 @@ export function TemplatesPage() {
   const { data, error, reload } = useTemplates();
   const [repo, setRepo] = useState("");
   const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
+  /** What goes on, by its name. */
+  const [busy, setBusy] = useState<string>();
+  const run = async (name: string, work: () => Promise<void>) => {
+    setBusy(name);
     setProblem(undefined);
     try {
       await work();
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   };
   const change = (method: "PUT" | "DELETE", name: string) =>
-    run(async () => {
+    run(`${method} ${name}`, async () => {
       await call(`new/templates/${encodePath(name)}`, method);
       if (method === "PUT") setRepo("");
+      notify(method === "PUT" ? `${name} is in the list of templates.` : `${name} is removed.`);
       reload();
     });
   const start = (template: string, name: string) =>
-    run(async () => {
+    run(`start ${template}`, async () => {
       const title = `${name} project`.slice(0, 80);
       const { id } = await call<{ id: number }>(`plans/${DRAFT}`, "POST", { title });
       await saveStart(id, { template, parts: [] });
@@ -65,7 +68,8 @@ export function TemplatesPage() {
                     <Button
                       className="mt-3"
                       aria-label={`Start a project from ${name}`}
-                      disabled={busy}
+                      busy={busy === `start ${id}`}
+                      disabled={busy !== undefined}
                       onClick={() => start(id, name)}
                     >
                       Start a project
@@ -78,10 +82,18 @@ export function TemplatesPage() {
                       </p>
                       <Plain>{commands.join("\n")}</Plain>
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button disabled={busy} onClick={() => change("PUT", id)}>
+                        <Button
+                          busy={busy === `PUT ${id}`}
+                          disabled={busy !== undefined}
+                          onClick={() => change("PUT", id)}
+                        >
                           Take the newest commit
                         </Button>
-                        <Button disabled={busy} onClick={() => change("DELETE", id)}>
+                        <Button
+                          busy={busy === `DELETE ${id}`}
+                          disabled={busy !== undefined}
+                          onClick={() => change("DELETE", id)}
+                        >
                           Remove
                         </Button>
                       </div>
@@ -113,8 +125,13 @@ export function TemplatesPage() {
           </Field>
           {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
           <div>
-            <Button type="submit" variant="main" disabled={busy}>
-              {busy ? "Working" : "Add the template"}
+            <Button
+              type="submit"
+              variant="main"
+              busy={busy === `PUT ${repo.trim()}`}
+              disabled={busy !== undefined}
+            >
+              Add the template
             </Button>
           </div>
         </form>

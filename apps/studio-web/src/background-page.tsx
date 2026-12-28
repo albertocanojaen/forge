@@ -51,7 +51,7 @@ export function BackgroundPage() {
         {data?.installed && (
           <Button
             variant={running ? "plain" : "main"}
-            disabled={busy}
+            busy={busy}
             onClick={() => change(running ? "stop" : "start")}
           >
             {running ? "Stop" : "Start"}

@@ -10,16 +10,16 @@ import { startOn } from "../plans/asked.js";
 export function Refine({ repo, number }: { repo: string; number: number }) {
   const [agents, setAgents] = useState<AgentChoice[]>();
   const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true);
+  const [busy, setBusy] = useState<string>();
+  const run = async (work: () => Promise<void>, name = "refine") => {
+    setBusy(name);
     setProblem(undefined);
     try {
       await work();
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   };
   const open = async (agent?: AgentId) => {
@@ -40,12 +40,17 @@ export function Refine({ repo, number }: { repo: string; number: number }) {
     <>
       {agents ? (
         agents.map(({ id, name }) => (
-          <Button key={id} disabled={busy} onClick={() => run(() => open(id))}>
+          <Button
+            key={id}
+            busy={busy === id}
+            disabled={busy !== undefined}
+            onClick={() => run(() => open(id), id)}
+          >
             Refine with {name}
           </Button>
         ))
       ) : (
-        <Button disabled={busy} onClick={choose}>
+        <Button busy={busy !== undefined} onClick={choose}>
           Refine
         </Button>
       )}

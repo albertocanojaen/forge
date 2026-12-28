@@ -178,7 +178,7 @@ export function PlanDesk<Review>(props: Props<Review>) {
                 />
               </Field>
               <div>
-                <Button type="submit" variant={checked ? "plain" : "main"} disabled={busy}>
+                <Button type="submit" variant={checked ? "plain" : "main"} busy={busy}>
                   {busy ? "Checking" : "Check the plan"}
                 </Button>
               </div>

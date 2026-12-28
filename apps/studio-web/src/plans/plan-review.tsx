@@ -51,7 +51,7 @@ export function Replace({ repo, path, text, old }: ReplaceProps) {
           #{number} has the new text. <SeeBacklog repo={repo} />
         </Done>
       ) : (
-        <Button variant="main" className="mt-4" disabled={state === "busy"} onClick={replace}>
+        <Button variant="main" className="mt-4" busy={state === "busy"} onClick={replace}>
           {state === "busy" ? "Replacing" : `Replace the text of #${number}`}
         </Button>
       )}
@@ -129,7 +129,7 @@ export function Stories(props: StoriesProps) {
       ) : (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {stories.some(({ issue }) => !issue) && (
-            <Button variant="main" disabled={busy || keys.length === 0} onClick={create}>
+            <Button variant="main" busy={busy} disabled={keys.length === 0} onClick={create}>
               {busy
                 ? "Creating"
                 : keys.length === 0
@@ -203,12 +203,12 @@ export function Spec({ path, text, spec, again }: SpecProps) {
             <p role="status">
               Read and merge <Out href={pull.url}>pull request #{pull.number}</Out>.
             </p>
-            <Button disabled={busy} onClick={() => run(look)}>
+            <Button busy={busy} onClick={() => run(look)}>
               {busy ? "Checking" : "I merged it"}
             </Button>
           </div>
         ) : (
-          <Button variant="main" className="mt-4" disabled={busy} onClick={() => run(open)}>
+          <Button variant="main" className="mt-4" busy={busy} onClick={() => run(open)}>
             {busy ? "Opening" : "Open a pull request with the spec"}
           </Button>
         ))}
@@ -265,7 +265,7 @@ export function Build({ repo, stories, progress, next, busy }: BuildProps) {
         <Button asChild>
           <a href={repoLink(repo)}>See the runs</a>
         </Button>
-        <Button variant={finished ? "main" : "plain"} disabled={busy} onClick={next}>
+        <Button variant={finished ? "main" : "plain"} busy={busy} onClick={next}>
           {busy ? "Starting" : "Plan the next sprint"}
         </Button>
       </div>
