@@ -2,9 +2,11 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Next
+## 0.1.0-beta.6
 
-To get this in the runs, run `forge init` again in each repo after the update.
+`forge ui` says more clearly what happens, and only new tests count as proof.
+
+To update from beta 5, run `forge update`. Then run `forge init` again in each repo and merge its files, because the runs in CI use the new rule for the proof only after that.
 
 ### New
 
