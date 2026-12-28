@@ -30,10 +30,11 @@ export const costOf = (spent: Spent | undefined): Cost => ({
   whole: typeof spent?.costUsd === "number" && !spent.costIncomplete,
 });
 
-export const addCosts = (costs: Cost[]): Cost => ({
+/** An amount that nobody knows is `null`, and then the sum is not the whole cost. */
+export const addCosts = (costs: { usd: number | null; whole: boolean }[]): Cost => ({
   // Without the noise of adding fractions.
-  usd: Number(costs.reduce((sum, { usd }) => sum + usd, 0).toFixed(6)),
-  whole: costs.every(({ whole }) => whole),
+  usd: Number(costs.reduce((sum, { usd }) => sum + (usd ?? 0), 0).toFixed(6)),
+  whole: costs.every(({ usd, whole }) => whole && usd !== null),
 });
 
 /** For people. Never $0 for a cost that nobody knows. */
