@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { ConfigError, parseConfig } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
+import { VERIFY_WORKFLOW } from "../core/init.js";
+import { readLocalNote } from "../core/local-note.js";
 import { type Branches, BUTTONS, type Route, routeOf } from "../core/merges.js";
 import type { Api } from "./api.js";
+import { isFor, readVerifications, type VerificationState } from "./verifications.js";
 
 export type MergeChecks = "passed" | "failed" | "running" | "none";
 export type OpenPull = {
@@ -17,6 +20,11 @@ export type OpenPull = {
   checks: MergeChecks;
   conflicts: boolean;
   route: Route;
+  /**
+   * Of the newest run in CI for exactly this commit. Only for work from the computer of a person, in
+   * a repo with the workflow that verifies it.
+   */
+  verification?: VerificationState | "missing";
 };
 export type Merges = {
   branches: Branches;
@@ -31,9 +39,11 @@ const QUERY = `query ($owner: String!, $name: String!) {
     defaultBranchRef { name }
     main: ref(qualifiedName: "refs/heads/main") { name }
     config: object(expression: "HEAD:forge.yml") { ... on Blob { text } }
+    verify: object(expression: "HEAD:${VERIFY_WORKFLOW}") { __typename }
     pullRequests(states: OPEN, first: ${NEWEST}, orderBy: { field: UPDATED_AT, direction: DESC }) {
       nodes {
-        id number title url isDraft baseRefName headRefName headRefOid isCrossRepository mergeable
+        id number title url isDraft baseRefName headRefName headRefOid isCrossRepository mergeable body
+        comments(last: 100) { nodes { body } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
     }
@@ -50,6 +60,8 @@ const pullSchema = z.object({
   headRefOid: z.string(),
   isCrossRepository: z.boolean(),
   mergeable: z.string(),
+  body: z.string().default(""),
+  comments: z.object({ nodes: z.array(z.object({ body: z.string() })) }).default({ nodes: [] }),
   commits: z.object({
     nodes: z.array(
       z.object({
@@ -65,6 +77,7 @@ const answerSchema = z.object({
       .object({
         defaultBranchRef: name,
         main: name,
+        verify: z.unknown(),
         config: z.object({ text: z.string().nullish() }).nullable(),
         pullRequests: z.object({ nodes: z.array(pullSchema) }),
       })
@@ -104,7 +117,13 @@ async function read(api: Api, repo: string) {
   const standard = repository.defaultBranchRef?.name ?? "main";
   const config = repository.config?.text ?? undefined;
   const branches = branchesOf(standard, config, repository.main !== null);
-  const pulls = repository.pullRequests.nodes.map((one): OpenPull & { id: string } => {
+  /** Work from a computer. What the text says is no proof, and only makes Forge stricter. */
+  const isLocal = ({ body, comments }: z.infer<typeof pullSchema>) =>
+    [body, ...comments.nodes.map((one) => one.body)].some((text) => readLocalNote(text));
+  const { nodes } = repository.pullRequests;
+  const runs =
+    repository.verify && nodes.some(isLocal) ? await readVerifications(api, repo) : undefined;
+  const pulls = nodes.map((one): OpenPull & { id: string } => {
     const state = one.commits.nodes[0]?.commit.statusCheckRollup?.state;
     const { baseRefName: base, headRefName: head } = one;
     return {
@@ -113,6 +132,11 @@ async function read(api: Api, repo: string) {
       sha: one.headRefOid,
       checks: state === undefined ? "none" : (CHECKS[state] ?? "failed"),
       conflicts: one.mergeable === "CONFLICTING",
+      ...(runs &&
+        isLocal(one) && {
+          verification:
+            runs.find((run) => isFor(run, one.number, one.headRefOid))?.state ?? "missing",
+        }),
       route: routeOf({ base, head, fromFork: one.isCrossRepository }, branches),
     };
   });
@@ -136,12 +160,25 @@ export async function readMerges(api: Api, repo: string): Promise<Merges> {
   return { branches, pulls: pulls.map(({ id: _, ...pull }) => pull), waiting };
 }
 
+const NOT_VERIFIED: Record<Exclude<NonNullable<OpenPull["verification"]>, "passed">, string> = {
+  running: "CI still tests this commit, which comes from a computer.",
+  failed: "CI did not confirm this commit, which comes from a computer. Read the comment of Forge.",
+  missing:
+    "CI did not test this commit, which comes from a computer. Start the workflow Forge verify for it.",
+};
+
 /** Why a person cannot merge it here, if so. Without checks they can, when they say yes to that. */
-export function blockerOf({ route, checks, conflicts }: OpenPull): string | undefined {
+export function blockerOf({
+  route,
+  checks,
+  conflicts,
+  verification,
+}: OpenPull): string | undefined {
   if ("problem" in route) return route.problem;
   if (conflicts) return "It has conflicts. Solve them on its branch.";
   if (checks === "failed") return "A check failed. Correct it first.";
   if (checks === "running") return "The checks still run.";
+  if (verification && verification !== "passed") return NOT_VERIFIED[verification];
   return undefined;
 }
 

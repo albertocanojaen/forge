@@ -6,10 +6,16 @@ import type { Grant } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { readLocalNote, writeLocalNote } from "../core/local-note.js";
 import { openPullsProblem, withoutDraft, workBranch } from "../core/open-pulls.js";
-import { type Api, createApi, NoDraftsError } from "../github/api.js";
+import { type Api, createApi, NoAccessError, NoDraftsError } from "../github/api.js";
 import { createGit } from "../github/git.js";
 import { plainTitle, pullBody, pushPatch } from "../github/push-patch.js";
 import { readRuns } from "../github/stories.js";
+import {
+  isFor,
+  readVerifications,
+  VERIFY_FILE,
+  type Verification,
+} from "../github/verifications.js";
 import { ghToken } from "../server/login.js";
 import { type AdmissionGitHub, recheck } from "./admission.js";
 import { loadCandidate } from "./candidate.js";
@@ -39,6 +45,12 @@ export type PublishApi = {
   }): Promise<number>;
   comments(pull: number): Promise<string[]>;
   comment(pull: number, body: string): Promise<void>;
+  /** If the repo has the workflow that only verifies, so CI tests what comes from a computer. */
+  canVerify(): Promise<boolean>;
+  /** Starts that workflow for exactly this commit. */
+  startVerification(pull: number, commit: string): Promise<void>;
+  /** The runs of that workflow for this commit, the newest first. */
+  verifications(pull: number, commit: string): Promise<Verification[]>;
   /** If a run of Forge in CI works on a story with this title now. */
   isRunning(title: string): Promise<boolean>;
 };
@@ -92,6 +104,26 @@ export function createPublishApi(api: Api, repo: string): PublishApi {
     comment: async (pull, body) => {
       await api.post(`${at}/issues/${pull}/comments`, z.unknown(), { body });
     },
+    canVerify: async () => {
+      const path = `${at}/actions/workflows/${VERIFY_FILE}`;
+      try {
+        return (await api.get(path, z.object({ state: z.string() }))).state === "active";
+      } catch (error) {
+        if (error instanceof NoAccessError && error.status === 404) return false;
+        throw error;
+      }
+    },
+    startVerification: async (pull, commit) => {
+      const { default_branch: ref } = await api.get(
+        at,
+        z.object({ default_branch: z.string().min(1) }),
+      );
+      const inputs = { pull: String(pull), commit };
+      const path = `${at}/actions/workflows/${VERIFY_FILE}/dispatches`;
+      await api.post(path, z.unknown(), { ref, inputs });
+    },
+    verifications: async (pull, commit) =>
+      (await readVerifications(api, repo)).filter((one) => isFor(one, pull, commit)),
     isRunning: async (title) =>
       (await readRuns(api, repo)).some(
         (run) => run.status !== "completed" && run.display_title === title,
@@ -218,6 +250,48 @@ export async function publishRun(input: PublishInput): Promise<number> {
   lease.publish({ commit, pull: number });
   lease.enter("published");
   return number;
+}
+
+/**
+ * Lets CI test what this run published, when the repo has the workflow for it. A request whose answer
+ * got lost started a run, so it looks for that one first. Gives `undefined` when the repo has none.
+ */
+export async function verifyInCi(
+  lease: Lease,
+  api: PublishApi,
+  wait: (ms: number) => Promise<unknown>,
+): Promise<Verification | undefined> {
+  const { publication } = lease.entry();
+  if (!publication?.pull || !(await api.canVerify())) return undefined;
+  const { pull, commit } = publication;
+  const now = (await api.pullRequests(workBranch(lease.get().issue))).find(
+    (one) => one.number === pull,
+  );
+  if (!now?.open || now.head !== commit) {
+    throw new ExplainedError(
+      `#${pull} is closed or has newer commits, so CI does not test the ones of this run.`,
+    );
+  }
+  // One that ended badly is worth another try. The others say all that a new one would.
+  const isUseful = ({ state }: Verification) => state === "running" || state === "passed";
+  let [found] = await api.verifications(pull, commit);
+  if (!found || !isUseful(found)) {
+    const old = found?.run;
+    await api.startVerification(pull, commit);
+    found = undefined;
+    // GitHub needs a moment before it lists the run.
+    for (let tries = 0; tries < 10 && !found; tries++) {
+      if (tries > 0) await wait(2_000);
+      found = (await api.verifications(pull, commit)).find(({ run }) => run !== old);
+    }
+    if (!found) {
+      throw new ExplainedError(
+        "Forge asked CI to test this commit, and GitHub does not show the run yet. Look at the page Actions of the repo.",
+      );
+    }
+  }
+  lease.publish({ ...publication, verification: { run: found.run, url: found.url } });
+  return found;
 }
 
 /** Says on GitHub where the evidence comes from. It has no text of a test or of the agent. */

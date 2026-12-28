@@ -102,6 +102,8 @@ The tests run in new workers too, without a login and without the network; only 
 
 To let CI test it too, run `forge init --verify` once and merge the new file `.github/workflows/forge-verify.yml`. On the page Actions of your repo, start "Forge verify" with the number of the pull request and its newest commit. It runs your tests on exactly that commit, without an agent and without a key, and writes the proof on the pull request.
 
+With that file, `forge local publish` starts the workflow for you. The comment then shows both sources and where they do not agree. `forge ui` merges such a pull request only after CI went well for its newest commit; GitHub itself does not know this rule.
+
 The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.
 
 ### Skills and rules for your agents

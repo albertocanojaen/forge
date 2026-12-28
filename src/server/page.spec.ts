@@ -222,6 +222,7 @@ const answer: typeof fetch = async (address, init) => {
       ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
       ...{ headRefName: head, baseRefName: base, headRefOid: "abc", isCrossRepository: false },
       mergeable: "MERGEABLE",
+      ...{ body: "", comments: { nodes: [] } },
       commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
     });
     const nodes = [
@@ -233,6 +234,7 @@ const answer: typeof fetch = async (address, init) => {
     ].filter(({ number }) => !github.writes.some((one) => one.includes(`/${number}/merge`)));
     const repository = {
       ...{ defaultBranchRef: { name: "develop" }, main: { name: "main" }, config: null },
+      verify: null,
       pullRequests: { nodes },
     };
     return Response.json({ data: { repository } });

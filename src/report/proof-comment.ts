@@ -2,6 +2,7 @@ import type { AgentRun } from "../core/agent-run.js";
 import { addCosts, type Cost, costOf, costText, type RunCost, writeCosts } from "../core/cost.js";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
 import { codeBlock } from "../core/failure.js";
+import type { LocalNote } from "../core/local-note.js";
 import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
 import { MAX_RECORDS, type RunRecord, writeRecords } from "../core/run-record.js";
 import { type Screenshots, SKIP_REASONS } from "../core/screenshots.js";
@@ -26,6 +27,13 @@ type InCi = {
   screenshotsUrl: string | undefined;
   /** No agent worked in this run. It only ran the tests of a commit that was there. */
   verifyOnly?: boolean;
+  /** For work that a person published from a computer. */
+  sources?: {
+    /** What that computer said, which is no proof. */
+    local: LocalNote;
+    /** The newest commit of the pull request now. */
+    head: string;
+  };
 };
 type OnThisComputer = {
   local: {
@@ -126,6 +134,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     hidden.length > 0 &&
       `**${hidden.length} more criteria do not fit here:** ${count("failed")} failed, ${count("no_proof")} without proof, ${count("proven")} proven.`,
     "**Proven** means that a test with this id passed. It does not mean that a person checked it, or that the test is a good one.",
+    aboutSources(proof, rows, limit),
     aboutTests(proof),
     aboutChecks(proof, limit),
     aboutScreenshots(proof, limit),
@@ -172,6 +181,40 @@ function aboutSource(proof: Proof): string {
     ...(screenshotsUrl ? [`[All screenshots](${screenshotsUrl})`] : []),
   ];
   return `Tested commit: ${commit}\n\n${links.join(" · ")}`;
+}
+
+const IN_WORDS = { proven: "proven", failed: "failed", no_proof: "without proof" };
+
+/** Compares both places. The status in the table is always the one of CI. */
+function aboutSources(
+  proof: Proof,
+  rows: CriterionResult[],
+  { rows: most }: Limit,
+): string | undefined {
+  if (proof.local || !proof.sources) return undefined;
+  const { commit, sources } = proof;
+  const { local, head } = sources;
+  const here = new Map(local.criteria.map(({ id, status }) => [id, status]));
+  const other = rows.filter(({ id, status }) => here.get(id) !== status);
+  const list = other.slice(0, most).map(({ id, status }) => {
+    const said = here.get(id);
+    return `<li>${id}: ${IN_WORDS[status]} in CI, ${said ? IN_WORDS[said] : "not known"} on the computer</li>`;
+  });
+  const about =
+    local.commit !== commit
+      ? `The computer of a person tested commit ${local.commit}, which is another one, so only CI says something about this commit.`
+      : other.length === 0
+        ? "CI found the same for each criterion as the computer of the person who published this commit."
+        : "CI and the computer of the person who published this commit do not agree. The table has the result of CI, and that one counts.";
+  return [
+    `**Two sources:** ${about}`,
+    local.commit === commit && list.length > 0 && ["<ul>", ...list, "</ul>"].join("\n"),
+    head === commit
+      ? `Newest commit of the pull request: ${head}, the one that was tested.`
+      : `**Out of date:** the newest commit of the pull request is ${head}, and CI did not test that one.`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /** Where a person reads more. */

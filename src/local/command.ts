@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import { costOf, costText } from "../core/cost.js";
 import { type Execution, stateOf } from "../core/execution.js";
@@ -23,7 +24,7 @@ import { type Entry, type Journal, noRun, openJournal } from "./journal.js";
 import { localKey } from "./local-agent.js";
 import { type PreviewOptions, preview } from "./preview.js";
 import { type LocalProof, localProof, proveCandidate } from "./proof.js";
-import { type Publisher, publisherOf, publishRun } from "./publish.js";
+import { type Publisher, publisherOf, publishRun, verifyInCi } from "./publish.js";
 import {
   type Check,
   checkComputer,
@@ -70,6 +71,7 @@ export type LocalOptions = {
   /** Only for tests. */
   github?: (repo: string) => Promise<AdmissionGitHub>;
   publisher?: (repo: string) => Promise<Publisher>;
+  wait?: (ms: number) => Promise<unknown>;
   agent?: PreviewOptions["agent"];
   data?: string;
 };
@@ -396,11 +398,13 @@ async function publish(options: LocalOptions, args: string[]): Promise<number> {
   const { journal, workspace, execution, entry } = await findRun(options, args);
   const { run, repository } = execution;
   const state = stateOf(execution);
+  if (state === "published") {
+    log(`This run is pull request #${entry.publication?.pull} already.`);
+    return askCi(options, journal, run);
+  }
   if (state !== "verified" && state !== "publishing") {
     throw new ExplainedError(
-      state === "published"
-        ? `This run is pull request #${entry.publication?.pull} already.`
-        : `Run ${run} is "${state}". Only a run whose tests ran can be published.`,
+      `Run ${run} is "${state}". Only a run whose tests ran can be published.`,
     );
   }
   const { candidate, patchFile } = loadCandidate(workspace, execution);
@@ -410,7 +414,7 @@ async function publish(options: LocalOptions, args: string[]): Promise<number> {
   Files:       ${plain(candidate.paths.slice(0, 20).join(", "))}${candidate.paths.length > 20 ? ` and ${candidate.paths.length - 20} more` : ""}
 `);
   const patch = candidate.patch.sha256;
-  const question = `Did you read the patch ${patch.slice(0, 12)}…, and may Forge open a draft pull request with it in ${repository}?`;
+  const question = `Did you read the patch ${patch.slice(0, 12)}…, and may Forge open a draft pull request with it in ${repository}? If the repo has the workflow for it, CI tests it then.`;
   if (!(await ask?.(question))) {
     log(ask ? "Nothing is published." : "Nothing is published, because nobody can answer here.");
     return 1;
@@ -424,7 +428,30 @@ async function publish(options: LocalOptions, args: string[]): Promise<number> {
       ...(await (options.publisher ?? publisherOf)(repository)),
     });
     log(`Pull request #${pull} is there. It says that its tests ran on this computer, not in CI.`);
+  } finally {
+    lease.release();
+  }
+  return askCi(options, journal, run);
+}
+
+/** Lets CI test what is published. When that goes wrong, the pull request stays. */
+async function askCi(options: LocalOptions, journal: Journal, run: number): Promise<number> {
+  const { log, wait: pause = wait } = options;
+  const lease = journal.resume(run);
+  try {
+    const { api } = await (options.publisher ?? publisherOf)(lease.get().repository);
+    const found = await verifyInCi(lease, api, pause);
+    log(
+      found
+        ? `CI tests this commit: ${found.url}\nForge merges the pull request only after that went well.`
+        : "CI does not test it again, because the repo has no workflow for that. `forge init --verify` adds it.",
+    );
     return 0;
+  } catch (error) {
+    if (!(error instanceof ExplainedError)) throw error;
+    log(`The pull request is there, but CI may not test it. ${error.message}`);
+    log(`To ask again: forge local publish ${run}`);
+    return 1;
   } finally {
     lease.release();
   }
