@@ -963,6 +963,42 @@ test("AC1 AC5 of #365 gives a workspace its model, and opens a pull request in a
   await expect(main.getByText("The same as the workspace")).toBeVisible();
 });
 
+test("shows which story runs, also when the computer wants less movement", async ({ page }) => {
+  withShop();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${url}#/w/o/shop`);
+  const sidebar = page.getByRole("navigation", { name: "Workspaces" });
+  const isMoving = (place: ReturnType<Page["locator"]>, how: string) =>
+    expect(place.locator("svg.animate-spin")).toHaveCSS("animation-name", how);
+  const row = storyRow(page, "Say when the cart is empty");
+  await expect(row.locator("svg.animate-spin")).toBeVisible();
+  await expect(storyRow(page, TITLE).locator("svg.animate-spin")).toHaveCount(0);
+  const repo = sidebar.getByTitle("An agent is working");
+  const story = sidebar.getByRole("link", { name: "Say when the cart is empty" });
+  for (const place of [row, repo, story]) await isMoving(place, "pulse");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  for (const place of [row, repo, story]) await isMoving(place, "spin");
+});
+
+test("says how to give GitHub the Copilot token before a repo changes to Copilot", async ({
+  page,
+}) => {
+  const agent = "{ runtime: copilot, model: auto, max_credits: 500, timeout_minutes: 30 }";
+  writeFileSync(
+    join(folder, "config.yaml"),
+    `repos: [o/shop]\nworkspaces: [{ name: My work, repos: [o/shop], agent: ${agent} }]\n`,
+  );
+  await page.goto(`${url}#/g/My%20work/agent`);
+  const main = page.getByRole("main");
+  await expect(main.getByText("Claude Code changes to GitHub Copilot")).toBeVisible();
+  await expect(main.getByText("GitHub does not have this key yet")).toBeVisible();
+  await expect(main).toContainText('only the account permission "Copilot Requests"');
+  await expect(main).toContainText("gh secret set COPILOT_GITHUB_TOKEN --repo o/shop");
+  await main.getByRole("button", { name: "Open a pull request in o/shop" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  expect(JSON.stringify(shop.writes[0]?.body.tree)).toContain("runtime: copilot");
+});
+
 test("AC4 of #365 shows the plans and pull requests of all repos of a workspace", async ({
   page,
 }) => {

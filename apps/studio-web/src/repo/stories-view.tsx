@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Story, StoryState } from "../../../../src/core/stories.js";
 import { Button } from "../components/button.js";
+import { Spinner } from "../components/icon.js";
 import { Section } from "../components/parts.js";
 import { Signal } from "../components/sidebar.js";
 import { storyLink } from "../links.js";
@@ -77,6 +78,7 @@ function Row({ story, showRepo }: { story: Listed; showRepo: boolean }) {
         <h3 className="text-[15px] leading-[22px] font-[650] wrap-anywhere">{title}</h3>
         <p className="flex items-center gap-1.5 text-quiet">
           {needsYou(story) && <Signal />}
+          {state === "running" && <Spinner size={14} />}
           <span className="min-w-0 wrap-anywhere">
             {showRepo && `${repo}. `}
             {STATES[state]}
