@@ -477,3 +477,23 @@ it("keeps the end of the output when the tests fail and their file cannot be rea
   const passed = await verify({ test: broken });
   expect(passed.results).toEqual({ problem: "bad_junit" });
 });
+
+it("AC3 AC4 of #361 names the new packages, and says why they cannot be installed", async () => {
+  const isolated = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" };
+  write("base/package.json", '{ "dependencies": { "zod": "4.0.0" } }');
+  execFileSync("git", ["init", "--quiet"], { cwd: at("base"), env: isolated });
+  execFileSync("git", ["add", "--all"], { cwd: at("base"), env: isolated });
+  write("checkout/package.json", '{ "dependencies": { "zod": "4.0.0", "shrap": "latest" } }');
+  const packages = [{ name: "shrap", version: "latest", folder: "" }];
+  expect((await verify({ test: save("good.xml") })).results).toMatchObject({ packages });
+
+  write(
+    "bin/pnpm",
+    '#!/bin/bash\ncase "$*" in *only*) echo "shrap: 404";; *) echo old;; esac\nexit 1',
+  );
+  execFileSync("chmod", ["+x", at("bin/pnpm")]);
+  const path = { PATH: `${at("bin")}:${process.env.PATH}` };
+  const app = { install: "pnpm install --frozen-lockfile", test: "true" };
+  const { results } = await verify(app, path);
+  expect(results).toEqual({ problem: "install_failed", message: "shrap: 404", packages });
+});

@@ -52,6 +52,10 @@ export function findingsOf(
     }));
   // Without a report nobody knows which tests failed, but the agent can still read what they said.
   const lost = results && "problem" in results ? results.message : undefined;
+  const what =
+    results && "problem" in results && results.problem === "install_failed"
+      ? "The install command failed, so no test ran."
+      : "The test command failed, and its results cannot be read.";
   const output = lost && clean ? clean(lost) : undefined;
   const verdicts = review && "verdicts" in review.result ? review.result.verdicts : [];
   return [
@@ -61,9 +65,7 @@ export function findingsOf(
       const said = clean && message && clean(message);
       return [`This command failed: ${command}${said ? `\nIts output ends with: ${said}` : ""}`];
     }),
-    ...(output
-      ? [`The test command failed, and its results cannot be read. Its output ends with: ${output}`]
-      : []),
+    ...(output ? [`${what} Its output ends with: ${output}`] : []),
     ...[...Map.groupBy(failed, (one) => one.message || one)].map(([, same]) => testFinding(same)),
     ...verdicts.flatMap(({ id, verdict, reason }) =>
       verdict === "not_accepted" ? [`The reviewer did not accept ${id}: ${reason}`] : [],

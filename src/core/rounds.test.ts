@@ -111,3 +111,10 @@ it("gives the next round the output of tests whose results cannot be read", () =
   ]);
   expect(findingsOf({ problem: "bad_junit" }, undefined, (text) => text)).toEqual([]);
 });
+
+it("AC4 of #361 gives the next round the reason that a package cannot be installed", () => {
+  const results = { problem: "install_failed" as const, message: "shrap: 404" };
+  expect(findingsOf(results, undefined, (text) => text)).toEqual([
+    "The install command failed, so no test ran. Its output ends with: shrap: 404",
+  ]);
+});
