@@ -21,3 +21,12 @@ it("AC6 of #288 names the checks of the project, and only when there are some", 
   expect(buildPrompt(task, config)).toContain("--filter \\u0040app/web build");
   expect(buildPrompt(task, parseConfig(""))).not.toContain("After the tests");
 });
+
+it("AC1 of #361 lets the agent add a package and say why, but not where nothing updates the lockfile", () => {
+  const prompt = buildPrompt(task, parseConfig(""));
+  expect(prompt).toContain('with "latest" as its version');
+  expect(prompt).toContain("name each new package and why it is needed");
+  const local = buildPrompt(task, parseConfig(""), undefined, false);
+  expect(local).toContain("You cannot add packages.");
+  expect(local).not.toContain("latest");
+});
