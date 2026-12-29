@@ -2397,6 +2397,6 @@ test("AC1 AC2 AC4 of #364 shows a run that ended without a click, and at once af
   // A finished story asks every ten seconds, so only coming back can show this so soon.
   await page.waitForTimeout(3_200);
   github.running = true;
-  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await page.evaluate("window.dispatchEvent(new Event('visibilitychange'))");
   await expect(main.getByText("Running").first()).toBeVisible({ timeout: 2_500 });
 });
