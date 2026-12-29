@@ -22,7 +22,7 @@ import { RemovePage } from "./config/remove-page.js";
 import { FilePage } from "./files/file-page.js";
 import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
 import { GroupFormPage } from "./groups/group-form.js";
-import { GroupPage, GroupStories } from "./groups/group-page.js";
+import { GroupPage, GroupPlans, GroupPulls, GroupStories } from "./groups/group-page.js";
 import { HarnessPage } from "./harness/harness-page.js";
 import { HealthPage } from "./health/health-page.js";
 import { budgetPath } from "./insights/budget.js";
@@ -196,6 +196,16 @@ const routeTree = root.addChildren([
         budget={budgetPath({ group: name })}
         stories={groupLink(name)}
       />
+    </GroupPage>
+  )),
+  groupScreen("/g/$group/plans", ({ name }) => (
+    <GroupPage name={name} view="plans">
+      {(repos) => <GroupPlans repos={repos} />}
+    </GroupPage>
+  )),
+  groupScreen("/g/$group/pulls", ({ name }) => (
+    <GroupPage name={name} view="pulls">
+      {(repos) => <GroupPulls repos={repos} />}
     </GroupPage>
   )),
   groupScreen("/g/$group/insights", ({ name }) => (

@@ -937,6 +937,24 @@ test("AC1 AC2 of #365 asks for a workspace before anything else, and takes the r
   await expect(page.getByLabel("o/shop")).not.toBeChecked();
 });
 
+test("AC4 of #365 shows the plans and pull requests of all repos of a workspace", async ({
+  page,
+}) => {
+  withShop();
+  await page.goto(url);
+  const main = page.getByRole("main");
+  await main.getByRole("link", { name: "Pull requests" }).click();
+  await expect(main.getByRole("heading", { name: "o/shop" })).toBeVisible();
+  await expect(main.getByText("Show the price")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Squash and merge" })).toBeVisible();
+  await main.getByRole("link", { name: "Plans", exact: true }).click();
+  await expect(main.getByRole("link", { name: "First plan" })).toHaveAttribute(
+    "href",
+    "#/w/o/shop/plans/1",
+  );
+  await expect(main.getByRole("link", { name: "Plan for o/shop" })).toBeVisible();
+});
+
 test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit, and stops a run", async ({
   page,
 }) => {

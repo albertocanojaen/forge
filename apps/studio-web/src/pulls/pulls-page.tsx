@@ -14,40 +14,46 @@ const CHECKS: Partial<Record<Row["checks"], string>> = {
 };
 const commits = (count: number) => (count === 1 ? "1 commit" : `${count} commits`);
 
-/** The open pull requests, each with the one right way to merge it. */
 export function PullsPage({ repo }: { repo: string }) {
-  const { data, error, loading, at, reload } = useMerges(repo);
-  const actions = useMergeActions(repo);
-  const { busy, problem, release: openRelease } = actions;
-  if (!data) {
-    return (
-      <Page>
-        <PageHeader title="Pull requests" />
-        {error ? (
-          <Problem text={error} retry={reload} />
-        ) : (
-          <Loading>Reading the pull requests</Loading>
-        )}
-      </Page>
-    );
-  }
-  const { work, release } = data.branches;
+  const { data, at, loading, reload } = useMerges(repo);
+  const { work, release } = data?.branches ?? {};
   return (
     <Page>
       <PageHeader
         title="Pull requests"
-        intro={
-          release
+        {...(work && {
+          intro: release
             ? `Changes go to ${work} as one commit. A release goes from ${work} to ${release} with a merge commit, so that both keep the same history.`
-            : `Every change goes to ${work} as one commit.`
-        }
+            : `Every change goes to ${work} as one commit.`,
+        })}
       >
-        <span className="self-center text-quiet">Read {ago(at, new Date())}</span>
-        <Button onClick={reload}>
-          <Icon name="again" size={16} className={loading ? "motion-safe:animate-spin" : ""} />
-          Refresh
-        </Button>
+        {data && (
+          <>
+            <span className="self-center text-quiet">Read {ago(at, new Date())}</span>
+            <Button onClick={reload}>
+              <Icon name="again" size={16} className={loading ? "motion-safe:animate-spin" : ""} />
+              Refresh
+            </Button>
+          </>
+        )}
       </PageHeader>
+      <RepoPulls repo={repo} />
+    </Page>
+  );
+}
+
+/** The open pull requests, each with the one right way to merge it. */
+export function RepoPulls({ repo }: { repo: string }) {
+  const { data, error, reload } = useMerges(repo);
+  const actions = useMergeActions(repo);
+  const { busy, problem, release: openRelease } = actions;
+  if (!data) {
+    if (error) return <Problem text={error} retry={reload} />;
+    return <Loading>Reading the pull requests</Loading>;
+  }
+  const { work, release } = data.branches;
+  return (
+    <>
       {(problem ?? error) && <Problem text={problem ?? error ?? ""} />}
       {data.pulls.length === 0 && (
         <Empty text="No pull request is open. A story opens one here when its run ends.">
@@ -105,6 +111,6 @@ export function PullsPage({ repo }: { repo: string }) {
           </Button>
         </div>
       )}
-    </Page>
+    </>
   );
 }

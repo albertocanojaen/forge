@@ -178,7 +178,8 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
   );
 }
 
-function stateOf({ progress, sprint, stories }: ListedPlan): string {
+/** How far a plan is, in some words. */
+export function stateOf({ progress, sprint, stories }: ListedPlan): string {
   if (progress && progress.all > 0) return `${sprint}: ${progress.done} of ${progress.all} done`;
   if (stories === 0) return "Empty";
   return stories === 1 ? "1 story" : `${stories} stories`;
