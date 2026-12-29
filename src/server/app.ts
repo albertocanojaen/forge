@@ -28,6 +28,7 @@ import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
+import { explainFailure } from "../github/failed-checks.js";
 import { contentOf, readFile, readTree } from "../github/files.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { readInsights } from "../github/insights.js";
@@ -464,6 +465,11 @@ export function createApp({
   );
   app.get("/:token/api/repos/:owner/:name/pulls/:pull/files", async (c) =>
     c.json(await readChanged(api, repoOf(c), idIn(c, "pull"))),
+  );
+
+  /** Only reads. A person sees the text and sends it, because code of the agent wrote a part of it. */
+  app.get("/:token/api/repos/:owner/:name/pulls/:pull/failure", async (c) =>
+    c.json({ text: await explainFailure(api, repoOf(c), idIn(c, "pull")) }),
   );
 
   const chatPath = "/:token/api/repos/:owner/:name/stories/:number/messages";
