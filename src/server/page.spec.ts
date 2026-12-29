@@ -2381,3 +2381,22 @@ test("puts a failed check in the message to the agent, and says when a message i
   expect(github.writes).toEqual(["PATCH o/shop/issues/1", "POST o/shop/issues/1/labels"]);
   expect(github.body).toContain("no table");
 });
+
+test("AC1 AC2 AC4 of #364 shows a run that ended without a click, and at once after coming back", async ({
+  page,
+}) => {
+  withShop();
+  github.running = true;
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const main = page.getByRole("main");
+  await expect(main.getByText("Running").first()).toBeVisible();
+  // Nobody clicks: the screen asks by itself.
+  github.running = false;
+  await expect(main.getByText("Ready to review").first()).toBeVisible({ timeout: 9_000 });
+
+  // A finished story asks every ten seconds, so only coming back can show this so soon.
+  await page.waitForTimeout(3_200);
+  github.running = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(main.getByText("Running").first()).toBeVisible({ timeout: 2_500 });
+});

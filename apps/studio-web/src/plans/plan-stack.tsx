@@ -28,7 +28,7 @@ type Props = {
 /** All plans of a repo. One is open, and the others stay as they are. */
 export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props) {
   const path = `plans/${repo}`;
-  const { data, error, reload } = useLoad<{ plans: ListedPlan[] }>(path, () => 20);
+  const { data, error, reload } = useLoad<{ plans: ListedPlan[] }>(path, () => 5);
   const [title, setTitle] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState<"start" | "next" | "finish">();

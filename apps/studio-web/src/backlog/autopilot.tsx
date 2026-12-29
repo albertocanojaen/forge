@@ -14,7 +14,7 @@ type Choice = { goal: string; max_per_day: number; max_open_pulls: number };
 /** Lets the service start the next story of a goal, and says why it does not. */
 export function AutopilotView({ repo }: { repo: string }) {
   const path = `repos/${repo}/autopilot`;
-  const { data, error, reload } = useLoad<AutopilotState>(path, () => 120);
+  const { data, error, reload } = useLoad<AutopilotState>(path, () => 20);
   const [choice, setChoice] = useState<Choice>();
   const [problem, setProblem] = useState<string>();
   /** Which button was pressed. */

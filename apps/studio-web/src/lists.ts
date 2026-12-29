@@ -6,7 +6,7 @@ export type Groups = { workspaces: Workspace[] };
 
 /** Often, because it also shows whether Forge still runs. */
 export const useRepos = () => useLoad<Repos>("repos", () => 30);
-export const useGroups = () => useLoad<Groups>("workspaces");
+export const useGroups = () => useLoad<Groups>("workspaces", () => 30);
 
 /** What the server answered to a change. */
 export function setRepos(answer: Repos) {

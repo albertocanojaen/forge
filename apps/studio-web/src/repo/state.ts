@@ -21,7 +21,7 @@ export const isWorking = ({ state }: Pick<Story, "state">) =>
 export const useStories = (repo: string, open: boolean) =>
   useLoad<{ stories: Story[] }>(`repos/${repo}/stories`, (found) => {
     const works = found?.stories.some(isWorking);
-    // Every time is a question to GitHub for each repo in the list.
-    if (open) return works ? 8 : 40;
-    return works ? 60 : 300;
+    // The server asks GitHub for everything only when something changed.
+    if (open) return works ? 5 : 10;
+    return works ? 10 : 30;
   });
