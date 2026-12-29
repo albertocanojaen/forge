@@ -40,6 +40,7 @@ import { createStories, type Progress, readProgress, reviewPlan } from "../githu
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
 import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
 import {
+  agentChoices,
   openModel,
   openSettings,
   openSetup,
@@ -368,6 +369,7 @@ export function createApp({
 
   /** In one answer, because the page asks for a workspace as long as a repo is without one. */
   const spaces = () => ({ workspaces: repos.workspaces(), free: repos.free() });
+  app.get("/:token/api/agent-choices", (c) => c.json(agentChoices()));
   app.get("/:token/api/workspaces", (c) => c.json(spaces()));
   app.put("/:token/api/workspaces", async (c) => {
     const { was, workspace } = await bodyOf(c, saveSchema);
