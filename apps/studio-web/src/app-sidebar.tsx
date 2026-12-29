@@ -30,7 +30,9 @@ export function AppSidebar({ path, repo: current }: Props) {
   const groups = useGroups();
   const all = repos.data?.repos ?? [];
   const named = groups.data?.workspaces ?? [];
-  const free = all.filter((repo) => !named.some((one) => has(one.repos, repo)));
+  // From before there were workspaces. The page asks for one now.
+  const free = groups.data?.free ?? [];
+  const mine = named.find((one) => current && has(one.repos, current));
   const error = repos.error ?? groups.error;
   const newest = useVersion().data?.newest;
   const row = (repo: string, index: number) => (
@@ -45,7 +47,13 @@ export function AppSidebar({ path, repo: current }: Props) {
   );
   return (
     <SidebarFrame
-      start={current ? repoLink(current, "backlog") : ADD_REPO}
+      start={
+        current
+          ? repoLink(current, "backlog")
+          : named[0]
+            ? groupLink((mine ?? named[0]).name, "backlog")
+            : NEW_GROUP
+      }
       computer={
         <Computer
           href={BACKGROUND}
@@ -71,7 +79,7 @@ export function AppSidebar({ path, repo: current }: Props) {
           <a
             href={groupLink(name)}
             aria-current={isIn(path, name) ? "page" : undefined}
-            className="flex h-7 flex-none items-center px-2 text-[13px] text-quiet hover:underline aria-[current=page]:bg-selected aria-[current=page]:text-ink"
+            className="flex h-7 flex-none items-center px-2 font-[650] hover:underline aria-[current=page]:bg-selected"
           >
             <span className="truncate">{name}</span>
           </a>
@@ -79,8 +87,8 @@ export function AppSidebar({ path, repo: current }: Props) {
         </section>
       ))}
       {free.map(row)}
-      <PlusRow href={ADD_REPO}>New workspace</PlusRow>
-      <PlusRow href={NEW_GROUP}>New group</PlusRow>
+      {named.length > 0 && <PlusRow href={ADD_REPO}>Add a repo</PlusRow>}
+      <PlusRow href={NEW_GROUP}>New workspace</PlusRow>
     </SidebarFrame>
   );
 }

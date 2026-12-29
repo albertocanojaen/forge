@@ -195,6 +195,8 @@ it("AC3 and AC4 of #115 create the repo with the app and the issues, and add it"
   expect(git("ls-tree", "--name-only", "main")).toBe("package.json");
   expect(github.issues.map(({ title }) => title)).toEqual(["Title of a", "Title of b"]);
   expect(repos.read()).toEqual(["ann/shop"]);
+  // Without a choice, a project gets a workspace of its own.
+  expect(repos.workspaces()).toEqual([{ name: "shop", repos: ["ann/shop"], parallel: 2 }]);
   expect(existsSync(join(folder, "plans/ann/shop"))).toBe(true);
   expect(existsSync(join(folder, "projects/ann/shop/shop"))).toBe(false);
 });

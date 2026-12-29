@@ -2,7 +2,11 @@ import type { Workspace } from "../../../src/server/repo-list.js";
 import { queries, useLoad } from "./api.js";
 
 export type Repos = { repos: string[] };
-export type Groups = { workspaces: Workspace[] };
+export type Groups = {
+  workspaces: Workspace[];
+  /** The repos without a workspace, such as those from an older Forge. */
+  free: string[];
+};
 
 /** Often, because it also shows whether Forge still runs. */
 export const useRepos = () => useLoad<Repos>("repos", () => 30);

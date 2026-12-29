@@ -15,11 +15,11 @@ export const Start = ({ way, children }: { way: string; children?: ReactNode }) 
   return (
     <>
       <PageHeader
-        title="New workspace"
+        title="Add a repo"
         intro={
           isFirst
             ? "Start with a repo that you have, or with a new idea. Then Forge shows you step by step what it needs, and changes nothing before you say yes."
-            : "A workspace is one repo with its plans, its stories and its settings."
+            : "Every repo belongs to a workspace, and shares its limits with the others there."
         }
       />
       <div className="mt-7 grid max-w-[760px] grid-cols-3 gap-2 @max-md:grid-cols-1">
