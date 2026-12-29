@@ -1,27 +1,35 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import type { AgentChoices } from "../../../../src/github/setup.js";
 import type { Workspace } from "../../../../src/server/repo-list.js";
-import { call, messageOf } from "../api.js";
+import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Choice, Field, Group, Input } from "../components/form.js";
 import { Loading, Page, PageHeader, Problem } from "../components/parts.js";
 import { notify, notifyUndo, type Undoable } from "../components/toasts.js";
 import { groupLink } from "../links.js";
 import { type Groups, has, setGroups, useGroups, useRepos } from "../lists.js";
+import { type Agent, AgentChoice, useAgent } from "../settings/agent-choice.js";
 
-/** Without a name it makes a new one. */
-export function GroupFormPage({ name }: { name?: string }) {
+/** Without a name it makes a new one. `first` is for the start, when nothing else can be done. */
+export function GroupFormPage({ name, first = false }: { name?: string; first?: boolean }) {
   const repos = useRepos();
   const groups = useGroups();
-  const error = repos.error ?? groups.error;
+  const choices = useLoad<AgentChoices>("agent-choices");
+  const error = repos.error ?? groups.error ?? choices.error;
   const all = groups.data?.workspaces;
   const group = all?.find((one) => one.name === name);
   return (
     <Page>
       <PageHeader
-        title={name ? `Edit ${name}` : "New group"}
-        intro="The repos of a group share one limit for runs, and their stories are on one screen."
+        title={name ? `Edit ${name}` : first ? "Set up your workspace" : "New workspace"}
+        intro={
+          first
+            ? "A workspace is one product, with one repo or several. You set it up once, and its repos share these limits. Nothing changes on GitHub."
+            : "The repos of a workspace share these limits, and their work is on the same screens."
+        }
       />
-      {!repos.data || !all ? (
+      {!repos.data || !all || !choices.data ? (
         error ? (
           <Problem text={error} />
         ) : (
@@ -30,21 +38,36 @@ export function GroupFormPage({ name }: { name?: string }) {
           </Loading>
         )
       ) : name && !group ? (
-        <Problem text="There is no such group any more." />
+        <Problem text="There is no such workspace any more." />
       ) : (
-        <Form group={group} repos={repos.data.repos} groups={all} />
+        <Form
+          group={group}
+          repos={repos.data.repos}
+          groups={all}
+          free={groups.data?.free ?? []}
+          choices={choices.data}
+        />
       )}
     </Page>
   );
 }
 
-type FormProps = { group: Workspace | undefined; repos: string[]; groups: Workspace[] };
+type FormProps = {
+  group: Workspace | undefined;
+  repos: string[];
+  groups: Workspace[];
+  free: string[];
+  choices: AgentChoices;
+};
 
-function Form({ group, repos, groups }: FormProps) {
+function Form({ group, repos, groups, free, choices }: FormProps) {
+  const [first] = choices.agents;
+  const agent = useAgent(choices.agents, group?.agent ?? (first as Agent));
   const [name, setName] = useState(group?.name ?? "");
-  const [chosen, setChosen] = useState(group?.repos ?? []);
+  const [chosen, setChosen] = useState(group?.repos ?? free);
   const [parallel, setParallel] = useState(String(group?.parallel ?? 2));
   const [budget, setBudget] = useState(String(group?.budget ?? ""));
+  const navigate = useNavigate();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState<"PUT" | "DELETE">();
 
@@ -53,18 +76,19 @@ function Form({ group, repos, groups }: FormProps) {
     setProblem(undefined);
     try {
       const answer = await call<Groups & Partial<Undoable>>("workspaces", method, body);
-      setGroups({ workspaces: answer.workspaces });
-      location.hash = next;
+      // First the address, because the start page would go to another screen with the new list.
+      await navigate({ to: next.slice(1) });
+      setGroups({ workspaces: answer.workspaces, free: answer.free });
       if (group && answer.undo) {
         const back = groupLink(group.name, "edit");
         notifyUndo(
-          `The group ${group.name} is removed.`,
+          `The workspace ${group.name} is removed.`,
           { undo: answer.undo },
           ["workspaces"],
           back,
         );
       } else {
-        notify("The group is saved.");
+        notify("The workspace is saved.");
       }
     } catch (error) {
       setProblem(messageOf(error));
@@ -79,8 +103,11 @@ function Form({ group, repos, groups }: FormProps) {
         const saved = {
           ...{ name: name.trim(), repos: chosen, parallel: Number(parallel) },
           ...(budget && { budget: Number(budget) }),
+          agent: agent.value,
         };
-        send("PUT", { workspace: saved, was: group?.name }, groupLink(saved.name));
+        // Its repos take another agent only with a pull request, and that screen opens them.
+        const next = saved.repos.length > 0 && (!group?.agent || agent.changed) ? "agent" : "";
+        send("PUT", { workspace: saved, was: group?.name }, groupLink(saved.name, next));
       }}
     >
       <div className="grid grid-cols-[2fr_1fr] gap-4 @max-md:grid-cols-1">
@@ -118,13 +145,23 @@ function Form({ group, repos, groups }: FormProps) {
           />
         </Field>
       </div>
+      <AgentChoice choices={choices} agent={agent} />
       <Group title="Repos">
+        {group && (
+          <p className="text-quiet">
+            To move a repo out of here, choose it in the other workspace.
+          </p>
+        )}
         {repos.length === 0 && (
-          <p className="text-quiet">There are no repos yet. Save the group, then add a repo.</p>
+          <p className="text-quiet">
+            There are no repos yet. Save the workspace, and then add a repo or start a project.
+          </p>
         )}
         <ul className="border-t border-ink">
           {repos.map((repo) => {
             const other = groups.find((one) => one.name !== group?.name && has(one.repos, repo));
+            // It leaves only for another workspace, and that one is where a person chooses it.
+            const isOwn = has(group?.repos ?? [], repo);
             return (
               <li
                 key={repo}
@@ -133,6 +170,7 @@ function Form({ group, repos, groups }: FormProps) {
                 <Choice
                   type="checkbox"
                   checked={has(chosen, repo)}
+                  disabled={isOwn}
                   onChange={({ target }) =>
                     setChosen((old) =>
                       target.checked
@@ -153,16 +191,20 @@ function Form({ group, repos, groups }: FormProps) {
         {problem && <Problem text={problem} />}
         <div className="flex gap-2">
           <Button type="submit" variant="main" busy={busy === "PUT"} disabled={busy !== undefined}>
-            {busy === "PUT" ? "Saving" : "Save group"}
+            {busy === "PUT" ? "Saving" : "Save workspace"}
           </Button>
           {group && (
             <Button
               busy={busy === "DELETE"}
-              disabled={busy !== undefined}
-              title="Its repos stay in the list, and nothing changes on GitHub"
+              disabled={busy !== undefined || group.repos.length > 0}
+              title={
+                group.repos.length > 0
+                  ? "Choose its repos in another workspace first"
+                  : "Nothing changes on GitHub"
+              }
               onClick={() => send("DELETE", { name: group.name }, "#/")}
             >
-              Remove group
+              Remove workspace
             </Button>
           )}
         </div>

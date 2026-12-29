@@ -57,7 +57,7 @@ const NO_EFFORT = `only for "runtime: claude-code", where it can be ${effortName
 
 const timeout = z.int().positive().default(30);
 /** Each agent has only the limits that it can enforce, so none is ignored without a word. */
-const agentSchema = z.discriminatedUnion(
+export const agentSchema = z.discriminatedUnion(
   "runtime",
   [
     z.strictObject({

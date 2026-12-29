@@ -32,7 +32,7 @@ export function RemovePage({ repo }: { repo: string }) {
     <Page>
       <PageHeader
         title="Remove from this page"
-        intro="The repo leaves this list and its group, and Forge starts none of its stories automatically any more. Nothing changes on GitHub, and you can add it again."
+        intro="The repo leaves this list and its workspace, and Forge starts none of its stories automatically any more. Nothing changes on GitHub, and you can add it again."
       />
       {problem && <Problem text={problem} />}
       <div className="mt-6">

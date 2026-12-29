@@ -23,7 +23,7 @@ import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
 import type { Updater } from "../core/version.js";
 import type { Service } from "../daemon/service.js";
-import type { Api } from "../github/api.js";
+import { type Api, TooManyError } from "../github/api.js";
 import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
@@ -40,6 +40,7 @@ import { createStories, type Progress, readProgress, reviewPlan } from "../githu
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
 import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
 import {
+  agentChoices,
   openModel,
   openSettings,
   openSetup,
@@ -49,7 +50,7 @@ import {
 } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
 import { createStarter, type Group } from "../github/starter.js";
-import { readStories } from "../github/stories.js";
+import { createStoryReader } from "../github/stories.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
 import type { TemplateMaker } from "./template-maker.js";
@@ -218,6 +219,8 @@ const projectSchema = z.strictObject({
   text: z.string(),
   owner: z.string(),
   private: z.boolean(),
+  /** Where its repos go. Without it, they get a new workspace with the name of the project. */
+  workspace: workspaceSchema.shape.name.optional(),
   /** Which of the drafts it is from. */
   plan: z.int().positive().default(1),
   bundles: z
@@ -288,6 +291,7 @@ export function createApp({
 }: AppOptions) {
   const app = new Hono();
   const starter = createStarter({ api });
+  const stories = createStoryReader(api);
 
   const refuse = (c: Context, why: string) =>
     c.json({ error: `${why} Open the address that "forge ui" printed.` }, 403, HEADERS);
@@ -302,10 +306,13 @@ export function createApp({
     if (!same(c.req.path.split("/")[1] ?? "", token))
       return refuse(c, "The address has no token, or one of an earlier start.");
     await next();
+    if (c.req.method !== "GET") stories.forget();
     for (const [name, value] of Object.entries(HEADERS)) c.header(name, value);
   });
 
   app.onError((error, c) => {
+    if (error instanceof TooManyError)
+      return c.json({ error: error.message, wait: error.seconds }, 502, HEADERS);
     if (error instanceof ExplainedError || error instanceof ConfigError)
       return c.json({ error: error.message }, 502, HEADERS);
     // As JSON, so its text cannot send commands to the terminal.
@@ -322,7 +329,9 @@ export function createApp({
     throw new ExplainedError('This is not the name of a repo. It looks like "owner/name".');
   };
   app.get("/:token/api/repos", (c) => c.json({ repos: repos.read() }));
-  app.put("/:token/api/repos/:owner/:name", (c) => c.json({ repos: repos.add(repoOf(c)) }));
+  app.put("/:token/api/repos/:owner/:name", (c) =>
+    c.json({ repos: repos.add(repoOf(c), c.req.query("workspace")) }),
+  );
   /** What a person can still take back. It is only for a mistake that they see at once. */
   const undos = new Map<string, { until: number; run: () => void }>();
   const undoable = (run: () => void): string => {
@@ -355,19 +364,24 @@ export function createApp({
     });
   });
   app.get("/:token/api/repos/:owner/:name/stories", async (c) =>
-    c.json({ stories: await readStories(api, repoOf(c)) }),
+    c.json({ stories: await stories.read(repoOf(c)) }),
   );
 
-  app.get("/:token/api/workspaces", (c) => c.json({ workspaces: repos.workspaces() }));
+  /** In one answer, because the page asks for a workspace as long as a repo is without one. */
+  const spaces = () => ({ workspaces: repos.workspaces(), free: repos.free() });
+  app.get("/:token/api/agent-choices", (c) => c.json(agentChoices()));
+  app.get("/:token/api/workspaces", (c) => c.json(spaces()));
   app.put("/:token/api/workspaces", async (c) => {
     const { was, workspace } = await bodyOf(c, saveSchema);
-    return c.json({ workspaces: repos.save(workspace, was) });
+    repos.save(workspace, was);
+    return c.json(spaces());
   });
   app.delete("/:token/api/workspaces", async (c) => {
     const { name } = await bodyOf(c, nameSchema);
     const before = repos.before();
     const undo = undoable(() => before.workspace(name));
-    return c.json({ workspaces: repos.drop(name), undo });
+    repos.drop(name);
+    return c.json({ ...spaces(), undo });
   });
   const spaceOf = (c: Context) => {
     const name = c.req.query("workspace");
@@ -380,7 +394,7 @@ export function createApp({
     // One repo with a problem must not hide the others.
     const read = async (repo: string): Promise<RepoStories> => {
       try {
-        return { repo, stories: await readStories(api, repo) };
+        return { repo, stories: await stories.read(repo) };
       } catch (error) {
         if (error instanceof ExplainedError) return { repo, stories: [], error: error.message };
         throw error;

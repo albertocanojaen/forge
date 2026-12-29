@@ -174,16 +174,21 @@ export async function openSetup(
   });
 }
 
-export type Settings = {
-  base: Base;
-  exists: boolean;
-  values: EditableConfig;
+/** What a person can choose for the runs, the same for every repo. */
+export type AgentChoices = {
   /** The defaults of each agent, to start from when a person chooses the other one. */
   agents: Config["agent"][];
   guide: AgentGuide;
   /** The day on which a person checked the models of the guide. */
   modelsChecked: string;
 };
+export type Settings = AgentChoices & { base: Base; exists: boolean; values: EditableConfig };
+
+export const agentChoices = (): AgentChoices => ({
+  agents: RUNTIMES.map((runtime) => parseConfig(`agent: { runtime: ${runtime} }`).agent),
+  guide: AGENT_GUIDE,
+  modelsChecked: MODELS_CHECKED,
+});
 
 /** The `forge.yml` that a run takes: that of `base_branch`, when the default branch names one. */
 export async function readConfig(api: Api, repo: string) {
@@ -205,14 +210,11 @@ export async function readConfig(api: Api, repo: string) {
 export async function readSettings(api: Api, repo: string): Promise<Settings> {
   const { base, source, config } = await readConfig(api, repo);
   const { agent, app } = config;
-  const agents = RUNTIMES.map((runtime) => parseConfig(`agent: { runtime: ${runtime} }`).agent);
   return {
     base,
     exists: source !== undefined,
     values: { agent, app },
-    agents,
-    guide: AGENT_GUIDE,
-    modelsChecked: MODELS_CHECKED,
+    ...agentChoices(),
   };
 }
 

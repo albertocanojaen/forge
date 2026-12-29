@@ -96,6 +96,8 @@ export type ProjectRequest = {
   /** The draft that it is from. */
   plan?: number;
   bundles?: BundleChoice | undefined;
+  /** Where its repos go. Without it, a new one has the name of the project. */
+  workspace?: string | undefined;
 };
 
 const NO_RULES =
@@ -219,7 +221,7 @@ export function createProjects(options: ProjectOptions) {
     };
   }
 
-  /** Puts all repos of a product in one workspace, and leaves the others that are there. */
+  /** Puts all repos of a project in one workspace, and leaves the others that are there. */
   function group(name: string, made: string[]) {
     const old = repos.workspaces().find((one) => one.name.toLowerCase() === name.toLowerCase());
     if (!old) return void repos.save({ name, repos: made, parallel: 2 });
@@ -230,7 +232,7 @@ export function createProjects(options: ProjectOptions) {
   async function create(
     job: ProjectJob,
     { plan, name, all }: Checked,
-    { private: hidden, plan: draft, bundles }: ProjectRequest,
+    { private: hidden, plan: draft, bundles, workspace }: ProjectRequest,
   ) {
     const onStep = (step: string) => void job.steps.push(step);
     const works = all.map((project) => workOn(job.owner, plan, project, bundles));
@@ -243,8 +245,7 @@ export function createProjects(options: ProjectOptions) {
       await work.make(person, (step) => onStep(works.length > 1 ? `${work.repo}: ${step}` : step));
     }
     for (const work of works) await work.publish(person, hidden, onStep);
-    for (const { repo } of works) repos.add(repo);
-    if (plan.product) group(name, job.repos);
+    group(workspace ?? name, job.repos);
 
     onStep("Creating the labels and issues");
     for (const { repo } of works) await createLabels(api, repo);

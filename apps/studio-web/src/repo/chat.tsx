@@ -20,7 +20,7 @@ type Props = { repo: string; story: Story; draft: Draft; onStart: () => void };
 /** What a person tells the agent. A run cannot get a message, so the next one reads it. */
 export function Chat({ repo, story, draft: { text, setText, field }, onStart }: Props) {
   const path = `repos/${repo}/stories/${story.number}/messages`;
-  const { data, error, reload } = useLoad<Found>(path);
+  const { data, error, reload } = useLoad<Found>(path, () => 15);
   const [sent, setSent] = useState<{ busy?: boolean; problem?: string }>({});
   const works = isWorking(story);
   const wrote = text.trim() !== "";

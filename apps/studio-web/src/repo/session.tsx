@@ -49,7 +49,7 @@ export function Workflow({ repo, run, active }: { repo: string; run: string; act
   const [, id] = /\/actions\/runs\/(\d+)/.exec(run) ?? [];
   const { data, error, reload } = useLoad<{ steps: RunStep[] }>(
     `repos/${repo}/runs/${id}/steps`,
-    (found) => (active || found?.steps.some(isActive) ? 10 : 300),
+    (found) => (active || found?.steps.some(isActive) ? 5 : 60),
     id !== undefined,
   );
   // The story knows first that the run ended.
@@ -114,7 +114,7 @@ export function Workflow({ repo, run, active }: { repo: string; run: string; act
 
 /** What the pull request changes in the repo. */
 export function ChangedFiles({ repo, pull }: { repo: string; pull: number }) {
-  const { data, error, reload } = useLoad<Changed>(`repos/${repo}/pulls/${pull}/files`);
+  const { data, error, reload } = useLoad<Changed>(`repos/${repo}/pulls/${pull}/files`, () => 15);
   return (
     <Section title="Changed files">
       {error && <Problem text={error} retry={reload} />}
