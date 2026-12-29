@@ -44,7 +44,9 @@ it("gives only what the step that failed printed", () => {
 it("keeps the first failure and the end of a long log", () => {
   const good = Array.from({ length: 300 }, (_, i) => `✔ works ${i}`);
   const bad = Array.from({ length: 300 }, (_, i) => `✖ fails ${i} for a reason`);
-  const text = excerptOf(job("$ lint --error-on-warnings", ...good, ...bad, "sum: 300 failed"));
+  const text = excerptOf(
+    job("$ lint --error-on-warnings", "ℹ fail 0", ...good, ...bad, "sum: 300 failed"),
+  );
   expect(text.length).toBeLessThanOrEqual(MAX_EXCERPT);
   expect(text).toMatch(/^…\n✖ fails 0 /);
   expect(text).toContain("sum: 300 failed");

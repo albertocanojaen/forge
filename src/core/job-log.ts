@@ -8,7 +8,8 @@ const END = 1_500;
 const TIME = /^\uFEFF?\d{4}-\d{2}-\d{2}T[\d:.]+Z ?/;
 /** Lines that say nothing to somebody who has the code: markers, and the steps of a stack trace. */
 const NOISE = /^##\[(?:group|endgroup)\]|^\s+at .*(?::\d+|[<(].*[)>])|^\s*\w+: undefined,?$|^\s*$/;
-const TROUBLE = /[✖✗❌]|^\s*×|\bFAIL|\bnot ok\b|(?:^|\s)\w*error\b[:[ ]/i;
+/** "fail 0" in a sum is no trouble, so the words count only as tools write them for a failure. */
+const TROUBLE = /[✖✗❌]|^\s*×|\bFAIL(?:ED)?\b|\bnot ok\b|(?:^|\s)\w*[Ee]rror\b[:[ ]/;
 
 /**
  * What the step that failed printed, from the log of a job of GitHub Actions. Untrusted text: code
