@@ -7,14 +7,16 @@
 
 Forge turns a GitHub issue into a reviewed pull request that proves it is done. You write the acceptance criteria and add a label. Forge runs a coding agent in your own CI, opens a draft PR, and posts one comment that shows each criterion next to the test and screenshot that prove it. A human always merges.
 
-**Status:** beta, on the way to version 0.1. It works on GitHub with Claude Code, GitHub Copilot, OpenCode or Codex. Read the [known limits](#known-limits) before you use it on something that matters.
+[See what it does](https://albertocanojaen.github.io/forge/), follow the [tutorial](https://albertocanojaen.github.io/forge/tutorial.html) or read the [documentation](https://albertocanojaen.github.io/forge/docs.html).
+
+**Status:** version 0.1, the first stable one. It works on GitHub with Claude Code, GitHub Copilot, OpenCode or Codex. Read the [known limits](#known-limits) before you use it on something that matters.
 
 ## Install
 
 You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. The package has the name `@albertocanojaen/forge`, and the command is `forge`:
 
 ```sh
-npm install --global @albertocanojaen/forge@beta
+npm install --global @albertocanojaen/forge
 forge --help
 ```
 
@@ -31,6 +33,7 @@ Run `forge ui` to open the local page of Forge in your browser. It uses the logi
 - **Plan.** Talk to your own Claude Code, Codex or OpenCode in a terminal, follow the files that it writes, and create its stories as issues. The agent knows the process, the architecture, the restrictions and the stories so far. Each repo has several plans, one for each sprint, and you can go on with an older one at any time.
 - **Start a project.** Without a repo, you decide the architecture and the restrictions with your agent first, and then the stories. Choose a [template](#templates-for-new-projects) first, or let the agent recommend one. Forge creates the repo from it, with tests that pass and your stories as issues. A project can also get several repos.
 - **Run.** Choose issues from the backlog, read them, and start several runs at once, up to the limit of their group. The page of a story shows its steps on GitHub and the changed files. Write there what should change: Forge adds it to the story and starts a new run on the same pull request.
+- **Ask.** Start Claude Code or OpenCode on a whole workspace. It gets a new copy of every repo, with its rules, skills, MCP servers, stories and plans, so it can answer about all of them at once. The page shows each MCP server before it starts.
 - **Pull requests.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button is there after the checks passed. When no check has run, it asks you once more.
 - **Insights.** What was merged in the last 30 days, 90 days or year, and what one merged story cost, with the failed work in it.
 - **Configure.** Group your repos and read the files of a repo. Under Configuration, a checklist says what a repo still needs and does some of it after a click, and tabs have its agent, its harness and its keys. Changes of files go into a pull request.
@@ -48,6 +51,8 @@ Or do it by hand:
    - Codex: `OPENAI_API_KEY`, and `agent: { runtime: codex }` in `forge.yml`. A ChatGPT plan does not work here.
 4. If you want Forge to move the card of the issue on a project board, add the secret `FORGE_PROJECT_TOKEN`: a classic token with the scope `project`, and `repo` for a private repo. The field "Status" needs the options "In Progress", "In Review" and "Blocked".
 5. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
+
+You can build a story without Forge and still see it there. Create the label `forge:tracked`, add it to the issue, and write `Closes #N` in the pull request. It starts no run. The stories and Insights then count it as delivered, without a cost, because Forge does not know one. It has a proof only when its branch is `forge/issue-N` and you start [Forge verify](#try-a-story-on-this-computer) for it.
 
 ```yaml
 name: Forge
@@ -186,7 +191,7 @@ Without `extends` and `base/`, all files of the repo are the template. It needs 
 - **Blockers in other repos** are checked on the local page, but not when a person adds the label by hand.
 - **Node itself crashes sometimes** in tests with PGlite, which the template `product` uses. It is [a bug without a fix](https://github.com/nodejs/node/issues/67556). Run the tests again.
 - **Other tools have a command `forge` too**, such as Foundry and the one of Atlassian. The first one in your `PATH` runs.
-- **To update**, run `forge update`, or open "Background" in `forge ui`. It shows the new version and asks, and then the service of `forge daemon` runs it too. It lists the repos whose workflow still uses another Forge; those change only when you merge it. `forge update VERSION` goes back to an older one. From a version before 0.1.0-beta.5, run `npm install --global @albertocanojaen/forge@beta` and then `forge daemon install`, if you use the service.
+- **To update**, run `forge update`, or open "Background" in `forge ui`. It shows the new version and asks, and then the service of `forge daemon` runs it too. It lists the repos whose workflow still uses another Forge; those change only when you merge it. `forge update VERSION` goes back to an older one. From a version before 0.1.0-beta.5, run `npm install --global @albertocanojaen/forge@latest` and then `forge daemon install`, if you use the service.
 
 ## Help and problems
 

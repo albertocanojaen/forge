@@ -94,6 +94,7 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
         ...(round && { ROUND: `-${get().round}` }),
       },
       folder: workspace.results,
+      packages: false,
       log: (line) => said.push(line),
       runAgent: workerAgent({
         ...{ run, environment, data, id: workerIdOf(get()), signal: watch.signal },

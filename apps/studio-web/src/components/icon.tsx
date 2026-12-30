@@ -20,6 +20,11 @@ export type IconName = keyof typeof PATHS;
 
 type Props = { name: IconName; size?: 14 | 16 | 18; className?: string };
 
+/** Something runs now. Who wants no movement sees it come and go in its place. */
+export const Spinner = ({ size = 18 }: { size?: 14 | 16 | 18 }) => (
+  <Icon name="busy" size={size} className="animate-spin motion-reduce:animate-pulse" />
+);
+
 /** Always next to a word, or in a button with a label, so it is hidden from screen readers. */
 export function Icon({ name, size = 18, className }: Props) {
   return (

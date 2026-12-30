@@ -3,6 +3,7 @@ import { type Autopilot, dayBefore, failedTwice, spentIn } from "../core/autopil
 import { CREDITS_PER_USD } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { CAN_WRITE, READY_LABEL } from "../core/gate.js";
+import { TRACKED_LABEL } from "../core/stories.js";
 import { type Api, NoAccessError } from "./api.js";
 import { openBlockers } from "./blockers.js";
 import { readBudget } from "./budget.js";
@@ -127,7 +128,8 @@ export async function decide(
 
   const ready = trusted.filter(({ number, title, body, labels }) => {
     const names = labels.map(({ name }) => name);
-    if (names.includes(READY_LABEL) || names.includes(BLOCKED_LABEL)) return false;
+    if ([READY_LABEL, BLOCKED_LABEL, TRACKED_LABEL].some((one) => names.includes(one)))
+      return false;
     return !branches.includes(`forge/issue-${number}`) && !judge(title, body ?? "").problem;
   });
   const open = await openBlockers(

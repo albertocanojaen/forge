@@ -11,6 +11,7 @@ import type { ServiceVersion, Updater } from "../core/version.js";
 import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { createApp } from "./app.js";
+import type { Asker } from "./ask.js";
 import { ghToken } from "./login.js";
 import type { Projects } from "./new-project.js";
 import { configFile, createRepoList } from "./repo-list.js";
@@ -18,6 +19,7 @@ import type { TemplateMaker } from "./template-maker.js";
 
 /** Every use of it fails, which is right for tests that create no project. */
 const noMaker = {} as TemplateMaker;
+const noAsker = {} as Asker;
 const noProjects = {} as Projects;
 let folder: string;
 let file: string;
@@ -75,6 +77,7 @@ const open = ({ token, github }: Fakes = {}) =>
     terminals: createTerminals({ root: folder, environment: {} }),
     projects: noProjects,
     maker: noMaker,
+    asker: noAsker,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: (line) => logged.push(line),
@@ -98,17 +101,21 @@ async function call(path: string, method = "GET", { body: sent, ...fakes }: Fake
 
 it("AC1 adds and removes repos, and keeps them in one YAML file", async () => {
   expect(await call("repos")).toEqual({ status: 200, body: { repos: [] } });
+  expect((await call("repos/o/zoo", "PUT")).body.error).toContain("Make a workspace first");
+  await save({ name: "Shop" });
   await call("repos/o/zoo", "PUT");
   await call("repos/O/App.js", "PUT");
   expect((await call("repos/o/app.js", "PUT")).body).toEqual({ repos: ["o/app.js", "o/zoo"] });
-  expect(readFileSync(file, "utf8")).toBe("repos:\n  - o/app.js\n  - o/zoo\n");
+  expect(readFileSync(file, "utf8")).toBe(
+    "repos:\n  - o/app.js\n  - o/zoo\nworkspaces:\n  - name: Shop\n    repos:\n      - o/zoo\n      - o/app.js\n    parallel: 2\n",
+  );
   expect((await call("repos/o/ZOO", "DELETE")).body.repos).toEqual(["o/app.js"]);
   expect((await call("repos")).body).toEqual({ repos: ["o/app.js"] });
 });
 
 it("AC1 keeps the other settings of the file, and does not write over a broken one", async () => {
-  await call("repos/o/r", "PUT");
-  writeFileSync(file, "later: 1\nrepos: [o/r]\n");
+  await save({ name: "Shop" }); // Makes the folder.
+  writeFileSync(file, "later: 1\nrepos: [o/r]\nworkspaces: [{ name: Shop, repos: [o/r] }]\n");
   await call("repos/o/s", "PUT");
   expect(readFileSync(file, "utf8")).toContain("later: 1");
   for (const broken of ["repos: [", "repos: 3", "repos: [../x/y]", "text"]) {
@@ -123,19 +130,42 @@ const save = (workspace: object, was?: string) =>
   call("workspaces", "PUT", { body: { workspace, was } });
 
 it("AC1 of #103 keeps workspaces in the file, with a repo in only one of them", async () => {
-  expect((await call("workspaces")).body).toEqual({ workspaces: [] });
-  await call("repos/o/free", "PUT");
+  expect((await call("workspaces")).body).toEqual({ workspaces: [], free: [] });
   await save({ name: "Shop", repos: ["o/api", "o/web"], parallel: 3 });
   const { body } = await save({ name: "Blog", repos: ["O/Web"] });
   const workspaces = [
     { name: "Blog", repos: ["O/Web"], parallel: 2 },
     { name: "Shop", repos: ["o/api"], parallel: 3 },
   ];
-  expect(body).toEqual({ workspaces });
-  expect((await call("workspaces")).body).toEqual({ workspaces });
-  expect((await call("repos")).body).toEqual({ repos: ["o/api", "o/free", "O/Web"] });
+  expect(body).toEqual({ workspaces, free: [] });
+  expect((await call("workspaces")).body).toEqual({ workspaces, free: [] });
+  expect((await call("repos")).body).toEqual({ repos: ["o/api", "O/Web"] });
   await save({ name: "Store", repos: ["o/api"], parallel: 1 }, "Shop");
   expect(readFileSync(file, "utf8")).not.toContain("Shop");
+});
+
+it("AC3 of #365 adds a repo to the chosen workspace, and never leaves one without a workspace", async () => {
+  await save({ name: "Shop", repos: ["o/api"] });
+  await save({ name: "Blog" });
+  expect((await call("repos/o/web", "PUT")).body.error).toContain("Choose the workspace");
+  expect((await call("repos/o/web?workspace=Gone", "PUT")).status).toBe(502);
+  await call("repos/o/web?workspace=Blog", "PUT");
+  // Adding it again without a choice leaves it where it is.
+  await call("repos/O/WEB", "PUT");
+  const kept = [
+    { name: "Blog", repos: ["O/WEB"] },
+    { name: "Shop", repos: ["o/api"] },
+  ];
+  expect((await call("workspaces")).body).toMatchObject({ workspaces: kept });
+  expect((await save({ name: "Shop" }, "Shop")).body.error).toContain(
+    "o/api would have no workspace",
+  );
+  const gone = await call("workspaces", "DELETE", { body: { name: "Shop" } });
+  expect(gone.body.error).toContain("Shop still has repos");
+  expect((await call("workspaces")).body).toMatchObject({ workspaces: kept, free: [] });
+  // From an older Forge, or by hand.
+  writeFileSync(file, "repos: [o/old, o/API]\nworkspaces: [{ name: Shop, repos: [o/api] }]\n");
+  expect((await call("workspaces")).body).toMatchObject({ free: ["o/old"] });
 });
 
 it("AC1 of #103 refuses a name that is taken or cannot be in an address, and a wrong limit", async () => {
@@ -147,13 +177,25 @@ it("AC1 of #103 refuses a name that is taken or cannot be in an address, and a w
   expect((await call("workspaces")).body).toMatchObject({ workspaces: [{ name: "Shop" }] });
 });
 
-it("AC5 of #103 keeps the repos of a removed workspace, and takes a removed repo out of it", async () => {
+it("AC1 of #365 keeps the agent of a workspace, and refuses one that forge.yml would refuse", async () => {
+  const { body } = await call("agent-choices");
+  const [agent] = body.agents as object[];
+  expect(agent).toMatchObject({ runtime: "claude-code", model: expect.any(String) });
+  await save({ name: "Shop", agent: { ...agent, effort: "high" } });
+  const kept = { workspaces: [{ name: "Shop", agent: { ...agent, effort: "high" } }] };
+  expect((await call("workspaces")).body).toMatchObject(kept);
+  const wrong = await save({ name: "Shop", agent: { ...agent, effort: "huge" } }, "Shop");
+  expect(wrong.body.error).toContain("agent.effort");
+  expect((await call("workspaces")).body).toMatchObject(kept);
+});
+
+it("AC5 of #103 removes a workspace without repos, and takes a removed repo out of it", async () => {
   await save({ name: "Shop", repos: ["o/api", "o/web"] });
   await call("repos/o/WEB", "DELETE");
   expect((await call("workspaces")).body).toMatchObject({ workspaces: [{ repos: ["o/api"] }] });
+  await call("repos/o/api", "DELETE");
   await call("workspaces", "DELETE", { body: { name: "Shop" } });
-  expect((await call("workspaces")).body).toEqual({ workspaces: [] });
-  expect((await call("repos")).body).toEqual({ repos: ["o/api"] });
+  expect((await call("workspaces")).body).toEqual({ workspaces: [], free: [] });
 });
 
 it("AC4 of #103 says which repo has a problem, and still gives the others", async () => {
@@ -266,6 +308,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     terminals,
     projects: noProjects,
     maker: noMaker,
+    asker: noAsker,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: () => {},
@@ -290,6 +333,7 @@ it("AC1 AC3 AC5 of #73 switch it on, start it again and approve a text, for one 
   const path = "repos/o/r/autopilot";
   const choice = { goal: "Sprint 1", max_per_day: 10, max_open_pulls: 2 };
   expect((await call(path, "PUT", { body: choice })).body.error).toContain("not in your list");
+  await save({ name: "Shop" });
   await call("repos/o/r", "PUT");
   await call("repos/o/s", "PUT");
   const yes = { number: 4, digest: "a".repeat(64) };
@@ -340,10 +384,10 @@ it("AC3 of #216 opens no session until a person switches it on for this repo", a
   expect(opened).toHaveLength(1);
 });
 
-it("AC1 of #217 keeps the budget of a group, and has none for a repo without a group", async () => {
+it("AC1 of #217 keeps the budget of a group, and has none for a repo of another group", async () => {
   await save({ name: "Shop", repos: ["o/web"], budget: 20 });
-  await call("repos/o/free", "PUT");
-  expect((await call("workspaces")).body).toMatchObject({ workspaces: [{ budget: 20 }] });
+  await save({ name: "Without", repos: ["o/free"] });
+  expect((await call("workspaces")).body).toMatchObject({ workspaces: [{ budget: 20 }, {}] });
   expect((await call("repos/o/free/budget")).body).toEqual({});
   expect((await save({ name: "Shop", budget: 0 }, "Shop")).status).toBe(502);
   await save({ name: "Shop", repos: ["o/web"] }, "Shop");
@@ -368,27 +412,38 @@ it("AC3 of #339 takes back a removal exactly, once, and keeps what changed after
     ...{ since: "2026-12-28T10:00:00.000Z", stopped: false },
     approved: [{ number: 4, digest: "a".repeat(64) }],
   };
+  const shops = { name: "Shops", repos: ["o/shop"], parallel: 3, budget: 20 };
+  const other = (...repos: string[]) => ({
+    name: "Other",
+    repos: ["o/api", ...repos],
+    parallel: 2,
+  });
+  const empty = { name: "Empty", repos: [], parallel: 1 };
   const all = {
     repos: ["o/api", "o/shop"],
-    workspaces: [{ name: "Shops", repos: ["o/shop"], parallel: 3, budget: 20 }],
+    workspaces: [empty, other(), shops],
     autopilot: [autopilot],
     sessions: ["o/shop"],
   };
   const read = () => parse(readFileSync(file, "utf8"));
   const cases = [
     ["repos/o/shop", undefined],
-    ["workspaces", { name: "Shops" }],
+    ["workspaces", { name: "Empty" }],
     ["repos/o/shop/autopilot", undefined],
   ] as const;
-  await call("repos/o/first", "PUT"); // Makes the folder.
+  await save({ name: "First" }); // Makes the folder.
   for (const [path, body] of cases) {
     writeFileSync(file, JSON.stringify(all));
     const app = open();
     const { body: gone } = await call(path, "DELETE", { app, ...(body && { body }) });
     expect(read()).not.toEqual(all);
-    expect((await call("repos/o/new", "PUT", { app })).status).toBe(200);
+    expect((await call("repos/o/new?workspace=Other", "PUT", { app })).status).toBe(200);
     expect((await call("undo", "POST", { app, body: { id: gone.undo } })).status).toBe(200);
-    expect(read()).toEqual({ ...all, repos: ["o/api", "o/new", "o/shop"] });
+    expect(read()).toEqual({
+      ...all,
+      repos: ["o/api", "o/new", "o/shop"],
+      workspaces: [empty, other("o/new"), shops],
+    });
     const again = await call("undo", "POST", { app, body: { id: gone.undo } });
     expect(again.body.error).toContain("too late");
   }

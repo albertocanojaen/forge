@@ -2,10 +2,10 @@ import { type FormEvent, useState } from "react";
 import type { Settings, Setup } from "../../../../src/github/setup.js";
 import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
-import { Field, Input, Select, TextArea } from "../components/form.js";
+import { Field, Input, TextArea } from "../components/form.js";
 import { Code, Fold, Loading, Page, PageHeader, Problem } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
-import { AGENTS, AgentFields, textsOf } from "./agent-fields.js";
+import { AgentChoice, useAgent } from "./agent-choice.js";
 
 export function SettingsPage({ repo }: { repo: string }) {
   const { data, error, reload } = useLoad<Settings>(`repos/${repo}/settings`);
@@ -45,7 +45,6 @@ export function SettingsPage({ repo }: { repo: string }) {
   );
 }
 
-type Agent = Settings["values"]["agent"];
 const COMMANDS = [
   ["install", "Install"],
   ["test", "Test"],
@@ -57,19 +56,9 @@ const linesOf = (text: string) => text.split("\n").flatMap((line) => line.trim()
 type FormProps = { repo: string; settings: Settings; onDiscard: () => void };
 
 function Form({ repo, settings, onDiscard }: FormProps) {
-  const { base, guide, modelsChecked, values } = settings;
-  const { agent, app } = values;
-  const [runtime, setRuntime] = useState(agent.runtime);
-  // One for each agent, so nothing is lost when a person looks at the other one.
-  const [drafts, setDrafts] = useState(() => {
-    const { timeout_minutes } = agent;
-    const all = [...settings.agents.map((other) => ({ ...other, timeout_minutes })), agent];
-    return Object.fromEntries(all.map((one) => [one.runtime, textsOf(one)]));
-  });
-  const draft = drafts[runtime] ?? {};
-  const change = (some: Record<string, string>) =>
-    setDrafts({ ...drafts, [runtime]: { ...draft, ...some } });
-  const { limits } = AGENTS[runtime];
+  const { base, values } = settings;
+  const { app } = values;
+  const agent = useAgent(settings.agents, values.agent);
   const [commands, setCommands] = useState({
     install: app.install,
     test: app.test,
@@ -84,19 +73,11 @@ function Form({ repo, settings, onDiscard }: FormProps) {
   // One file stays one text, and a list stays a list.
   const one = files.length === 1 && !Array.isArray(app.junit) ? files[0] : undefined;
   const next = {
-    agent: {
-      runtime,
-      model: draft.model,
-      ...(draft.effort && { effort: draft.effort }),
-      ...Object.fromEntries(limits.map(({ key }) => [key, Number(draft[key])])),
-    },
+    agent: agent.value,
     app: { ...commands, junit: one ?? files, checks: linesOf(checks) },
   };
   const changed =
-    runtime !== agent.runtime ||
-    draft.model !== agent.model ||
-    (draft.effort ?? "") !== (textsOf(agent).effort ?? "") ||
-    limits.some(({ key }) => Number(draft[key]) !== Number(textsOf(agent)[key])) ||
+    agent.changed ||
     COMMANDS.some(([key]) => commands[key] !== app[key]) ||
     JSON.stringify(next.app.junit) !== JSON.stringify(app.junit) ||
     JSON.stringify(next.app.checks) !== JSON.stringify(app.checks);
@@ -106,25 +87,7 @@ function Form({ repo, settings, onDiscard }: FormProps) {
   };
   return (
     <form className="mt-7 grid max-w-[760px] gap-8" onSubmit={submit}>
-      <Field label="Program" className="max-w-[372px]">
-        <Select
-          value={runtime}
-          onChange={(event) => setRuntime(event.target.value as Agent["runtime"])}
-        >
-          {Object.entries(AGENTS).map(([key, other]) => (
-            <option key={key} value={key}>
-              {other.name}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <AgentFields
-        runtime={runtime}
-        guide={guide[runtime]}
-        modelsChecked={modelsChecked}
-        draft={draft}
-        onChange={change}
-      />
+      <AgentChoice choices={settings} agent={agent} />
       <Fold
         title={<span className="type-section">Advanced: commands and files</span>}
         className="border-y border-line"

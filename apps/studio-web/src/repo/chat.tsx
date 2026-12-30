@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 import type { Story } from "../../../../src/core/stories.js";
 import type { Chat as Found } from "../../../../src/github/session.js";
 import { call, messageOf, useLoad } from "../api.js";
@@ -9,17 +9,23 @@ import { Loading, Problem, Section } from "../components/parts.js";
 import { notify } from "../components/toasts.js";
 import { isWorking } from "./state.js";
 
-type Props = { repo: string; story: Story; onStart: () => void };
+/** What a person writes. The column with the decision can put a failed check in it. */
+export type Draft = {
+  text: string;
+  setText: (text: string) => void;
+  field: RefObject<HTMLTextAreaElement | null>;
+};
+type Props = { repo: string; story: Story; draft: Draft; onStart: () => void };
 
 /** What a person tells the agent. A run cannot get a message, so the next one reads it. */
-export function Chat({ repo, story, onStart }: Props) {
+export function Chat({ repo, story, draft: { text, setText, field }, onStart }: Props) {
   const path = `repos/${repo}/stories/${story.number}/messages`;
-  const { data, error, reload } = useLoad<Found>(path);
-  const [text, setText] = useState("");
+  const { data, error, reload } = useLoad<Found>(path, () => 15);
   const [sent, setSent] = useState<{ busy?: boolean; problem?: string }>({});
   const works = isWorking(story);
   const wrote = text.trim() !== "";
   const cost = costOf([data?.limit]);
+  const over = data ? text.trim().length - data.most : 0;
 
   async function send() {
     if (!data) return;
@@ -79,7 +85,8 @@ export function Chat({ repo, story, onStart }: Props) {
             }
           >
             <TextArea
-              rows={3}
+              ref={field}
+              rows={text.length > 400 ? 14 : 3}
               className="font-sans text-[15px]"
               spellCheck
               value={text}
@@ -89,12 +96,17 @@ export function Chat({ repo, story, onStart }: Props) {
               }}
             />
           </Field>
+          {over > 0 && data && (
+            <Problem
+              text={`This message is ${over.toLocaleString("en")} characters too long. Up to ${data.most.toLocaleString("en")} fit. Of a log, the part around the first error is enough.`}
+            />
+          )}
           {sent.problem && <Problem text={sent.problem} />}
           <Button
             className="mt-4"
             variant={story.state === "review" ? "plain" : "main"}
             busy={sent.busy}
-            disabled={!wrote && (works || data.messages.length === 0)}
+            disabled={over > 0 || (!wrote && (works || data.messages.length === 0))}
             onClick={send}
           >
             {sent.busy

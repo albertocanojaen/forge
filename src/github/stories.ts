@@ -4,14 +4,22 @@ import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import { kindOf } from "../core/kind.js";
 import { mergeRecords, readRecords } from "../core/run-record.js";
-import { type Story, type StoryPull, type StoryRun, storyState } from "../core/stories.js";
+import {
+  type Story,
+  type StoryPull,
+  type StoryRun,
+  storyState,
+  TRACKED_LABEL,
+} from "../core/stories.js";
 import { readFailure, readProof, readRunUrl } from "../report/read-comments.js";
-import type { Api } from "./api.js";
+import { type Api, TooManyError } from "./api.js";
 
 /** How many stories the page shows. */
 const NEWEST = 30;
 
 export const COMMENTS = "nodes { body author { login __typename } }";
+/** What makes an issue a story. */
+export const STORY_LABELS = [READY_LABEL, BLOCKED_LABEL, TRACKED_LABEL];
 const ISSUES = `query ($owner: String!, $name: String!, $labels: [String!]) {
   repository(owner: $owner, name: $name) {
     issues(first: ${NEWEST}, labels: $labels, orderBy: { field: UPDATED_AT, direction: DESC }) {
@@ -70,18 +78,60 @@ export const runSchema = z.object({
 type Run = z.infer<typeof runSchema>;
 const runsSchema = z.object({ workflow_runs: z.array(runSchema) });
 
+/** Longer than this, stories are read again also when GitHub names no change. */
+const OLDEST_MS = 60_000;
+const newestSchema = z.array(z.object({ number: z.number(), updated_at: z.string() }));
+
+/**
+ * The same as `readStories`, for a page that asks every few seconds. The query for the stories
+ * always counts for the limit of GitHub. So this first asks what costs nothing without a change: the
+ * runs, and the issue or pull request that changed last.
+ */
+export function createStoryReader(api: Api, now = Date.now) {
+  const last = new Map<string, { mark: string; at: number; stories: Story[] }>();
+  return {
+    async read(repo: string): Promise<Story[]> {
+      const key = repo.toLowerCase();
+      const [runs, newest] = await Promise.all([
+        readRuns(api, repo),
+        api
+          .get(`repos/${repo}/issues?state=all&sort=updated&per_page=5`, newestSchema)
+          .catch((error: unknown) => {
+            if (error instanceof TooManyError) throw error;
+            // Such as a repo without issues. Then the query below says what is wrong, if anything is.
+          }),
+      ]);
+      const mark = JSON.stringify([runs, newest]);
+      const old = last.get(key);
+      if (newest && old && old.mark === mark && now() - old.at < OLDEST_MS) return old.stories;
+      const at = now();
+      const stories = await readStories(api, repo, runs);
+      last.set(key, { mark, at, stories });
+      return stories;
+    },
+    /** After a change, because the lists of GitHub can be some seconds late. */
+    forget: () => last.clear(),
+  };
+}
+
 /** The newest stories of a repo that have a label of Forge, with all that GitHub knows of them. */
-export async function readStories(api: Api, repo: string): Promise<Story[]> {
+export async function readStories(
+  api: Api,
+  repo: string,
+  known?: Awaited<ReturnType<typeof readRuns>>,
+): Promise<Story[]> {
   const [owner, name] = repo.split("/");
   const variables = { owner, name };
   const [issuesAnswer, runs] = await Promise.all([
-    api.query(ISSUES, { ...variables, labels: [READY_LABEL, BLOCKED_LABEL] }, issuesSchema),
-    readRuns(api, repo),
+    api.query(ISSUES, { ...variables, labels: STORY_LABELS }, issuesSchema),
+    known ?? readRuns(api, repo),
   ]);
   const issues = inside(issuesAnswer, repo).issues.nodes;
   if (issues.length === 0) return [];
   const pulls = await readPulls(api, repo, issues, pullSchema);
-  return issues.map((issue) => storyOf(issue, issues, pulls.get(issue.number) ?? [], runs));
+  return issues
+    .map((issue) => storyOf(issue, issues, pulls.get(issue.number) ?? [], runs))
+    .filter(isShown);
 }
 
 /** The newest runs of Forge. */
@@ -90,7 +140,15 @@ export async function readRuns(api: Api, repo: string): Promise<Run[]> {
   return (await api.get(path, runsSchema)).workflow_runs.filter(isForge);
 }
 
-/** The pull requests that Forge opened for each issue, the newest first. */
+/** An open issue that somebody will build without Forge waits for no run, so it is not a story yet. */
+export const isShown = ({ outside, state }: Story) => !outside || state !== "waiting";
+
+const isTracked = ({ labels }: Issue) => labels.nodes.some(({ name }) => name === TRACKED_LABEL);
+
+/**
+ * The pull requests that Forge opened for each issue, the newest first. A tracked issue without one
+ * has those that GitHub links to it, such as with "Closes #3", from any branch of the repo.
+ */
 export async function readPulls<P extends Pull>(
   api: Api,
   repo: string,
@@ -115,12 +173,45 @@ export async function readPulls<P extends Pull>(
   }`;
   const pullsSchema = inRepository(z.record(z.string(), z.object({ nodes: z.array(schema) })));
   const found = inside(await api.query(pullQuery, { owner, name }, pullsSchema), repo);
-  return new Map(
+  const pulls = new Map(
     issues.map(({ number }) => [
       number,
       (found[`i${number}`]?.nodes ?? []).filter((one) => !one.isCrossRepository),
     ]),
   );
+  const outside = issues.filter((one) => isTracked(one) && !pulls.get(one.number)?.length);
+  if (outside.length === 0) return pulls;
+
+  const linkedQuery = `query ($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      ${outside
+        .map(
+          ({ number }) => `i${number}: issue(number: ${number}) {
+        closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {
+          nodes { number url state isCrossRepository ${more} comments(first: 50) { ${moreOfComments} ${COMMENTS} } }
+        }
+      }`,
+        )
+        .join("\n")}
+    }
+  }`;
+  const linkedSchema = inRepository(
+    z.record(
+      z.string(),
+      z.object({ closedByPullRequestsReferences: z.object({ nodes: z.array(schema) }) }),
+    ),
+  );
+  const linked = inside(await api.query(linkedQuery, { owner, name }, linkedSchema), repo);
+  for (const { number, url } of outside) {
+    // A pull request of another repo can close it too, and its number means nothing here.
+    const here = url.replace(/issues\/\d+$/, "pull/");
+    const own = (linked[`i${number}`]?.closedByPullRequestsReferences.nodes ?? [])
+      .filter((one) => !one.isCrossRepository && one.url.startsWith(here))
+      // The merged one says what became of the story, and else the newest.
+      .sort((a, b) => +(b.state === "MERGED") - +(a.state === "MERGED") || b.number - a.number);
+    pulls.set(number, own);
+  }
+  return pulls;
 }
 
 /** What is known of one issue. `issues` are all that a run can be for. */
@@ -149,6 +240,11 @@ export function storyOf(issue: Issue, issues: Issue[], own: Pull[], runs: Run[])
   const stopped = state === "stopped" ? failure : undefined;
   const url = run?.url ?? readRunUrl(stopped ?? proofBody ?? failure ?? "");
   const comments = [issue.comments, ...own.map((one) => one.comments)].flatMap(ofForge);
+  const costs = mergeCosts(comments.flatMap(readCosts));
+  const records = mergeRecords(comments.flatMap(readRecords));
+  // When Forge worked on it too, its numbers count as always.
+  const outside =
+    isTracked(issue) && !labels.includes(READY_LABEL) && costs.length + records.length === 0;
   return {
     number: issue.number,
     title: issue.title,
@@ -157,8 +253,9 @@ export function storyOf(issue: Issue, issues: Issue[], own: Pull[], runs: Run[])
     state,
     pull,
     proof,
-    costs: mergeCosts(comments.flatMap(readCosts)),
-    records: mergeRecords(comments.flatMap(readRecords)),
+    costs,
+    records,
+    ...(outside && { outside }),
     run: url ? { url } : undefined,
     reason: stopped && readFailure(stopped),
   };

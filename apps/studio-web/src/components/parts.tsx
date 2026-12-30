@@ -1,7 +1,7 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { cn } from "../cn.js";
 import { Button } from "./button.js";
-import { Icon } from "./icon.js";
+import { Icon, Spinner } from "./icon.js";
 
 /** Shows the parts between backticks as code: "`github` has no token". */
 export function Text({ children }: { children: string }) {
@@ -144,7 +144,7 @@ export const Loading = ({ children, shape = "rows", count = 4, className }: Load
 /** What runs now, for work with steps that a person waits for. */
 export const Working = ({ children }: { children: string }) => (
   <p role="status" className="my-4 flex items-center gap-3">
-    <Icon name="busy" className="motion-safe:animate-spin" />
+    <Spinner />
     {children}
   </p>
 );

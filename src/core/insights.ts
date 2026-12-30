@@ -6,7 +6,7 @@ import type { RunRecord } from "./run-record.js";
 export const ENOUGH = 5;
 
 /** What counts of a story. The rest, such as its title, is not needed for a number. */
-export type CountedStory = Pick<PastStory, "kind" | "state" | "costs" | "records">;
+export type CountedStory = Pick<PastStory, "kind" | "state" | "costs" | "records" | "outside">;
 
 export type Summary = {
   stories: number;
@@ -15,9 +15,9 @@ export type Summary = {
   merged: number;
   /** Of all runs of all these stories, also failed ones and those of open and dropped stories. */
   cost: Cost;
-  /** If there are enough finished stories. Without that, there is no rate below. */
+  /** If Forge finished enough stories. Without that, there is no rate below. */
   enough: boolean;
-  /** `cost` divided by the merged stories. */
+  /** `cost` divided by the merged stories that Forge built. The others would make it too low. */
   costOfMerged: Cost | null;
   /** Finished stories whose criteria were all proven in the first round, of those where it is known. */
   firstRound: { proven: number; of: number } | null;
@@ -34,11 +34,13 @@ export function summarize(stories: CountedStory[]): Summary {
     const rounds = roundsOf(story);
     return rounds ? [rounds] : [];
   });
-  const enough = finished.length >= ENOUGH;
+  const built = finished.filter(({ outside }) => !outside);
+  const mergedByForge = built.filter(({ state }) => state === "merged").length;
+  const enough = built.length >= ENOUGH;
   const enoughKnown = known.length >= ENOUGH;
   return {
     ...{ stories: stories.length, finished: finished.length, merged, cost, enough },
-    costOfMerged: enough && merged > 0 ? { ...cost, usd: cost.usd / merged } : null,
+    costOfMerged: enough && mergedByForge > 0 ? { ...cost, usd: cost.usd / mergedByForge } : null,
     firstRound: enoughKnown
       ? { proven: known.filter(([first]) => first && isProven(first)).length, of: known.length }
       : null,
@@ -69,6 +71,7 @@ export const byKind = (stories: CountedStory[]) => groupBy(stories, ({ kind }) =
 /** By who wrote the code. The model of a review is not a part of it. */
 export const byModel = (stories: CountedStory[]) =>
   groupBy(stories, (story) => {
+    if (story.outside) return "without Forge";
     const names = new Set(
       story.records
         .filter(({ job }) => job === "implement")

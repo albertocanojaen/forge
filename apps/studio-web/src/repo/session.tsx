@@ -2,7 +2,7 @@ import { type ReactNode, useEffect } from "react";
 import type { RunStep, StepState } from "../../../../src/core/run-steps.js";
 import type { Changed } from "../../../../src/github/session.js";
 import { useLoad } from "../api.js";
-import { Icon, type IconName } from "../components/icon.js";
+import { Icon, type IconName, Spinner } from "../components/icon.js";
 import { Code, Fold, LateFold, Loading, Out, Problem, Section } from "../components/parts.js";
 import { DiffView } from "../files/diff-view.js";
 
@@ -49,7 +49,7 @@ export function Workflow({ repo, run, active }: { repo: string; run: string; act
   const [, id] = /\/actions\/runs\/(\d+)/.exec(run) ?? [];
   const { data, error, reload } = useLoad<{ steps: RunStep[] }>(
     `repos/${repo}/runs/${id}/steps`,
-    (found) => (active || found?.steps.some(isActive) ? 10 : 300),
+    (found) => (active || found?.steps.some(isActive) ? 5 : 60),
     id !== undefined,
   );
   // The story knows first that the run ended.
@@ -77,11 +77,10 @@ export function Workflow({ repo, run, active }: { repo: string; run: string; act
                   className={`flex min-h-11 items-center gap-3 border-b border-line ${state === "waiting" ? "text-quiet" : ""}`}
                 >
                   <span className="w-[18px] flex-none">
-                    {icon && (
-                      <Icon
-                        name={icon}
-                        className={state === "running" ? "motion-safe:animate-spin" : (color ?? "")}
-                      />
+                    {state === "running" ? (
+                      <Spinner />
+                    ) : (
+                      icon && <Icon name={icon} className={color ?? ""} />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
@@ -114,7 +113,7 @@ export function Workflow({ repo, run, active }: { repo: string; run: string; act
 
 /** What the pull request changes in the repo. */
 export function ChangedFiles({ repo, pull }: { repo: string; pull: number }) {
-  const { data, error, reload } = useLoad<Changed>(`repos/${repo}/pulls/${pull}/files`);
+  const { data, error, reload } = useLoad<Changed>(`repos/${repo}/pulls/${pull}/files`, () => 15);
   return (
     <Section title="Changed files">
       {error && <Problem text={error} retry={reload} />}

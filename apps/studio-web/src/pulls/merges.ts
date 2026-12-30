@@ -7,7 +7,7 @@ export type Row = OpenPull & { blocker?: string };
 type Answer = Omit<Merges, "pulls"> & { pulls: Row[] };
 
 export const useMerges = (repo: string, enabled = true) =>
-  useLoad<Answer>(`repos/${repo}/merges`, () => 30, enabled);
+  useLoad<Answer>(`repos/${repo}/merges`, () => 10, enabled);
 
 /** Merges a pull request or opens the release, and then reads again what is open. */
 export function useMergeActions(repo: string) {

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import { NEW_BRANCHES } from "../core/merges.js";
+import { TRACKED_LABEL } from "../core/stories.js";
 import { type Api, NoAccessError } from "./api.js";
 
 const userSchema = z.object({ login: z.string(), id: z.int().positive() });
@@ -53,6 +54,11 @@ export async function createRepo(
 const LABELS = [
   { name: READY_LABEL, color: "0E8A16", description: "Starts a Forge run on this issue" },
   { name: BLOCKED_LABEL, color: "E11D21", description: "Forge stopped; the comment says why" },
+  {
+    name: TRACKED_LABEL,
+    color: "5319E7",
+    description: "Built without Forge, but counted; starts no run",
+  },
 ];
 
 export async function createLabels(api: Api, repo: string): Promise<void> {

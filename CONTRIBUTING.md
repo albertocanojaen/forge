@@ -16,6 +16,8 @@ pnpm test:ui                          # the page of forge ui, in a real browser
 
 No test needs a key or costs money. Those with a real agent are skipped.
 
+The public pages are in `site/`. `node scripts/site.mjs` builds them into `site-dist/` and finds broken links. They go online from `main`. When a screen of the Studio changes, take its picture in `site/img/` again, in both themes and only with sample data.
+
 ## Change something
 
 1. Make a branch from `develop`.
@@ -37,7 +39,7 @@ For the maintainer. What people get is on GitHub and on npm, as `@albertocanojae
 2. Push a tag with that version: `git fetch origin && git tag v0.1.0-beta.1 origin/main && git push origin v0.1.0-beta.1`
 3. The workflow Release makes the GitHub release and stages the package on npm. Look at it on npmjs.com under "Staged Packages", and approve it with your second factor. Nobody can install it from npm before that.
 
-A version such as `0.1.0-beta.1` gets the tag `beta` on npm, so people install it with `@albertocanojaen/forge@beta`. Only a version without such an ending gets `latest`.
+A version such as `0.1.0-beta.1` gets the tag `beta` on npm, so people install it with `@albertocanojaen/forge@beta`. Only a version without such an ending gets `latest`. The tag `beta` stays on the last beta, so after a release move it too: `npm dist-tag add @albertocanojaen/forge@0.1.0 beta`.
 
 ### Connect npm (once)
 

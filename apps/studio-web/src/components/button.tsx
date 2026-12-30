@@ -2,7 +2,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "../cn.js";
-import { Icon, type IconName } from "./icon.js";
+import { Icon, type IconName, Spinner } from "./icon.js";
 
 const look = cva(
   "inline-flex h-10 items-center gap-2 whitespace-nowrap border px-4 disabled:border-line disabled:bg-line disabled:text-quiet",
@@ -41,7 +41,7 @@ export function Button({ variant, asChild, busy, disabled, className, children, 
       className={cn(look({ variant }), className)}
       {...rest}
     >
-      {busy && <Icon name="busy" size={16} className="motion-safe:animate-spin" />}
+      {busy && <Spinner size={16} />}
       {children}
     </button>
   );

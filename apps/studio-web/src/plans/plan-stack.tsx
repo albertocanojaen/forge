@@ -28,7 +28,7 @@ type Props = {
 /** All plans of a repo. One is open, and the others stay as they are. */
 export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props) {
   const path = `plans/${repo}`;
-  const { data, error, reload } = useLoad<{ plans: ListedPlan[] }>(path, () => 20);
+  const { data, error, reload } = useLoad<{ plans: ListedPlan[] }>(path, () => 5);
   const [title, setTitle] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState<"start" | "next" | "finish">();
@@ -178,7 +178,8 @@ export function PlanStack({ repo, chosen, link, suggest, noun, children }: Props
   );
 }
 
-function stateOf({ progress, sprint, stories }: ListedPlan): string {
+/** How far a plan is, in some words. */
+export function stateOf({ progress, sprint, stories }: ListedPlan): string {
   if (progress && progress.all > 0) return `${sprint}: ${progress.done} of ${progress.all} done`;
   if (stories === 0) return "Empty";
   return stories === 1 ? "1 story" : `${stories} stories`;

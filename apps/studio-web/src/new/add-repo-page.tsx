@@ -4,8 +4,9 @@ import { Button } from "../components/button.js";
 import { Field, Input } from "../components/form.js";
 import { Loading, Page, Problem } from "../components/parts.js";
 import { notify } from "../components/toasts.js";
+import { GroupSelect } from "../groups/group-select.js";
 import { ADD_REPO, repoLink } from "../links.js";
-import { type Repos, setRepos, useRepos } from "../lists.js";
+import { type Repos, setRepos, useGroups, useRepos } from "../lists.js";
 import { Start } from "./start.js";
 
 type Available = { repos: { name: string; private: boolean }[] };
@@ -13,6 +14,10 @@ type Available = { repos: { name: string; private: boolean }[] };
 /** Choose from the repos of the login, or type the name of another one. */
 export function AddRepoPage() {
   const added = useRepos().data?.repos ?? [];
+  const groups = useGroups().data?.workspaces ?? [];
+  const [chosen, setChosen] = useState<string>();
+  // An empty one is new, so the repo is most likely for that one.
+  const group = chosen ?? (groups.find(({ repos }) => repos.length === 0) ?? groups[0])?.name ?? "";
   const { data, error, reload } = useLoad<Available>("available");
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string>();
@@ -29,9 +34,11 @@ export function AddRepoPage() {
     setBusy(name);
     setProblem(undefined);
     try {
-      await setRepos(await call<Repos>(`repos/${name}`, "PUT"));
+      await setRepos(
+        await call<Repos>(`repos/${name}?workspace=${encodeURIComponent(group)}`, "PUT"),
+      );
       location.hash = repoLink(name);
-      notify(`${name} is in your list.`);
+      notify(`${name} is in ${group}.`);
     } catch (error) {
       setProblem(messageOf(error));
     } finally {
@@ -41,7 +48,8 @@ export function AddRepoPage() {
   return (
     <Page>
       <Start way={ADD_REPO}>
-        <div className="mt-7 max-w-[760px]">
+        <div className="mt-7 grid max-w-[760px] gap-4">
+          <GroupSelect value={group} onChange={setChosen} disabled={busy !== ""} />
           <Field
             label="Find a repo, or type owner/name"
             hint="Adding a repo changes nothing on GitHub."

@@ -490,3 +490,12 @@ it("AC2 of #243 works with the setup that a person chose, and the agent does not
   expect(seen.args.join(" ")).toMatch(/--max-budget-usd 1\b/);
   expect(seen.prompt).not.toMatch(/claude-|forgedev/);
 });
+
+it("AC2 of #361 says when the packages of the repo changed, and only then", async () => {
+  await implement(`fs.writeFileSync("a.txt", "x"); ${report()}`);
+  expect(existsSync(inRoot("packages.json"))).toBe(false);
+  git("reset", "--quiet", "--hard");
+  git("clean", "--quiet", "-fd");
+  await implement(`fs.writeFileSync("package.json", "{}"); ${report()}`);
+  expect(existsSync(inRoot("packages.json"))).toBe(true);
+});
