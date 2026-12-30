@@ -3,13 +3,15 @@ import { Button } from "../components/button.js";
 import { Empty, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
 import { isSetUp, useChecks } from "../health/checks.js";
 import { repoLink } from "../links.js";
+import { LocalRuns, useLocalRuns } from "./local-runs.js";
 import { useStories } from "./state.js";
 import { StoriesView, titleOf } from "./stories-view.js";
 
 export function StoriesPage({ repo }: { repo: string }) {
   const { data, error, reload } = useStories(repo, true);
   const checks = useChecks(repo);
-  const isEmpty = data?.stories.length === 0;
+  const here = useLocalRuns(repo).data?.runs ?? [];
+  const isEmpty = data?.stories.length === 0 && here.length === 0;
   const stories = isEmpty && !checks.data && !checks.error ? undefined : data?.stories;
   // There is nothing to see here before Forge is set up, so the first screen says how.
   if (isEmpty && checks.data && !isSetUp(checks.data.checks)) {
@@ -32,7 +34,7 @@ export function StoriesPage({ repo }: { repo: string }) {
       </PageHeader>
       {error && <Problem text={error} retry={reload} />}
       {!stories && !error && <Loading shape="tiles">Reading the stories</Loading>}
-      {stories?.length === 0 && (
+      {isEmpty && stories && (
         <Empty
           text={
             <>
@@ -52,6 +54,7 @@ export function StoriesPage({ repo }: { repo: string }) {
           </Button>
         </Empty>
       )}
+      <LocalRuns repo={repo} />
       <StoriesView stories={stories?.map((story) => ({ ...story, repo })) ?? []} />
     </Page>
   );

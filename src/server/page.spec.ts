@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ServerType } from "@hono/node-server";
@@ -18,6 +26,8 @@ import { createApi } from "../github/api.js";
 import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
 import type { LocalPlan } from "../local/desk.js";
+import { openJournal } from "../local/journal.js";
+import { createProject } from "../local/local.fake.js";
 import type { Check } from "../local/readiness.js";
 import { proofComment } from "../report/proof-comment.js";
 import { startUi } from "./ui.js";
@@ -70,6 +80,7 @@ let active: boolean;
 let computer: Check[];
 /** What went to the service of this computer. */
 let startedHere: { repo: string; issue: number; plan: string }[];
+let published: { patch: string; normal?: boolean | undefined }[];
 let folder: string;
 let server: ServerType | undefined;
 let terminals: Terminals;
@@ -358,6 +369,7 @@ test.beforeEach(async () => {
   github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
   startedHere = [];
+  published = [];
   computer = [
     { id: "isolation", found: "a worker can run here" },
     { id: "key", found: "there is one" },
@@ -417,6 +429,13 @@ test.beforeEach(async () => {
       start: async (repo, issue, seen) => {
         startedHere.push({ repo, issue, plan: seen.plan });
         return { run: 5 };
+      },
+      retry: async () => {
+        throw new ExplainedError("The issue changed. End this run, and start the story again.");
+      },
+      publish: async (_repo, _run, seen) => {
+        published.push(seen);
+        return seen.normal ? { pull: 40 } : { normal: true };
       },
     },
     args: [],
@@ -2746,4 +2765,138 @@ test("AC2 AC3 of #257 shows all of a run on this computer, and sends one request
   expect(requests).toEqual(["start"]);
   expect(startedHere).toEqual([{ repo: "o/shop", issue: 3, plan: HERE.digest }]);
   expect(github.writes).toEqual([]);
+});
+
+/** The runs on this computer of a project with one story. */
+function withLocalRuns() {
+  writeFileSync(
+    join(folder, "config.yaml"),
+    "repos: [o/r]\nworkspaces: [{ name: My work, repos: [o/r] }]\n",
+  );
+  const project = createProject({ "forge.yml": "agent: { max_usd: 0.5 }\n" });
+  symlinkSync(project.data, join(folder, "data"));
+  return { project, journal: () => openJournal({ data: project.data }) };
+}
+
+test("AC1 of #258 shows a local run with its stages and evidence, also after a reload", async ({
+  page,
+}) => {
+  const { project, journal } = withLocalRuns();
+  const one = project.verified({ "src/cart.ts": "<b>cart</b>\n" });
+  const id = one.execution.run;
+  await page.goto(`${url}#/w/o/r`);
+  const here = page
+    .getByRole("region")
+    .or(page.locator("section"))
+    .filter({
+      has: page.getByRole("heading", { name: "On this computer" }),
+    });
+  await expect(here.first()).toContainText("Ready to read");
+  await page.getByRole("link", { name: "Open the local run of Add a cart" }).click();
+  const main = page.getByRole("main");
+  const seen = async () => {
+    await expect(main.getByText("prove 1 of 1 criteria")).toBeVisible();
+    await expect(main.getByRole("table", { name: "Criteria" })).toContainText("AC1 It works.");
+    await expect(main.getByText("From this computer, not from CI.")).toBeVisible();
+    await expect(main.getByText("All 3 steps are done")).toBeVisible();
+    const patch = one.loaded.candidate.patch.sha256.slice(0, 12);
+    await expect(main.getByText(patch).first()).toBeVisible();
+  };
+  await seen();
+  await main.getByText("src/cart.ts").click();
+  await expect(main.getByLabel("Changes in src/cart.ts")).toContainText("<b>cart</b>");
+  await page.reload();
+  await seen();
+  // The page of the story leads to it, because GitHub does not know this story.
+  await page.goto(`${url}#/w/o/r/s/9`);
+  await seen();
+
+  const lease = journal().resume(id);
+  lease.enter("publishing");
+  const ci = "https://github.com/o/r/actions/runs/70";
+  lease.publish({ commit: "c".repeat(40), pull: 40, verification: { run: 70, url: ci } });
+  lease.enter("published");
+  lease.release();
+  await page.reload();
+  await expect(main.getByRole("link", { name: "Open the tests in CI" })).toHaveAttribute(
+    "href",
+    ci,
+  );
+  await expect(main.getByRole("link", { name: "Pull request #40" })).toBeVisible();
+  await expect(main.getByText("All 4 steps are done")).toBeVisible();
+  await expect(main.getByRole("button", { name: "End this run" })).toHaveCount(0);
+  await expect(main.getByText("I read the patch")).toHaveCount(0);
+  project.remove();
+});
+
+test("AC2 of #258 offers only what is possible, for the keyboard too", async ({ page }) => {
+  const { project, journal } = withLocalRuns();
+  const { lease } = project.previewed({ "a.txt": "a" });
+  lease.enter("verifying");
+  lease.enter("verified");
+  lease.enter("implementing");
+  lease.enter("interrupted", "Forge stopped while the agent worked.");
+  lease.handOver();
+  await page.goto(`${url}#/w/o/r/here/${lease.run}`);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("status")).toContainText("Interrupted");
+  await expect(main.getByText("Forge stopped while the agent worked.")).toBeVisible();
+  await expect(main.getByText("I read the patch")).toHaveCount(0);
+
+  await main.getByRole("button", { name: "Start it again" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(main.getByRole("button", { name: "Not now" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(main.getByRole("button", { name: "Pay up to $5 more" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(main.getByRole("alert")).toContainText("End this run, and start the story again.");
+
+  await main.getByRole("button", { name: "End this run" }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  // The first answer changes nothing.
+  expect(journal().state(lease.run)).toBe("interrupted");
+  await expect(main.getByRole("button", { name: "End this run" })).toBeVisible();
+  await main.getByRole("button", { name: "End this run" }).click();
+  await main.getByRole("button", { name: "End it" }).click();
+  await expect(main.getByRole("status")).toContainText("Ended");
+  expect(journal().state(lease.run)).toBe("cancelled");
+  await expect(main.getByRole("button", { name: /End this run|Start it again/ })).toHaveCount(0);
+  project.remove();
+});
+
+test("AC3 of #258 publishes only the patch that the person said they read", async ({ page }) => {
+  const { project } = withLocalRuns();
+  const one = project.verified({ "a.txt": "a" });
+  const { sha256 } = one.loaded.candidate.patch;
+  let shown = "f".repeat(64);
+  await page.clock.install();
+  await page.route("**/local/runs/*", async (route) => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    await route.fulfill({ json: { ...answer, patch: { ...answer.patch, sha256: shown } } });
+  });
+  await page.goto(`${url}#/w/o/r/here/${one.execution.run}`);
+  const main = page.getByRole("main");
+  const go = main.getByRole("button", { name: "Open a draft pull request" });
+  await expect(go).toBeDisabled();
+  await main.getByLabel("I read the patch ffffffffffff").check();
+  await expect(go).toBeEnabled();
+  // The files have another patch now.
+  shown = sha256;
+  await page.clock.runFor(16_000);
+  const read = main.getByLabel(`I read the patch ${sha256.slice(0, 12)}`);
+  await expect(read).not.toBeChecked();
+  await expect(go).toBeDisabled();
+  await read.check();
+  await go.click();
+  const normal = main.getByRole("button", { name: "Open a normal pull request" });
+  await normal.click();
+  await expect(page.getByText("Pull request #40 is there.")).toBeVisible();
+  expect(published).toEqual([
+    { patch: sha256, normal: false },
+    { patch: sha256, normal: true },
+  ]);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  project.remove();
 });

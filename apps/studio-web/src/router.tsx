@@ -38,6 +38,7 @@ import { TemplatePage } from "./new/template-page.js";
 import { TemplatesPage } from "./new/templates-page.js";
 import { PlansPage } from "./plans/plans-page.js";
 import { PullsPage } from "./pulls/pulls-page.js";
+import { LocalRunPage } from "./repo/local-run-page.js";
 import { StoriesPage } from "./repo/stories-page.js";
 import { StoryPage } from "./repo/story-page.js";
 import { SettingsPage } from "./settings/settings-page.js";
@@ -231,6 +232,9 @@ const routeTree = root.addChildren([
     screen("/", StoriesPage),
     partScreen("s/$part", ({ repo, part }) => (
       <StoryPage key={part} repo={repo} number={Number(part)} />
+    )),
+    partScreen("here/$part", ({ repo, part }) => (
+      <LocalRunPage key={part} repo={repo} run={Number(part)} />
     )),
     screen("backlog", BacklogPage),
     screen("pulls", PullsPage),
