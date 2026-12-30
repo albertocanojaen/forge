@@ -138,6 +138,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutSources(proof, rows, limit),
     aboutTests(proof),
     aboutChecks(proof, limit),
+    aboutPackages(proof, limit),
     aboutScreenshots(proof, limit),
     aboutReview(proof.review),
     (proof.local || !proof.verifyOnly) && aboutRun(proof.run),
@@ -258,6 +259,22 @@ function aboutChecks(proof: Proof, limit: Limit): string | undefined {
   });
   return [
     `**Checks that did not go well.** The criteria above are only about the tests, so solve this before you merge. ${logOf(proof).replace("the", "The")} says more.`,
+    ["<ul>", ...items, "</ul>"].join("\n"),
+  ].join("\n\n");
+}
+
+/** What the agent added runs in the product, so a person has to see each one before the merge. */
+function aboutPackages(proof: Proof, limit: Limit): string | undefined {
+  const { packages } = proof.results;
+  if (!packages) return undefined;
+  const shown = packages.slice(0, limit.rows);
+  const items = shown.map(({ name, version, folder, before }) => {
+    const where = folder ? plain(folder, limit.characters) : "the root of the repo";
+    const old = before === undefined ? "" : `, before ${plain(before, 40)}`;
+    return `<li>${plain(name, 214)} ${plain(version, 40)} in ${where}${old}</li>`;
+  });
+  return [
+    "**New packages in this story.** Look at each one before you merge: is it the right one, and does the project need it?",
     ["<ul>", ...items, "</ul>"].join("\n"),
   ].join("\n\n");
 }

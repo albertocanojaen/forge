@@ -100,3 +100,25 @@ it("AC2 of #18 posts no old proof when the tests of a later round stop", async (
   expect(JSON.stringify(bodies)).toContain("Forge stopped in the job `verify2`");
   expect(bodies).toContainEqual({ labels: ["forge:blocked"] });
 }, 60_000);
+
+it("AC1 AC2 AC3 of #361 publishes a new package with its lockfile, and names it in the proof", async () => {
+  const files = (version: string) => `{ "dependencies": { "sharp": "${version}" } }`;
+  const answer = { type: "result", subtype: "success", is_error: false, result: "sharp resizes" };
+  const { bodies, results, errors } = await runWorkflow({
+    config: "review: false\n",
+    alone: true,
+    programs: {
+      claude: `const fs = require("node:fs");
+fs.writeFileSync("a.txt", "new\\n");
+fs.writeFileSync("package.json", ${JSON.stringify(files("latest"))});
+console.log(${JSON.stringify(JSON.stringify({ ...answer, total_cost_usd: 0 }))});`,
+      npm: `if (process.argv[2] === "view") console.log('"0.35.1"');`,
+    },
+  });
+  expect(errors).toEqual([]);
+  // build, gate, implement, packages, publish and verify. The review was not asked for.
+  expect(results.slice(0, 6)).toEqual(Array(6).fill("success"));
+  const proof = JSON.stringify(bodies[1]);
+  expect(proof).toContain("<code>sharp</code> <code>0.35.1</code> in the root of the repo");
+  expect(proof).toContain("sharp resizes");
+}, 60_000);

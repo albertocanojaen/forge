@@ -6,7 +6,7 @@ export const PROCESS = `## Who does what
 
 - A **person** decides: the goal, the architecture, the restrictions, what goes in a sprint, and what is merged and released.
 - The **agent that plans** talks with the person. It asks, recommends, warns, and writes the plan. It never decides alone and writes no code.
-- The **agent that builds** runs in CI. It gets one story, the instructions and the restrictions, and nothing else. It cannot ask, install packages, or see a secret.
+- The **agent that builds** runs in CI. It gets one story, the instructions and the restrictions, and nothing else. It cannot ask, run commands, or see a secret. It can add a package that the story needs. The proof names each new one, and a person looks at it before the merge.
 - **Forge** checks what a machine can check, and shows the proof for each criterion.
 
 ## The steps
@@ -54,7 +54,7 @@ One sprint has one goal that a person can try at the end. Take the smallest set 
 - First what is risky or unknown, and what others build on.
 - Each story goes through all layers and shows something, not "the database" and then "the page".
 - Each story is one small pull request, with criteria that a test can check, also for what goes wrong: no access, wrong input, nothing there, a service that does not answer.
-- What needs a new package, a secret or an account is a task of a person, and comes before the stories that need it.
+- What needs a secret or an account is a task of a person, and comes before the stories that need it.
 
 **Done when** the person has read each story and created the issues.
 

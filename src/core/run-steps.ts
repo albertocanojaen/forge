@@ -3,6 +3,7 @@ const JOBS = {
   build: "Prepare Forge",
   gate: "Check the story",
   implement: "Write the code",
+  packages: "Update the packages",
   publish: "Update the pull request",
   verify: "Run the tests",
   review: "Review the work",

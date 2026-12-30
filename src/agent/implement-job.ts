@@ -19,6 +19,7 @@ import {
   readAgentExit,
 } from "../core/agent-run.js";
 import { type Config, laterAgentOf, parseConfig, type Runtime } from "../core/config.js";
+import { isPackageFile } from "../core/new-packages.js";
 import { BEFORE, ROUND_FILE, type Round, roundSchema, shareOf } from "../core/rounds.js";
 import { withSetupOf } from "../core/start-setup.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
@@ -47,7 +48,12 @@ export type ImplementOptions = {
   log: (line: string) => void;
   runAgent?: typeof startAgent;
   now?: () => number;
+  /** False where nothing updates the lockfile after the agent. */
+  packages?: boolean;
 };
+
+/** Only there when the agent changed which packages the repo uses. It starts the job `packages`. */
+export const PACKAGES_FILE = "packages.json";
 
 /** Runs the agent that `forge.yml` of the base commit chooses, with the setup from `gate`. */
 export function startAgent(options: AgentOptions): Promise<AgentExit> {
@@ -69,10 +75,11 @@ export function startAgent(options: AgentOptions): Promise<AgentExit> {
  * Any exit code other than 0 stops the jobs that need this one.
  */
 export async function implementJob(options: ImplementOptions): Promise<number> {
-  const { environment, folder, log, runAgent = startAgent, now = Date.now } = options;
+  const { environment, folder, log, runAgent = startAgent, now = Date.now, packages } = options;
   const patchFile = join(folder, "changes.patch");
   const runFile = join(folder, "run.json");
-  for (const file of [patchFile, runFile]) rmSync(file, { force: true });
+  const packagesFile = join(folder, PACKAGES_FILE);
+  for (const file of [patchFile, runFile, packagesFile]) rmSync(file, { force: true });
 
   const env = envSchema.safeParse(environment);
   if (!env.success) {
@@ -136,7 +143,12 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
         checkout,
         home,
         instructionsFile,
-        prompt: buildPrompt(workItem, config, round?.findings ?? (goesOn ? [] : undefined)),
+        prompt: buildPrompt(
+          workItem,
+          config,
+          round?.findings ?? (goesOn ? [] : undefined),
+          packages,
+        ),
         limits,
         modelKey,
         path,
@@ -172,7 +184,13 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     attempt: attemptOf(environment),
     durationMs: Math.max(0, Math.round(now() - start)),
   });
-  if (result.status === "ok" && patch) writeFileSync(patchFile, patch);
+  if (result.status === "ok" && patch) {
+    writeFileSync(patchFile, patch);
+    const headers = patch.toString("latin1").matchAll(/^diff --git a\/.+ b\/(.+)$/gm);
+    if ([...headers].some(([, path = ""]) => isPackageFile(path))) {
+      writeFileSync(packagesFile, '{ "changed": true }\n');
+    }
+  }
   writeFileSync(runFile, `${JSON.stringify(result, null, 2)}\n`);
   // The summary can hold agent output, which GitHub Actions could read as a command in the log.
   log(`The agent run ended as "${result.status}". The summary is in run.json.`);

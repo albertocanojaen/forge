@@ -241,3 +241,20 @@ it("AC4 AC6 of #288 names the checks that did not go well, and only when there a
   );
   expect(comment()).not.toContain("Checks");
 });
+
+it("AC3 of #361 names each new package with its folder, and only when there are some", () => {
+  const { report: tests } = report(test("AC1 total", ["AC1"]));
+  const packages = [
+    { name: "sharp", version: "^0.35.1", folder: "apps/worker" },
+    { name: "@x/<b>", version: "2", folder: "", before: "1" },
+  ];
+  const text = comment({ results: { report: tests, packages } });
+  expect(text).toContain("**New packages in this story.**");
+  expect(text).toContain(
+    "<li><code>sharp</code> <code>^0.35.1</code> in <code>apps/worker</code></li>",
+  );
+  expect(text).toContain(
+    "<li><code>@x/&lt;b&gt;</code> <code>2</code> in the root of the repo, before <code>1</code></li>",
+  );
+  expect(comment()).not.toContain("New packages");
+});

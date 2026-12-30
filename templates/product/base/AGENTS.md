@@ -20,7 +20,7 @@ An app never imports from another app. Only the API and workers use `@app/db`.
 ## Rules
 
 - Tests are next to the code and use the test runner of Node, in `*.test.ts`. `startTestApi()` gives a real API with an empty database.
-- Change the database with a new folder in `packages/db/prisma/migrations/`, and never change an old one. The old version of the app must still work after a migration, because both run during a deployment.
+- Change the database with a new folder in `packages/db/prisma/migrations/`, and never change an old one. They run in the order of their names, so its name comes after all others, such as `0005_photos` after `0004_login`. The old version of the app must still work after a migration, because both run during a deployment.
 - NestJS gets its values by name here: write `@Inject(NotesService)` in each constructor.
 forge:rules
 - A new package with tests needs its `junit.xml` in `forge.yml`.
