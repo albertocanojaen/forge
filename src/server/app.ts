@@ -218,6 +218,8 @@ const projectSchema = z.strictObject({
   text: z.string(),
   owner: z.string(),
   private: z.boolean(),
+  /** Where its repos go. Without it, they get a new workspace with the name of the project. */
+  workspace: workspaceSchema.shape.name.optional(),
   /** Which of the drafts it is from. */
   plan: z.int().positive().default(1),
   bundles: z
@@ -326,7 +328,9 @@ export function createApp({
     throw new ExplainedError('This is not the name of a repo. It looks like "owner/name".');
   };
   app.get("/:token/api/repos", (c) => c.json({ repos: repos.read() }));
-  app.put("/:token/api/repos/:owner/:name", (c) => c.json({ repos: repos.add(repoOf(c)) }));
+  app.put("/:token/api/repos/:owner/:name", (c) =>
+    c.json({ repos: repos.add(repoOf(c), c.req.query("workspace")) }),
+  );
   /** What a person can still take back. It is only for a mistake that they see at once. */
   const undos = new Map<string, { until: number; run: () => void }>();
   const undoable = (run: () => void): string => {
@@ -362,16 +366,20 @@ export function createApp({
     c.json({ stories: await stories.read(repoOf(c)) }),
   );
 
-  app.get("/:token/api/workspaces", (c) => c.json({ workspaces: repos.workspaces() }));
+  /** In one answer, because the page asks for a workspace as long as a repo is without one. */
+  const spaces = () => ({ workspaces: repos.workspaces(), free: repos.free() });
+  app.get("/:token/api/workspaces", (c) => c.json(spaces()));
   app.put("/:token/api/workspaces", async (c) => {
     const { was, workspace } = await bodyOf(c, saveSchema);
-    return c.json({ workspaces: repos.save(workspace, was) });
+    repos.save(workspace, was);
+    return c.json(spaces());
   });
   app.delete("/:token/api/workspaces", async (c) => {
     const { name } = await bodyOf(c, nameSchema);
     const before = repos.before();
     const undo = undoable(() => before.workspace(name));
-    return c.json({ workspaces: repos.drop(name), undo });
+    repos.drop(name);
+    return c.json({ ...spaces(), undo });
   });
   const spaceOf = (c: Context) => {
     const name = c.req.query("workspace");

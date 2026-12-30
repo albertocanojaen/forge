@@ -27,7 +27,7 @@ import { HarnessPage } from "./harness/harness-page.js";
 import { HealthPage } from "./health/health-page.js";
 import { budgetPath } from "./insights/budget.js";
 import { GroupInsights, InsightsPage } from "./insights/insights-view.js";
-import { ADD_REPO, groupLink, repoLink } from "./links.js";
+import { ADD_REPO, groupLink, NEW_GROUP } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
 import { AddRepoPage } from "./new/add-repo-page.js";
 import { ProjectPage } from "./new/project-page.js";
@@ -44,6 +44,9 @@ const root = createRootRoute({
     const path = useLocation({ select: ({ pathname }) => pathname });
     const { owner, name, _splat: file } = useParams({ strict: false });
     const { data } = useRepos();
+    const groups = useGroups().data;
+    // Every repo belongs to a workspace, so nothing else comes before that.
+    const isFirst = groups && (groups.workspaces.length === 0 || groups.free.length > 0);
     const repo = owner && name ? `${owner}/${name}` : undefined;
     const files = repo && has(data?.repos ?? [], repo) ? { repo, current: file } : undefined;
     return (
@@ -52,7 +55,7 @@ const root = createRootRoute({
         side={files && <FilesPanel key={repo} {...files} />}
         sideButton={files && <FilesDrawer key={repo} {...files} />}
       >
-        <Outlet />
+        {isFirst ? <GroupFormPage first /> : <Outlet />}
       </Shell>
     );
   },
@@ -153,10 +156,7 @@ const home = createRoute({
       );
     }
     const [group] = groups;
-    const [repo] = repos;
-    if (group) return <Navigate to={groupLink(group.name).slice(1)} replace />;
-    if (repo) return <Navigate to={repoLink(repo).slice(1)} replace />;
-    return <Navigate to={ADD_REPO.slice(1)} replace />;
+    return <Navigate to={(group ? groupLink(group.name) : NEW_GROUP).slice(1)} replace />;
   },
 });
 

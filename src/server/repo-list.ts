@@ -98,8 +98,27 @@ export function createRepoList(file: string) {
     repos.filter((repo) => !gone.some((other) => isSame(repo, other)));
   return {
     read: () => read().repos,
-    add: (repo: string) =>
-      change(({ repos }) => ({ repos: [...without(repos, [repo]), repo] })).repos,
+    /** Adds a repo to a workspace. Without a name, that is the only one, or where it is already. */
+    add: (repo: string, name?: string) =>
+      change(({ repos, workspaces = [] }) => {
+        const old = workspaces.find((one) => one.repos.some((other) => isSame(other, repo)));
+        const only = workspaces.length === 1 ? workspaces[0] : undefined;
+        const to = name === undefined ? (old ?? only) : workspaces.find((one) => one.name === name);
+        if (!to) {
+          throw new ExplainedError(
+            workspaces.length === 0
+              ? "Make a workspace first. Every repo belongs to one."
+              : `Choose the workspace for ${repo}, and reload the page when it is not there.`,
+          );
+        }
+        return {
+          repos: [...without(repos, [repo]), repo],
+          workspaces: workspaces.map((one) => {
+            const rest = without(one.repos, [repo]);
+            return { ...one, repos: one === to ? [...rest, repo] : rest };
+          }),
+        };
+      }).repos,
     remove: (repo: string) =>
       change(({ repos, workspaces, autopilot, sessions }) => ({
         repos: without(repos, [repo]),
@@ -132,7 +151,7 @@ export function createRepoList(file: string) {
       change(({ sessions = [] }) => ({
         sessions: [...without(sessions, [repo]), ...(on ? [repo] : [])],
       })),
-    /** The repos that share a limit with this one. A repo without a workspace has its own. */
+    /** The repos that share a limit with this one. One from an older Forge can have no workspace. */
     groupOf(repo: string): Group {
       const { repos, workspaces = [] } = read();
       if (!repos.some((other) => isSame(other, repo))) {
@@ -151,6 +170,14 @@ export function createRepoList(file: string) {
         ],
       })),
     workspaces: () => read().workspaces ?? [],
+    /** The repos without a workspace, such as those from an older Forge. */
+    free() {
+      const { repos, workspaces = [] } = read();
+      return without(
+        repos,
+        workspaces.flatMap((one) => one.repos),
+      );
+    },
     /** Writes a workspace. `was` is its name until now, or nothing for a new one. */
     save: (workspace: Workspace, was?: string) =>
       change(({ repos, workspaces = [] }) => {
@@ -161,6 +188,13 @@ export function createRepoList(file: string) {
         if (others.some(({ name }) => isSame(name, workspace.name))) {
           throw new ExplainedError(
             `There is already a workspace "${workspace.name}". Choose another name.`,
+          );
+        }
+        const before = workspaces.find(({ name }) => name === was)?.repos ?? [];
+        const [left] = without(before, workspace.repos);
+        if (left) {
+          throw new ExplainedError(
+            `${left} would have no workspace. Choose it in another workspace, or remove it from Forge in its configuration.`,
           );
         }
         // A repo is in one workspace, so that only one limit counts for it.
@@ -216,11 +250,16 @@ export function createRepoList(file: string) {
           }),
       };
     },
-    /** The repos stay. */
+    /** Only an empty one, because every repo belongs to a workspace. */
     drop: (name: string) =>
-      change(({ workspaces = [] }) => ({
-        workspaces: workspaces.filter((one) => one.name !== name),
-      })).workspaces ?? [],
+      change(({ workspaces = [] }) => {
+        if (workspaces.some((one) => one.name === name && one.repos.length > 0)) {
+          throw new ExplainedError(
+            `${name} still has repos. Choose them in another workspace first, or remove them from Forge.`,
+          );
+        }
+        return { workspaces: workspaces.filter((one) => one.name !== name) };
+      }).workspaces ?? [],
   };
 }
 export type RepoList = ReturnType<typeof createRepoList>;

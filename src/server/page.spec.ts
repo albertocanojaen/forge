@@ -410,6 +410,7 @@ test.beforeEach(async () => {
     },
   });
   expect(server).toBeDefined();
+  writeFileSync(join(folder, "config.yaml"), EMPTY);
 });
 test.afterEach(async () => {
   await terminals.stopAll();
@@ -431,10 +432,16 @@ const GREEN_AND_RED = {
   light: ["rgb(230, 244, 234)", "rgb(251, 233, 231)"],
   dark: ["rgb(20, 48, 29)", "rgb(58, 26, 24)"],
 } as const;
-const withShop = () => writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
+/** A person made the first workspace already, and it is still empty. */
+const EMPTY = "workspaces: [{ name: My work }]\n";
+const withShop = () =>
+  writeFileSync(
+    join(folder, "config.yaml"),
+    "repos: [o/shop]\nworkspaces: [{ name: My work, repos: [o/shop] }]\n",
+  );
 
 test("AC1 adds a repo from the list, which is still there after a reload", async ({ page }) => {
-  await page.goto(`${url}`);
+  await page.goto(`${url}#/new`);
   await page.getByLabel("Find a repo").fill("sho");
   await expect(page.getByRole("button", { name: "Add o/site" })).toHaveCount(0);
   await page.getByRole("button", { name: "Add o/shop" }).click();
@@ -444,14 +451,14 @@ test("AC1 adds a repo from the list, which is still there after a reload", async
   await page.getByRole("link", { name: /^Configuration/ }).click();
   await page.getByRole("link", { name: "Remove", exact: true }).click();
   await page.getByRole("button", { name: "Remove from list" }).click();
-  await expect(page.getByRole("heading", { name: "New workspace" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My work" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Add a repo" })).toBeVisible();
 });
 
 test("AC3 AC4 of #339 removes a repo in its own tab, and Undo brings back its group too", async ({
   page,
 }) => {
-  const list =
-    "repos: [o/shop, o/site]\nworkspaces:\n  - { name: Shops, repos: [o/shop], parallel: 3 }\n";
+  const list = "repos: [o/shop]\nworkspaces:\n  - { name: Shops, repos: [o/shop], parallel: 3 }\n";
   writeFileSync(join(folder, "config.yaml"), list);
   await page.goto(`${url}#/w/o/shop/config/agent`);
   await expect(page.getByRole("heading", { name: "Agent" })).toBeVisible();
@@ -476,18 +483,18 @@ test("AC1 AC2 of #339 turns only the pressed button, and the notification waits 
   const asked = new Promise<void>((done) => {
     answer = done;
   });
-  await page.route("**/api/repos/o/shop", async (route) => {
+  await page.route(/\/api\/repos\/o\/shop\?/, async (route) => {
     await asked;
     await route.continue();
   });
-  await page.goto(`${url}`);
+  await page.goto(`${url}#/new`);
   const add = page.getByRole("button", { name: "Add o/shop" });
   await add.click();
   await expect(add).toBeDisabled();
   await expect(add).toHaveAttribute("aria-busy", "true");
   await expect(page.locator("[aria-busy]")).toHaveCount(1);
   answer();
-  const said = page.getByRole("status").filter({ hasText: "o/shop is in your list." });
+  const said = page.getByRole("status").filter({ hasText: "o/shop is in My work." });
   await said.hover();
   await page.clock.runFor(20_000);
   await expect(said).toBeVisible();
@@ -714,9 +721,12 @@ test("AC1 of #110 shows nothing that a browser extension puts next to the page",
 test("AC2 of #110 shows the stories first on a phone, and the repos in a menu", async ({
   page,
 }) => {
-  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop, o/site]\n");
+  writeFileSync(
+    join(folder, "config.yaml"),
+    "repos: [o/shop, o/site]\nworkspaces: [{ name: My work, repos: [o/shop, o/site] }]\n",
+  );
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(url);
+  await page.goto(`${url}#/w/o/shop`);
   await expect(storyRow(page, TITLE)).toBeInViewport();
   const site = page.getByRole("navigation").getByRole("link", { name: "site" });
   await expect(site).toBeHidden();
@@ -730,7 +740,7 @@ test("AC3 of #110 says why a story stopped, and which repo has an agent, without
   page,
 }) => {
   withShop();
-  await page.goto(url);
+  await page.goto(`${url}#/w/o/shop`);
   await expect(storyRow(page, TITLE)).toContainText("reached its limit of 60 turns");
   const sidebar = page.getByRole("navigation");
   await expect(sidebar.getByRole("link", { name: "Say when the cart is empty" })).toContainText(
@@ -866,12 +876,15 @@ test("AC4 says what to do without a login, and goes on after it", async ({ page 
 test("AC1 AC2 AC3 AC5 of #103 groups repos in a workspace with all their stories", async ({
   page,
 }) => {
-  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop, o/site]\n");
+  writeFileSync(
+    join(folder, "config.yaml"),
+    "repos: [o/shop, o/site]\nworkspaces: [{ name: My work, repos: [o/shop, o/site] }]\n",
+  );
   await page.goto(`${url}#/groups/new`);
   await page.getByLabel("Name").fill("Client A & B");
   await page.getByLabel("Runs at once").fill("3");
   await page.getByLabel("o/shop").check();
-  await page.getByRole("button", { name: "Save group" }).click();
+  await page.getByRole("button", { name: "Save workspace" }).click();
   await expect(page.getByRole("heading", { name: "Client A & B" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("1 repo, up to 3 runs at once")).toBeVisible();
@@ -883,10 +896,45 @@ test("AC1 AC2 AC3 AC5 of #103 groups repos in a workspace with all their stories
   await expect(group.getByTitle("o/site")).toHaveCount(0);
   await expect(page.getByTitle("o/site")).toBeVisible();
 
-  await page.getByRole("link", { name: "Edit group" }).click();
-  await page.getByRole("button", { name: "Remove group" }).click();
-  await expect(group).toHaveCount(0);
+  await page.getByRole("link", { name: "Edit workspace" }).click();
+  // A repo is never without a workspace, so only an empty one can go.
+  const remove = page.getByRole("button", { name: "Remove workspace" });
+  await expect(remove).toBeDisabled();
+  await expect(page.getByLabel("o/shop")).toBeDisabled();
+  await page.goto(`${url}#/g/My%20work/edit`);
+  await page.getByLabel("o/shop").check();
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  await expect(group.getByTitle("o/shop")).toHaveCount(0);
   await expect(page.getByTitle("o/shop")).toBeVisible();
+  await page.goto(`${url}#/g/${encodeURIComponent("Client A & B")}/edit`);
+  await remove.click();
+  await expect(group).toHaveCount(0);
+});
+
+test("AC1 AC2 of #365 asks for a workspace before anything else, and takes the repos that are there", async ({
+  page,
+}) => {
+  const config = join(folder, "config.yaml");
+  writeFileSync(config, "repos: [o/shop, o/site]\n");
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
+  await expect(page.getByLabel("o/shop")).toBeChecked();
+  await expect(page.getByLabel("o/site")).toBeChecked();
+  await page.getByLabel("Name").fill("Atelier");
+  await page.getByLabel("Budget for a month, in dollars").fill("20");
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  await expect(page.getByRole("heading", { name: "Atelier" })).toBeVisible();
+  await expect(page.getByText("2 repos, up to 2 runs at once")).toBeVisible();
+
+  // Someone can still add one by hand, and then the page asks again.
+  writeFileSync(
+    config,
+    `${readFileSync(config, "utf8").replace("repos:\n", "repos:\n  - o/new\n")}`,
+  );
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
+  await expect(page.getByLabel("o/new")).toBeChecked();
+  await expect(page.getByLabel("o/shop")).not.toBeChecked();
 });
 
 test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit, and stops a run", async ({
@@ -939,7 +987,10 @@ test("AC1 AC2 of #243 shows what ForgeDev suggests, and lets a person change it"
     await page.getByLabel("Choose Show the price").check();
     await page.getByRole("button", { name: "Read and start" }).click();
   };
-  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\nparallel: 3\n");
+  writeFileSync(
+    join(folder, "config.yaml"),
+    "repos: [o/shop]\nworkspaces: [{ name: My work, repos: [o/shop] }]\nparallel: 3\n",
+  );
   github.running = false;
   shop = fakeRepo(files);
   await open();
@@ -1503,7 +1554,7 @@ const NEW_PLAN = `project: { name: tea-shop, template: web }\ndecisions:\n${["sh
 test("AC1 to AC4 of #115 plan a project and create it only after a yes", async ({ page }) => {
   const remote = join(folder, "remote.git");
   execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", remote]);
-  await page.goto(`${url}`);
+  await page.goto(`${url}#/new`);
   await page.getByRole("link", { name: "A new idea" }).click();
   await page.getByRole("button", { name: "Go on to the plan" }).click();
   await expect(page.getByLabel("Text of forge-plan.yaml")).toBeVisible();
@@ -1740,7 +1791,7 @@ test("scrolls the files, the text of a file and the screen each alone", async ({
 test("guides a person through a repo where Forge is not set up", async ({ page }) => {
   withShop();
   github.empty = true;
-  await page.goto(url);
+  await page.goto(`${url}#/w/o/shop`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up shop");
   await expect(page).toHaveURL(/#\/w\/o\/shop\/config$/);
   const steps = page.getByRole("list", { name: "Steps" });
@@ -2337,7 +2388,7 @@ test("AC1 AC2 of #217 shows the budget of the month, and warns before a start", 
   await page.getByLabel("Name").fill("Client");
   await page.getByLabel("Budget for a month, in dollars").fill("10");
   await page.getByLabel("o/shop").check();
-  await page.getByRole("button", { name: "Save group" }).click();
+  await page.getByRole("button", { name: "Save workspace" }).click();
   const main = page.getByRole("main");
   await main.getByRole("link", { name: "Insights" }).click();
   await expect(main).toContainText("Budget of Client this month");

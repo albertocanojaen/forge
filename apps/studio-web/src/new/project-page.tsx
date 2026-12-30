@@ -5,7 +5,9 @@ import { Button } from "../components/button.js";
 import { Group, Choice as Tick } from "../components/form.js";
 import { Icon } from "../components/icon.js";
 import { Code, Done, LINK, Page, Plain, Problem, Working } from "../components/parts.js";
+import { GroupSelect } from "../groups/group-select.js";
 import { NEW_PROJECT, repoLink } from "../links.js";
+import { useGroups } from "../lists.js";
 import { AGENT, PlanDesk } from "../plans/plan-desk.js";
 import { issues, PlannedStory } from "../plans/plan-review.js";
 import { PlanStack } from "../plans/plan-stack.js";
@@ -179,6 +181,9 @@ function Create({ review, text, plan, template, onCreate }: CreateProps) {
   const several = repos.length > 1;
   const [owner, setOwner] = useState(owners[0] ?? "");
   const [hidden, setHidden] = useState(true);
+  const groups = useGroups().data?.workspaces ?? [];
+  const [chosen, setChosen] = useState<string>();
+  const group = chosen ?? groups.find(({ repos }) => repos.length === 0)?.name ?? "";
   const [bundles, setBundles] = useState<Record<string, string[]>>(() =>
     Object.fromEntries(repos.map((one) => [one.name, one.bundles.map(({ id }) => id)])),
   );
@@ -197,6 +202,7 @@ function Create({ review, text, plan, template, onCreate }: CreateProps) {
     try {
       await call("new/create", "POST", {
         ...{ text, owner, private: hidden, plan },
+        ...(group && { workspace: group }),
         ...(harness && { bundles: { commit: harness, repos: bundles } }),
       });
       reload();
@@ -223,6 +229,7 @@ function Create({ review, text, plan, template, onCreate }: CreateProps) {
         onOwner={setOwner}
         onHidden={setHidden}
       />
+      <GroupSelect value={group} onChange={setChosen} disabled={busy} fresh={name} />
       {repos.map((one) => (
         <section key={one.name} aria-label={one.name} className="border-t border-ink pt-4">
           <h3 className="mb-2 text-[15px] font-[650]">
@@ -284,7 +291,7 @@ function Create({ review, text, plan, template, onCreate }: CreateProps) {
       ))}
       <p className="text-quiet">
         {several
-          ? `Each repo gets its project, the decisions and the files of Forge, and they go in the group ${name}. Together they get ${issues(stories.length)}.`
+          ? `Each repo gets its project, the decisions and the files of Forge, and they go in the workspace ${group || name}. Together they get ${issues(stories.length)}.`
           : `The repo gets the project, the decisions, the files of Forge and ${issues(stories.length)}.`}
       </p>
       {(problem ?? job?.error) && <Problem text={problem ?? job?.error ?? ""} />}
