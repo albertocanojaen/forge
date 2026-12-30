@@ -1,6 +1,6 @@
 {
   "name": "@albertocanojaen/forge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Turns a GitHub issue into a pull request with proof for each acceptance criterion. Runs Claude Code, GitHub Copilot, OpenCode or Codex in GitHub Actions.",
   "keywords": [
     "ai-agent",
