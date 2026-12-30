@@ -1058,6 +1058,34 @@ test("AC1 AC2 AC3 AC5 of #104 starts a story after reading it, within the limit,
   expect(github.writes[1]).toBe("POST o/shop/actions/runs/71/cancel");
 });
 
+test("starts a chosen story with the agent that forge.yml names now, not the one from before", async ({
+  page,
+}) => {
+  withShop();
+  github.running = false;
+  const files = {
+    "forge.yml": "agent: { max_usd: 2 }\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+    "src/core/start-setup.ts": "x",
+  };
+  shop = fakeRepo(files);
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: "Read and start" }).click();
+  await page.getByLabel(/Another model/).check();
+  await page.getByRole("combobox", { name: "Model" }).selectOption({ index: 1 });
+
+  // A pull request with Copilot is merged while the page is open.
+  files["forge.yml"] = "agent: { runtime: copilot, model: auto, max_credits: 500 }\n";
+  await page.clock.fastForward(21_000);
+  await expect(page.getByLabel(/ForgeDev suggests/)).toBeChecked();
+  await expect(page.getByText(/up to about .*500/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  expect(github.writes).toEqual(["POST o/shop/issues/3/labels"]);
+});
+
 test("AC1 AC2 of #243 shows what ForgeDev suggests, and lets a person change it", async ({
   page,
 }) => {

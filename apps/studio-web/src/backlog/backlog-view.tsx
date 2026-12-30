@@ -39,8 +39,8 @@ type Props = {
 export function BacklogView({ path, budget, stories }: Props) {
   const money = useLoad<GroupBudget>(budget);
   const { data, error, reload } = useLoad<Backlog>(path, () => 20);
-  const [picked, setPicked] = useState<Choice[]>([]);
-  /** The setup of each story, by its key. */
+  const [chosen, setPicked] = useState<Choice[]>([]);
+  /** The setup of each story, by its key and the agent of its repo. */
   const [setups, setSetups] = useState<Record<string, Pick>>({});
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,19 +58,28 @@ export function BacklogView({ path, budget, stories }: Props) {
 
   const pick = (choice: Choice, on: boolean) =>
     setPicked((old) => (on ? [...old, choice] : old.filter((one) => keyOf(one) !== keyOf(choice))));
-  const startFor = (one: Choice) => startOf(one, setups[keyOf(one)]);
+  // The text stays the one that a person chose, but `forge.yml` can change after that.
+  const picked = chosen.map((one) => {
+    const { limit, setup, issues } = data.repos.find(({ repo }) => repo === one.repo) ?? {};
+    if (!setup) return one;
+    const { suggestions } = issues?.find(({ number }) => number === one.number) ?? one;
+    return { ...one, limit, repoSetup: setup, suggestions };
+  });
+  // A model of one agent means nothing to another.
+  const setupKey = (one: Choice) => `${keyOf(one)} ${one.repoSetup?.file.agent.runtime}`;
+  const startFor = (one: Choice) => startOf(one, setups[setupKey(one)]);
   const cost = costOf(picked.map((one) => startFor(one).limit));
   async function start() {
     setBusy(true);
     setProblem(undefined);
     try {
       // The text that was read, not the newest one. The server compares them.
-      const chosen = picked.map((one) => {
+      const wanted = picked.map((one) => {
         const { repo, number, digest } = one;
         const { kind, setup } = startFor(one);
         return { repo, number, digest, kind, setup };
       });
-      const answer = await call<{ results: StartResult[] }>("start", "POST", { stories: chosen });
+      const answer = await call<{ results: StartResult[] }>("start", "POST", { stories: wanted });
       setResults(answer.results);
       const started = answer.results.filter((one) => !one.error).length;
       if (started > 0) {
@@ -113,8 +122,8 @@ export function BacklogView({ path, budget, stories }: Props) {
               <SetupChoice
                 story={one}
                 name={keyOf(one)}
-                pick={setups[keyOf(one)]}
-                onPick={(pick) => setSetups({ ...setups, [keyOf(one)]: pick })}
+                pick={setups[setupKey(one)]}
+                onPick={(pick) => setSetups({ ...setups, [setupKey(one)]: pick })}
               />
             </li>
           ))}
