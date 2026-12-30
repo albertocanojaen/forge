@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { criteriaIn } from "./criteria.js";
+import { MAX_NEW_PACKAGES, newPackageSchema } from "./new-packages.js";
 import { toolsSchema } from "./run-record.js";
 
 /** In characters. */
@@ -129,7 +130,8 @@ export function parseJUnit(
       const [, tag = "", source = "", , , selfClosing] = match(START_TAG);
       const parent = open.at(-1);
       if (!parent) {
-        if (hasRoot || !isSuite(tag)) throw new Error("This is not a JUnit file.");
+        if (hasRoot || !isSuite(tag) || tag === NODE_FILE)
+          throw new Error("This is not a JUnit file.");
         hasRoot = true;
       }
       if ((isSuite(tag) || tag === "testcase") && parent && !isSuite(parent.tag)) {
@@ -176,8 +178,11 @@ export function joinReports(reports: TestReport[]): TestReport {
   return { ...totals, tests: reports.flatMap(({ tests }) => tests) };
 }
 
+/** Node writes "undefined" around a file whose last hook failed. It is no root, so only inside one. */
+const NODE_FILE = "undefined";
+
 function isSuite(tag: string): boolean {
-  return tag === "testsuites" || tag === "testsuite";
+  return tag === "testsuites" || tag === "testsuite" || tag === NODE_FILE;
 }
 
 const isFailure = (tag: string) => tag === "failure" || tag === "error";
@@ -278,11 +283,17 @@ const checks = z.array(checkSchema).min(1).max(MAX_CHECKS).optional();
 /** What CI ran them with. Code of the agent ran next to this file, so it is no proof. */
 const tools = toolsSchema.optional();
 
+/** What the story asks for and the repo did not have. Only there when something is new. */
+const packages = z.array(newPackageSchema).min(1).max(MAX_NEW_PACKAGES).optional();
+
 export const testResultsSchema = z.union([
-  z.strictObject({ report: testReportSchema, checks, tools }),
+  z.strictObject({ report: testReportSchema, checks, packages, tools }),
   z.strictObject({
     problem: z.enum(Object.keys(TEST_PROBLEMS) as [TestProblem, ...TestProblem[]]),
+    /** The end of the output, when the install or the tests failed. Untrusted text. */
+    message: z.string().min(1).max(MAX_TEST_MESSAGE).optional(),
     checks,
+    packages,
     tools,
   }),
 ]);

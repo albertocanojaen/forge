@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { parseJUnit, testReportSchema } from "./test-report.js";
 
@@ -154,4 +158,38 @@ it("AC1 of #232 gives no message of a test that did not fail", () => {
   const tests =
     '<testcase name="a"><skipped message="later">x</skipped></testcase><testcase name="b"><system-out>hi</system-out></testcase>';
   for (const test of parseJUnit(suite(tests)).tests) expect(test).not.toHaveProperty("message");
+});
+
+it("reads the tests of Node when also the last hook of the file failed", () => {
+  // Node closes a file that it never opened, and has no name for it.
+  const failed = (name: string) =>
+    `<testcase name="${name}"><failure message="no table"/></testcase>`;
+  const inside = `<undefined name="root">${failed("a.test.ts")}<!-- tests 2 --></undefined>`;
+  const report = parseJUnit(`<testsuites>${failed("AC1 saves")}${inside}</testsuites>`);
+  expect(report).toMatchObject({ passed: 0, failed: 2 });
+  expect(report.tests[0]).toMatchObject({ name: "AC1 saves", message: "no table" });
+  expect(() => parseJUnit(inside)).toThrow("This is not a JUnit file.");
+  expect(() => parseJUnit(`<testsuites>${inside.slice(0, -5)}</testsuites>`)).toThrow();
+});
+
+it("reads what this Node writes when a test and the last hook fail", () => {
+  const folder = mkdtempSync(join(tmpdir(), "forge-node-junit-"));
+  try {
+    const file = join(folder, "a.test.mjs");
+    writeFileSync(
+      file,
+      `import { after, test } from "node:test";
+let close;
+after(() => close());
+test("AC1 saves", () => { throw new Error('relation "x" does not exist'); });`,
+    );
+    const { NODE_OPTIONS: _, NODE_TEST_CONTEXT: __, ...env } = process.env;
+    const args = ["--test", "--test-reporter=junit", file];
+    const { stdout } = spawnSync(process.execPath, args, { encoding: "utf8", env });
+    const { failed, tests } = parseJUnit(stdout);
+    expect(failed).toBeGreaterThan(0);
+    expect(tests[0]).toMatchObject({ name: "AC1 saves", status: "failed", criteria: ["AC1"] });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
