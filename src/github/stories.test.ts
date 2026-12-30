@@ -41,7 +41,12 @@ const run = (id: number, display_title: string, change: object = {}) => ({
   ...change,
 });
 
-function read(issues: object[], pulls: Record<string, object[]>, runs: object[]) {
+function read(
+  issues: object[],
+  pulls: Record<string, object[]>,
+  runs: object[],
+  linked: Record<string, object[]> = {},
+) {
   const queries: string[] = [];
   const send: typeof fetch = async (url, init) => {
     if (String(url).includes("/actions/runs?")) return Response.json({ workflow_runs: runs });
@@ -49,6 +54,13 @@ function read(issues: object[], pulls: Record<string, object[]>, runs: object[])
     queries.push(query);
     if (query.includes("issues(")) {
       return Response.json({ data: { repository: { issues: { nodes: issues } } } });
+    }
+    if (query.includes("closedByPullRequestsReferences")) {
+      const nodes = Object.entries(linked).map(([key, nodes]) => [
+        key,
+        { closedByPullRequestsReferences: { nodes } },
+      ]);
+      return Response.json({ data: { repository: Object.fromEntries(nodes) } });
     }
     const found = issues.map((item) => `i${(item as { number: number }).number}`);
     const nodes = Object.fromEntries(found.map((key) => [key, { nodes: pulls[key] ?? [] }]));
@@ -114,6 +126,43 @@ it("AC2 says why a run stopped, only with the words of Forge", async () => {
   expect(await stories).toMatchObject([
     { state: "stopped", reason: "gate: new", run: { url: `${web}/actions/runs/70` } },
   ]);
+});
+
+const tracked = { labels: { nodes: [{ name: "forge:tracked" }] } };
+const plain = { comments: { nodes: [] } };
+
+it("shows a tracked story with the pull request that closes it, from any branch", async () => {
+  const { stories, queries } = read(
+    [issue(3, "by hand", { ...tracked, state: "CLOSED" }), issue(4, "by Forge")],
+    { i4: [pull(40)] },
+    [],
+    {
+      i3: [
+        pull(15, { ...plain, state: "CLOSED" }),
+        pull(14, { ...plain, state: "MERGED" }),
+        pull(16, { ...plain, state: "MERGED", url: "https://github.com/o/other/pull/16" }),
+      ],
+    },
+  );
+  const [byHand, byForge] = await stories;
+  expect(byHand).toMatchObject({ number: 3, state: "merged", outside: true, pull: { number: 14 } });
+  expect(byForge?.outside).toBeUndefined();
+  expect(queries[2]).toContain("i3: issue(number: 3)");
+  expect(queries[2]).not.toContain("i4:");
+});
+
+it("shows a tracked story only when it has a pull request, so it takes no place of a run", async () => {
+  const issues = [issue(3, "not begun", tracked), issue(4, "open", tracked)];
+  const { stories } = read(issues, {}, [], { i3: [], i4: [pull(14, plain)] });
+  expect(await stories).toMatchObject([{ number: 4, state: "check", outside: true }]);
+});
+
+it("counts a tracked story as usual when Forge works on it too", async () => {
+  const labels = { nodes: [{ name: "forge:tracked" }, { name: "forge:ready" }] };
+  const { stories } = read([issue(3, "both", { labels })], {}, [], { i3: [] });
+  const [story] = await stories;
+  expect(story?.state).toBe("waiting");
+  expect(story?.outside).toBeUndefined();
 });
 
 it("AC2 asks no more when a repo has no stories", async () => {

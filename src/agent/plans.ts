@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
@@ -10,6 +11,10 @@ import { readUntrustedFile } from "../report/untrusted-file.js";
 export const DRAFT = "-/new";
 /** The same for a template that is not in a repo yet. */
 export const TEMPLATE = "-/template";
+/** Stands for a whole workspace, by its name, which can have any characters. */
+export const askPlace = (workspace: string) =>
+  `-/ask-${createHash("sha256").update(workspace).digest("hex").slice(0, 16)}`;
+export const isAsk = (place: string) => place.startsWith("-/ask-");
 
 const titleSchema = z
   .string()

@@ -3,7 +3,9 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { CONNECTION_AGENTS, type Connections } from "../agent/connections.js";
 import type { PlanEntry } from "../agent/plans.js";
+import { isAsk } from "../agent/plans.js";
 import { AGENT_IDS, DRAFT, TEMPLATE, type Terminals } from "../agent/terminal.js";
+import { ASK_AGENTS, type AskAgent } from "../core/ask.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import type { Budget } from "../core/budget.js";
 import { ConfigError, EFFORTS, RUNTIMES, startSetupSchema } from "../core/config.js";
@@ -51,6 +53,7 @@ import {
 import { openSpec } from "../github/spec.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { createStoryReader } from "../github/stories.js";
+import type { Asker } from "./ask.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
 import type { TemplateMaker } from "./template-maker.js";
@@ -78,6 +81,8 @@ export type AppOptions = {
   connections: Connections;
   projects: Projects;
   maker: TemplateMaker;
+  /** Starts an agent on a whole workspace. */
+  asker: Asker;
   /** Reads the sessions of Claude Code on this computer, only for a repo where that is on. */
   sessions: (repo: string, since: number) => Promise<SessionNumbers & { skipped: number }>;
   /** The variables of this computer. The page gets only if one is there. */
@@ -249,6 +254,10 @@ const planChange = z.strictObject({
 const side = z.int().min(2).max(1000);
 const sizeSchema = z.strictObject({ cols: side, rows: side });
 const agentSchema = sizeSchema.extend({ agent: z.enum(AGENT_IDS) });
+const askSchema = sizeSchema.extend({
+  agent: z.enum(Object.keys(ASK_AGENTS) as [AskAgent, ...AskAgent[]]),
+  digest,
+});
 const connectSchema = z.strictObject({ agent: z.enum(CONNECTION_AGENTS) });
 const keysSchema = z.strictObject({ data: z.string().max(1_000_000) });
 
@@ -285,6 +294,7 @@ export function createApp({
   connections,
   projects,
   maker,
+  asker,
   sessions,
   environment,
   log,
@@ -785,6 +795,19 @@ export function createApp({
     await connections.connect((await bodyOf(c, connectSchema)).agent);
     return c.json({ connections: await connections.list() });
   });
+  const askPath = "/:token/api/ask/:workspace";
+  const workspaceOf = (c: Context) => {
+    const name = c.req.param("workspace");
+    const found = repos.workspaces().find((one) => one.name === name);
+    if (found) return found;
+    throw new ExplainedError(`There is no workspace "${name}" any more. Reload the page.`);
+  };
+  app.get(askPath, async (c) => c.json(await asker.look(workspaceOf(c))));
+  app.post(askPath, async (c) => {
+    const { agent, digest, ...size } = await bodyOf(c, askSchema);
+    await asker.start(workspaceOf(c), agent, digest, size);
+    return c.json({});
+  });
   app.get(`${planPath}/agent`, (c) => c.json(terminals.state(placeOf(c))));
   app.get(`${planPath}/agent/file`, (c) => {
     const path = c.req.query("path") ?? "";
@@ -796,6 +819,7 @@ export function createApp({
   app.post(`${planPath}/agent/start`, async (c) => {
     const { agent, ...size } = await bodyOf(c, agentSchema);
     const repo = repoOf(c);
+    if (isAsk(repo)) throw new ExplainedError("Start this agent in the tab Ask of its workspace.");
     // Without it, the agent can still ask the person.
     const context =
       repo === DRAFT || repo === TEMPLATE

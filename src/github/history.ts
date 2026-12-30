@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { BLOCKED_LABEL } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import type { History } from "../core/history.js";
 import type { Api } from "./api.js";
@@ -8,10 +7,12 @@ import {
   commentsSchema,
   inRepository,
   inside,
+  isShown,
   issueSchema,
   pullSchema,
   readPulls,
   readRuns,
+  STORY_LABELS,
   storyOf,
 } from "./stories.js";
 
@@ -65,7 +66,6 @@ const mergedSchema = pullSchema.extend({
 /** All stories of a repo with a label of Forge that changed since a time, the oldest first. */
 export async function readHistory(api: Api, repo: string, since: Date): Promise<History> {
   const [owner, name] = repo.split("/");
-  const labels = [READY_LABEL, BLOCKED_LABEL];
   const found = new Map<number, Issue>();
   const runs = await readRuns(api, repo);
   let after: string | null = null;
@@ -74,7 +74,7 @@ export async function readHistory(api: Api, repo: string, since: Date): Promise<
     const variables: Record<string, unknown> = {
       owner,
       name,
-      labels,
+      labels: STORY_LABELS,
       since: since.toISOString(),
       after,
     };
@@ -106,5 +106,5 @@ export async function readHistory(api: Api, repo: string, since: Date): Promise<
       });
     }
   }
-  return { stories, complete };
+  return { stories: stories.filter(isShown), complete };
 }

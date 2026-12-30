@@ -12,11 +12,13 @@ import { systemService } from "../daemon/daemon.js";
 import { createRun } from "../daemon/run.js";
 import { type Service, userEnvironment } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
+import type { CopyRepo } from "../github/copy.js";
 import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
 import { EXAMPLE } from "../templates.js";
 import { createUpdater, UPDATE_MS } from "../update.js";
 import { createApp, type PageFiles } from "./app.js";
+import { createAsker } from "./ask.js";
 import { ghToken } from "./login.js";
 import { createProjects, type ProjectOptions } from "./new-project.js";
 import { openInBrowser } from "./open.js";
@@ -56,6 +58,8 @@ export type UiOptions = {
   templates?: Partial<OwnTemplatesOptions>;
   /** The address of the repo of a new template, for tests. */
   templateUrl?: (repo: string) => string;
+  /** Another login and way to get the code of a repo, for tests. */
+  ask?: { token: () => Promise<string>; copy: CopyRepo };
   /** Where the logs of Claude Code are, and which repo a folder has, for tests. */
   sessions?: Parameters<typeof readSessions>[0];
   /** Where the list of repos is. */
@@ -100,6 +104,11 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       ...{ api, terminals, templates },
       ...(options.templateUrl && { urlOf: options.templateUrl }),
     });
+    const asker = createAsker({
+      token: ghToken,
+      ...{ api, terminals, environment: options.environment ?? process.env },
+      ...options.ask,
+    });
     const logs = options.sessions ?? { folder: sessionsFolder(process.env), repoOf: repoOfFolder };
     const service = options.service ?? systemService(process.env);
     const run = createRun(userEnvironment(process.env), UPDATE_MS);
@@ -114,6 +123,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       own,
       projects,
       maker,
+      asker,
       service,
       terminals,
       connections,

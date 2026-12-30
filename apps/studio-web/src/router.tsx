@@ -22,6 +22,7 @@ import { RemovePage } from "./config/remove-page.js";
 import { FilePage } from "./files/file-page.js";
 import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
 import { GroupAgent } from "./groups/group-agent.js";
+import { GroupAsk } from "./groups/group-ask.js";
 import { GroupFormPage } from "./groups/group-form.js";
 import { GroupPage, GroupPlans, GroupPulls, GroupStories } from "./groups/group-page.js";
 import { HarnessPage } from "./harness/harness-page.js";
@@ -212,6 +213,11 @@ const routeTree = root.addChildren([
   groupScreen("/g/$group/insights", ({ name }) => (
     <GroupPage name={name} view="insights">
       {(repos) => <GroupInsights name={name} repos={repos} />}
+    </GroupPage>
+  )),
+  groupScreen("/g/$group/ask", ({ name }) => (
+    <GroupPage name={name} view="ask">
+      <GroupAsk name={name} />
     </GroupPage>
   )),
   groupScreen("/g/$group/agent", ({ name }) => (
