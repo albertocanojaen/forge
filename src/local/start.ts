@@ -3,12 +3,44 @@ import type { Grant } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { workBranch } from "../core/open-pulls.js";
 import { budgetOf } from "../core/rounds.js";
+import type { Api } from "../github/api.js";
+import { readStories } from "../github/stories.js";
 import { type AdmissionGitHub, type Admitted, admitLocal } from "./admission.js";
 import type { Entry, Journal, Lease } from "./journal.js";
+import { requireEnvironment } from "./readiness.js";
+import { keepCommit } from "./source.js";
 
 /** For all rounds and reviews of a run together, as in CI. */
 export const limitOf = ({ agent, review }: Pick<Config, "agent" | "review">) =>
   "max_usd" in agent ? budgetOf(agent.max_usd, review !== false) : 0;
+
+/** A story that passed all checks, with the folder of this computer that has its commit. */
+export type Prepared = { github: AdmissionGitHub; story: Admitted; clone: string };
+
+/** All checks before a start, and the commit that it needs. It starts nothing. */
+export async function prepareStory(input: {
+  api: Api;
+  github: AdmissionGitHub;
+  data: string;
+  repo: string;
+  issue: number;
+  grants: Grant[];
+  token: string;
+  url?: string | undefined;
+}): Promise<Prepared> {
+  const { api, github, data, repo, issue, grants, token, url } = input;
+  const admission = await admitLocal({ github, repo, issue, grants });
+  if (!admission.allowed) throw new ExplainedError(admission.reason);
+  const { story } = admission;
+  const inCi = (await readStories(api, repo)).find(({ number }) => number === issue);
+  if (inCi?.state === "running" || inCi?.state === "waiting") {
+    throw new ExplainedError(`A run in CI works on #${issue} now. Wait for it, or stop it there.`);
+  }
+  const { baseSha: sha } = story.workItem;
+  const clone = await keepCommit({ data, repo, sha, url, token });
+  requireEnvironment(data, clone, sha);
+  return { github, story, clone };
+}
 
 /** Reserves a story that a person approved. It starts nothing. */
 export async function claimStory(input: {

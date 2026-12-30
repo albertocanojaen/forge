@@ -1,6 +1,5 @@
 import { stateOf } from "../core/execution.js";
 import type { Grant } from "../core/execution-policy.js";
-import { ExplainedError } from "../core/failure.js";
 import { capacityOf, inTurn, type Machine } from "../core/turns.js";
 import type { Run } from "../daemon/run.js";
 import { textOf } from "../daemon/watch.js";
@@ -13,6 +12,8 @@ import { proveCandidate } from "./proof.js";
 import { checkComputer, isFailed, requireAll, requireEnvironment } from "./readiness.js";
 import { cleanUp, reconcile } from "./recovery.js";
 import { asksReview, reviewCandidate } from "./review.js";
+import { claimStory } from "./start.js";
+import type { UnattendedHere } from "./unattended.js";
 import { LIMITS } from "./verify.js";
 import { workspaceOf } from "./workspace.js";
 
@@ -29,10 +30,15 @@ export type QueueOptions = {
   workers?: () => number;
   /** The limits that a repo shares with CI. */
   places?: Places;
+  /** The next story of a repo that may start without a question. */
+  unattended?: Pick<UnattendedHere, "next" | "repos" | "stop">;
   /** Only for tests. */
   machine?: () => Machine;
   agent?: PreviewOptions["agent"];
 };
+
+/** In the record of a run until its agent starts, so that nothing starts after a person said no. */
+const BY_ITSELF = "Forge starts this by itself.";
 
 const isWorking = ({ execution }: Entry) =>
   ["implementing", "verifying", "reviewing"].includes(stateOf(execution));
@@ -41,10 +47,12 @@ export type Queue = ReturnType<typeof createQueue>;
 /** The local runs of the service, each one approved by a person before. */
 export function createQueue(options: QueueOptions) {
   const { run, data, environment, grants, github, log, agent } = options;
-  const { now = Date.now, workers = () => 1, places, machine = thisMachine } = options;
+  const { now = Date.now, workers = () => 1, places, unattended } = options;
+  const { machine = thisMachine } = options;
   /** What this process works on, also before the record says it. */
   const active = new Map<number, Promise<void>>();
   const said = new Map<number, string>();
+  const told = new Map<string, string>();
   /** The same reason is logged once. */
   const say = (id: number, text: string) => {
     if (said.get(id) !== text) log(`Local run ${id}: ${text}`);
@@ -59,6 +67,38 @@ export function createQueue(options: QueueOptions) {
     const lease = openJournal({ data, now }).resume(id);
     lease.note(why);
     lease.handOver();
+  }
+
+  function drop({ execution }: Entry, why = "It did not begin."): void {
+    const lease = openJournal({ data, now }).resume(execution.run);
+    lease.enter("cancelled", why);
+    lease.release();
+  }
+
+  const tell = (repo: string, why: string) => {
+    if (told.get(repo) !== why) log(`${repo}: nothing starts here by itself. ${why}`);
+    told.set(repo, why);
+  };
+  /** Starts the next story that a person approved for it, or says why there is none. */
+  async function startAlone(repo: string, begin: (entry: Entry) => void): Promise<void> {
+    try {
+      const { next, why, stopped } = (await unattended?.next(repo)) ?? {};
+      if (stopped) unattended?.stop(repo);
+      if (!next) return tell(repo, why ?? "No story is ready.");
+      const missing = (await checkComputer({ run, data, environment, by: "service" })).find(
+        isFailed,
+      );
+      if (missing) return tell(repo, `${missing.id}: ${missing.problem}`);
+      const journal = openJournal({ data, now });
+      const lease = await claimStory({ ...next, journal, by: "service" });
+      lease.note(BY_ITSELF);
+      lease.handOver();
+      told.delete(repo);
+      const entry = journal.read(lease.run);
+      if (entry) begin(entry);
+    } catch (error) {
+      tell(repo, textOf(error));
+    }
   }
 
   /** The tests cost nothing, so they need no new question. */
@@ -76,9 +116,13 @@ export function createQueue(options: QueueOptions) {
     const { execution, request } = entry;
     const { run: id, repository, issue, baseSha } = execution;
     const { clone, baseBranch, textDigest } = request;
+    const isAlone = entry.reason === BY_ITSELF;
     // What can be solved without a new approval only makes the run wait.
     const missing = (await checkComputer({ run, data, environment, by: "service" })).find(isFailed);
-    if (missing) return wait(entry, `${missing.id}: ${missing.problem}`);
+    if (missing) {
+      if (isAlone) return drop(entry, missing.problem);
+      return wait(entry, `${missing.id}: ${missing.problem}`);
+    }
     const admission = await recheck(
       { repo: repository, baseBranch, textDigest, workItem: { issue, baseSha } },
       { github: await github(repository), grants: grants() },
@@ -90,7 +134,7 @@ export function createQueue(options: QueueOptions) {
         return say(id, `did not start. ${admission.reason}`);
       }
       requireEnvironment(data, clone, baseSha);
-      say(id, "started");
+      say(id, isAlone ? `started by itself for #${issue}` : "started");
       const done = await preview({
         ...{ run, environment, data, source: clone, story: admission.story, lease, now },
         ...{ modelKey: localKey(environment, "service"), ...(agent && { agent }) },
@@ -155,6 +199,13 @@ export function createQueue(options: QueueOptions) {
         const journal = openJournal({ data, now });
         if (journal.paused()) return;
         await pickUp(journal);
+        for (const entry of journal.runs()) {
+          const { run: id } = entry.execution;
+          if (entry.reason !== BY_ITSELF || stateOf(entry.execution) !== "queued") continue;
+          if (active.has(id) || journal.isAlive(entry)) continue;
+          // Only what may start now starts, and then as a new run.
+          drop(entry, "The service stopped before this run began.");
+        }
         const all = journal.runs();
         const isActive = (entry: Entry) =>
           active.has(entry.execution.run) || (isWorking(entry) && journal.isAlive(entry));
@@ -172,31 +223,41 @@ export function createQueue(options: QueueOptions) {
           const { at } = execution.events.find(({ to }) => to === "implementing") ?? {};
           return at ? [{ repo: execution.repository, at: Date.parse(at) }] : [];
         });
-        for (const { repo, run: id, entry } of inTurn(waiting, starts)) {
+        /** Why one more run does not fit. `true` when no other one fits either. */
+        const obstacle = async (repo: string): Promise<string | true | undefined> => {
           const { freeMb, ...room } = machine();
-          if (going.length >= Math.min(workers(), capacityOf(room, LIMITS))) return;
+          if (going.length >= Math.min(workers(), capacityOf(room, LIMITS))) return true;
+          if (going.length > 0 && freeMb < LIMITS.memoryMb) {
+            return `${freeMb} MB of memory are free, and one more run can need ${LIMITS.memoryMb} MB.`;
+          }
+          return places?.blocked(repo, going);
+        };
+        const begin = (entry: Entry) => {
+          const { run: id, repository } = entry.execution;
+          going.push(repository);
+          const done = work(entry)
+            .catch((error: unknown) => say(id, textOf(error)))
+            .finally(() => active.delete(id));
+          active.set(id, done);
+        };
+        for (const { repo, run: id, entry } of inTurn(waiting, starts)) {
           try {
-            if (going.length > 0 && freeMb < LIMITS.memoryMb) {
-              const need = `${freeMb} MB of memory are free, and one more run can need ${LIMITS.memoryMb} MB.`;
-              return wait(entry, need);
-            }
-            const why = await places?.blocked(repo, going);
-            if (why) {
-              wait(entry, why);
-              continue;
-            }
+            const why = await obstacle(repo);
+            if (why === true) return;
+            if (why) wait(entry, why);
+            else begin(entry);
           } catch (error) {
             // Such as a person who cancels it at this moment.
             say(id, textOf(error));
-            continue;
           }
-          going.push(repo);
-          const done = work(entry)
-            .catch((error: unknown) =>
-              say(id, error instanceof ExplainedError ? error.message : textOf(error)),
-            )
-            .finally(() => active.delete(id));
-          active.set(id, done);
+        }
+        // What a person started goes first.
+        const alone = (unattended?.repos() ?? []).map((repo) => ({ repo, run: 0 }));
+        for (const { repo } of inTurn(alone, starts)) {
+          const why = await obstacle(repo);
+          if (why === true) return;
+          if (why) tell(repo, why);
+          else await startAlone(repo, begin);
         }
       } catch (error) {
         say(0, textOf(error));

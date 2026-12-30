@@ -118,6 +118,8 @@ With that file, `forge local publish` starts the workflow for you. The comment t
 
 To go back to CI, use `forge local forbid OWNER/REPO`, or "Run only in CI" on the local page. What waits or works here stops, a patch that is ready stays, and no story starts in CI by itself: start it there with the label `forge:ready` or from the backlog. When a newer Forge wrote the records of this computer, an older one starts nothing and leaves them as they are.
 
+The service can also start stories here by itself, when you switch that on under "Where it runs". It starts only a story whose exact text you approved there, each one once and one after the other, and only while its blockers are closed and your limit for 24 hours has room. After two failed runs in a row it stops. It never publishes: you read the patch and decide. It needs the four drills of `forge local drill` with this version of Forge, and it is always off after an update from 0.1.
+
 The local page does all of this too. Allow it for a repo under Configuration, "Where it runs", and choose "On this computer" when you start a story.
 
 The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.

@@ -12,6 +12,7 @@ import type { ServiceVersion, Updater } from "../core/version.js";
 import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import type { LocalDesk } from "../local/desk.js";
+import type { UnattendedHere } from "../local/unattended.js";
 import { createApp } from "./app.js";
 import type { Asker } from "./ask.js";
 import { ghToken } from "./login.js";
@@ -22,6 +23,7 @@ import type { TemplateMaker } from "./template-maker.js";
 /** Every use of it fails, which is right for tests that create no project. */
 const noMaker = {} as TemplateMaker;
 const noAsker = {} as Asker;
+const noUnattended = {} as UnattendedHere;
 const noLocal = {
   spent: () => ({ usd: 0, whole: true }),
   working: () => 0,
@@ -87,6 +89,7 @@ const open = ({ token, github, local = noLocal }: Fakes = {}) =>
     maker: noMaker,
     asker: noAsker,
     local,
+    unattended: noUnattended,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: (line) => logged.push(line),
@@ -319,6 +322,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     maker: noMaker,
     asker: noAsker,
     local: noLocal,
+    unattended: noUnattended,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: () => {},

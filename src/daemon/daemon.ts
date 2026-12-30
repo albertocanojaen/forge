@@ -13,6 +13,7 @@ import { countHere, spentHere } from "../local/desk.js";
 import { openJournal } from "../local/journal.js";
 import { createPlaces, type Places } from "../local/places.js";
 import { createQueue } from "../local/queue.js";
+import { createUnattended } from "../local/unattended.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder } from "../server/repo-list.js";
 import { createUpdater, OWN_VERSION } from "../update.js";
@@ -257,11 +258,13 @@ async function runQueue(
   list: ReturnType<typeof createRepoList>,
   places: Places,
 ): Promise<never> {
+  const data = dataFolder(environment);
+  const api = createApi({ token: ghToken });
   const queue = createQueue({
-    ...{ run: createRun(userEnvironment(environment)), data: dataFolder(environment) },
+    unattended: createUnattended({ api, data, version: OWN_VERSION, repos: list }),
+    ...{ run: createRun(userEnvironment(environment)), data },
     ...{ environment, grants: list.grants, workers: list.workers, places, log },
-    github: async (repo) =>
-      createAdmissionGitHub({ api: createApi({ token: ghToken }), repo, token: await ghToken() }),
+    github: async (repo) => createAdmissionGitHub({ api, repo, token: await ghToken() }),
   });
   await queue.begin().catch((error: unknown) => log(`Local runs: ${textOf(error)}`));
   for (;;) {

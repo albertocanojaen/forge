@@ -14,15 +14,9 @@ import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
 import type { Changed } from "../github/session.js";
 import { readRun } from "../github/starter.js";
-import { readStories } from "../github/stories.js";
 import { ghToken } from "../server/login.js";
 import type { RepoList } from "../server/repo-list.js";
-import {
-  type AdmissionGitHub,
-  type Admitted,
-  admitLocal,
-  createAdmissionGitHub,
-} from "./admission.js";
+import { type AdmissionGitHub, type Admitted, createAdmissionGitHub } from "./admission.js";
 import { loadCandidate } from "./candidate.js";
 import { changesOf } from "./changes.js";
 import { type Entry, type Journal, openJournal, unfinished } from "./journal.js";
@@ -34,7 +28,7 @@ import { readStory } from "./record.js";
 import { cancelRun, isBusy, reconcile, revoke } from "./recovery.js";
 import { asksReview } from "./review.js";
 import { keepCommit } from "./source.js";
-import { claimStory, limitOf, sameStory } from "./start.js";
+import { claimStory, limitOf, prepareStory, sameStory } from "./start.js";
 import { LIMITS } from "./verify.js";
 import { workspaceOf } from "./workspace.js";
 
@@ -208,19 +202,11 @@ export function createLocalDesk(options: DeskOptions) {
   async function prepare(repo: string, issue: number) {
     repos.groupOf(repo); // Says it when the repo is not in the list.
     const github = await gitHub(repo);
-    const admission = await admitLocal({ github, repo, issue, grants: repos.grants() });
-    if (!admission.allowed) throw new ExplainedError(admission.reason);
-    const { story } = admission;
-    const inCi = (await readStories(api, repo)).find(({ number }) => number === issue);
-    if (inCi?.state === "running" || inCi?.state === "waiting") {
-      throw new ExplainedError(
-        `A run in CI works on #${issue} now. Wait for it, or stop it there.`,
-      );
-    }
-    const { baseSha: sha } = story.workItem;
-    const url = options.urlOf?.(repo);
-    const clone = await keepCommit({ data, repo, sha, url, token: await token() });
-    const plan = planOf(story, requireEnvironment(data, clone, sha));
+    const { story, clone } = await prepareStory({
+      ...{ api, github, data, repo, issue, grants: repos.grants(), token: await token() },
+      url: options.urlOf?.(repo),
+    });
+    const plan = planOf(story, requireEnvironment(data, clone, story.workItem.baseSha));
     return { github, story, clone, plan };
   }
 

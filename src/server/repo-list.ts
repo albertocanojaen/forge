@@ -7,6 +7,7 @@ import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import { agentSchema } from "../core/config.js";
 import { type Grant, grantSchema } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
+import { type Unattended, unattendedSchema } from "../core/unattended.js";
 import type { Group } from "../github/starter.js";
 
 export const repoName = z
@@ -41,6 +42,8 @@ const schema = z.looseObject({
   sessions: z.array(repoName).optional(),
   /** The repos whose stories a person lets run on this computer. */
   local: z.array(grantSchema).optional(),
+  /** The repos where the service may start approved stories on this computer by itself. */
+  unattended: z.array(unattendedSchema).optional(),
   /** How many of them may run at once. */
   workers: z.int().min(1).max(16).optional(),
   /** Repos to make new projects from, at the commit that the person saw. */
@@ -125,10 +128,11 @@ export function createRepoList(file: string) {
         };
       }).repos,
     remove: (repo: string) =>
-      change(({ repos, workspaces, autopilot, sessions }) => ({
+      change(({ repos, workspaces, autopilot, sessions, unattended }) => ({
         repos: without(repos, [repo]),
         ...(sessions && { sessions: without(sessions, [repo]) }),
         ...(autopilot && { autopilot: autopilot.filter((one) => !isSame(one.repo, repo)) }),
+        ...(unattended && { unattended: unattended.filter((one) => !isSame(one.repo, repo)) }),
         ...(workspaces && {
           workspaces: workspaces.map((one) => ({ ...one, repos: without(one.repos, [repo]) })),
         }),
@@ -148,9 +152,23 @@ export function createRepoList(file: string) {
     grants: () => read().local ?? [],
     /** Without a grant, no story of this repo runs on this computer any more. */
     setGrant: (repo: string, grant?: Grant) =>
-      change(({ local = [] }) => ({
+      change(({ local = [], unattended = [] }) => ({
         local: [...local.filter((one) => !isSame(one.repo, repo)), ...(grant ? [grant] : [])],
+        // Without the permission, also no start by itself, also when a person allows it again.
+        ...(!grant && { unattended: unattended.filter((one) => !isSame(one.repo, repo)) }),
       })),
+    /** Only of repos that are in the list. */
+    unattended: () => {
+      const { repos, unattended = [] } = read();
+      return unattended.filter((one) => repos.some((repo) => isSame(repo, one.repo)));
+    },
+    /** `edit` gets what is there now. Without an answer, it is off for this repo. */
+    setUnattended: (repo: string, edit: (old?: Unattended) => Unattended | undefined) =>
+      change(({ unattended = [] }) => {
+        const next = edit(unattended.find((one) => isSame(one.repo, repo)));
+        const others = unattended.filter((one) => !isSame(one.repo, repo));
+        return { unattended: next ? [...others, next] : others };
+      }),
     workers: () => read().workers ?? 1,
     setWorkers: (workers: number) => change(() => ({ workers })),
     countsSessions: (repo: string) => (read().sessions ?? []).some((one) => isSame(one, repo)),

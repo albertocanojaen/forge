@@ -55,6 +55,7 @@ import { openSpec } from "../github/spec.js";
 import { createStarter, type Group, type StartResult } from "../github/starter.js";
 import { createStoryReader } from "../github/stories.js";
 import type { LocalDesk } from "../local/desk.js";
+import type { UnattendedHere } from "../local/unattended.js";
 import type { Asker } from "./ask.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
@@ -87,6 +88,8 @@ export type AppOptions = {
   asker: Asker;
   /** The stories that run on this computer. */
   local: LocalDesk;
+  /** The stories that start here by themselves. */
+  unattended: UnattendedHere;
   /** Reads the sessions of Claude Code on this computer, only for a repo where that is on. */
   sessions: (repo: string, since: number) => Promise<SessionNumbers & { skipped: number }>;
   /** The variables of this computer. The page gets only if one is there. */
@@ -171,6 +174,9 @@ const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
 const mergeSchema = z.strictObject({ sha: z.string(), unchecked: z.boolean().optional() });
 const fixSchema = z.strictObject({ id: z.enum(["labels", "actions", "junit"]) });
 /** Only after the person read what a local run means. */
+const aloneSchema = autopilotSchema
+  .pick({ max_per_day: true })
+  .extend({ confirmed: z.literal(true) });
 const allowSchema = z.strictObject({
   max_usd: grantSchema.shape.max_usd,
   confirmed: z.literal(true),
@@ -317,6 +323,7 @@ export function createApp({
   maker,
   asker,
   local,
+  unattended,
   sessions,
   environment,
   log,
@@ -659,6 +666,11 @@ export function createApp({
   });
   app.put(`${repoPath}/autopilot`, async (c) => {
     const repo = repoOf(c);
+    if (repos.unattended().some((one) => isSame(one.repo, repo))) {
+      throw new ExplainedError(
+        'Its stories start by themselves on this computer. Switch that off under "Where it runs" first, so that no story runs twice.',
+      );
+    }
     repos.groupOf(repo);
     const choice = await bodyOf(c, autopilotChoice);
     const since = new Date().toISOString();
@@ -695,6 +707,26 @@ export function createApp({
     return c.json({});
   });
   app.delete(localPath, async (c) => c.json({ stopped: await local.forbid(repoOf(c)) }));
+  const alone = `${localPath}/unattended`;
+  app.get(alone, async (c) => c.json(await unattended.state(repoOf(c))));
+  app.put(alone, async (c) => {
+    const { max_per_day } = await bodyOf(c, aloneSchema);
+    unattended.allow(repoOf(c), max_per_day);
+    return c.json({});
+  });
+  app.delete(alone, (c) => {
+    unattended.forbid(repoOf(c));
+    return c.json({});
+  });
+  app.post(`${alone}/stories`, async (c) => {
+    const { number, digest } = await bodyOf(c, approveSchema);
+    await unattended.approve(repoOf(c), number, digest);
+    return c.json({});
+  });
+  app.delete(`${alone}/stories/:number`, (c) => {
+    unattended.disapprove(repoOf(c), idIn(c, "number"));
+    return c.json({});
+  });
   app.get(`${localPath}/runs`, (c) => c.json({ runs: local.runs(repoOf(c)) }));
   app.get(`${localPath}/runs/:run`, (c) => c.json(local.detail(repoOf(c), idIn(c, "run"))));
   /** The story as it would start now. Forge gets the commit for that, and starts nothing. */
