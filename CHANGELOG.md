@@ -4,13 +4,14 @@ What changed for people who use Forge, the newest first. The release takes its n
 
 ## 0.1.0
 
-The first stable version. Forge turns a GitHub issue into a reviewed pull request, with proof for each criterion. New since beta 7: you work in workspaces, the agent can add the packages that it needs, and stories that you build yourself count too.
+The first stable version. Forge turns a GitHub issue into a reviewed pull request, with proof for each criterion. New since beta 7: you work in workspaces and can ask an agent about all of their code, the agent can add the packages that it needs, and stories that you build yourself count too.
 
 To update from a beta, run `forge update`. Then run `forge init` again in each repo and merge its files, because the runs in CI changed. To install it for the first time, `@beta` is not needed any more.
 
 ### New
 
 - **Work in workspaces.** `forge ui` starts with a workspace, which has one or more repos. It asks for one first and takes the repos that you have. Its stories, plans and pull requests are together, and it has one agent, model and budget. Forge opens a pull request in each repo whose `forge.yml` is different.
+- **Ask about a whole workspace.** The tab "Ask" starts Claude Code or OpenCode of your computer with a new copy of every repo, and with their rules, skills, MCP servers, stories and plans. It shows each MCP server before it starts. Your own folders are not touched, and changes of code still go through a story.
 - **The agent adds the packages that it needs.** It says which one and why. A job without a key and without write access installs the newest version and updates the lockfile. The proof names each package that is new or has another version, so look at them before you merge. Runs on your computer cannot do this yet.
 - **Track a story that you build without Forge.** Add the label `forge:tracked` to its issue, and write `Closes #N` in the pull request. It starts no run. The stories and Insights then show it as delivered, outside the cost of a merged story.
 - **Correct a failed check with the agent.** On a story whose check failed, the button puts the log of that check in a message to the agent. You read it and send it. Messages can have 20,000 characters.
@@ -19,6 +20,7 @@ To update from a beta, run `forge update`. Then run `forge init` again in each r
 
 ### Corrected
 
+- **A chosen story starts with the agent of now.** When `forge.yml` changed to another agent after you chose a story, the start failed with "The chosen setup is not allowed".
 - **Failed tests of Node no longer stop a story.** When a test and the last hook of its file failed, Forge could not read the results and stopped. Now the agent gets the failure and its next round.
 
 ## 0.1.0-beta.7
