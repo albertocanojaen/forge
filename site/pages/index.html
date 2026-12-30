@@ -1,0 +1,104 @@
+title: Forge: from a GitHub issue to a pull request with proof
+description: Forge runs a coding agent in your own CI and shows a test for each acceptance criterion. You decide what is merged. Free and open source.
+<div class="hero">
+<div class="words">
+<h1>Turn a GitHub issue into a pull request that proves it is done</h1>
+<div class="side">
+<p>You write what must be true. Forge runs a coding agent in your own GitHub Actions and shows the test that proves each point. You decide what is merged.</p>
+<div class="buttons"><a class="button main" href="#install">Install Forge</a><a class="button" href="tutorial.html">Follow the tutorial</a></div>
+</div>
+</div>
+[[proof A finished story, with a test for each criterion and the changed lines]]
+</div>
+
+<section>
+<h2>You agree on the criteria. Forge brings the proof.</h2>
+<div class="pair">
+<div class="agreed">
+<h3>Say when the cart is empty</h3>
+<p>As a customer, I want to know that my cart is empty, so that I do not think the page is broken.</p>
+<ul>
+<li><strong>AC1</strong> Given an empty cart, when I open it, then the page says so.</li>
+<li><strong>AC2</strong> Given an empty cart, then a link leads back to the products.</li>
+</ul>
+<p class="quiet">A normal GitHub issue</p>
+</div>
+<div class="scroll" tabindex="0" role="region" aria-label="Example of a proof">
+<table class="rows">
+<thead><tr><th scope="col">Criterion</th><th scope="col">Test</th><th scope="col">Result</th></tr></thead>
+<tbody>
+<tr><th scope="row">AC1</th><td><code>AC1 says that the cart is empty</code></td><td>✓ Proven</td></tr>
+<tr><th scope="row">AC2</th><td><code>AC2 leads back to the products</code></td><td>✓ Proven</td></tr>
+</tbody>
+</table>
+<p class="quiet" style="margin-top:16px">Forge writes this on the pull request, with screenshots when your tests save them, and with what the run cost. A criterion without a passing test is not proven, and Forge says so.</p>
+</div>
+</div>
+</section>
+
+<section>
+<h2>How a story goes</h2>
+<table class="rows">
+<thead><tr><th scope="col">Step</th><th scope="col">What happens</th><th scope="col">Who</th></tr></thead>
+<tbody>
+<tr><th scope="row">Plan</th><td>Talk your idea through with your own agent. It writes the stories, and you choose which ones become issues.</td><td class="you">You</td></tr>
+<tr><th scope="row">Start</th><td>Read the issue and the largest cost, then start the run.</td><td class="you">You</td></tr>
+<tr><th scope="row">Build</th><td>The agent writes the code and the tests in your GitHub Actions, within your limits.</td><td>Forge</td></tr>
+<tr><th scope="row">Prove</th><td>Your tests run on that code, and each criterion is put next to its test.</td><td>Forge</td></tr>
+<tr><th scope="row">Merge</th><td>Read the change, ask for another round, or merge it. Forge never merges on its own.</td><td class="you">You</td></tr>
+</tbody>
+</table>
+</section>
+
+<section>
+<h2>One page for all your repos</h2>
+<div class="pair">
+<div class="stack">
+<p>Forge Studio is a page that runs on your computer and uses the login of your GitHub CLI. Nobody else can reach it.</p>
+<table class="rows">
+<tbody>
+<tr><th scope="row"><a href="tutorial.html#plan">Plans</a></th><td>Use Claude Code, Codex or OpenCode in a terminal on the page.</td></tr>
+<tr><th scope="row"><a href="tutorial.html#start">Backlog</a></th><td>Start several stories at once, up to your limit.</td></tr>
+<tr><th scope="row"><a href="tutorial.html#follow">Stories</a></th><td>See each step, the proof and what needs you.</td></tr>
+<tr><th scope="row"><a href="tutorial.html#merge">Pull requests</a></th><td>Get the right way to merge, after the checks passed.</td></tr>
+<tr><th scope="row"><a href="tutorial.html#insights">Insights</a></th><td>See what a merged story really cost.</td></tr>
+</tbody>
+</table>
+</div>
+[[stories The stories of a repo, with what needs you first]]
+</div>
+</section>
+
+<section id="install">
+<h2>Install Forge</h2>
+<div class="pair">
+<div class="stack">
+<p>You need:</p>
+<ul>
+<li><a href="https://nodejs.org">Node 24</a> or newer, and Git</li>
+<li>The <a href="https://cli.github.com">GitHub CLI</a>, with <code>gh auth login</code> done</li>
+<li>A key for Claude Code, GitHub Copilot, OpenCode or Codex, for the runs</li>
+</ul>
+<p>Forge is free. The provider of your agent bills you for the runs, and GitHub for Actions minutes beyond your plan.</p>
+</div>
+<div class="stack">
+<pre data-copy><code>npm install --global @albertocanojaen/forge</code></pre>
+<p>Then open the Studio in your browser:</p>
+<pre data-copy><code>forge ui</code></pre>
+<div class="buttons"><a class="button main" href="tutorial.html">Build your first story</a><a class="button" href="https://github.com/albertocanojaen/forge/releases">Download a release</a></div>
+</div>
+</div>
+</section>
+
+<section>
+<h2>Know this before you start</h2>
+<table class="rows">
+<tbody>
+<tr><th scope="row">Trust</th><td>The text of an issue goes to the agent, which can reach the network. Use Forge only where you trust everyone who can edit issues.</td></tr>
+<tr><th scope="row">Keys</th><td>Use a separate key with a low spending limit. Forge looks only if a key is there, and never shows it.</td></tr>
+<tr><th scope="row">Proof</th><td>A passing test is not always a good test. Read the change before you merge it.</td></tr>
+<tr><th scope="row">GitHub</th><td>Forge works with github.com only, and your tests must run on Node 24.</td></tr>
+</tbody>
+</table>
+<p style="margin-top:16px"><a href="docs.html#limits">All known limits</a></p>
+</section>

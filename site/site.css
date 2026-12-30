@@ -1,0 +1,96 @@
+/* Follows design/forge-ui-kit/DESIGN.md: flat, 1 px lines, and yellow only where a person decides. */
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 80px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 15px/24px Archivo, system-ui, sans-serif; }
+h1, h2, h3, p, ul, ol, dl, dd, figure, pre { margin: 0; }
+h1 { font-size: 28px; line-height: 34px; font-weight: 750; font-stretch: 112%; letter-spacing: -0.015em; text-wrap: balance; }
+h2 { font-size: 22px; line-height: 28px; font-weight: 700; font-stretch: 112%; letter-spacing: -0.01em; }
+h3 { font-size: 15px; line-height: 24px; font-weight: 650; }
+a { color: inherit; text-underline-offset: 3px; }
+a:hover { color: var(--quiet); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+img { display: block; max-width: 100%; height: auto; }
+:root:not([data-theme="dark"]) .on-dark, :root[data-theme="dark"] .on-light { display: none; }
+code, pre { font: 400 13px/20px "IBM Plex Mono", monospace; }
+code { overflow-wrap: anywhere; }
+pre { background: var(--soft); padding: 12px 16px; overflow-x: auto; }
+pre code { overflow-wrap: normal; }
+.quiet { color: var(--quiet); }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { left: 16px; top: 8px; z-index: 2; background: var(--bg); padding: 8px; }
+.top { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 56px; padding: 0 40px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.top nav { display: flex; gap: 28px; font-size: 14px; line-height: 20px; }
+.top nav a { padding: 18px 0; text-decoration: none; }
+.top nav a[aria-current] { font-weight: 650; padding-bottom: 15px; border-bottom: 3px solid var(--ink); }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 32px; padding: 24px 40px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 13px; line-height: 20px; }
+footer a + a { margin-left: 16px; }
+.button { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border: 1px solid var(--edge); font-size: 14px; font-weight: 650; text-decoration: none; }
+.button:hover { background: var(--soft); border-color: var(--ink); color: var(--ink); }
+.button.main { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.button.main:hover { background: var(--quiet); border-color: var(--quiet); color: var(--bg); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.copy { display: flex; align-items: flex-start; background: var(--soft); }
+.copy pre { flex: 1; }
+.copy button { flex: none; min-width: 72px; height: 32px; margin: 6px; padding: 0 12px; background: var(--bg); color: var(--ink); border: 1px solid var(--edge); font: 650 13px/20px Archivo, sans-serif; cursor: pointer; }
+.copy button:hover { background: var(--soft); border-color: var(--ink); }
+.shot { border: 1px solid var(--line); }
+.shot a { display: block; }
+.shot img { width: 100%; }
+figcaption { padding: 8px 12px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 13px; line-height: 20px; }
+.you::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; background: var(--signal); }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+th, td { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+thead th { border-bottom-color: var(--ink); color: var(--quiet); font-size: 13px; font-weight: 400; }
+tbody th { font-weight: 650; white-space: nowrap; }
+
+/* The first page. Its title is larger than one of the Studio, because it has no work next to it. */
+.index main { max-width: 1240px; margin: 0 auto; padding: 0 40px; }
+.index section { padding: 56px 0; border-top: 1px solid var(--line); }
+.index section > h2 { margin-bottom: 24px; }
+.hero { display: grid; gap: 40px; padding: 56px 0; }
+.hero .words { display: grid; grid-template-columns: 7fr 5fr; gap: 24px 56px; align-items: end; }
+.hero h1 { font-size: clamp(32px, 4.6vw, 52px); line-height: 1.08; }
+.hero .side { display: grid; gap: 20px; }
+.pair { display: grid; grid-template-columns: 5fr 7fr; gap: 24px 56px; align-items: start; }
+.agreed { background: var(--agreed); color: var(--agreed-ink); padding: 24px; }
+.agreed p, .agreed li { margin-top: 12px; }
+.agreed ul { padding: 0; list-style: none; }
+.agreed li { padding-top: 12px; border-top: 1px solid var(--agreed-line); }
+.agreed .quiet { color: var(--agreed-quiet); }
+.stack > * + * { margin-top: 16px; }
+
+/* Tutorial and documentation: the sidebar of the Studio, and one column to read. */
+.with-side { display: grid; grid-template-columns: 264px minmax(0, 1fr); }
+.side-nav { position: sticky; top: 56px; align-self: start; height: calc(100vh - 56px); overflow-y: auto; padding: 16px 8px; background: var(--soft); border-right: 1px solid var(--line); }
+.side-nav ol, .small-nav ol { margin: 0; padding: 0; list-style: none; }
+.side-nav a, .small-nav a { display: flex; align-items: center; min-height: 36px; padding: 6px 16px; font-size: 14px; line-height: 20px; text-decoration: none; }
+.side-nav a:hover, .small-nav a:hover { color: var(--ink); text-decoration: underline; }
+.small-nav { display: none; border-bottom: 1px solid var(--line); background: var(--soft); }
+.small-nav summary { padding: 12px 16px; font-size: 14px; font-weight: 650; cursor: pointer; }
+.read { max-width: 960px; padding: 32px 40px 64px; }
+.read > * + * { margin-top: 16px; }
+.read > h1 + p { color: var(--quiet); max-width: 68ch; }
+.read > h2 { margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--ink); }
+.read > h3 { margin-top: 32px; }
+.read > p, .read > ul, .read > ol { max-width: 72ch; }
+.read ul, .read ol { padding-left: 20px; }
+.read li + li { margin-top: 8px; }
+.read li > pre, .read li > .copy { margin-top: 8px; }
+.read figure { margin-top: 24px; }
+
+@media (max-width: 860px) {
+  .with-side, .hero .words, .pair { grid-template-columns: minmax(0, 1fr); }
+  .side-nav { display: none; }
+  .small-nav { display: block; }
+  .top, footer, .index main { padding-left: 16px; padding-right: 16px; }
+  .top nav { gap: 16px; }
+  .read { padding: 24px 16px 48px; }
+  .index section, .hero { padding: 40px 0; }
+}
+@media (max-width: 600px) {
+  .rows thead { position: absolute; left: -9999px; }
+  .rows tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .rows th, .rows td { display: block; padding: 2px 0; border: 0; }
+}
+@media (max-width: 400px) { .top nav { gap: 12px; font-size: 13px; } }
