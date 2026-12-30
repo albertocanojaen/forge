@@ -340,7 +340,7 @@ ${CHECKS}
 - Prefer one repo. Take several only when parts have other teams, other access or another language.
 - For several repos, write "product" in the place of "project", with a name and a list "repos", where each one has "name", "template" and "parts". Then each story has "repo" with the name of its repo. Agree with me on what the repos give each other, such as an API, and write it in the stories of both.
 - Do not write stories for what the template and its parts have already.
-- The agent that builds the stories cannot install packages and has no secret, so tests use no service from outside.
+- The agent that builds the stories has no secret, so tests use no service from outside. It can add a package that a story needs, and a person sees each new one before the merge. So do not make a restriction or a task of a person about that, unless I ask for it.
 ${RULES}
 - Do not create issues or repos. I do that with Forge after I have read the plan.
 `;

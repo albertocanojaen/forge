@@ -1,7 +1,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import { AGENT_SECRETS } from "../core/agent-run.js";
@@ -10,6 +10,8 @@ import { watchForCrash } from "../core/crash.js";
 import { olderTests } from "../core/criteria.js";
 import { cleanEnd, cleanMessage } from "../core/failure.js";
 import { findManager } from "../core/init.js";
+import { isPackageFile, lockCommand, type NewPackage, newPackages } from "../core/new-packages.js";
+import type { PackageFacts } from "../core/packages.js";
 import { type Tools, toolsSchema } from "../core/run-record.js";
 import {
   SCREENSHOT_LIMITS,
@@ -97,6 +99,7 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
 
   let app: Config["app"];
   let isOlder: ReturnType<typeof olderTests>;
+  let packages: NewPackage[];
   try {
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" });
     if (head.trim() !== commit) {
@@ -108,6 +111,8 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
       (options.before ?? (() => linesWithIds(base)))(),
       linesWithIds(checkout, commit),
     );
+    // In another place there is no whole checkout of the base, so everything would look new.
+    packages = options.before ? [] : newPackages(packagesIn(base), packagesIn(checkout));
   } catch (error) {
     log(`Error: ${messageOf(error)}`);
     return 1;
@@ -189,10 +194,14 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     // The clock of the file system is a few milliseconds behind, so leave a gap around this moment.
     since = Date.now() + 10;
     await wait(30);
-    const { ok, crashed } = await run(app.test, "test", timeoutMs);
-    return !ok && crashed ? problem("crashed") : collect(ok, since, expected);
+    const { ok, crashed, output } = await run(app.test, "test", timeoutMs);
+    if (!ok && crashed) return problem("crashed");
+    const found = collect(ok, since, expected);
+    const message = !ok && "problem" in found && cleanEnd(output, environment);
+    return message ? { ...found, message } : found;
   };
-  if ((await run(app.install, "install", limits.installMs)).ok) {
+  const installed = await run(app.install, "install", limits.installMs);
+  if (installed.ok) {
     const end = Date.now() + limits.testMs;
     results = await test(limits.testMs);
     const left = end - Date.now();
@@ -203,11 +212,16 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     }
     for (const command of app.checks) checks.push(await check(command, end));
   } else {
-    results = problem("install_failed");
+    // An old lockfile says only that it is old. Why it could not be updated helps the agent more.
+    const lock = packages.length > 0 ? lockCommand(app.install) : undefined;
+    const locked = lock ? await run(lock, "install", limits.installMs) : installed;
+    const message = cleanEnd((locked.ok ? installed : locked).output, environment);
+    results = { ...problem("install_failed"), ...(message && { message }) };
   }
   const all = () =>
     JSON.stringify({
       ...{ ...results, ...(checks.length > 0 && { checks }) },
+      ...(packages.length > 0 && { packages }),
       ...(tools && { tools }),
     });
   let text = all();
@@ -253,6 +267,24 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
   }
   if (!screenshots.complete) log("Forge could not look at all files, so some may be missing here.");
   return 0;
+}
+
+/** The packages of a checkout, as git lists them. Without git there are none. */
+export function packagesIn(folder: string): PackageFacts[] {
+  const { status, stdout } = spawnSync("git", ["ls-files", "-z"], {
+    ...{ cwd: folder, encoding: "utf8", maxBuffer: 200_000_000 },
+  });
+  if (status !== 0) return [];
+  return stdout
+    .split("\0")
+    .filter((path) => isPackageFile(path) && path.endsWith(".json"))
+    .flatMap((path) => {
+      const file = join(folder, path);
+      // A link could lead out of the checkout.
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [];
+      const packageJson = readFileSync(file, "utf8");
+      return [{ folder: path === "package.json" ? "" : dirname(path), packageJson }];
+    });
 }
 
 /** All lines with an id such as "AC1", in the files of a folder or of one of its commits. */
@@ -331,13 +363,13 @@ export function toolsHere(base: string, env: NodeJS.ProcessEnv): Tools {
 }
 
 /** Without the files that steer the later steps of the job. */
-function commandEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function commandEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const hidden = /^(ACTIONS_|FORGE_|GITHUB_(ENV|OUTPUT|PATH|STATE|STEP_SUMMARY)$)/;
   return Object.fromEntries(Object.entries(environment).filter(([name]) => !hidden.test(name)));
 }
 
 /** Runs a command of the base commit's `forge.yml` in a shell, and stops all that it leaves. */
-function runCommand(
+export function runCommand(
   command: string,
   cwd: string,
   env: NodeJS.ProcessEnv,

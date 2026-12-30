@@ -21,6 +21,7 @@ import { askInTerminal, init, packedCommit } from "./init.js";
 import { local } from "./local/command.js";
 import { replayStories } from "./replay.js";
 import { judgeJob } from "./report/judge-job.js";
+import { packagesJob } from "./report/packages-job.js";
 import { toolsHere, verifyJob } from "./report/verify-job.js";
 import { ghToken } from "./server/login.js";
 import { configFile, createRepoList, dataFolder } from "./server/repo-list.js";
@@ -131,6 +132,8 @@ if (isHelp(command) || (command !== "harness" && isHelp(args[0]))) {
   process.exitCode = await gateJob(process.env, log);
 } else if (command === "implement") {
   process.exitCode = await implementJob({ environment: process.env, folder: process.cwd(), log });
+} else if (command === "packages") {
+  process.exitCode = await packagesJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "publish") {
   process.exitCode = await publishJob({ environment: process.env, folder: process.cwd(), log });
 } else if (command === "verify") {
