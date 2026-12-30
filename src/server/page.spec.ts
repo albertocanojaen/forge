@@ -55,6 +55,8 @@ let github: {
   spent?: { at: string; usd: number };
   /** The stories that Insights counts, by the days that it asks for. */
   past?: (days: number) => ReturnType<typeof pastStory>[];
+  /** The text of the story that has no run yet. */
+  waiting?: string;
   /** With this, one more story waits for issue 29. */
   blockers?: { open?: string[]; closed?: string[] };
   writes: string[];
@@ -165,7 +167,12 @@ const answer: typeof fetch = async (address, init) => {
   if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
     if (method === "PATCH") Object.assign(github, { patched: JSON.parse(String(init?.body)) });
-    return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
+    return Response.json({
+      state: "open",
+      title: WAITING.title,
+      body: github.waiting ?? WAITING.body,
+      labels: [],
+    });
   }
   if (path.includes("/issues?milestone=")) return Response.json(strangers);
   if (path.includes("/collaborators/")) {
@@ -292,7 +299,7 @@ const answer: typeof fetch = async (address, init) => {
     after.body = "## Acceptance criteria\n\n- AC1: x\n\n## Blocked by\n\n- #29\n";
     const nodes = [
       ...(github.blockers ? [after] : []),
-      WAITING,
+      { ...WAITING, body: github.waiting ?? WAITING.body },
       { ...WAITING, number: 4, title: "Only an idea", body: "Later" },
     ];
     return Response.json({
@@ -1225,6 +1232,35 @@ test("AC1 AC2 of #243 shows what ForgeDev suggests, and lets a person change it"
   await page.getByRole("button", { name: "Start 1 run" }).click();
   await expect(page.getByRole("status")).toContainText("1 run started");
   // The kind, the choice and the start, in this order.
+  const writes = ["labels", "comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`);
+  expect(github.writes).toEqual(writes);
+});
+
+test("AC4 of #253 says that a story is a trial, and lets a person take the usual setup", async ({
+  page,
+}) => {
+  withShop();
+  github.running = false;
+  github.past = () => [];
+  shop = fakeRepo({
+    ...FORGE_FILES,
+    "forge.yml": "agent: { max_usd: 2 }\nforgedev: { trials: true }\n",
+  });
+  const criteria = [1, 2, 3, 4, 5].map((n) => `- AC${n}: It shows.`).join("\n");
+  github.waiting = `## Acceptance criteria\n\n${criteria}`;
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: "Read and start" }).click();
+  await page.getByLabel("What kind of work is it?").selectOption("Something new");
+  const trial = page.getByLabel(/^Trial of a cheaper setup: Claude Haiku 5.5, medium effort/);
+  await expect(trial).toBeChecked();
+  await expect(page.getByText("This can cost up to about $1.00")).toBeVisible();
+  const usual = page.getByLabel(/ForgeDev suggests Claude Sonnet 5.6/);
+  await usual.check();
+  await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
+  await trial.check();
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
   const writes = ["labels", "comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`);
   expect(github.writes).toEqual(writes);
 });

@@ -110,8 +110,8 @@ const setupSchema = z.strictObject({
 export const startSetupSchema = z.strictObject({
   agent: agentSchema,
   later_rounds: setupSchema.optional(),
-  /** "person" when it is not exactly what ForgeDev suggested. */
-  by: z.enum(["forgedev", "person"]),
+  /** "person" when it is not exactly what ForgeDev suggested. "trial" when it learns from it. */
+  by: z.enum(["forgedev", "person", "trial"]),
 });
 export type StartSetup = z.infer<typeof startSetupSchema>;
 
@@ -146,6 +146,13 @@ const fileSchema = z.strictObject({
     .default(false),
   /** A stronger model or effort for the rounds after the first one, which start only when needed. */
   later_rounds: setupSchema.optional(),
+  /** What ForgeDev may do without a question. It is all off without this part. */
+  forgedev: z
+    .strictObject({
+      /** At most 1 of 10 safe stories starts with a cheaper setup, so that ForgeDev learns. */
+      trials: z.boolean().default(false),
+    })
+    .optional(),
   /** What always holds in this project. A change that breaks one is not published. */
   restrictions: restrictionsSchema.default([]),
 });

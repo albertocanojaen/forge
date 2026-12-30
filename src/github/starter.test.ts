@@ -394,3 +394,74 @@ it("AC1 of #244 puts the kind that a person picked on the issue, so that it coun
   expect(issues[1].labels).toEqual(["documentation", "forge:ready"]);
   expect(issues[2].labels).toEqual(["bug", "forge:ready"]);
 });
+
+const TRIALS = {
+  ...TAKES,
+  "forge.yml": "agent: { max_usd: 3 }\nforgedev: { trials: true }\n",
+};
+const large = (label = "feature") => {
+  const criteria = [1, 2, 3, 4, 5].map((n) => `- AC${n}: x`).join("\n");
+  return story("Show it", [label], `## Acceptance criteria\n\n${criteria}`);
+};
+const choiceIn = (comment = "") => /"by":"(\w+)"/.exec(comment)?.[1];
+
+it("AC1 of #253 a start without a person can be a trial, and the next one is as usual", async () => {
+  const issues = { 1: large("refactor"), 2: large(), 3: large("bug") };
+  const { start, starter, group, comments, calls } = setUp(issues, { files: TRIALS });
+  const { requests } = await start(1, 2, 3);
+  const alone = requests.map((one) => ({ ...one, alone: true }));
+  const results = await starter.start(alone, () => ({ ...group, parallel: 9 }));
+  expect(results.map(({ error }) => error)).toEqual([undefined, undefined, undefined]);
+  // The first story is not safe, and right after a start nobody can say what the last one was.
+  expect(comments).toEqual([]);
+  expect(calls).toHaveLength(3);
+
+  const other = setUp({ 2: large(), 3: large("bug") }, { files: TRIALS });
+  const two = (await other.start(2, 3)).requests.map((one) => ({ ...one, alone: true }));
+  await other.starter.start(two, () => group);
+  expect(other.comments.map(choiceIn)).toEqual(["trial"]);
+  expect(other.comments[0]).toContain("It is a trial of a cheaper setup");
+  expect(other.calls).toEqual([
+    ...["POST issues/2/comments", "POST issues/2/labels", "POST issues/3/labels"],
+  ]);
+});
+
+it("AC4 of #253 offers one trial, and starts exactly what the person saw", async () => {
+  const { start, starter, group, comments, calls } = setUp(
+    { 1: large(), 2: large("bug") },
+    { files: TRIALS },
+  );
+  const [repo] = (await starter.backlog(group)).repos;
+  const [one, two] = (repo?.issues ?? []).map(({ suggestions }) => suggestions);
+  const trial = one?.byKind.feature?.trial;
+  expect(trial).toMatchObject({ setup: { agent: { model: "claude-haiku-5-5" } } });
+  expect(one?.byKind.feature?.level).toBe("file");
+  expect(two?.byKind.bug?.trial).toBeUndefined();
+  const { requests } = await start(1, 2);
+  const [first, second] = requests;
+  if (!first || !second || !trial) throw new Error("There is no trial.");
+  // The usual one is the one of the file, so it needs no comment.
+  await starter.start([{ ...second }], () => group);
+  expect(comments).toEqual([]);
+  const wanted = { ...first, setup: trial.setup, trial: true };
+  const [refused] = await starter.start([wanted], () => group);
+  expect(refused?.error).toContain("cannot be a trial any more");
+  expect(calls).toEqual(["POST issues/2/labels"]);
+
+  const other = setUp({ 1: large() }, { files: TRIALS });
+  await other.starter.start([wanted], () => group);
+  expect(other.comments.map(choiceIn)).toEqual(["trial"]);
+});
+
+it("AC5 of #253 nothing is a trial without the line in forge.yml", async () => {
+  const { start, starter, group, comments, reads } = setUp({ 1: large() }, { files: TAKES });
+  const { requests } = await start(1);
+  const before = reads.length;
+  await starter.start(
+    requests.map((one) => ({ ...one, alone: true })),
+    () => group,
+  );
+  expect([comments, reads.length]).toEqual([[], before]);
+  const [repo] = (await starter.backlog(group)).repos;
+  expect(JSON.stringify(repo)).not.toContain('"trial"');
+});

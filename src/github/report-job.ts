@@ -252,6 +252,7 @@ async function postProof(
       },
     }),
     review,
+    ...(workItem.setup?.by === "trial" && { trial: workItem.setup.agent }),
     short: environment.FORGE_SHORT === "true",
     costs: mergeCosts([...earlier.flatMap(readCosts), cost]),
     records: mergeRecords([...earlier.flatMap(readRecords), ...records]),

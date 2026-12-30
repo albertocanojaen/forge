@@ -27,8 +27,11 @@ const SKEW_MS = 60_000;
 /** The comment that a person writes, through `forge ui`, right before the label. */
 export function writeStartSetup(setup: StartSetup): string {
   const { by, agent, later_rounds } = startSetupSchema.parse(setup);
-  const who =
-    by === "forgedev" ? "ForgeDev suggested it, and a person accepted it." : "A person chose it.";
+  const who = {
+    forgedev: "ForgeDev suggested it, and a person accepted it.",
+    person: "A person chose it.",
+    trial: "It is a trial of a cheaper setup, so that ForgeDev learns from it.",
+  }[by];
   const shown = stringify({ agent, ...(later_rounds && { later_rounds }) }, { lineWidth: 0 });
   // Without ">" no value can end the comment that nobody sees.
   const data = JSON.stringify({ agent, later_rounds, by }).replaceAll(">", "\\u003e");

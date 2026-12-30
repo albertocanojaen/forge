@@ -1,9 +1,11 @@
 import { AGENT_GUIDE, type AgentGuide, MODELS_CHECKED } from "../core/agent-guide.js";
 import type { Config, Runtime, StartSetup } from "../core/config.js";
 import { type Try, triesOf } from "../core/experience.js";
+import type { PastStory } from "../core/history.js";
 import { KINDS, type Kind } from "../core/kind.js";
 import { type Choice, chooseSetup } from "../core/route.js";
 import { withSetupOf } from "../core/start-setup.js";
+import { type TrialInput, trialOf } from "../core/trial.js";
 import type { WorkItem } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import type { ForgeSource } from "./checks.js";
@@ -14,7 +16,11 @@ import { readText } from "./repo-files.js";
 export type RunLimit =
   { usd: number } | { credits: number } | { steps: number } | { tokens: number };
 
-export type Suggestion = Choice & { limit: RunLimit };
+export type Suggestion = Choice & {
+  limit: RunLimit;
+  /** A cheaper setup that ForgeDev wants to learn from. A person can still take the usual one. */
+  trial?: (Choice & { limit: RunLimit }) | undefined;
+};
 /** For the kind of a story. When nothing says the kind, there is one for each, and a person picks. */
 export type Suggestions = { kind: Kind; byKind: Partial<Record<Kind, Suggestion>> };
 
@@ -34,10 +40,23 @@ export function repoSetup({ agent, later_rounds }: Config, takesChoice: boolean)
   return { file, takesChoice, modelsChecked: MODELS_CHECKED, models, efforts };
 }
 
-export function suggest(story: WorkItem, kind: Kind, config: Config, tries: Try[]): Suggestions {
+export function suggest(
+  story: WorkItem,
+  kind: Kind,
+  config: Config,
+  tries: Try[],
+  /** Without it, no story is a trial. */
+  now?: Pick<TrialInput, "past" | "budget">,
+): Suggestions {
+  const withLimit = (choice: Choice) => ({
+    ...choice,
+    limit: limitOf(withSetupOf(config, { ...choice.setup, by: "forgedev" })),
+  });
   const one = (each: Kind): Suggestion => {
-    const choice = chooseSetup({ ...story, kind: each }, config, tries);
-    return { ...choice, limit: limitOf(withSetupOf(config, { ...choice.setup, by: "forgedev" })) };
+    const routed = { ...story, kind: each };
+    const choice = chooseSetup(routed, config, tries);
+    const trial = now && trialOf({ ...now, story: routed, config, tries, usual: choice.setup });
+    return { ...withLimit(choice), ...(trial && { trial: withLimit(trial) }) };
   };
   const kinds: Kind[] = kind === "unknown" ? [kind, ...KINDS] : [kind];
   return { kind, byKind: Object.fromEntries(kinds.map((each) => [each, one(each)])) };
@@ -81,23 +100,26 @@ export function createVersions(api: Api) {
 const LEARN_MS = 90 * 24 * 60 * 60 * 1_000;
 const KEEP_MS = 10 * 60_000;
 
-/** How the finished stories of these repos went. The page asks often, so an answer is kept a while. */
+/** The stories of the last months. The page asks often, so an answer is kept a while. */
 export function createExperience(api: Api, now: () => number) {
-  const kept = new Map<string, { at: number; tries: Promise<Try[]> }>();
-  return (repos: string[]): Promise<Try[]> => {
-    const key = repos.join(" ").toLowerCase();
+  const kept = new Map<string, { at: number; stories: Promise<PastStory[] | undefined> }>();
+  /** Nothing when GitHub does not say it. Before a trial, only a new answer counts. */
+  function past(repo: string, isNew = false): Promise<PastStory[] | undefined> {
+    const key = repo.toLowerCase();
     const before = kept.get(key);
-    if (before && now() - before.at < KEEP_MS) return before.tries;
-    const since = new Date(now() - LEARN_MS);
-    const read = (repo: string) =>
-      readHistory(api, repo, since).then(
-        ({ stories }) => stories,
-        // The fixed rules need no history, so a problem with it stops nothing.
-        () => [],
-      );
-    const tries = Promise.all(repos.map(read)).then((all) => triesOf(all.flat()));
-    kept.set(key, { at: now(), tries });
-    return tries;
+    if (!isNew && before && now() - before.at < KEEP_MS) return before.stories;
+    const stories = readHistory(api, repo, new Date(now() - LEARN_MS)).then(
+      ({ stories }) => stories,
+      () => undefined,
+    );
+    kept.set(key, { at: now(), stories });
+    return stories;
+  }
+  return {
+    past,
+    /** How the finished ones went. The fixed rules need none, so a problem here stops nothing. */
+    tries: async (repos: string[]): Promise<Try[]> =>
+      triesOf((await Promise.all(repos.map((repo) => past(repo)))).flatMap((all) => all ?? [])),
   };
 }
 

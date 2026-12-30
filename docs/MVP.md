@@ -96,7 +96,7 @@ type WorkItem = {
   readFirst: string;                           // "" when the issue has no such section
   outOfScope: string;                          // "" when the issue has no such section
   baseSha: string;                             // the commit that every job works from
-  setup?: { agent; later_rounds?; by: "forgedev" | "person" };  // chosen for this run, never from the issue
+  setup?: { agent; later_rounds?; by: "forgedev" | "person" | "trial" };  // chosen for this run, never from the issue
 };
 
 type AgentRun = {
@@ -206,6 +206,7 @@ guardrails:
   protected_paths: []             # added to the built-in list
 review: false                     # true, or a model and effort: a second agent judges each criterion; costs money too
 # later_rounds: { model: …, effort: … }   # a stronger setup for the rounds after the first one
+# forgedev: { trials: true }   # at most 1 of 10 safe stories starts cheaper, so that ForgeDev learns
 restrictions: []                  # what always holds; see "Restrictions"
 ```
 
@@ -298,6 +299,8 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 ### Work through the backlog
 
 Before a story starts, the backlog shows the setup that ForgeDev suggests, with one reason and the largest cost, next to the one of `forge.yml`. ForgeDev uses fixed rules and no model. After 10 finished stories of a kind with the cheaper setup and 10 with the one of `forge.yml`, in the last 90 days and in the repos of the group, it compares them: the cheaper one wins when it solved as many in the first round for less. When the last 3 with the cheaper setup all needed another round, it goes back. A sensitive story never gets the cheapest model. `forge replay OWNER/REPO` replays the finished stories without a run. It uses only what was known when each one started, and counts a cost only where the choice is what really ran. When nothing says what kind of work the story is, the page asks and puts a label on the issue. A person can take the suggestion, the setup of `forge.yml`, or another model with the same limits. This needs a workflow with a Forge that can read the choice.
+
+With `forgedev: { trials: true }` in the `forge.yml` of the base branch, ForgeDev also tries the cheaper setup on stories that would not get it, because it learns nothing without results. At most 1 of 10 safe stories in a row is a trial. Work on payments, access, migrations, protected paths, performance and refactorings is never one, and there are none when less than a fifth of the budget of the month is left. The backlog says it before the start, and a person can take the usual setup. Stories that start by themselves can be one too, but not those that start with a label on GitHub. The proof says it, and later rounds have the usual setup.
 
 Insights gives advice on the models of `forge.yml`, and each card can open a pull request that changes only that setting. A setup is cheaper when 10 finished stories of a kind started with it and 10 with the one of `forge.yml` in the last 90 days, it solved as many in the first round, and a merged story cost less. When it is worse for another kind, there is no card. A model is not used when no run named it in the last 30 days, at least 5 finished stories started with another one, and `forge.yml` did not change in that time. A model is old when Forge knows a higher version of the same name. The list of models has the day on which a person checked it, `MODELS_CHECKED` in `src/core/agent-guide.ts`. After 60 days, Insights says so. A model that is not in the list still counts with its real cost, and gets no advice.
 

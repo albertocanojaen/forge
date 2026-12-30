@@ -491,6 +491,31 @@ it("AC2 of #243 works with the setup that a person chose, and the agent does not
   expect(seen.prompt).not.toMatch(/claude-|forgedev/);
 });
 
+it.each([
+  ["", "--model claude-sonnet-5-6 --"],
+  ["later_rounds: { model: big, effort: high }\n", "--model big --effort high "],
+])(
+  "AC2 of #253 a trial is only the first round, and the next one is as usual",
+  async (later, usual) => {
+    const agent = "agent: { max_usd: 2, max_turns: 50 }\n";
+    writeFileSync(inCheckout("forge.yml"), `${agent}forgedev: { trials: true }\n${later}`);
+    commit();
+    const cheap = { model: "claude-haiku-5-5", effort: "medium", max_usd: 1, max_turns: 7 };
+    const { agent: tried } = parseConfig(JSON.stringify({ agent: cheap }));
+    setup = { agent: tried, later_rounds: { model: "claude-sonnet-5-6" }, by: "trial" };
+    const first = await implement(`fs.writeFileSync("a.txt", "first\\n"); ${report()}`);
+    expect(first.seen.args.join(" ")).toContain("--model claude-haiku-5-5 --effort medium ");
+    mkdirSync(inRoot("before"));
+    writeFileSync(inRoot("before/changes.patch"), readFileSync(inRoot("changes.patch")));
+    git("reset", "--quiet", "--hard");
+    writeFileSync(inRoot("before/round.json"), JSON.stringify({ left: 0.5, findings: ["x"] }));
+    const { seen } = await implement(report(), undefined, { ROUND: "-2" });
+    expect(seen.args.join(" ")).toContain(usual);
+    expect(seen.args.join(" ")).toMatch(/--max-turns 50\b/);
+    expect(seen.args[seen.args.indexOf("--max-budget-usd") + 1]).toBe("0.5");
+  },
+);
+
 it("AC2 of #361 says when the packages of the repo changed, and only then", async () => {
   await implement(`fs.writeFileSync("a.txt", "x"); ${report()}`);
   expect(existsSync(inRoot("packages.json"))).toBe(false);

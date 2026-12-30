@@ -227,16 +227,16 @@ async function watchForever(
     log,
   });
   const data = dataFolder(environment);
+  const spent: SpentHere = (repos, since) => spentHere(openJournal({ data }).runs(), repos, since);
   const starter = createStarter({
-    api,
+    ...{ api, spent },
     here: (repos) => countHere(openJournal({ data }), repos),
   });
-  const spent: SpentHere = (repos, since) => spentHere(openJournal({ data }).runs(), repos, since);
   const startNext = createAutopilot({
     settings: list.autopilots,
     decide: (settings) => decide(api, settings, Date.now(), list.groupOf(settings.repo), spent),
     start: async (repo, { number, digest }) =>
-      (await starter.start([{ repo, number, digest }], list.groupOf))[0],
+      (await starter.start([{ repo, number, digest, alone: true }], list.groupOf))[0],
     stop: (repo) => list.setAutopilot(repo, (old) => old && { ...old, stopped: true }),
     log,
   });

@@ -87,8 +87,8 @@ export function BacklogView({ path, budget, stories }: Props) {
         const { repo, number, digest } = one;
         const here = places[keyOf(one)]?.plan?.digest;
         if (here) return { repo, number, digest, here };
-        const { kind, setup } = startFor(one);
-        return { repo, number, digest, kind, setup };
+        const { kind, setup, trial } = startFor(one);
+        return { repo, number, digest, kind, setup, trial };
       });
       const answer = await call<{ results: StartResult[] }>("start", "POST", { stories: wanted });
       setResults(answer.results);

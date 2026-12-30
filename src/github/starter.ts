@@ -8,9 +8,11 @@ import { READY_LABEL } from "../core/gate.js";
 import { INIT_PATHS } from "../core/init.js";
 import { KIND_LABELS, type Kind, kindOf } from "../core/kind.js";
 import { setupProblem, writeStartSetup } from "../core/start-setup.js";
+import { trialOf } from "../core/trial.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import { openBlockers } from "./blockers.js";
+import { readBudget, type SpentHere } from "./budget.js";
 import { type ForgeSource, forgeSource } from "./checks.js";
 import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
@@ -72,6 +74,10 @@ export type StartRequest = {
   setup?: ChosenSetup | undefined;
   /** What a person says when the issue does not. */
   kind?: Kind | undefined;
+  /** `setup` is the trial that the person saw. */
+  trial?: boolean | undefined;
+  /** No person looks at this start, so it can be a trial without a question. */
+  alone?: boolean | undefined;
 };
 export type StartResult = { repo: string; number: number; error?: string };
 
@@ -121,11 +127,30 @@ export function createStarter(input: {
   now?: () => number;
   /** How many stories of these repos run on this computer. They take the same places. */
   here?: (repos: string[]) => number;
+  /** What the runs on this computer cost, for the budget of a workspace. */
+  spent?: SpentHere;
 }) {
-  const { api, now = Date.now, here = () => 0 } = input;
+  const { api, now = Date.now, here = () => 0, spent } = input;
   const started = new Map<string, number>();
   const takesChoice = createVersions(api);
   const experience = createExperience(api, now);
+  /** What decides about a trial. Without a clear answer of GitHub, there is none. */
+  async function trialsNow(repo: string, config: Config, group: Group, isNew = false) {
+    if (!config.forgedev?.trials) return undefined;
+    try {
+      const [past, budget] = await Promise.all([
+        experience.past(repo, isNew),
+        readBudget(api, group, now(), spent),
+      ]);
+      // GitHub does not show yet what this process started right now.
+      const isStarting = [...started].some(
+        ([key, at]) => key.startsWith(`${repo.toLowerCase()}#`) && now() - at <= REMEMBER_MS,
+      );
+      return isStarting ? undefined : { past, budget };
+    } catch {
+      return undefined;
+    }
+  }
   const keyOf = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`;
 
   /** The stories that a run works on, or will. Rejects when GitHub does not say it for a repo. */
@@ -143,7 +168,7 @@ export function createStarter(input: {
     return new Set([...found.flat(), ...own]);
   }
 
-  async function readRepo(repo: string, repos: string[]): Promise<RepoBacklog> {
+  async function readRepo(repo: string, group: Group): Promise<RepoBacklog> {
     try {
       const [owner, name] = repo.split("/");
       const [answer, setup, tries] = await Promise.all([
@@ -152,7 +177,7 @@ export function createStarter(input: {
           async ({ config, forge }) => ({ config, takes: await takesChoice(forge) }),
           (error) => ({ error: explain(error) }),
         ),
-        experience(repos),
+        experience.tries(group.repos),
       ]);
       const issues = answer.data?.repository?.issues.nodes;
       if (!issues)
@@ -163,6 +188,9 @@ export function createStarter(input: {
         issues.map(({ body }) => body),
       );
       const config = "config" in setup ? setup.config : undefined;
+      const canChoose = "config" in setup && setup.takes;
+      // Only one story can be the next trial, so only the first one that fits gets the offer.
+      let trials = config && canChoose ? await trialsNow(repo, config, group) : undefined;
       return {
         repo,
         ...("config" in setup
@@ -179,8 +207,17 @@ export function createStarter(input: {
           const judged = judge(title, body);
           const suggestions =
             config && !judged.problem
-              ? suggest(workItemOf(title, body), kindOf({ title, labels }), config, tries)
+              ? suggest(
+                  workItemOf(title, body),
+                  kindOf({ title, labels }),
+                  config,
+                  tries,
+                  stopped || waitsFor.length > 0 ? undefined : trials,
+                )
               : undefined;
+          if (Object.values(suggestions?.byKind ?? {}).some(({ trial }) => trial)) {
+            trials = undefined;
+          }
           return [
             { number, title, url, text: body, digest, stopped, waitsFor, suggestions, ...judged },
           ];
@@ -220,7 +257,10 @@ export function createStarter(input: {
         `It waits for ${waitsFor.join(", ")}. Finish that first, or correct "Blocked by" in the issue.`,
       );
     }
-    const comment = commentFor(request, issue, config, await experience(group.repos));
+    const tries = await experience.tries(group.repos);
+    const isWanted = request.trial || (request.alone && (await takesChoice(forge)));
+    const trials = isWanted ? await trialsNow(repo, config, group, true) : undefined;
+    const comment = commentFor(request, issue, config, tries, trials);
     if (comment && !(await takesChoice(forge))) {
       throw new ExplainedError(
         "This repo uses a Forge that takes no setup from here. Update the commit in its workflow, or start with the setup of `forge.yml`.",
@@ -256,7 +296,7 @@ export function createStarter(input: {
     working,
     async backlog(group: Group): Promise<Backlog> {
       const [repos, busy] = await Promise.all([
-        Promise.all(group.repos.map((repo) => readRepo(repo, group.repos))),
+        Promise.all(group.repos.map((repo) => readRepo(repo, group))),
         // A repo with a problem already says so in its own part.
         working(group.repos).catch(() => new Set()),
       ]);
@@ -301,20 +341,31 @@ const workItemOf = (title: string, body: string) =>
 const kindIn = ({ title, labels }: z.infer<typeof issueSchema>) =>
   kindOf({ title, labels: labels.map(({ name }) => name) });
 
-/** What tells the gate the setup of a person, or `undefined` when it is the one of the file. */
+/** What tells the gate the setup of a run, or `undefined` when it is the one of the file. */
 function commentFor(
-  { setup, kind: said = "unknown" }: StartRequest,
+  { setup, kind: said = "unknown", trial: isTrial, alone }: StartRequest,
   issue: z.infer<typeof issueSchema>,
   config: Config,
   tries: Try[],
+  trials: Awaited<Parameters<typeof suggest>[4]>,
 ): string | undefined {
-  if (!setup || isDeepStrictEqual(setup, repoSetup(config, true).file)) return undefined;
+  const file = repoSetup(config, true).file;
+  const item = workItemOf(issue.title, issue.body ?? "");
   const named = kindIn(issue);
   const kind = named === "unknown" ? said : named;
-  const suggested = suggest(workItemOf(issue.title, issue.body ?? ""), kind, config, tries).byKind[
-    kind
-  ];
-  const by = isDeepStrictEqual(setup, suggested?.setup) ? "forgedev" : "person";
+  if (alone && !setup) {
+    const found =
+      trials && trialOf({ ...trials, story: { ...item, kind }, config, tries, usual: file });
+    return found && writeStartSetup({ ...found.setup, by: "trial" });
+  }
+  if (!setup || isDeepStrictEqual(setup, file)) return undefined;
+  const suggested = suggest(item, kind, config, tries, trials).byKind[kind];
+  if (isTrial && !isDeepStrictEqual(setup, suggested?.trial?.setup)) {
+    throw new ExplainedError(
+      "This story cannot be a trial any more, for example because another one started. Read it again.",
+    );
+  }
+  const by = isTrial ? "trial" : isDeepStrictEqual(setup, suggested?.setup) ? "forgedev" : "person";
   const start = { ...setup, by } as const;
   const problem = setupProblem(start, config);
   if (problem) throw new ExplainedError(`The chosen setup is not allowed. ${problem}`);

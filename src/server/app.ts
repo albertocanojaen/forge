@@ -218,6 +218,8 @@ const startSchema = z.strictObject({
         digest,
         setup: startSetupSchema.omit({ by: true }).optional(),
         kind: z.enum(KINDS).optional(),
+        /** The page said that `setup` is a trial. */
+        trial: z.boolean().optional(),
         /** For this computer: what the person saw of the run. */
         here: digest.optional(),
       }),
@@ -329,7 +331,7 @@ export function createApp({
   log,
 }: AppOptions) {
   const app = new Hono();
-  const starter = createStarter({ api, here: local.working });
+  const starter = createStarter({ api, here: local.working, spent: local.spent });
   const stories = createStoryReader(api);
 
   const refuse = (c: Context, why: string) =>
