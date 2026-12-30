@@ -11,6 +11,7 @@ import { openBlockersHere } from "./blockers.js";
 import { createGitHubClient, tokenSchema } from "./client.js";
 import { writeEarlierWork } from "./earlier-work.js";
 import { createGit } from "./git.js";
+import { readTries } from "./suggest.js";
 
 const envSchema = z.object({
   GITHUB_API_URL: z.url(),
@@ -58,6 +59,7 @@ export async function gateJob(
     event,
     baseSha: data.GITHUB_SHA,
     defaultBranch: data.GITHUB_REF_NAME,
+    tries: () => readTries(api, data.GITHUB_REPOSITORY, Date.now()),
     github: {
       ...createGitHubClient({
         apiUrl: data.GITHUB_API_URL,

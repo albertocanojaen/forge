@@ -31,7 +31,9 @@ export function writeStartSetup(setup: StartSetup): string {
     forgedev: "ForgeDev suggested it, and a person accepted it.",
     person: "A person chose it.",
     trial: "It is a trial of a cheaper setup, so that ForgeDev learns from it.",
+    automatic: undefined,
   }[by];
+  if (!who) throw new StartSetupError("Only the gate chooses by itself, and it writes no comment.");
   const shown = stringify({ agent, ...(later_rounds && { later_rounds }) }, { lineWidth: 0 });
   // Without ">" no value can end the comment that nobody sees.
   const data = JSON.stringify({ agent, later_rounds, by }).replaceAll(">", "\\u003e");

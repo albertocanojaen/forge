@@ -1,8 +1,12 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { type Config, ConfigError, parseConfig, type Runtime, type StartSetup } from "./config.js";
+import type { Try } from "./experience.js";
+import { kindOf } from "./kind.js";
 import { messagesIn } from "./messages.js";
 import { type OpenPullRequest, openPullsProblem, workBranch } from "./open-pulls.js";
 import { budgetOf } from "./rounds.js";
+import { chooseSetup } from "./route.js";
 import {
   readStartSetup,
   type StartComment,
@@ -40,6 +44,11 @@ export type GateInput = {
   baseSha: string;
   defaultBranch: string;
   github: GateGitHub;
+  /**
+   * How the finished stories of the repo went, for a choice without a person. It rejects when nobody
+   * knows. Without it, a run always has the setup of `forge.yml` or of a person.
+   */
+  tries?: () => Promise<Try[]>;
   /** For a person who starts a run without a label: how to try again. */
   again?: string;
 };
@@ -72,6 +81,7 @@ const labelEventSchema = z.object({
     number: z.int().positive(),
     title: z.string(),
     body: z.string().nullable(),
+    labels: z.array(z.object({ name: z.string() })).default([]),
     /** When the label was added. */
     updated_at: z.iso.datetime().optional(),
   }),
@@ -157,6 +167,12 @@ export async function runGate(input: GateInput): Promise<GateResult> {
     if (setup) workItem = { ...workItem, setup };
   }
 
+  if (!setup && input.tries && file.forgedev?.choice === "automatic") {
+    const chosen = await chooseAlone(workItem, issue, file, input.tries);
+    setup = chosen.setup;
+    workItem = { ...workItem, ...chosen };
+  }
+
   let waitsFor: string[];
   try {
     waitsFor = await github.openBlockers(issue.body ?? "");
@@ -185,6 +201,32 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   if (problem) return refuse(`Forge did not start. ${problem}`);
   const goOn = pulls.length > 0 && messagesIn(issue.body ?? "").length > 0;
   return { allowed: true, workItem, baseBranch, ...agentOf(withSetupOf(file, setup)), goOn };
+}
+
+/** What ForgeDev takes for a story when no person chose. A problem never stops the story. */
+async function chooseAlone(
+  workItem: WorkItem,
+  { title, labels }: z.infer<typeof labelEventSchema>["issue"],
+  file: Config,
+  tries: () => Promise<Try[]>,
+): Promise<Pick<WorkItem, "setup" | "decision">> {
+  const fallback = "ForgeDev could not choose a setup, so this run has the one of forge.yml.";
+  try {
+    const kind = kindOf({ title, labels: labels.map(({ name }) => name) });
+    const choice = chooseSetup({ ...workItem, kind }, file, await tries());
+    if (isDeepStrictEqual(choice.setup.agent, file.agent)) {
+      return { decision: `ForgeDev chose the setup of forge.yml. ${choice.reason}` };
+    }
+    const setup: StartSetup = { ...choice.setup, by: "automatic" };
+    if (setupProblem(setup, file)) {
+      return { decision: `${fallback} Its own choice was above the limits there.` };
+    }
+    const { model } = setup.agent;
+    const effort = "effort" in setup.agent ? ` with ${setup.agent.effort} effort` : "";
+    return { setup, decision: `ForgeDev chose ${model}${effort}. ${choice.reason}` };
+  } catch {
+    return { decision: `${fallback} It could not read how the finished stories went.` };
+  }
 }
 
 const agentOf = ({ agent, review, later_rounds }: Config) => ({

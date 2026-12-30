@@ -110,8 +110,11 @@ const setupSchema = z.strictObject({
 export const startSetupSchema = z.strictObject({
   agent: agentSchema,
   later_rounds: setupSchema.optional(),
-  /** "person" when it is not exactly what ForgeDev suggested. "trial" when it learns from it. */
-  by: z.enum(["forgedev", "person", "trial"]),
+  /**
+   * "person" when it is not exactly what ForgeDev suggested, "trial" when ForgeDev learns from it, and
+   * "automatic" when the gate chose it, because `forge.yml` says so.
+   */
+  by: z.enum(["forgedev", "person", "trial", "automatic"]),
 });
 export type StartSetup = z.infer<typeof startSetupSchema>;
 
@@ -149,6 +152,8 @@ const fileSchema = z.strictObject({
   /** What ForgeDev may do without a question. It is all off without this part. */
   forgedev: z
     .strictObject({
+      /** "me": a person takes the setup of each story. "automatic": without a choice, ForgeDev does. */
+      choice: z.enum(["me", "automatic"]).default("me"),
       /** At most 1 of 10 safe stories starts with a cheaper setup, so that ForgeDev learns. */
       trials: z.boolean().default(false),
     })

@@ -13,6 +13,11 @@ export const workItemSchema = z.strictObject({
   baseSha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
   /** What the person who started the run chose. Never from the issue. */
   setup: startSetupSchema.optional(),
+  /** What ForgeDev decided by itself and why, for the proof. It has no text of the story. */
+  decision: z
+    .string()
+    .regex(/^[\w .,:;'"()%$/-]{1,1000}$/)
+    .optional(),
 });
 
 export type WorkItem = z.infer<typeof workItemSchema>;

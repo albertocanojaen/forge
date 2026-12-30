@@ -41,6 +41,7 @@ import { readModelAdvice } from "../github/model-advice.js";
 import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
+import { readChoice } from "../github/replay.js";
 import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
 import {
   agentChoices,
@@ -152,6 +153,9 @@ const settingsSchema = z.strictObject({
       screenshots: z.string(),
       checks: z.array(z.string()),
     }),
+    forgedev: z
+      .strictObject({ choice: z.enum(["me", "automatic"]), trials: z.boolean() })
+      .optional(),
   }),
 });
 
@@ -640,6 +644,7 @@ export function createApp({
     return c.json({ text: `The release is open as #${number}.` });
   });
   app.get(`${repoPath}/settings`, async (c) => c.json(await readSettings(api, repoOf(c))));
+  app.get(`${repoPath}/choice`, async (c) => c.json(await readChoice(api, repoOf(c), Date.now())));
   app.post(`${repoPath}/settings`, async (c) =>
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );

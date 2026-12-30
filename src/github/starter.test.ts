@@ -465,3 +465,16 @@ it("AC5 of #253 nothing is a trial without the line in forge.yml", async () => {
   const [repo] = (await starter.backlog(group)).repos;
   expect(JSON.stringify(repo)).not.toContain('"trial"');
 });
+
+it("AC5 of #252 writes the setup of forge.yml down when a person takes it, so that the gate does not choose", async () => {
+  const files = { ...TAKES, "forge.yml": "forgedev: { choice: automatic }\n" };
+  const { start, starter, group, comments } = setUp({ 1: large(), 2: large() }, { files });
+  const { requests } = await start(1, 2);
+  const [first, second] = requests;
+  if (!first || !second) throw new Error("There is no story.");
+  await starter.start([first], () => group);
+  expect(comments.map(choiceIn)).toEqual(["person"]);
+  // Without a person, the gate chooses, and needs no comment for it.
+  await starter.start([{ ...second, alone: true }], () => group);
+  expect(comments).toHaveLength(1);
+});

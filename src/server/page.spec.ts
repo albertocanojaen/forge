@@ -1331,6 +1331,23 @@ test("AC2 of #70 checks the settings and opens a pull request", async ({ page })
     expect(text).toContain(part);
 });
 
+test("AC6 of #252 says that there is no verdict yet, and turns the choice on with a pull request", async ({
+  page,
+}) => {
+  withShop();
+  github.past = () => [];
+  shop = fakeRepo({ ...FORGE_FILES, "src/core/trial.ts": "x" });
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await expect(page.getByLabel(/^I choose/)).toBeChecked();
+  await expect(page.getByText("No verdict yet.")).toBeVisible();
+  await page.getByRole("radio", { name: /^Automatic ForgeDev chooses/ }).check();
+  await page.getByLabel(/Try a cheaper setup on at most 1 of 10/).check();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["choice: automatic", "trials: true"]) expect(text).toContain(part);
+});
+
 test("starts from a preset, and moves a slider from there", async ({ page }) => {
   withShop();
   await page.goto(`${url}#/w/o/shop/config/agent`);
