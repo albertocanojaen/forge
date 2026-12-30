@@ -73,6 +73,22 @@ describe.skipIf(!canRun)("the service", () => {
     expect(journal().runs()).toHaveLength(1);
   }, 30_000);
 
+  it("AC4 of #258 says that a run lost its process, and pays for no other one", async () => {
+    const id = await queued();
+    const { queue } = service({}, "throw new Error('No agent may start.');");
+    // Another start of the computer.
+    const owner = { boot: "before", pid: 1, started: "1" };
+    const old = openJournal({ data: project.data, now, owner, isAlive: () => true });
+    old.resume(id, { force: true }).enter("implementing");
+    await queue.round();
+    await queue.round();
+    const entry = journal().read(id);
+    expect(stateOfRun(id)).toBe("interrupted");
+    expect(entry?.reason).toContain("Forge stopped while the agent worked");
+    expect(entry?.execution.attempt).toBe(1);
+    expect(entry?.budget.whole).toBe(false);
+  }, 30_000);
+
   it.each<[string, Partial<AdmissionGitHub>, Grant[], RegExp]>([
     ["the grant is gone", {}, [], /^grant: You did not allow local runs for o\/r/],
     [

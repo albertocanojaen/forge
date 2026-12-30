@@ -237,3 +237,51 @@ describe("publishing from the page", () => {
     );
   });
 });
+
+describe("one run on the page", () => {
+  it("AC1 of #258 has its stages, its patch and its proof again after a restart", async () => {
+    const one = project.verified({ "a.txt": "a\n++b\n", "tests.cjs": null, "with space.txt": "x" });
+    const id = one.execution.run;
+    const { sha256 } = one.loaded.candidate.patch;
+    const detail = desk().detail("o/r", id);
+    expect(desk().detail("O/R", id)).toEqual({
+      ...detail,
+      steps: expect.any(Array),
+    });
+    expect(detail).toMatchObject({
+      ...{ run: id, issue: 9, attempt: 1, state: "verified", baseSha: project.baseSha },
+      can: { cancel: true, retry: false, publish: true },
+      patch: {
+        sha256,
+        changed: {
+          more: false,
+          files: [
+            { path: "a.txt", status: "added", added: 2, removed: 0 },
+            { path: "tests.cjs", status: "removed", added: 0, removed: 1 },
+            { path: "with space.txt", status: "added", added: 1 },
+          ],
+        },
+      },
+      proof: { criteria: [{ id: "AC1", status: "proven" }], missing: [], verdicts: [] },
+    });
+    expect(detail.patch?.changed.files[0]?.diff).toContain("+++b");
+    expect(detail.steps.map(({ name, state }) => [name, state])).toEqual([
+      ["Wait for the service", "done"],
+      ["Write the code", "done"],
+      ["Run the tests", "done"],
+    ]);
+    expect(JSON.stringify(detail)).not.toContain(project.root);
+    expect(() => desk().detail("o/s", id)).toThrow("has no run");
+    await desk().publish("o/r", id, { patch: sha256 });
+    const after = desk().detail("o/r", id);
+    expect(after).toMatchObject({ state: "published", pull: 40 });
+    expect(after.can).toEqual({ cancel: false, retry: false, publish: false });
+  });
+
+  it("AC3 of #258 shows no patch and no proof when somebody changed the files", () => {
+    const one = project.verified({ "a.txt": "a" });
+    writeFileSync(join(one.workspace.results, "changes.patch"), "another");
+    const detail = desk().detail("o/r", one.execution.run);
+    expect([detail.patch, detail.proof, detail.can.publish]).toEqual([undefined, undefined, false]);
+  });
+});

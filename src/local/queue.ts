@@ -4,7 +4,7 @@ import { ExplainedError } from "../core/failure.js";
 import type { Run } from "../daemon/run.js";
 import { textOf } from "../daemon/watch.js";
 import { type AdmissionGitHub, recheck } from "./admission.js";
-import { type Entry, type Lease, openJournal, StaleLease } from "./journal.js";
+import { type Entry, type Journal, type Lease, openJournal, StaleLease } from "./journal.js";
 import { localKey } from "./local-agent.js";
 import { type PreviewOptions, preview } from "./preview.js";
 import { proveCandidate } from "./proof.js";
@@ -94,40 +94,44 @@ export function createQueue(options: QueueOptions) {
     }
   }
 
+  /** Looks for work whose process is gone. The tests go on, and no model starts again. */
+  async function pickUp(journal: Journal): Promise<void> {
+    for (const { execution, reason = "" } of await reconcile({ run, journal })) {
+      say(execution.run, reason);
+    }
+    for (const { execution, request } of journal.runs()) {
+      if (request.by !== "service" || stateOf(execution) !== "candidate") continue;
+      if (journal.read(execution.run)?.reason?.startsWith("Forge stopped during") !== true) {
+        continue;
+      }
+      const lease = journal.resume(execution.run);
+      try {
+        const checks = await checkComputer({ run, data, environment, by: "service" });
+        requireAll(checks.filter(({ id }) => id !== "key"));
+        await prove(lease);
+      } catch (error) {
+        say(execution.run, textOf(error));
+      } finally {
+        lease.release();
+      }
+    }
+  }
+
   return {
     /** Once, when the service starts. It starts no agent. */
     async begin(): Promise<void> {
       const journal = openJournal({ data, now });
-      for (const { execution, reason = "" } of await reconcile({ run, journal })) {
-        say(execution.run, reason);
-      }
+      await pickUp(journal);
       for (const file of journal.quarantined) log(`A damaged record is in ${file}`);
       const removed = cleanUp({ data, journal, now: now() });
       if (removed.length > 0) log(`Deleted the files of old local runs: ${removed.join(", ")}`);
-      for (const { execution, request } of journal.runs()) {
-        if (request.by !== "service" || stateOf(execution) !== "candidate") continue;
-        if (journal.read(execution.run)?.reason?.startsWith("Forge stopped during") !== true)
-          continue;
-        const lease = journal.resume(execution.run);
-        try {
-          requireAll(
-            (await checkComputer({ run, data, environment, by: "service" })).filter(
-              ({ id }) => id !== "key",
-            ),
-          );
-          await prove(lease);
-        } catch (error) {
-          say(execution.run, textOf(error));
-        } finally {
-          lease.release();
-        }
-      }
     },
     /** Takes the oldest story that waits, when nothing else works here. It never rejects. */
     async round(): Promise<void> {
       let id = 0;
       try {
         const journal = openJournal({ data, now });
+        await pickUp(journal);
         const all = journal.runs();
         if (all.some((entry) => isWorking(entry) && journal.isAlive(entry))) return;
         const next = all.findLast(

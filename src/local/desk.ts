@@ -2,13 +2,16 @@ import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Runtime } from "../core/config.js";
 import { addCosts, type Cost, costText } from "../core/cost.js";
+import type { CriterionResult } from "../core/criteria.js";
 import type { Environment } from "../core/environment.js";
 import { type ExecutionState, stateOf } from "../core/execution.js";
 import { type Grant, grantFor, resolveMode } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
+import { localSteps, type RunStep } from "../core/run-steps.js";
 import { plain, type Run } from "../daemon/run.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
+import type { Changed } from "../github/session.js";
 import { readRun } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import { ghToken } from "../server/login.js";
@@ -20,11 +23,14 @@ import {
   createAdmissionGitHub,
 } from "./admission.js";
 import { loadCandidate } from "./candidate.js";
+import { changesOf } from "./changes.js";
 import { type Entry, openJournal, unfinished } from "./journal.js";
+import { localProof } from "./proof.js";
 import { type Publisher, publisherOf, publishRun, verifyInCi } from "./publish.js";
 import { type Check, checkComputer, requireAll, requireEnvironment } from "./readiness.js";
 import { readStory } from "./record.js";
 import { cancelRun, isBusy, reconcile, revoke } from "./recovery.js";
+import { asksReview } from "./review.js";
 import { keepCommit } from "./source.js";
 import { claimStory, limitOf, sameStory } from "./start.js";
 import { workspaceOf } from "./workspace.js";
@@ -60,6 +66,8 @@ export type LocalState = {
 
 /** A run of this computer, for the page. What an agent wrote is only in `reason`, as plain text. */
 export type LocalRun = {
+  /** The pull request that it opened. */
+  pull?: number | undefined;
   run: number;
   issue: number;
   /** Missing until the agent has the story. */
@@ -98,9 +106,34 @@ export type LocalPlan = {
 /** `normal` when the repo has no drafts, and the person has to say yes to a normal pull request. */
 export type Published = { pull: number; ci?: string; problem?: string } | { normal: true };
 
+/** All that the page says about one run. The patch and the proof come from files that Forge checks. */
+export type LocalDetail = LocalRun & {
+  steps: RunStep[];
+  baseSha: string;
+  /** What a person can do now. */
+  can: { cancel: boolean; retry: boolean; publish: boolean };
+  /** The SHA-256 of the patch, and what it changes. */
+  patch?: { sha256: string; changed: Changed } | undefined;
+  proof?:
+    | {
+        criteria: CriterionResult[];
+        /** What the tests ran with. */
+        fingerprint: string | undefined;
+        /** Why this is no complete proof. */
+        missing: string[];
+        /** What a second agent said, which can be wrong too. */
+        verdicts: { id: string; isAccepted: boolean; reason: string }[];
+      }
+    | undefined;
+  /** The run in CI that tests the published commit. */
+  ci?: string | undefined;
+};
+
 /** The digests of the text that a person read, and of the plan that they saw. */
 export type Seen = { text: string; plan: string };
 
+const isMissing = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "ENOENT";
 const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 function planOf({ workItem, baseBranch, config, textDigest }: Admitted, tools: Environment) {
@@ -177,6 +210,37 @@ export function createLocalDesk(options: DeskOptions) {
     return { github, story, clone, plan };
   }
 
+  /** What the files of a run say. Without them, or when somebody changed them, it is nothing. */
+  function filesOf({ execution }: Entry) {
+    const workspace = workspaceOf(data, execution);
+    const state = stateOf(execution);
+    let [patch, proof, isReviewed]: [LocalDetail["patch"], LocalDetail["proof"], boolean] = [
+      undefined,
+      undefined,
+      false,
+    ];
+    try {
+      isReviewed = asksReview(workspace, execution);
+      // While the agent works, there is only the patch of the round before.
+      if (state === "implementing") return { patch, proof, isReviewed };
+      const loaded = loadCandidate(workspace, execution);
+      patch = { sha256: loaded.candidate.patch.sha256, changed: changesOf(loaded) };
+      if (["verified", "reviewing", "publishing", "published"].includes(state)) {
+        const { criteria, evidence, missing, review } = localProof(workspace, execution);
+        const verdicts = review && "verdicts" in review.result ? review.result.verdicts : [];
+        proof = {
+          ...{ criteria, missing: missing.map(plain), fingerprint: evidence?.fingerprint },
+          verdicts: verdicts.map(({ id, verdict, reason }) => ({
+            ...{ id, isAccepted: verdict === "accepted", reason: plain(reason) },
+          })),
+        };
+      }
+    } catch (error) {
+      if (!(error instanceof ExplainedError) && !isMissing(error)) throw error;
+    }
+    return { patch, proof, isReviewed };
+  }
+
   function show(entry: Entry, isAlive: boolean): LocalRun {
     const { execution, budget, reason } = entry;
     const { run: id, issue, attempt, round, events } = execution;
@@ -194,6 +258,7 @@ export function createLocalDesk(options: DeskOptions) {
       changedAt: events.at(-1)?.at ?? startedAt,
       cost: costText({ usd: budget.spent, whole: budget.whole }),
       limit: budget.limit,
+      pull: entry.publication?.pull,
       reason: reason && plain(reason).slice(0, 2_000),
     };
   }
@@ -345,6 +410,23 @@ export function createLocalDesk(options: DeskOptions) {
         .runs()
         .filter(({ execution }) => isSame(execution.repository, repo))
         .map((entry) => show(entry, all.isAlive(entry)));
+    },
+    detail(repo: string, id: number): LocalDetail {
+      const { all, entry } = own(repo, id);
+      const shown = show(entry, all.isAlive(entry));
+      const { isLeft, state } = shown;
+      const { patch, proof, isReviewed } = filesOf(entry);
+      const { execution, publication } = entry;
+      return {
+        ...shown,
+        ...{ patch, proof, baseSha: execution.baseSha, ci: publication?.verification?.url },
+        steps: localSteps(execution, { now: now(), isReviewed, isLeft }),
+        can: {
+          cancel: unfinished(entry),
+          retry: state === "interrupted" || (state === "implementing" && isLeft),
+          publish: patch !== undefined && (state === "verified" || state === "publishing"),
+        },
+      };
     },
     /** For the budget of a workspace, next to what its runs in CI cost. */
     spent: (names: string[], since: number): Cost => spentHere(journal().runs(), names, since),

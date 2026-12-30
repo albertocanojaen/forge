@@ -683,6 +683,7 @@ export function createApp({
   });
   app.delete(localPath, async (c) => c.json({ stopped: await local.forbid(repoOf(c)) }));
   app.get(`${localPath}/runs`, (c) => c.json({ runs: local.runs(repoOf(c)) }));
+  app.get(`${localPath}/runs/:run`, (c) => c.json(local.detail(repoOf(c), idIn(c, "run"))));
   /** The story as it would start now. Forge gets the commit for that, and starts nothing. */
   app.post(`${localPath}/stories/:number/check`, async (c) =>
     c.json(await local.plan(repoOf(c), idIn(c, "number"))),
