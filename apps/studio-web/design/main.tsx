@@ -27,6 +27,7 @@ const sidebar = (
       name="tea-shop"
       href="#"
       open
+      running={false}
       first
       rows={[
         { name: "Spec", href: "#spec" },
@@ -35,12 +36,19 @@ const sidebar = (
         { name: "Health", href: "#health", note: "2 failed", bad: true },
       ]}
       sessions={[
-        { title: "Add a tea to the cart", href: "#12", state: "Needs you", needsYou: true },
+        {
+          title: "Add a tea to the cart",
+          href: "#12",
+          state: "Needs you",
+          needsYou: true,
+          running: false,
+        },
         {
           title: "Show the teas with their price",
           href: "#11",
           state: "Merged yesterday",
           needsYou: false,
+          running: false,
         },
       ]}
       isCurrent={(href) => href === `#${name}`}
@@ -49,6 +57,7 @@ const sidebar = (
       name="forge"
       href="#"
       open={false}
+      running={false}
       first={false}
       rows={[]}
       sessions={[]}

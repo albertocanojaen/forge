@@ -3,7 +3,7 @@ import logoDark from "../../../../assets/logo/logo-dark.svg";
 import logoLight from "../../../../assets/logo/logo-light.svg";
 import { cn } from "../cn.js";
 import { Button } from "./button.js";
-import { Icon } from "./icon.js";
+import { Icon, Spinner } from "./icon.js";
 
 export const Logo = () => (
   <>
@@ -65,7 +65,13 @@ export const PlusRow = ({ href, children }: { href: string; children: string }) 
 );
 
 export type Row = { name: string; href: string; note?: string | undefined; bad?: boolean };
-export type SessionRow = { title: string; href: string; state: string; needsYou: boolean };
+export type SessionRow = {
+  title: string;
+  href: string;
+  state: string;
+  needsYou: boolean;
+  running: boolean;
+};
 
 type SpaceProps = {
   name: string;
@@ -74,6 +80,8 @@ type SpaceProps = {
   href: string;
   open: boolean;
   first: boolean;
+  /** An agent works in it now. */
+  running: boolean;
   /** Next to the name, while the rows are hidden. */
   mark?: ReactNode;
   rows: Row[];
@@ -84,7 +92,7 @@ type SpaceProps = {
 
 /** One repo with its screens and its newest stories. */
 export function Space(props: SpaceProps) {
-  const { name, title, href, open, first, mark, rows, sessions, isCurrent } = props;
+  const { name, title, href, open, first, running, mark, rows, sessions, isCurrent } = props;
   const current = (address: string) => (isCurrent(address) ? "page" : undefined);
   return (
     <>
@@ -98,7 +106,14 @@ export function Space(props: SpaceProps) {
       >
         <Icon name={open ? "down" : "right"} size={16} />
         <span className="min-w-0 truncate">{name}</span>
-        {!open && mark}
+        <span className="ml-auto flex items-center gap-1.5 text-[13px] font-normal text-quiet">
+          {running && (
+            <span title="An agent is working">
+              <Spinner size={16} />
+            </span>
+          )}
+          {!open && mark}
+        </span>
       </a>
       {open &&
         rows.map((row) => (
@@ -134,6 +149,7 @@ export function Space(props: SpaceProps) {
             </span>
             <span className="flex items-center gap-1.5 text-[13px] leading-[18px] text-quiet">
               {session.needsYou && <Signal />}
+              {session.running && <Spinner size={14} />}
               {session.state}
             </span>
           </a>

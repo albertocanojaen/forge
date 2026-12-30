@@ -35,3 +35,10 @@ it("says that it cannot see the secrets", async () => {
   const { github } = await read({ "actions/secrets": 403 }).keys;
   expect(github.map(({ state }) => state)).toEqual(["unknown", "unknown"]);
 });
+
+it("says which key an agent needs that forge.yml does not have yet", async () => {
+  const { send } = fakeRepo({ "forge.yml": "" }, { "actions/secrets": { secrets: [] } });
+  const api = createApi({ token: async () => "t", fetch: send });
+  const [key] = (await readKeys(api, "o/r", () => false, "copilot")).github;
+  expect(key).toMatchObject({ name: "COPILOT_GITHUB_TOKEN", state: "missing" });
+});

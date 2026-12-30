@@ -1,4 +1,3 @@
-import { Icon } from "./components/icon.js";
 import { Loading, Problem } from "./components/parts.js";
 import { Computer, PlusRow, SidebarFrame, Signal, Space } from "./components/sidebar.js";
 import { ThemeMenu } from "./components/theme-menu.js";
@@ -109,20 +108,14 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
       href={link()}
       open={open}
       first={first}
+      running={stories.some(({ state }) => state === "running")}
       mark={
-        <span className="ml-auto flex items-center gap-1.5 text-[13px] font-normal text-quiet">
-          {stories.some(({ state }) => state === "running") && (
-            <span title="An agent is working">
-              <Icon name="again" size={14} className="motion-safe:animate-spin" />
-            </span>
-          )}
-          {waiting > 0 && (
-            <>
-              <Signal />
-              <span title={`${waiting} need you`}>{waiting}</span>
-            </>
-          )}
-        </span>
+        waiting > 0 && (
+          <>
+            <Signal />
+            <span title={`${waiting} need you`}>{waiting}</span>
+          </>
+        )
       }
       rows={[
         { name: "Plans", href: link("plans") },
@@ -152,6 +145,7 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
             ? `Needs you: ${STATES[story.state].toLowerCase()}`
             : STATES[story.state],
           needsYou: needsYou(story),
+          running: story.state === "running",
         }))}
       isCurrent={(href) =>
         href === `#${path}` || (IN.test(href) && `#${path}`.startsWith(`${href}/`))

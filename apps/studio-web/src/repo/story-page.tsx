@@ -3,7 +3,7 @@ import type { CriterionResult } from "../../../../src/core/criteria.js";
 import type { Story, StoryState } from "../../../../src/core/stories.js";
 import { call, messageOf } from "../api.js";
 import { Button } from "../components/button.js";
-import { Icon } from "../components/icon.js";
+import { Icon, Spinner } from "../components/icon.js";
 import {
   Loading,
   Out,
@@ -57,6 +57,7 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
       <Page className="min-w-0 @max-lg:flex-none">
         <p className="mb-1.5 flex flex-wrap items-center gap-2">
           {needsYou(story) && <Signal />}
+          {state === "running" && <Spinner size={16} />}
           <span className="font-semibold">{STATES[state]}</span>
           <span className="text-quiet">
             Issue #{number}

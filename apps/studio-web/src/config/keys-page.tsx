@@ -38,15 +38,7 @@ export function KeysPage({ repo }: { repo: string }) {
             <KeyList
               keys={data.github}
               help={({ name, optional }) => (
-                <>
-                  <p className="text-quiet">
-                    {optional
-                      ? "Use a token that can only change your projects."
-                      : "Use a separate key with a low spending limit, or a token that can only use Copilot."}{" "}
-                    The command asks for the value, and only GitHub gets it.
-                  </p>
-                  <Command>{`gh secret set ${name} --repo ${repo}`}</Command>
-                </>
+                <SecretHelp repo={repo} name={name} optional={optional} />
               )}
             />
           </Section>
@@ -84,6 +76,30 @@ export function KeysPage({ repo }: { repo: string }) {
     </Page>
   );
 }
+
+type HelpProps = { repo: string; name: string; optional?: boolean | undefined };
+
+/** How a person gives a key to GitHub. Forge never sees the value. */
+export const SecretHelp = ({ repo, name, optional = false }: HelpProps) => (
+  <>
+    {name === "COPILOT_GITHUB_TOKEN" ? (
+      <p className="text-quiet">
+        The runs use the credits of your own Copilot plan.{" "}
+        <Out href={TOKENS}>Create a fine-grained token</Out> with your account as the owner, and
+        give it only the account permission "Copilot Requests". A classic token does not work. The
+        command asks for the value, and only GitHub gets it.
+      </p>
+    ) : (
+      <p className="text-quiet">
+        {optional
+          ? "Use a token that can only change your projects."
+          : "Use a separate key with a low spending limit."}{" "}
+        The command asks for the value, and only GitHub gets it.
+      </p>
+    )}
+    <Command>{`gh secret set ${name} --repo ${repo}`}</Command>
+  </>
+);
 
 const WORDS = { set: "Set", missing: "Missing", unknown: "Cannot see" } as const;
 
