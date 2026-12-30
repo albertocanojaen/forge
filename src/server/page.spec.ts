@@ -17,6 +17,7 @@ import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
+import type { Check } from "../local/readiness.js";
 import { proofComment } from "../report/proof-comment.js";
 import { startUi } from "./ui.js";
 
@@ -64,6 +65,8 @@ let strangers: object[];
 /** What the repo has. A person can merge something while the page is open. */
 let files: Record<string, string>;
 let active: boolean;
+/** What this computer has for local runs. */
+let computer: Check[];
 let folder: string;
 let server: ServerType | undefined;
 let terminals: Terminals;
@@ -345,6 +348,10 @@ test.beforeEach(async () => {
   version = { own, installed: own, service };
   github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
+  computer = [
+    { id: "isolation", found: "a worker can run here" },
+    { id: "key", found: "there is one" },
+  ];
   strangers = [];
   files = {
     "package.json": '{ "scripts": { "test": "vitest run" } }',
@@ -394,7 +401,7 @@ test.beforeEach(async () => {
       },
     },
     // Never the runs of this computer.
-    local: { data: join(folder, "data") },
+    local: { data: join(folder, "data"), check: async () => computer },
     args: [],
     environment: { DOCS_KEY: "a-secret-value" },
     log: () => {},
@@ -1399,8 +1406,7 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   withShop();
   await page.goto(`${url}#/background`);
   await expect(page.getByText("forge daemon install")).toBeVisible();
-  const unit = unitText({ node: "/node", cli: "/cli.js", environment: {} });
-  writeFileSync(join(folder, "forge.service"), unit);
+  installService();
   await page.reload();
   await expect(page.getByRole("main").getByRole("status")).toHaveText("Runningsince today");
   await expect(page.getByRole("main").locator("pre")).toHaveText("o/shop #1 <b>is running</b>");
@@ -2615,4 +2621,63 @@ test("AC1 AC2 AC4 of #364 shows a run that ended without a click, and at once af
   github.running = true;
   await page.evaluate("window.dispatchEvent(new Event('visibilitychange'))");
   await expect(main.getByText("Running").first()).toBeVisible({ timeout: 2_500 });
+});
+
+const installService = () =>
+  writeFileSync(
+    join(folder, "forge.service"),
+    unitText({ node: "/node", cli: "/cli.js", environment: {} }),
+  );
+const FORGE_FILES = {
+  "forge.yml": "agent: { max_usd: 2 }\n",
+  ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+  "src/core/start-setup.ts": "x",
+};
+
+test("AC1 AC4 of #257 stories run in CI until a person allows this computer", async ({ page }) => {
+  withShop();
+  shop = fakeRepo(FORGE_FILES);
+  installService();
+  active = false;
+  await page.goto(`${url}#/w/o/shop/config`);
+  await page.getByRole("link", { name: "Where it runs" }).click();
+  await expect(page.getByText("Nothing of this repo runs here.")).toBeVisible();
+  await expect(page.getByText("GitHub Actions runs the story")).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main.getByRole("listitem").filter({ hasText: "Service is missing" })).toContainText(
+    "It does not run",
+  );
+  await main.getByRole("link", { name: "Start it on the page Background" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByText("Running", { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(main.getByText("it runs, and does the work")).toBeVisible();
+
+  const limit = page.getByLabel("Most for one run, in dollars");
+  await expect(limit).toHaveValue("2");
+  const allow = page.getByRole("button", { name: "Allow this computer" });
+  await expect(allow).toBeDisabled();
+  await page.getByLabel("I read this, and allow it for o/shop").check();
+  expect(readFileSync(join(folder, "config.yaml"), "utf8")).not.toContain("max_usd");
+  await allow.click();
+  await expect(page.getByText("At most $2 for one run, since")).toBeVisible();
+  expect(readFileSync(join(folder, "config.yaml"), "utf8")).toContain("max_usd: 2");
+
+  await page.getByRole("button", { name: "Run only in CI" }).click();
+  await expect(page.getByText("Nothing of this repo runs here.")).toBeVisible();
+  expect(readFileSync(join(folder, "config.yaml"), "utf8")).not.toContain("max_usd");
+  expect(github.writes).toEqual([]);
+});
+
+test("AC2 of #257 says why an agent cannot run here, and changes no agent", async ({ page }) => {
+  withShop();
+  shop = fakeRepo({
+    ...FORGE_FILES,
+    "forge.yml": "agent: { runtime: copilot, model: auto, max_credits: 500 }\n",
+  });
+  await page.goto(`${url}#/w/o/shop/config/local`);
+  await expect(page.getByText('chooses the agent "copilot"')).toBeVisible();
+  await page.getByLabel(/^I read this/).check();
+  await expect(page.getByRole("button", { name: "Allow this computer" })).toBeDisabled();
+  expect(github.writes).toEqual([]);
 });

@@ -18,6 +18,7 @@ import { Loading, Page, PageHeader } from "./components/parts.js";
 import { Shell } from "./components/shell.js";
 import { ConfigTabs } from "./config/config-tabs.js";
 import { KeysPage } from "./config/keys-page.js";
+import { LocalPage } from "./config/local-page.js";
 import { RemovePage } from "./config/remove-page.js";
 import { FilePage } from "./files/file-page.js";
 import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
@@ -241,6 +242,7 @@ const routeTree = root.addChildren([
     configScreen("config/agent", SettingsPage),
     configScreen("config/harness", HarnessPage),
     configScreen("config/keys", KeysPage),
+    configScreen("config/local", LocalPage),
     configScreen("config/remove", RemovePage),
   ]),
 ]);

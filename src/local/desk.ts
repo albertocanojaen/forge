@@ -38,6 +38,7 @@ export type DeskOptions = {
   service: Pick<Service, "state">;
   now?: () => number;
   /** Only for tests. */
+  check?: () => Promise<Check[]>;
   token?: () => Promise<string>;
   github?: (repo: string) => Promise<AdmissionGitHub>;
   publisher?: (repo: string) => Promise<Publisher>;
@@ -132,6 +133,7 @@ export type LocalDesk = ReturnType<typeof createLocalDesk>;
 export function createLocalDesk(options: DeskOptions) {
   const { api, run, data, environment, repos, service, now = Date.now } = options;
   const { token = ghToken, publisher = publisherOf, wait = sleep } = options;
+  const check = options.check ?? (() => checkComputer({ run, data, environment, by: "service" }));
   const journal = () => openJournal({ data, now });
   const gitHub =
     options.github ??
@@ -150,7 +152,7 @@ export function createLocalDesk(options: DeskOptions) {
         "The service of Forge does not run, and it does the work here. Start it on the page Background, or run `forge daemon start`.",
       );
     }
-    requireAll(await checkComputer({ run, data, environment, by: "service" }));
+    requireAll(await check());
   }
 
   async function prepare(repo: string, issue: number) {
@@ -197,7 +199,7 @@ export function createLocalDesk(options: DeskOptions) {
     async look(repo: string): Promise<LocalState> {
       const grant = grantFor(repos.grants(), repo);
       const [computer, { state }, base] = await Promise.all([
-        checkComputer({ run, data, environment, by: "service" }),
+        check(),
         service.state(),
         readRun(api, repo).catch((error: unknown) => {
           if (error instanceof Error) return error;
