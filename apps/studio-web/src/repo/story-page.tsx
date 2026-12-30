@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { CriterionResult } from "../../../../src/core/criteria.js";
 import type { Story, StoryState } from "../../../../src/core/stories.js";
 import { call, messageOf } from "../api.js";
@@ -19,7 +19,7 @@ import { notify } from "../components/toasts.js";
 import { repoLink } from "../links.js";
 import { MergeButton } from "../pulls/merge-button.js";
 import { useMergeActions, useMerges } from "../pulls/merges.js";
-import { Chat } from "./chat.js";
+import { Chat, type Draft } from "./chat.js";
 import { ChangedFiles, Workflow } from "./session.js";
 import { isWorking, needsYou, STATES, useStories } from "./state.js";
 import { provenOf } from "./stories-view.js";
@@ -28,6 +28,9 @@ import { provenOf } from "./stories-view.js";
 export function StoryPage({ repo, number }: { repo: string; number: number }) {
   const { data, error, reload } = useStories(repo, true);
   const story = data?.stories.find((one) => one.number === number);
+  const [text, setText] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  const draft = { text, setText, field };
   if (!story) {
     return (
       <Page>
@@ -73,11 +76,11 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
         {/* A run that ends can have changed them. */}
         {pull && <ChangedFiles key={state} repo={repo} pull={pull.number} />}
         {state !== "merged" && state !== "closed" && (
-          <Chat repo={repo} story={story} onStart={reload} />
+          <Chat repo={repo} story={story} draft={draft} onStart={reload} />
         )}
         {!working && steps}
       </Page>
-      <Decision repo={repo} story={story} onStop={reload} />
+      <Decision repo={repo} story={story} draft={draft} onStop={reload} />
     </div>
   );
 }
@@ -158,10 +161,10 @@ const Criteria = ({ criteria }: { criteria: CriterionResult[] }) => (
   </table>
 );
 
-type DecisionProps = { repo: string; story: Story; onStop: () => void };
+type DecisionProps = { repo: string; story: Story; draft: Draft; onStop: () => void };
 
 /** The column with what a person can do. */
-function Decision({ repo, story, onStop }: DecisionProps) {
+function Decision({ repo, story, draft, onStop }: DecisionProps) {
   const { number, url, state, pull, run, proof } = story;
   const { data } = useMerges(repo, pull?.state === "OPEN");
   const actions = useMergeActions(repo);
@@ -205,7 +208,14 @@ function Decision({ repo, story, onStop }: DecisionProps) {
           </Out>
         </Button>
       </div>
-      {open?.blocker && <Fact title="Not ready to merge">{open.blocker}</Fact>}
+      {open?.blocker && (
+        <Fact title="Not ready to merge">
+          {open.blocker}
+          {open.checks === "failed" && !open.conflicts && (
+            <Correct path={`repos/${repo}/pulls/${open.number}/failure`} draft={draft} />
+          )}
+        </Fact>
+      )}
       {state === "running" && (
         <Fact title="Stop">
           <StopRun path={`repos/${repo}/stories/${number}/stop`} onStop={onStop} />
@@ -241,6 +251,34 @@ const Fact = ({ title, children }: { title: string; children: ReactNode }) => (
     <div className="text-quiet">{children}</div>
   </section>
 );
+
+/** Puts what the failed check said in the message. The person reads it, and sends it. */
+function Correct({ path, draft: { text, setText, field } }: { path: string; draft: Draft }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  async function read() {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const failure = (await call<{ text: string }>(path)).text;
+      setText([text.trim(), failure].filter(Boolean).join("\n\n"));
+      field.current?.scrollIntoView({ block: "center" });
+      field.current?.focus({ preventScroll: true });
+      notify("The error is in your message. Read it, and send it to the agent.");
+    } catch (error) {
+      setProblem(messageOf(error));
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="mt-3 text-ink">
+      {problem && <Problem text={problem} />}
+      <Button busy={busy} onClick={read}>
+        {busy ? "Reading the log" : "Correct it with the agent"}
+      </Button>
+    </div>
+  );
+}
 
 /** Asks once more, because what the run did until now is lost. */
 function StopRun({ path, onStop }: { path: string; onStop: () => void }) {

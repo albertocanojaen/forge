@@ -11,7 +11,7 @@ export const budgetPath = ({ repo, group }: { repo?: string; group?: string }) =
 
 /** Shows nothing for a group without a budget. */
 export function BudgetView({ path }: { path: string }) {
-  const { data, error, reload } = useLoad<GroupBudget>(path);
+  const { data, error, reload } = useLoad<GroupBudget>(path, () => 60);
   if (error) return <Problem text={error} retry={reload} />;
   if (!data?.budget) return null;
   const { group, limit, spent, left, part } = data.budget;

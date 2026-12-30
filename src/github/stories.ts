@@ -6,7 +6,7 @@ import { kindOf } from "../core/kind.js";
 import { mergeRecords, readRecords } from "../core/run-record.js";
 import { type Story, type StoryPull, type StoryRun, storyState } from "../core/stories.js";
 import { readFailure, readProof, readRunUrl } from "../report/read-comments.js";
-import type { Api } from "./api.js";
+import { type Api, TooManyError } from "./api.js";
 
 /** How many stories the page shows. */
 const NEWEST = 30;
@@ -70,13 +70,53 @@ export const runSchema = z.object({
 type Run = z.infer<typeof runSchema>;
 const runsSchema = z.object({ workflow_runs: z.array(runSchema) });
 
+/** Longer than this, stories are read again also when GitHub names no change. */
+const OLDEST_MS = 60_000;
+const newestSchema = z.array(z.object({ number: z.number(), updated_at: z.string() }));
+
+/**
+ * The same as `readStories`, for a page that asks every few seconds. The query for the stories
+ * always counts for the limit of GitHub. So this first asks what costs nothing without a change: the
+ * runs, and the issue or pull request that changed last.
+ */
+export function createStoryReader(api: Api, now = Date.now) {
+  const last = new Map<string, { mark: string; at: number; stories: Story[] }>();
+  return {
+    async read(repo: string): Promise<Story[]> {
+      const key = repo.toLowerCase();
+      const [runs, newest] = await Promise.all([
+        readRuns(api, repo),
+        api
+          .get(`repos/${repo}/issues?state=all&sort=updated&per_page=5`, newestSchema)
+          .catch((error: unknown) => {
+            if (error instanceof TooManyError) throw error;
+            // Such as a repo without issues. Then the query below says what is wrong, if anything is.
+          }),
+      ]);
+      const mark = JSON.stringify([runs, newest]);
+      const old = last.get(key);
+      if (newest && old && old.mark === mark && now() - old.at < OLDEST_MS) return old.stories;
+      const at = now();
+      const stories = await readStories(api, repo, runs);
+      last.set(key, { mark, at, stories });
+      return stories;
+    },
+    /** After a change, because the lists of GitHub can be some seconds late. */
+    forget: () => last.clear(),
+  };
+}
+
 /** The newest stories of a repo that have a label of Forge, with all that GitHub knows of them. */
-export async function readStories(api: Api, repo: string): Promise<Story[]> {
+export async function readStories(
+  api: Api,
+  repo: string,
+  known?: Awaited<ReturnType<typeof readRuns>>,
+): Promise<Story[]> {
   const [owner, name] = repo.split("/");
   const variables = { owner, name };
   const [issuesAnswer, runs] = await Promise.all([
     api.query(ISSUES, { ...variables, labels: [READY_LABEL, BLOCKED_LABEL] }, issuesSchema),
-    readRuns(api, repo),
+    known ?? readRuns(api, repo),
   ]);
   const issues = inside(issuesAnswer, repo).issues.nodes;
   if (issues.length === 0) return [];

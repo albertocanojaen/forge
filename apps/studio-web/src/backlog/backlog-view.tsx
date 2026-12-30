@@ -38,7 +38,7 @@ type Props = {
 /** The issues that no run has taken yet. */
 export function BacklogView({ path, budget, stories }: Props) {
   const money = useLoad<GroupBudget>(budget);
-  const { data, error, reload } = useLoad<Backlog>(path, () => 120);
+  const { data, error, reload } = useLoad<Backlog>(path, () => 20);
   const [picked, setPicked] = useState<Choice[]>([]);
   /** The setup of each story, by its key. */
   const [setups, setSetups] = useState<Record<string, Pick>>({});
