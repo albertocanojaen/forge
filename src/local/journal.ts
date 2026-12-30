@@ -79,6 +79,9 @@ export type Entry = z.infer<typeof entrySchema>;
 export const remainingOf = ({ budget: { limit, spent, whole } }: Pick<Entry, "budget">) =>
   whole ? Math.max(0, limit - spent) : undefined;
 
+/** If something can still happen in this run. */
+export const unfinished = ({ execution }: Pick<Entry, "execution">) => !isOver(execution);
+
 export class StaleLease extends ExplainedError {
   constructor(run: number) {
     super(
@@ -97,7 +100,7 @@ export type Lease = {
   /** False when another process took over. */
   isMine(): boolean;
   /** Starts the run from its beginning, with the money of before still spent. Only for a person. */
-  again(): Execution;
+  again(change?: Partial<Pick<Entry["request"], "by" | "clone">>): Execution;
   /** Leaves the run to the next process that takes it. The story stays reserved. */
   handOver(): void;
   /** Writes down why a run waits, without another state. */
@@ -262,11 +265,12 @@ export function openJournal(input: {
       entry: () => entry,
       get: () => entry.execution,
       isMine,
-      again() {
+      again(change) {
         const { reason: _old, ...rest } = entry;
+        const request = { ...rest.request, ...change };
         const { attempt } = entry.execution;
         const execution = { ...entry.execution, attempt: attempt + 1, round: 1, events: [] };
-        write({ ...rest, execution });
+        write({ ...rest, request, execution });
         return execution;
       },
       note: (reason) => write({ ...entry, reason }),

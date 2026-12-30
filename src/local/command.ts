@@ -1,13 +1,11 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
-import type { Config } from "../core/config.js";
 import { addCosts, costOf, costText } from "../core/cost.js";
 import { type Execution, MAX_ROUNDS, stateOf } from "../core/execution.js";
 import { type Grant, grantFor } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
-import { workBranch } from "../core/open-pulls.js";
 import { summarizeWays, wayText } from "../core/pilot.js";
-import { budgetOf, nextRound, shareOf } from "../core/rounds.js";
+import { nextRound, shareOf } from "../core/rounds.js";
 import { createRun, plain, type Run } from "../daemon/run.js";
 import { createService, unitFile, userEnvironment } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
@@ -41,6 +39,7 @@ import {
 } from "./readiness.js";
 import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile, revoke } from "./recovery.js";
 import { asksReview, baseConfig, reviewCandidate } from "./review.js";
+import { claimStory, limitOf, sameStory } from "./start.js";
 import { missingCapability, missingText } from "./worker.js";
 import { workspaceOf } from "./workspace.js";
 
@@ -239,10 +238,6 @@ export function describe({ repo, workItem, baseBranch, config }: Admitted): stri
     .join("\n");
 }
 
-/** For all rounds and reviews of a run together, as in CI. */
-const limitOf = ({ agent, review }: Config) =>
-  "max_usd" in agent ? budgetOf(agent.max_usd, review !== false) : 0;
-
 /** Asks the person for one run, and claims the story for it. `undefined` when they say no. */
 async function approve(options: LocalOptions, args: string[], by: Entry["request"]["by"]) {
   const { environment, folder, log, ask } = options;
@@ -273,24 +268,9 @@ async function approve(options: LocalOptions, args: string[], by: Entry["request
   const again = await recheck(story, { github, grants: list.grants() });
   if (!again.allowed) throw new ExplainedError(again.reason);
 
-  // The commit that a person decides about. Another one at the end means that somebody worked there.
-  const head = (await github.branchTip(workBranch(story.workItem.issue))) ?? null;
   const journal = await runsOf(options);
-  const { agent } = story.config;
-  const claimed = journal.claim({
-    ...{ repository: repo, runtime: agent.runtime, workItem: story.workItem },
-    request: {
-      ...{ clone: folder, baseBranch: story.baseBranch, textDigest: story.textDigest, head, by },
-    },
-    // The policy lets only an agent with a limit through.
-    limit: limitOf(story.config),
-  });
-  if (!claimed.acquired) {
-    throw new ExplainedError(
-      `Run ${claimed.run} has this story already, so no other one started. See it with \`forge local show ${claimed.run}\`.`,
-    );
-  }
-  return { lease: claimed.lease, story };
+  const lease = await claimStory({ github, journal, story, clone: folder, by });
+  return { lease, story };
 }
 
 async function previewStory(options: LocalOptions, args: string[]): Promise<number> {
@@ -550,21 +530,13 @@ async function retry(options: LocalOptions, args: string[]): Promise<number> {
 }
 
 /** What a run needs before a model works for it again. It must still be the approved story. */
-async function storyAgain(options: LocalOptions, { execution, request }: Entry) {
+async function storyAgain(options: LocalOptions, entry: Entry) {
   const { environment } = options;
-  const { run: id, repository, issue, baseSha } = execution;
   const { run, data, list } = parts(options);
   requireAll(await checkComputer({ run, data, environment }));
-  const github = await (options.github ?? fromGitHub)(repository);
-  const admission = await admitLocal({ github, repo: repository, issue, grants: list.grants() });
-  if (!admission.allowed) throw new ExplainedError(admission.reason);
-  const { story } = admission;
-  if (story.textDigest !== request.textDigest || story.workItem.baseSha !== baseSha) {
-    throw new ExplainedError(
-      `The issue or its branch changed after this run started. End it with \`forge local cancel ${id}\`, and start the story again.`,
-    );
-  }
-  return { story, modelKey: localKey(environment), source: request.clone };
+  const github = await (options.github ?? fromGitHub)(entry.execution.repository);
+  const story = await sameStory({ github, grants: list.grants(), entry });
+  return { story, modelKey: localKey(environment), source: entry.request.clone };
 }
 
 async function review(options: LocalOptions, args: string[]): Promise<number> {

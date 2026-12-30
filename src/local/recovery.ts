@@ -6,6 +6,7 @@ import { ExplainedError } from "../core/failure.js";
 import type { Run } from "../daemon/run.js";
 import type { RepoList } from "../server/repo-list.js";
 import { type Entry, type Journal, type Lease, noRun, StaleLease } from "./journal.js";
+import { forgetSources } from "./source.js";
 import { liveWorkers, stopWorker } from "./worker.js";
 import { attemptsFolder, disposeWorkspace } from "./workspace.js";
 
@@ -155,6 +156,7 @@ export async function reconcile(input: { run: Run; journal: Journal }): Promise<
  */
 export function cleanUp(input: { data: string; journal: Journal; now: number }): number[] {
   const { data, journal, now } = input;
+  forgetSources({ data, journal, before: now - KEPT_DAYS * 86_400_000 });
   const folder = attemptsFolder(data);
   if (!existsSync(folder)) return [];
   const removed: number[] = [];
