@@ -51,6 +51,8 @@ let github: {
   sha: string;
   /** The new text of issue 1. */
   body?: string;
+  /** The check of pull request 12 failed. */
+  failing?: boolean;
   /** The new text of issue 3. */
   patched?: { title: string; body: string };
 };
@@ -200,6 +202,17 @@ const answer: typeof fetch = async (address, init) => {
       : [...first, job("implement"), job("publish"), job("verify"), job("report")];
     return Response.json({ jobs });
   }
+  if (path.endsWith("/pulls/12")) return Response.json({ head: { sha: "c".repeat(40) } });
+  if (path.includes("/check-runs?")) {
+    const run = { id: 77, name: "CI", conclusion: "failure", app: { slug: "github-actions" } };
+    return Response.json({ check_runs: [run] });
+  }
+  if (path.endsWith("/actions/jobs/77/logs")) {
+    return new Response(null, { status: 302, headers: { location: "https://store.example/log" } });
+  }
+  if (path === "https://store.example/log") {
+    return new Response("##[group]Run test\n##[endgroup]\n✖ <b>no table</b>\n##[error]exit code 1");
+  }
   if (path.includes("/pulls/12/files")) {
     const file = { filename: "src/cart.ts", status: "added", additions: 2, deletions: 0 };
     const added = Array.from({ length: 60 }, (_, i) => `+line ${i} ${"x".repeat(200)}`);
@@ -234,6 +247,9 @@ const answer: typeof fetch = async (address, init) => {
       commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
     });
     const nodes = [
+      ...(github.failing
+        ? [pull(12, "Say when the cart is empty", "forge/issue-1", "develop", "FAILURE")]
+        : []),
       pull(31, "Show the price", "forge/issue-3", "develop", "SUCCESS"),
       pull(32, "Release develop to main", "develop", "main", "SUCCESS"),
       pull(33, "Skip staging", "feature/x", "main", "SUCCESS"),
@@ -2336,4 +2352,32 @@ test("AC1 AC2 of #217 shows the budget of the month, and warns before a start", 
   await expect(main).toContainText(
     "Most of the budget of Client for this month is spent: about $8.50 of $10.00, with about $1.50 left.",
   );
+});
+
+test("puts a failed check in the message to the agent, and says when a message is too long", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  Object.assign(github, { running: false, failing: true });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const field = page.getByLabel("What should change?");
+  const send = page.getByRole("button", { name: "Send and start a new run" });
+  await field.fill("x".repeat(20_010));
+  await expect(page.getByRole("alert")).toContainText("10 characters too long. Up to 20,000 fit.");
+  await expect(send).toBeDisabled();
+
+  await field.fill("Use a new migration.");
+  await expect(page.getByText("A check failed. Correct it first.")).toBeVisible();
+  await page.getByRole("button", { name: "Correct it with the agent" }).click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(
+    /^Use a new migration\.\n\nA check of the pull request failed[\s\S]*"CI" said:\n\nRun test\n✖ < b>no table/,
+  );
+  // Nothing starts before the person has read it.
+  expect(github.writes).toEqual([]);
+  await send.click();
+  await expect(page.getByText("A new run has started")).toBeVisible();
+  expect(github.writes).toEqual(["PATCH o/shop/issues/1", "POST o/shop/issues/1/labels"]);
+  expect(github.body).toContain("no table");
 });

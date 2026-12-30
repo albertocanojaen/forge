@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
-import { addMessage, type Message, messagesIn } from "../core/messages.js";
+import { addMessage, MAX_MESSAGE, type Message, messagesIn } from "../core/messages.js";
 import { type RunStep, stepsOf } from "../core/run-steps.js";
 import { WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
@@ -69,6 +69,8 @@ export type Chat = {
   messages: Message[];
   /** Names the text of the story that a person saw. */
   digest: string;
+  /** How many characters a message can have. */
+  most: number;
   /** What one more run may cost. */
   limit?: RunLimit | undefined;
 };
@@ -80,7 +82,8 @@ export async function readChat(api: Api, repo: string, number: number): Promise<
     // A start says what is wrong.
     readLimit(api, repo).catch(() => undefined),
   ]);
-  return { messages: messagesIn(body), digest: digestOf(title, body), limit };
+  const digest = digestOf(title, body);
+  return { messages: messagesIn(body), digest, most: MAX_MESSAGE, limit };
 }
 
 /** Adds a message to the story, and gives the digest of the new text. The next run reads it. */
