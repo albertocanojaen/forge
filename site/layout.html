@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:image" content="https://albertocanojaen.github.io/forge/logo/social-preview.png">
+<link rel="icon" href="logo/avatar.png">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="site.css">
+<script>
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const paint = () => { document.documentElement.dataset.theme = dark.matches ? "dark" : "light"; };
+paint();
+dark.addEventListener("change", paint);
+</script>
+<script src="site.js" defer></script>
+</head>
+<body class="{{name}}">
+<a class="skip" href="#main">Go to the content</a>
+<header class="top">
+<a class="logo" href="index.html"><img class="on-light" src="logo/logo-light.svg" alt="Forge" width="87" height="26"><img class="on-dark" src="logo/logo-dark.svg" alt="Forge" width="87" height="26"></a>
+<nav aria-label="Site"><a href="tutorial.html">Tutorial</a><a href="docs.html">Documentation</a><a href="https://github.com/albertocanojaen/forge">GitHub</a></nav>
+</header>
+{{body}}
+<footer>
+<p>Forge is open source under the <a href="https://github.com/albertocanojaen/forge/blob/main/LICENSE">Apache-2.0 license</a>. The screenshots show a sample shop.</p>
+<p><a href="https://github.com/albertocanojaen/forge/releases">Releases</a> <a href="https://github.com/albertocanojaen/forge/issues">Report a problem</a> <a href="https://github.com/albertocanojaen/forge/security/policy">Security</a></p>
+</footer>
+</body>
+</html>

@@ -20,7 +20,7 @@ export function ModelAdviceView({ path }: { path: string }) {
             new models and other prices since then. Update Forge with this command, and start it
             again.
           </p>
-          <Command>npm install --global @albertocanojaen/forge@beta</Command>
+          <Command>npm install --global @albertocanojaen/forge@latest</Command>
         </Section>
       )}
       {data.problems.map(({ repo, error }) => (

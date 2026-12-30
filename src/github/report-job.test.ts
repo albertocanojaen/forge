@@ -331,3 +331,31 @@ it("AC2 of #243 records who chose the setup", async () => {
   await report(GOOD);
   expect(readRecords(calls[0] ?? "")).toMatchObject([{ job: "implement", by: "forgedev" }]);
 });
+
+it("AC1 of #253 the proof says that a run was a trial", async () => {
+  save("run.json", { ...run("ok", "done"), costUsd: 0.2 });
+  save(RESULTS, passing);
+  const text = { title: "x", story: "", readFirst: "", outOfScope: "", baseSha: "0".repeat(40) };
+  const criteria = [{ id: "AC1", text: "The total" }];
+  const { agent } = parseConfig("agent: { model: claude-haiku-5-5, effort: medium }");
+  save("work-item.json", { issue: 8, ...text, criteria, setup: { agent, by: "trial" } });
+  await report(GOOD);
+  expect(calls[0]).toContain(
+    "**This was a trial.** The first round had a cheaper setup than usual, <code>claude-haiku-5-5</code> with medium effort",
+  );
+  expect(readRecords(calls[0] ?? "")).toMatchObject([{ job: "implement", by: "trial" }]);
+});
+
+it("AC1 of #252 the proof says what ForgeDev chose by itself, and why", async () => {
+  save("run.json", { ...run("ok", "done"), costUsd: 0.2 });
+  save(RESULTS, passing);
+  const text = { title: "x", story: "", readFirst: "", outOfScope: "", baseSha: "0".repeat(40) };
+  const criteria = [{ id: "AC1", text: "The total" }];
+  const { agent } = parseConfig("agent: { model: claude-haiku-5-5, effort: medium }");
+  const decision = "ForgeDev chose claude-haiku-5-5 with medium effort. It is a small story.";
+  const setup = { agent, by: "automatic" };
+  save("work-item.json", { issue: 8, ...text, criteria, setup, decision });
+  await report(GOOD);
+  expect(calls[0]).toContain(`**Setup without a person:** ${decision} \`forgedev.choice\``);
+  expect(readRecords(calls[0] ?? "")).toMatchObject([{ job: "implement", by: "automatic" }]);
+});

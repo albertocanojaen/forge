@@ -138,6 +138,25 @@ describe("AC2 of #239", () => {
     expect(take(journal, 1).run).not.toBe(bad.run);
   });
 
+  it("AC2 of #259 records of a newer Forge stay as they are, and nothing starts", () => {
+    const [old, next] = [take(open(), 1), take(open(), 2)];
+    const file = files("runs").find((one) => one.includes(`/${next.run}/`)) ?? "";
+    const text = readFileSync(file, "utf8").replaceAll('"version": 1', '"version": 2');
+    writeFileSync(file, text);
+    const before = files("");
+    const journal = open(second, [second]);
+    expect(journal.paused()).toContain("Run `forge update`");
+    expect(journal.runs().map(({ execution }) => execution.run)).toEqual([old.run]);
+    for (const issue of [2, 3]) expect(() => take(journal, issue)).toThrow("A newer version");
+    expect(() => journal.resume(old.run)).toThrow("A newer version");
+    expect(journal.quarantined).toEqual([]);
+    expect(files("")).toEqual(before);
+    expect(readFileSync(file, "utf8")).toBe(text);
+    // The newer Forge again.
+    writeFileSync(file, text.replaceAll('"version": 2', '"version": 1'));
+    expect(open(second).paused()).toBeUndefined();
+  });
+
   it("AC2 of #239 a damaged claim does not give its number to another process", () => {
     const old = take();
     const [claim = ""] = files("stories");

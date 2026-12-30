@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import type { ForgeDevConfig } from "../../../../src/core/edit-config.js";
 import type { Settings, Setup } from "../../../../src/github/setup.js";
 import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
@@ -6,6 +7,7 @@ import { Field, Input, TextArea } from "../components/form.js";
 import { Code, Fold, Loading, Page, PageHeader, Problem } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
 import { AgentChoice, useAgent } from "./agent-choice.js";
+import { WhoChooses } from "./who-chooses.js";
 
 export function SettingsPage({ repo }: { repo: string }) {
   const { data, error, reload } = useLoad<Settings>(`repos/${repo}/settings`);
@@ -66,6 +68,9 @@ function Form({ repo, settings, onDiscard }: FormProps) {
   });
   const [junit, setJunit] = useState([app.junit].flat().join("\n"));
   const [checks, setChecks] = useState(app.checks.join("\n"));
+  const [forgedev, setForgedev] = useState<ForgeDevConfig>(
+    values.forgedev ?? { choice: "me", trials: false },
+  );
   const [advanced, setAdvanced] = useState(false);
   const { busy, pull, error, send } = useSend(`repos/${repo}/settings`);
 
@@ -75,9 +80,11 @@ function Form({ repo, settings, onDiscard }: FormProps) {
   const next = {
     agent: agent.value,
     app: { ...commands, junit: one ?? files, checks: linesOf(checks) },
+    forgedev,
   };
   const changed =
     agent.changed ||
+    JSON.stringify(forgedev) !== JSON.stringify(values.forgedev) ||
     COMMANDS.some(([key]) => commands[key] !== app[key]) ||
     JSON.stringify(next.app.junit) !== JSON.stringify(app.junit) ||
     JSON.stringify(next.app.checks) !== JSON.stringify(app.checks);
@@ -88,6 +95,7 @@ function Form({ repo, settings, onDiscard }: FormProps) {
   return (
     <form className="mt-7 grid max-w-[760px] gap-8" onSubmit={submit}>
       <AgentChoice choices={settings} agent={agent} />
+      <WhoChooses repo={repo} value={forgedev} onChange={setForgedev} />
       <Fold
         title={<span className="type-section">Advanced: commands and files</span>}
         className="border-y border-line"

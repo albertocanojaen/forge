@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { type RunJob, stepsOf } from "./run-steps.js";
+import type { ExecutionEvent } from "./execution.js";
+import { localSteps, type RunJob, stepsOf } from "./run-steps.js";
 
 const NOW = Date.parse("2026-01-01T00:10:00Z");
 const job = (
@@ -51,4 +52,45 @@ it("leaves out jobs that are not of Forge", () => {
   expect(short([job("lint"), job("constructor")]).every((one) => one.endsWith("waiting"))).toBe(
     true,
   );
+});
+
+const event = (to: ExecutionEvent["to"], minute: number): ExecutionEvent => ({
+  ...{ id: `1.${minute}`, to, at: new Date(NOW - (10 - minute) * 60_000).toISOString() },
+});
+const local = (events: ExecutionEvent[], isLeft = false, isReviewed = true) =>
+  localSteps({ run: NOW - 600_000, events }, { now: NOW, isLeft, isReviewed }).map(
+    ({ name, round, state, seconds }) => [name, round, state, seconds],
+  );
+
+it("AC1 of #258 shows the stages of a run on this computer from its record", () => {
+  expect(local([])).toEqual([
+    ["Wait for the service", 1, "running", 600],
+    ["Write the code", 1, "waiting", undefined],
+    ["Run the tests", 1, "waiting", undefined],
+    ["Review the work", 1, "waiting", undefined],
+  ]);
+  const first = [event("implementing", 1), event("candidate", 4), event("verifying", 4)];
+  expect(local(first, false, false)).toEqual([
+    ["Wait for the service", 1, "done", 60],
+    ["Write the code", 1, "done", 180],
+    ["Run the tests", 1, "running", 360],
+  ]);
+  const second = [event("verified", 5), event("implementing", 6), event("failed", 8)];
+  expect(local([...first, ...second]).slice(2)).toEqual([
+    ["Run the tests", 1, "done", 60],
+    ["Write the code", 2, "failed", 120],
+  ]);
+});
+
+it("AC4 of #258 shows where a run stopped when its process is gone", () => {
+  expect(local([event("implementing", 1)], true).at(-1)).toEqual([
+    ...["Write the code", 1, "failed", 540],
+  ]);
+  const back = [event("implementing", 1), event("candidate", 4), event("verifying", 4)];
+  expect(local([...back, event("candidate", 5)]).at(-1)).toEqual([
+    "Run the tests",
+    1,
+    "failed",
+    60,
+  ]);
 });

@@ -26,6 +26,7 @@ import { acceptCandidate, loadCandidate } from "./candidate.js";
 import { type LocalOptions, local } from "./command.js";
 import { openJournal } from "./journal.js";
 import type { Starter } from "./local-agent.js";
+import type { Queue } from "./queue.js";
 import { saveStory } from "./record.js";
 import { digestOfFile, evidenceFile, evidenceFolder } from "./verify.js";
 import { missingCapability } from "./worker.js";
@@ -173,13 +174,8 @@ export function createProject(files: Record<string, string>) {
       });
       return finish(execution, workItem, changes);
     },
-    /** The same as a run that `forge local preview` left. */
-    previewed(
-      changes: Record<string, string | null>,
-      criteria?: string,
-      by: Starter = "service",
-      head: string | null = null,
-    ) {
+    /** A story that has a run, but no work yet. */
+    claimed(criteria?: string, by: Starter = "service", head: string | null = null) {
       const claimed = openJournal({ data, now: () => ++last }).claim({
         ...{ repository: "o/r", runtime: "claude-code", limit: 5 },
         workItem: story(criteria),
@@ -192,7 +188,16 @@ export function createProject(files: Record<string, string>) {
         },
       });
       if (!claimed.acquired) throw new Error("Another run has the story.");
-      const { lease } = claimed;
+      return claimed.lease;
+    },
+    /** The same as a run that `forge local preview` left. */
+    previewed(
+      changes: Record<string, string | null>,
+      criteria?: string,
+      by: Starter = "service",
+      head: string | null = null,
+    ) {
+      const lease = this.claimed(criteria, by, head);
       const one = finish(lease.get(), story(criteria), changes);
       lease.enter("implementing");
       lease.spend(0.1);
@@ -235,4 +240,9 @@ export async function until(condition: () => boolean | Promise<boolean>): Promis
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error("It did not happen in 10 seconds.");
+}
+/** One round of the service, with all that it starts. */
+export async function round(queue: Pick<Queue, "round" | "idle">): Promise<void> {
+  await queue.round();
+  await queue.idle();
 }

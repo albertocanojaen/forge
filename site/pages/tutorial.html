@@ -1,0 +1,93 @@
+title: Tutorial: your first story with Forge Studio
+description: Install Forge, connect a repo, plan a story, run an agent on it, read the proof and merge it. Step by step, with screenshots.
+<h1>Build your first story</h1>
+<p>You take one small change from an idea to a merged pull request. Use a repo where a mistake does no harm. The run costs money at the provider of your agent, up to the limit that you set.</p>
+
+<h2 id="install">1. Install Forge</h2>
+<p>You need <a href="https://nodejs.org">Node 24</a> or newer, Git and the <a href="https://cli.github.com">GitHub CLI</a>. Log in to GitHub, and install Forge:</p>
+<pre data-copy><code>gh auth login
+npm install --global @albertocanojaen/forge
+forge --version</code></pre>
+<p>If another program answers, such as the <code>forge</code> of Foundry or Atlassian, it comes first in your <code>PATH</code>.</p>
+
+<h2 id="workspace">2. Set up a workspace</h2>
+<p>Open the Studio. It runs on your computer, and your browser opens it:</p>
+<pre data-copy><code>forge ui</code></pre>
+<p>Keep that terminal open. A workspace is one product, with one repo or several that share its limits:</p>
+<ol>
+<li>Give it a <strong>name</strong>.</li>
+<li>Choose how many <strong>runs</strong> may go on at once.</li>
+<li>Set a <strong>budget for a month</strong>. When it is spent, no story starts by itself. You can still start one after a warning.</li>
+<li>Choose the <strong>program and model</strong>. "Balanced" is a good start.</li>
+<li>Press <strong>Save workspace</strong>. Nothing changes on GitHub.</li>
+</ol>
+[[workspace A new workspace with its name, its limits and its model]]
+
+<h2 id="repo">3. Add a repo</h2>
+<p>Press <strong>Add a repo</strong> and choose how to begin:</p>
+<ul>
+<li><strong>A repo you have.</strong> Forge reads it first and overwrites nothing. Choose this for the tutorial.</li>
+<li><strong>A new idea.</strong> Decide the architecture and the first stories with your agent. Forge then creates the repo.</li>
+<li><strong>A template.</strong> Start from a whole product with an API and a database, from a web page, or from a template of your own.</li>
+</ul>
+[[templates The three ways to add a repo, and the templates that come with Forge]]
+
+<h2 id="setup">4. Get the repo ready</h2>
+<p>Open <strong>Configuration</strong>. The checklist says what is missing, and has a button or a command for it:</p>
+<ol>
+<li>Under <strong>Files of Forge</strong>, read the files and open the pull request. Merge it on GitHub.</li>
+<li>Add the key of your agent as a secret. The command asks for the value, and only GitHub gets it:
+<pre data-copy><code>gh secret set ANTHROPIC_API_KEY --repo OWNER/REPO</code></pre>
+Use a separate key with a low spending limit. <a href="docs.html#agents">Other agents need another secret.</a></li>
+<li>Press <strong>Create the labels</strong>.</li>
+<li>On GitHub, under Settings, Actions, General, turn on "Allow GitHub Actions to create and approve pull requests".</li>
+<li>Press <strong>Check again</strong> until nothing needs a fix.</li>
+</ol>
+[[checklist The checklist, with one label still missing]]
+
+<h2 id="plan">5. Plan a story</h2>
+<p>Open <strong>Plans</strong> and start Claude Code, Codex or OpenCode. It works in a terminal on the page, with your own login. Tell it what you want, and answer its questions. When the plan is ready:</p>
+<ol>
+<li>Press <strong>Review the plan</strong>.</li>
+<li>Open each story and read its criteria. Would you accept the work if exactly these were true?</li>
+<li>Take away the check of what you do not want yet.</li>
+<li>Press <strong>Create issues</strong>. Before this, nothing is on GitHub.</li>
+</ol>
+[[plan Three planned stories. One is open to read its criteria]]
+<p>You can also write an issue on GitHub yourself. <a href="docs.html#story">See what it needs.</a></p>
+
+<h2 id="start">6. Start the run</h2>
+<p>Open <strong>Backlog</strong>, choose the story and press <strong>Read and start</strong>. You see exactly the text that the agent gets, and the largest cost. Start only what you understand and trust.</p>
+[[start The story and its largest cost, before the run starts]]
+
+<h2 id="follow">7. Follow it</h2>
+<p>The page of the story shows each step on GitHub, with its log. You can close the Studio, because the run goes on in GitHub Actions. If you think of something in the meantime, write it under <strong>Messages to the agent</strong>. The next run reads it.</p>
+[[run A run that writes the code now]]
+
+<h2 id="review">8. Read the proof</h2>
+<p>When the run ends, the story is <strong>Ready to review</strong>. Look at three things:</p>
+<ul>
+<li><strong>The criteria.</strong> Does each one have a test that really proves it?</li>
+<li><strong>The changed files.</strong> Is it the change that you wanted, and nothing more?</li>
+<li><strong>The pull request.</strong> Try the change yourself when people will see it.</li>
+</ul>
+[[proof Both criteria are proven, and the change is there to read]]
+<p>Not right yet? Write what should change and press <strong>Start a new run</strong>. It goes on from the last code and updates the same pull request. Each run costs again.</p>
+<h3>When a run stops</h3>
+<p>The story then says why, for example that the agent reached its limit. Make the story smaller or clearer, or raise the limit under Configuration, Agent. Then start a new run.</p>
+
+<h2 id="merge">9. Merge it</h2>
+<p>Open <strong>Pull requests</strong>. Each one shows the right way to merge it. The button is there after the checks passed, and Forge asks once more when no check has run. When you merge a draft here, Forge marks it as ready first.</p>
+[[pulls Pull requests with the one right way to merge each]]
+
+<h2 id="insights">10. See what it cost</h2>
+<p><strong>Insights</strong> shows what was merged, and what one merged story cost, with the failed work in it. After enough stories, it also says when a cheaper model does as well.</p>
+[[insights What was merged in 30 days, and which model proved the most in the first round]]
+
+<h2 id="next">Where to go next</h2>
+<ul>
+<li><a href="docs.html#config">Set the model, the limits and your commands</a></li>
+<li><a href="docs.html#automatic">Let stories start by themselves</a></li>
+<li><a href="docs.html#harness">Give your own agents skills and rules</a></li>
+<li><a href="docs.html#limits">Know the limits</a></li>
+</ul>

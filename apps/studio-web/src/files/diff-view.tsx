@@ -13,7 +13,8 @@ const LOOK = {
 const MOST = 3_000;
 
 /** A change of one file, with green and red lines. It scrolls in its own frame. */
-export function DiffView({ diff, name }: { diff: string; name: string }) {
+export function DiffView(props: { diff: string; name: string; rest?: string | undefined }) {
+  const { diff, name, rest = "GitHub shows all of them." } = props;
   const lines = useMemo(() => linesOf(diff), [diff]);
   const numbered = lines.some(({ before, after }) => before !== undefined || after !== undefined);
   return (
@@ -53,7 +54,7 @@ export function DiffView({ diff, name }: { diff: string; name: string }) {
       </div>
       {lines.length > MOST && (
         <p className="border-t border-line px-4 py-3 text-quiet">
-          These are the first {MOST} of {lines.length} lines. GitHub shows all of them.
+          These are the first {MOST} of {lines.length} lines. {rest}
         </p>
       )}
     </section>

@@ -1,0 +1,173 @@
+title: Forge documentation
+description: How a run works, how to write a story, forge.yml, ForgeDev, agents and keys, limits, automatic starts, local runs, updates and security.
+<h1>Documentation</h1>
+<p>What you need to use Forge every day. New here? The <a href="tutorial.html">tutorial</a> goes through it once, with screenshots.</p>
+
+<h2 id="run">How a run works</h2>
+<p>The label <code>forge:ready</code> on an issue starts a run in your GitHub Actions. The Studio adds it for you.</p>
+<ol>
+<li><strong>Check the story.</strong> Forge checks who asked, and that the issue has criteria and waits for nothing.</li>
+<li><strong>Write the code.</strong> The agent works from your code and makes a patch. It cannot push.</li>
+<li><strong>Update the pull request.</strong> Forge pushes the patch to <code>forge/issue-N</code> and opens a draft.</li>
+<li><strong>Run the tests.</strong> Your own commands run on that commit.</li>
+<li><strong>Report the proof.</strong> A comment puts each criterion next to its test and its screenshot.</li>
+</ol>
+<p>With Claude Code, Forge can use more rounds for what is not proven yet, within the same limit. A person always merges.</p>
+
+<h2 id="story">Write a story</h2>
+<p>A story is a GitHub issue with acceptance criteria. Each has an id, which the agent puts in the name of the test:</p>
+<pre data-copy><code>## Story
+
+As a customer, I want to know that my cart is empty,
+so that I do not think the page is broken.
+
+## Acceptance criteria
+
+- AC1: Given an empty cart, when I open it, then the page says so.
+- AC2: Given an empty cart, then a link leads back to the products.
+
+## Out of scope
+
+- Suggesting products
+
+## Blocked by
+
+- #12</code></pre>
+<ul>
+<li>Write what a person can see, not how the code should do it.</li>
+<li>Keep it small. Two to five criteria are easier to prove and to review.</li>
+<li>"Blocked by" is optional. The backlog does not start the story before that issue is done.</li>
+</ul>
+
+<h2 id="config">Configure a repo</h2>
+<p>The settings are in <code>forge.yml</code>. The tab Agent under Configuration changes them with a pull request. The file is optional, and these are the most important defaults:</p>
+<pre data-copy><code>version: 1
+agent:
+  runtime: claude-code
+  model: claude-sonnet-5-6
+  max_turns: 60
+  max_usd: 5
+  timeout_minutes: 30
+app:
+  install: pnpm install --frozen-lockfile
+  test: pnpm test
+  checks: []              # such as [pnpm lint, pnpm build]
+  junit: reports/junit.xml
+  screenshots: evidence/  # tests save files here
+review: false             # true: a second agent judges each criterion</code></pre>
+<ul>
+<li>For npm, Yarn or Bun, change <code>install</code> and <code>test</code>. <code>forge init</code> and the Studio find them for you.</li>
+<li>Your tests must write a JUnit file. Forge reads the proof from it.</li>
+<li><code>review: true</code> costs extra: the limit of a run is then twice <code>max_usd</code>.</li>
+<li>To work from another branch than the default one, set <code>base_branch: develop</code> in the file of the default branch.</li>
+</ul>
+<p><a href="https://github.com/albertocanojaen/forge/blob/main/docs/MVP.md#configuration">Every setting of forge.yml</a></p>
+
+<h2 id="forgedev">Let ForgeDev choose the model</h2>
+<p>Before you start a story, the Backlog shows the model and effort that ForgeDev suggests, why, and the largest cost. ForgeDev uses fixed rules and the results of your finished stories, and no model. You can always take another one.</p>
+<p>Two settings in <code>forge.yml</code> let it do more. Both are off, and the tab Agent changes them with a pull request:</p>
+<pre data-copy><code>forgedev:
+  choice: automatic  # chooses when a story starts without you
+  trials: true       # tries a cheaper setup on at most 1 of 10 safe stories</code></pre>
+<ul>
+<li>It never goes above the limits of <code>forge.yml</code>, and a sensitive story, such as one about payments, never gets the cheapest model.</li>
+<li>The proof on the pull request says what it chose and why.</li>
+<li>Nobody knows yet if it saves money in your repo. <code>forge replay OWNER/REPO</code> says it from 10 finished stories of each setup, and shows until then what is missing.</li>
+<li>The workflow of the repo needs Forge 0.2 or newer, because an older one stops at these lines.</li>
+</ul>
+
+<h2 id="agents">Agents and keys</h2>
+<p>Each repo has one agent for its runs. Its key is a secret of the repo on GitHub.</p>
+<table class="rows">
+<thead><tr><th scope="col">Agent</th><th scope="col">Runtime</th><th scope="col">Secret</th><th scope="col">Its limit</th></tr></thead>
+<tbody>
+<tr><th scope="row">Claude Code</th><td><code>claude-code</code></td><td><code>ANTHROPIC_API_KEY</code></td><td>Dollars and turns</td></tr>
+<tr><th scope="row">GitHub Copilot</th><td><code>copilot</code></td><td><code>COPILOT_GITHUB_TOKEN</code><br>Fine-grained, only with "Copilot Requests"</td><td>AI credits</td></tr>
+<tr><th scope="row">OpenCode</th><td><code>opencode</code></td><td><code>OPENCODE_API_KEY</code><br>The key of the provider that you choose</td><td>Steps, no dollars</td></tr>
+<tr><th scope="row">Codex</th><td><code>codex</code></td><td><code>OPENAI_API_KEY</code><br>A ChatGPT plan does not work here</td><td>Tokens, no dollars</td></tr>
+</tbody>
+</table>
+<p>Set a spending limit at the provider too, above all for OpenCode and Codex. The agents in Plans are your own programs on your computer, and use your own login.</p>
+
+<h2 id="ask">Ask about a whole workspace</h2>
+<p>The tab <strong>Ask</strong> of a workspace starts Claude Code or OpenCode of your computer in the page. It gets a new copy of every repo, with their rules, skills, stories and plans, so it can answer about all of them at once.</p>
+<ul>
+<li>The page shows each MCP server of your repos before it starts, and which keys are missing.</li>
+<li>Claude Code asks once if you trust the folder. Without a yes, it does not use the rules and MCP servers.</li>
+<li>Your own folders are not touched. To change the code, write a story.</li>
+</ul>
+
+<h2 id="automatic">Start stories automatically</h2>
+<p>This is off until you set it up in the Backlog of a repo. You choose a sprint, the most to spend in 24 hours, and the most open pull requests. It needs the <a href="#background">service in the background</a>.</p>
+<ul>
+<li>It starts one story at a time, in the order of the sprint, and only when the full limit of the next run still fits.</li>
+<li>Two failed runs in a row end it, until you start it again.</li>
+<li>A story of somebody without write access waits until you approve its text.</li>
+<li>It never merges.</li>
+</ul>
+
+<h2 id="outside">Track a story that you build yourself</h2>
+<p>Add the label <code>forge:tracked</code> to the issue, and write <code>Closes #N</code> in the pull request. The story and Insights count it as delivered, without a cost. No run starts.</p>
+
+<h2 id="background">Keep it running in WSL2</h2>
+<p>As a service, Forge watches your repos without an open terminal. It needs a Windows task, which it shows first and creates only after your yes.</p>
+<pre data-copy><code>forge daemon install</code></pre>
+<p><code>forge daemon status</code> and <code>forge daemon logs</code> say what it does, and <code>forge daemon uninstall</code> removes it.</p>
+
+<h2 id="local">Run a story on this computer</h2>
+<p>In WSL2 or Linux, Claude Code can build a story in a worker without your files and logins. You read the patch before anything is on GitHub.</p>
+<pre data-copy><code>sudo apt install bubblewrap
+forge local setup
+export ANTHROPIC_API_KEY=...
+cd my-clone
+forge local check OWNER/REPO
+forge local preview OWNER/REPO NUMBER
+forge local verify RUN
+forge local publish RUN</code></pre>
+<p><code>check</code> costs nothing. <code>preview</code> runs the agent, and asks first. <code>verify</code> runs your tests, and <code>publish</code> opens a draft pull request. The worker has no browser, Docker or Git, so a project whose tests need those runs in CI.</p>
+<p>The Studio does the same. Allow the repo under Configuration, <strong>Where it runs</strong>, and choose "On this computer" when you start a story. The <a href="#background">service in the background</a> then does the work, with the key in <code>~/.config/forge/anthropic-key</code>.</p>
+[[local A run on this computer, with its proof and the patch to read before it is published]]
+<ul>
+<li><code>forge local drill</code> rehearses a whole run in some seconds, without a key and without money.</li>
+<li>One story runs at a time. The page Background allows more, as many as fit in this computer. They share the budget of the workspace with the runs in CI.</li>
+<li>Under "Where it runs" you can also let stories start here by themselves. You approve the text of each one and set the most to spend in 24 hours. It never publishes: you read the patch first.</li>
+<li>"Run only in CI" ends it for a repo. A patch that is ready stays.</li>
+</ul>
+
+<h2 id="harness">Skills and rules for your own agents</h2>
+<p>A harness gives the agents that you use yourself skills, rules, prompts and MCP servers, from <a href="https://github.com/albertocanojaen/forge-harness">forge-harness</a> or your own catalog. Choose them in the tab Harness under Configuration, or in a terminal:</p>
+<pre data-copy><code>forge harness</code></pre>
+<p>Forge never replaces a file that you changed without asking. The agent of a run in CI does not read these files.</p>
+
+<h2 id="templates">Templates and restrictions</h2>
+<ul>
+<li><strong>Product</strong>: an API with NestJS, Postgres with Prisma, CI and deployment. You can add a web page, a mobile app, a worker, storage and login.</li>
+<li><strong>Web page</strong>: only a page with React.</li>
+<li><strong>Your own</strong>: a repo with a <code>forge-template.yml</code>. Its commands run on your computer, so add only repos that you trust.</li>
+</ul>
+<p>A template brings restrictions: what must always hold in the project. Forge tells every agent, and checks in each pull request what a program can check. <a href="https://github.com/albertocanojaen/forge#write-your-own">Write your own template</a></p>
+
+<h2 id="update">Update Forge</h2>
+<pre data-copy><code>forge update</code></pre>
+<p>It shows the new version and asks first. It also lists the repos whose workflow uses another version. Those change only when you merge it. <code>forge update VERSION</code> goes back to an older one.</p>
+
+<h2 id="security">Use it safely</h2>
+<ul>
+<li>Use Forge only where you trust everyone who can edit issues, and read an issue before you start it. A manipulated agent could send away its key.</li>
+<li>Use a separate key for each agent, with a low spending limit.</li>
+<li>Read the changed files before you merge, also when every criterion is proven.</li>
+<li>Report a security problem <a href="https://github.com/albertocanojaen/forge/security/policy">in private</a>.</li>
+</ul>
+
+<h2 id="limits">Known limits</h2>
+<ul>
+<li>Only github.com. There is no GitHub Enterprise Server, GitLab or Jira.</li>
+<li>Your tests run with Node 24 on a Linux runner of GitHub.</li>
+<li>A private repo on GitHub Free has no draft pull requests and no branch rules, so nothing holds back a merge before your review.</li>
+<li>Only Claude Code gets more than one round in a run.</li>
+<li>Codex is new: its isolation is tested, but no run with a paid OpenAI model has been made yet.</li>
+<li>Costs are what the agent reports, at list prices. Your bill can be different.</li>
+</ul>
+
+<h2 id="help">Get help</h2>
+<p><code>forge --help</code> lists all commands. For a bug or a question, open an <a href="https://github.com/albertocanojaen/forge/issues">issue on GitHub</a>.</p>

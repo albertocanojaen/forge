@@ -1,6 +1,8 @@
 /** The addresses of the page. They are after "#", because the one of the server has the token. */
 export const repoLink = (repo: string, view = "") => `#/w/${repo}${view && `/${view}`}`;
 export const storyLink = (repo: string, story: number) => repoLink(repo, `s/${story}`);
+/** A run on this computer, by its number here. */
+export const localRunLink = (repo: string, run: number) => repoLink(repo, `here/${run}`);
 export const planLink = (repo: string, plan: number) => repoLink(repo, `plans/${plan}`);
 
 export const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");

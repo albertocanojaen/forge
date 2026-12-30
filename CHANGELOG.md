@@ -2,6 +2,45 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## 0.2.0
+
+Stories can run on your own computer, from the page as well as from the terminal, with the same proof as in CI. And ForgeDev can now choose the model of a story by itself, when you allow it.
+
+To update, run `forge update`. Your repos keep working as they are. Only "Automatic" and the trials of ForgeDev need the new workflow: run `forge init` again in that repo and merge its files first, because an older Forge stops at a line in `forge.yml` that it does not know.
+
+### New
+
+- **Run stories on this computer from the page.** Allow a repo under "Configuration", "Where it runs", and choose "On this computer" when you start a story. Until then, everything runs in CI as before. It needs WSL2 or Linux and Claude Code.
+- **A page for each local run.** It shows the steps, the patch, each criterion with its test, and the cost. There you stop it, start it again, or open the pull request, and only after you say that you read exactly that patch. It says what this computer proved and what CI did.
+- **Rehearse it without money.** `forge local drill` takes a small project through a whole run in some seconds, and tries what must never happen, such as an old proof for a new patch or a second pull request.
+- **More than one story at a time here.** The page "Background" says how many fit in the memory and the processors, and you choose. The default is still one. Runs here and in CI share the budget and "runs at once" of their workspace.
+- **Stories that start here by themselves.** Off until you switch it on for a repo, and only after the drills went well. It starts only a story whose exact text you approved, stays below your limit for 24 hours, and stops after two failed runs in a row. It never publishes.
+- **The second local run of a repo downloads nothing.** Forge keeps the packages of the base commit for npm and pnpm, at most 5 GB. No agent can write there.
+- **ForgeDev can try a cheaper setup.** With `forgedev: { trials: true }`, at most 1 of 10 safe stories starts with it, so that ForgeDev learns when it is good enough. The backlog and the proof say it, and a next round has your usual setup.
+- **ForgeDev can choose by itself.** With `choice: automatic` under `forgedev`, it takes the setup of a story that starts without you, inside the limits of `forge.yml`, and the proof says why. It is off by default: nothing has shown yet that it saves money, and the settings of the repo say what is missing to know.
+- **Easier to find on npm.** The package has keywords, and its description names the agents that Forge runs.
+
+## 0.1.0
+
+The first stable version. Forge turns a GitHub issue into a reviewed pull request, with proof for each criterion. New since beta 7: you work in workspaces and can ask an agent about all of their code, the agent can add the packages that it needs, and stories that you build yourself count too.
+
+To update from a beta, run `forge update`. Then run `forge init` again in each repo and merge its files, because the runs in CI changed. To install it for the first time, `@beta` is not needed any more.
+
+### New
+
+- **Work in workspaces.** `forge ui` starts with a workspace, which has one or more repos. It asks for one first and takes the repos that you have. Its stories, plans and pull requests are together, and it has one agent, model and budget. Forge opens a pull request in each repo whose `forge.yml` is different.
+- **Ask about a whole workspace.** The tab "Ask" starts Claude Code or OpenCode of your computer with a new copy of every repo, and with their rules, skills, MCP servers, stories and plans. It shows each MCP server before it starts. Your own folders are not touched, and changes of code still go through a story.
+- **The agent adds the packages that it needs.** It says which one and why. A job without a key and without write access installs the newest version and updates the lockfile. The proof names each package that is new or has another version, so look at them before you merge. Runs on your computer cannot do this yet.
+- **Track a story that you build without Forge.** Add the label `forge:tracked` to its issue, and write `Closes #N` in the pull request. It starts no run. The stories and Insights then show it as delivered, outside the cost of a merged story.
+- **Correct a failed check with the agent.** On a story whose check failed, the button puts the log of that check in a message to the agent. You read it and send it. Messages can have 20,000 characters.
+- **Screens that refresh by themselves.** Every screen loads again when you come back and after each change, and asks GitHub less when nothing changed.
+- **See what runs now.** An icon turns next to the repo, the story and the step that runs. The tab "Agent" of a workspace says when GitHub does not have the key of the chosen agent, and how to add it.
+
+### Corrected
+
+- **A chosen story starts with the agent of now.** When `forge.yml` changed to another agent after you chose a story, the start failed with "The chosen setup is not allowed".
+- **Failed tests of Node no longer stop a story.** When a test and the last hook of its file failed, Forge could not read the results and stopped. Now the agent gets the failure and its next round.
+
 ## 0.1.0-beta.7
 
 `forge init` no longer touches your settings, Notion connects from the page, and Forge knows which bundles fit a project.

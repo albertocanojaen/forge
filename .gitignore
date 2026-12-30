@@ -10,3 +10,4 @@ design/forge-ui-kit/diff/
 .env.*
 !.env.example
 *.zip
+site-dist/

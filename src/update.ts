@@ -74,7 +74,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
       // There is no such folder.
     }
     throw new ExplainedError(
-      `This Forge is in ${folder}, and npm did not install it there for all folders. Update it in the way that you installed it, or run \`npm install --global ${NPM_NAME}@beta\`.`,
+      `This Forge is in ${folder}, and npm did not install it there for all folders. Update it in the way that you installed it, or run \`npm install --global ${NPM_NAME}@latest\`.`,
     );
   }
 

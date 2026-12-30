@@ -14,6 +14,7 @@ import { notify } from "../components/toasts.js";
 import { BudgetWarning } from "../insights/budget.js";
 import { repoLink } from "../links.js";
 import { costOf } from "./cost.js";
+import { type Place, PlaceChoice } from "./place-choice.js";
 import { Refine } from "./refine.js";
 import { type Pick, SetupChoice, startOf } from "./setup-choice.js";
 
@@ -39,9 +40,11 @@ type Props = {
 export function BacklogView({ path, budget, stories }: Props) {
   const money = useLoad<GroupBudget>(budget);
   const { data, error, reload } = useLoad<Backlog>(path, () => 20);
-  const [picked, setPicked] = useState<Choice[]>([]);
-  /** The setup of each story, by its key. */
+  const [chosen, setPicked] = useState<Choice[]>([]);
+  /** The setup of each story, by its key and the agent of its repo. */
   const [setups, setSetups] = useState<Record<string, Pick>>({});
+  /** The stories that run on this computer, by their key. */
+  const [places, setPlaces] = useState<Record<string, Place | undefined>>({});
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<StartResult[]>([]);
@@ -58,19 +61,36 @@ export function BacklogView({ path, budget, stories }: Props) {
 
   const pick = (choice: Choice, on: boolean) =>
     setPicked((old) => (on ? [...old, choice] : old.filter((one) => keyOf(one) !== keyOf(choice))));
-  const startFor = (one: Choice) => startOf(one, setups[keyOf(one)]);
-  const cost = costOf(picked.map((one) => startFor(one).limit));
+  // The text stays the one that a person chose, but `forge.yml` can change after that.
+  const picked = chosen.map((one) => {
+    const { limit, setup, issues } = data.repos.find(({ repo }) => repo === one.repo) ?? {};
+    if (!setup) return one;
+    const { suggestions } = issues?.find(({ number }) => number === one.number) ?? one;
+    return { ...one, limit, repoSetup: setup, suggestions };
+  });
+  // A model of one agent means nothing to another.
+  const setupKey = (one: Choice) => `${keyOf(one)} ${one.repoSetup?.file.agent.runtime}`;
+  const startFor = (one: Choice) => startOf(one, setups[setupKey(one)]);
+  const costFor = (one: Choice): RunLimit | undefined => {
+    const place = places[keyOf(one)];
+    return place ? place.plan && { usd: place.plan.limit } : startFor(one).limit;
+  };
+  const cost = costOf(picked.map(costFor));
+  /** Something is in the way of a run on this computer, or nobody saw yet what it does. */
+  const isUnclear = picked.some((one) => places[keyOf(one)] && !places[keyOf(one)]?.plan);
   async function start() {
     setBusy(true);
     setProblem(undefined);
     try {
       // The text that was read, not the newest one. The server compares them.
-      const chosen = picked.map((one) => {
+      const wanted = picked.map((one) => {
         const { repo, number, digest } = one;
-        const { kind, setup } = startFor(one);
-        return { repo, number, digest, kind, setup };
+        const here = places[keyOf(one)]?.plan?.digest;
+        if (here) return { repo, number, digest, here };
+        const { kind, setup, trial } = startFor(one);
+        return { repo, number, digest, kind, setup, trial };
       });
-      const answer = await call<{ results: StartResult[] }>("start", "POST", { stories: chosen });
+      const answer = await call<{ results: StartResult[] }>("start", "POST", { stories: wanted });
       setResults(answer.results);
       const started = answer.results.filter((one) => !one.error).length;
       if (started > 0) {
@@ -85,6 +105,7 @@ export function BacklogView({ path, budget, stories }: Props) {
       }
       setPicked([]);
       setSetups({});
+      setPlaces({});
       setReading(false);
     } catch (error) {
       setProblem(messageOf(error));
@@ -110,20 +131,31 @@ export function BacklogView({ path, budget, stories }: Props) {
                 </Out>
               </p>
               <Plain>{one.text}</Plain>
-              <SetupChoice
-                story={one}
-                name={keyOf(one)}
-                pick={setups[keyOf(one)]}
-                onPick={(pick) => setSetups({ ...setups, [keyOf(one)]: pick })}
-              />
+              <PlaceChoice
+                repo={one.repo}
+                number={one.number}
+                place={places[keyOf(one)]}
+                onPlace={(change) =>
+                  setPlaces((old) => ({ ...old, [keyOf(one)]: change(old[keyOf(one)]) }))
+                }
+              >
+                <SetupChoice
+                  story={one}
+                  name={keyOf(one)}
+                  pick={setups[setupKey(one)]}
+                  onPick={(pick) => setSetups({ ...setups, [setupKey(one)]: pick })}
+                />
+              </PlaceChoice>
             </li>
           ))}
         </ul>
         {problem && <Problem text={problem} />}
-        <p className="mt-6 mb-4">
-          This can cost up to about <strong className="font-[650]">{cost}</strong> together. A run
-          can go a little over its limit.
-        </p>
+        {!isUnclear && (
+          <p className="mt-6 mb-4">
+            This can cost up to about <strong className="font-[650]">{cost}</strong> together. A run
+            can go a little over its limit.
+          </p>
+        )}
         {money.error && <Problem text={money.error} retry={money.reload} />}
         <BudgetWarning budget={money.data?.budget} />
         <div className="mt-4 flex gap-2">
@@ -131,7 +163,7 @@ export function BacklogView({ path, budget, stories }: Props) {
             variant="main"
             // Not before it is known what is left.
             busy={busy}
-            disabled={!money.data && !money.error}
+            disabled={isUnclear || (!money.data && !money.error)}
             onClick={start}
           >
             {busy ? "Starting" : `Start ${runs(picked.length)}`}

@@ -5,10 +5,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ExplainedError } from "../core/failure.js";
 import { createApi } from "../github/api.js";
 import { decide } from "../github/autopilot.js";
+import type { SpentHere } from "../github/budget.js";
 import { createStarter } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import { createAdmissionGitHub } from "../local/admission.js";
+import { countHere, spentHere } from "../local/desk.js";
+import { openJournal } from "../local/journal.js";
+import { createPlaces, type Places } from "../local/places.js";
 import { createQueue } from "../local/queue.js";
+import { createUnattended } from "../local/unattended.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder } from "../server/repo-list.js";
 import { createUpdater, OWN_VERSION } from "../update.js";
@@ -221,18 +226,24 @@ async function watchForever(
     stories: (repo) => readStories(api, repo),
     log,
   });
-  const starter = createStarter({ api });
+  const data = dataFolder(environment);
+  const spent: SpentHere = (repos, since) => spentHere(openJournal({ data }).runs(), repos, since);
+  const starter = createStarter({
+    ...{ api, spent },
+    here: (repos) => countHere(openJournal({ data }), repos),
+  });
   const startNext = createAutopilot({
     settings: list.autopilots,
-    decide: (settings) => decide(api, settings, Date.now(), list.groupOf(settings.repo)),
+    decide: (settings) => decide(api, settings, Date.now(), list.groupOf(settings.repo), spent),
     start: async (repo, { number, digest }) =>
-      (await starter.start([{ repo, number, digest }], list.groupOf))[0],
+      (await starter.start([{ repo, number, digest, alone: true }], list.groupOf))[0],
     stop: (repo) => list.setAutopilot(repo, (old) => old && { ...old, stopped: true }),
     log,
   });
-  writeRunning(dataFolder(environment), OWN_VERSION);
+  writeRunning(data, OWN_VERSION);
   log(`Forge ${OWN_VERSION} started`);
-  void runQueue(environment, log, list);
+  const { groupOf } = list;
+  void runQueue(environment, log, list, createPlaces({ ...{ api, groupOf, spent }, ...starter }));
   for (;;) {
     await round();
     await startNext();
@@ -245,12 +256,15 @@ async function runQueue(
   environment: NodeJS.ProcessEnv,
   log: DaemonOptions["log"],
   list: ReturnType<typeof createRepoList>,
+  places: Places,
 ): Promise<never> {
+  const data = dataFolder(environment);
+  const api = createApi({ token: ghToken });
   const queue = createQueue({
-    ...{ run: createRun(userEnvironment(environment)), data: dataFolder(environment) },
-    ...{ environment, grants: list.grants, log },
-    github: async (repo) =>
-      createAdmissionGitHub({ api: createApi({ token: ghToken }), repo, token: await ghToken() }),
+    unattended: createUnattended({ api, data, version: OWN_VERSION, repos: list }),
+    ...{ run: createRun(userEnvironment(environment)), data },
+    ...{ environment, grants: list.grants, workers: list.workers, places, log },
+    github: async (repo) => createAdmissionGitHub({ api, repo, token: await ghToken() }),
   });
   await queue.begin().catch((error: unknown) => log(`Local runs: ${textOf(error)}`));
   for (;;) {

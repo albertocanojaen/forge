@@ -1,3 +1,4 @@
+import { Navigate } from "@tanstack/react-router";
 import { type ReactNode, useRef, useState } from "react";
 import type { CriterionResult } from "../../../../src/core/criteria.js";
 import type { Story, StoryState } from "../../../../src/core/stories.js";
@@ -5,6 +6,7 @@ import { call, messageOf } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon, Spinner } from "../components/icon.js";
 import {
+  LINK,
   Loading,
   Out,
   Page,
@@ -16,10 +18,11 @@ import {
 } from "../components/parts.js";
 import { Signal } from "../components/sidebar.js";
 import { notify } from "../components/toasts.js";
-import { repoLink } from "../links.js";
+import { localRunLink, repoLink } from "../links.js";
 import { MergeButton } from "../pulls/merge-button.js";
 import { useMergeActions, useMerges } from "../pulls/merges.js";
 import { Chat, type Draft } from "./chat.js";
+import { useLocalRuns } from "./local-runs.js";
 import { ChangedFiles, Workflow } from "./session.js";
 import { isWorking, needsYou, STATES, useStories } from "./state.js";
 import { provenOf } from "./stories-view.js";
@@ -31,6 +34,10 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const draft = { text, setText, field };
+  const here = useLocalRuns(repo).data?.runs.find(({ issue }) => issue === number);
+  // GitHub does not know a story that only ran on this computer.
+  if (data && !story && here)
+    return <Navigate to={localRunLink(repo, here.run).slice(1)} replace />;
   if (!story) {
     return (
       <Page>
@@ -66,6 +73,15 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
         </p>
         <PageHeader title={title} intro={introOf(story)} />
         {error && <Problem text={error} retry={reload} />}
+        {here && (
+          <p className="mt-4 text-quiet">
+            This story also has{" "}
+            <a href={localRunLink(repo, here.run)} className={LINK}>
+              a run on this computer
+            </a>
+            .
+          </p>
+        )}
         {reason && (
           <Section title="Why it stopped">
             <Plain>{reason}</Plain>
@@ -114,7 +130,7 @@ const RESULTS = {
 const HEAD = "h-10 border-b border-ink pr-4 text-left text-[13px] font-normal text-quiet";
 const CELL = "border-b border-line py-3 pr-4 text-left align-middle font-normal wrap-anywhere";
 
-const Criteria = ({ criteria }: { criteria: CriterionResult[] }) => (
+export const Criteria = ({ criteria }: { criteria: CriterionResult[] }) => (
   <table aria-label="Criteria" className="mt-6 w-full border-separate border-spacing-0">
     <thead className="@max-md:hidden">
       <tr>
@@ -246,7 +262,7 @@ function Decision({ repo, story, draft, onStop }: DecisionProps) {
   );
 }
 
-const Fact = ({ title, children }: { title: string; children: ReactNode }) => (
+export const Fact = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="border-t border-line py-4">
     <h2 className="mb-1.5 text-[15px] font-[650]">{title}</h2>
     <div className="text-quiet">{children}</div>

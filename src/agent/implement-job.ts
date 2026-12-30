@@ -123,8 +123,11 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     if (snapshot.diff().length > 0) {
       throw new Error("The checkout is not a clean copy of the base commit. Check it out again.");
     }
-    const config = withSetupOf(parseConfig(snapshot.readFile("forge.yml")), workItem.setup);
+    const file = parseConfig(snapshot.readFile("forge.yml"));
     const round = env.data.ROUND ? readRound(folder) : undefined;
+    // A trial is only about the first round, so what it left open gets the usual setup.
+    const isUsual = round && workItem.setup?.by === "trial";
+    const config = isUsual ? file : withSetupOf(file, workItem.setup);
     const limits = limitsOf(round ? { ...config, agent: laterAgentOf(config) } : config, round);
     // From `gate` in the first round, when a person sent a message about the earlier work.
     const patchBefore = join(folder, BEFORE, "changes.patch");

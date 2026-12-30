@@ -1,19 +1,18 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
-import type { Config } from "../core/config.js";
 import { addCosts, costOf, costText } from "../core/cost.js";
 import { type Execution, MAX_ROUNDS, stateOf } from "../core/execution.js";
 import { type Grant, grantFor } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
-import { workBranch } from "../core/open-pulls.js";
 import { summarizeWays, wayText } from "../core/pilot.js";
-import { budgetOf, nextRound, shareOf } from "../core/rounds.js";
+import { nextRound, shareOf } from "../core/rounds.js";
 import { createRun, plain, type Run } from "../daemon/run.js";
 import { createService, unitFile, userEnvironment } from "../daemon/service.js";
 import { type Api, createApi } from "../github/api.js";
 import { readCiRuns } from "../github/pilot.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder, repoName } from "../server/repo-list.js";
+import { OWN_VERSION } from "../update.js";
 import {
   type AdmissionGitHub,
   type Admitted,
@@ -23,6 +22,7 @@ import {
 } from "./admission.js";
 import { loadCandidate } from "./candidate.js";
 import { installClaude } from "./claude-program.js";
+import { drillProblem, runDrills } from "./drill.js";
 import { installImage } from "./image.js";
 import { type Entry, type Journal, noRun, openJournal, remainingOf } from "./journal.js";
 import { localKey } from "./local-agent.js";
@@ -39,14 +39,16 @@ import {
   requireAll,
   requireEnvironment,
 } from "./readiness.js";
-import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile } from "./recovery.js";
+import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile, revoke } from "./recovery.js";
 import { asksReview, baseConfig, reviewCandidate } from "./review.js";
+import { claimStory, limitOf, sameStory } from "./start.js";
 import { missingCapability, missingText } from "./worker.js";
 import { workspaceOf } from "./workspace.js";
 
 const USAGE = `Usage: forge local <command>
 
   setup                      Get the worker and its agent, and check what this computer can do
+  drill                      Rehearse a whole run and its accidents here. It needs no key and no network
   check [OWNER/REPO]         Say what is missing for local runs. Run it in a clone of the repo
   allow OWNER/REPO [DOLLARS] Let stories of this repo run here, for at most so much each (default 5)
   forbid OWNER/REPO          Take that back
@@ -84,6 +86,7 @@ export type LocalOptions = {
   agent?: PreviewOptions["agent"];
   data?: string;
   api?: Api;
+  drills?: Parameters<typeof runDrills>[0]["drills"];
 };
 
 const DEFAULT_DOLLARS = 5;
@@ -106,6 +109,7 @@ export async function local(options: LocalOptions): Promise<number> {
   const commands: Record<string, (options: LocalOptions, args: string[]) => Promise<number>> = {
     ...{
       setup,
+      drill,
       check,
       allow,
       forbid,
@@ -156,6 +160,27 @@ async function setup(options: LocalOptions, args: string[]): Promise<number> {
   if (missing) throw new ExplainedError(missingText(missing));
   log("This computer can run a worker.");
   return 0;
+}
+
+/** A rehearsal with a scripted agent. Its result counts for this version of Forge. */
+async function drill(options: LocalOptions, args: string[]): Promise<number> {
+  if (args.length > 0) throw new UsageError();
+  const { environment, log } = options;
+  const { run, data } = parts(options);
+  const missing = await missingCapability({ run, data });
+  if (missing) throw new ExplainedError(missingText(missing));
+  log("Four drills with a small project and a scripted agent…");
+  const results = await runDrills({
+    ...{ run, environment, data, version: OWN_VERSION },
+    ...(options.now && { now: options.now }),
+    ...(options.drills && { drills: options.drills }),
+  });
+  for (const { id, found, problem } of results) {
+    log(problem ? `✗ ${id}: ${plain(problem)}` : `✓ ${id}: ${found}`);
+  }
+  const why = drillProblem(data, OWN_VERSION);
+  log(why ? `\nNo story may start by itself here. ${plain(why)}` : "\nAll drills went well.");
+  return why ? 1 : 0;
 }
 
 /** Asks no service, so it costs nothing and works without a network. */
@@ -213,8 +238,12 @@ async function askGrant(options: LocalOptions, repo: string, dollars: number) {
 async function forbid(options: LocalOptions, args: string[]): Promise<number> {
   if (args.length !== 1) throw new UsageError();
   const repo = repoIn(args[0]);
-  parts(options).list.setGrant(repo);
-  options.log(`Stories of ${repo} do not run on this computer any more.`);
+  const { run, list } = parts(options);
+  const stopped = await revoke({ run, journal: await runsOf(options), repos: list, repo });
+  if (stopped.length > 0) options.log(`Stopped: ${stopped.join(", ")}`);
+  options.log(
+    `Stories of ${repo} do not run on this computer any more. In CI they start as before, with the label or from \`forge ui\`.`,
+  );
   return 0;
 }
 
@@ -234,10 +263,6 @@ export function describe({ repo, workItem, baseBranch, config }: Admitted): stri
     .map(([name, value]) => `  ${`${name}:`.padEnd(10)} ${value}`)
     .join("\n");
 }
-
-/** For all rounds and reviews of a run together, as in CI. */
-const limitOf = ({ agent, review }: Config) =>
-  "max_usd" in agent ? budgetOf(agent.max_usd, review !== false) : 0;
 
 /** Asks the person for one run, and claims the story for it. `undefined` when they say no. */
 async function approve(options: LocalOptions, args: string[], by: Entry["request"]["by"]) {
@@ -269,24 +294,9 @@ async function approve(options: LocalOptions, args: string[], by: Entry["request
   const again = await recheck(story, { github, grants: list.grants() });
   if (!again.allowed) throw new ExplainedError(again.reason);
 
-  // The commit that a person decides about. Another one at the end means that somebody worked there.
-  const head = (await github.branchTip(workBranch(story.workItem.issue))) ?? null;
   const journal = await runsOf(options);
-  const { agent } = story.config;
-  const claimed = journal.claim({
-    ...{ repository: repo, runtime: agent.runtime, workItem: story.workItem },
-    request: {
-      ...{ clone: folder, baseBranch: story.baseBranch, textDigest: story.textDigest, head, by },
-    },
-    // The policy lets only an agent with a limit through.
-    limit: limitOf(story.config),
-  });
-  if (!claimed.acquired) {
-    throw new ExplainedError(
-      `Run ${claimed.run} has this story already, so no other one started. See it with \`forge local show ${claimed.run}\`.`,
-    );
-  }
-  return { lease: claimed.lease, story };
+  const lease = await claimStory({ github, journal, story, clone: folder, by });
+  return { lease, story };
 }
 
 async function previewStory(options: LocalOptions, args: string[]): Promise<number> {
@@ -546,21 +556,13 @@ async function retry(options: LocalOptions, args: string[]): Promise<number> {
 }
 
 /** What a run needs before a model works for it again. It must still be the approved story. */
-async function storyAgain(options: LocalOptions, { execution, request }: Entry) {
+async function storyAgain(options: LocalOptions, entry: Entry) {
   const { environment } = options;
-  const { run: id, repository, issue, baseSha } = execution;
   const { run, data, list } = parts(options);
   requireAll(await checkComputer({ run, data, environment }));
-  const github = await (options.github ?? fromGitHub)(repository);
-  const admission = await admitLocal({ github, repo: repository, issue, grants: list.grants() });
-  if (!admission.allowed) throw new ExplainedError(admission.reason);
-  const { story } = admission;
-  if (story.textDigest !== request.textDigest || story.workItem.baseSha !== baseSha) {
-    throw new ExplainedError(
-      `The issue or its branch changed after this run started. End it with \`forge local cancel ${id}\`, and start the story again.`,
-    );
-  }
-  return { story, modelKey: localKey(environment), source: request.clone };
+  const github = await (options.github ?? fromGitHub)(entry.execution.repository);
+  const story = await sameStory({ github, grants: list.grants(), entry });
+  return { story, modelKey: localKey(environment), source: entry.request.clone };
 }
 
 async function review(options: LocalOptions, args: string[]): Promise<number> {
