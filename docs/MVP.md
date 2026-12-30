@@ -48,12 +48,13 @@ There is one exception to "in CI": on the local page, a person can talk to their
 
 ## Flow
 
-One workflow with six jobs, and a seventh that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
+One workflow with seven jobs, one of them only for new packages, and an eighth that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
 | `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue and what it waits for, writes `work-item.json`, and the earlier work as a patch when a person sent a message about it | Read contents and pull requests, write issues | The project token, only in its last step |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
+| `packages` | Only when the agent changed which packages the repo uses. Puts in the newest versions and updates the lockfile, writes a new `changes.patch`. It can run code of the repo. When it fails, the patch of the agent goes on and `verify` says why the install fails | Read contents | None |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
 | `review` | Only when `review` is on. A second agent judges each criterion from the changes, the tests and the screenshots, writes `review.json` | Read contents | Only the key of the chosen agent |

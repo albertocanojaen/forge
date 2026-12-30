@@ -280,10 +280,14 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
     /** The names of the artifacts. GitHub gives each one a number as id. */
     const artifacts: string[] = [];
     const secrets = { token: "secret-token", key: "secret-key", copilot: "secret-copilot" };
-    for (const [name, job] of verify ? Object.entries(verifyWorkflow.jobs) : allJobs) {
+    const all = verify ? verifyWorkflow.jobs : workflow.jobs;
+    for (const [name, job] of Object.entries(all)) {
       const env: Record<string, string> = {};
       const steps: Record<string, { outcome: string; outputs: Record<string, string> }> = {};
-      let failed = [job.needs ?? []].flat().some((need) => needs[need]?.result !== "success");
+      // GitHub also looks at the jobs that those needed.
+      const isGood = (one: string): boolean =>
+        needs[one]?.result === "success" && [all[one]?.needs ?? []].flat().every(isGood);
+      let failed = ![job.needs ?? []].flat().every(isGood);
       const evaluate = (code: string): unknown => {
         const context = {
           env,
@@ -437,9 +441,9 @@ fetch(process.env.GITHUB_API_URL + "/" + path, { method: "POST", body });`,
       agentsFile: pushed && staging ? show("forge/issue-9~2:AGENTS.md") : undefined,
       uploaded: { results: artifact("test-results"), screenshots: artifact("screenshots") },
       inReport: existsSync(reportFolder) ? readdirSync(reportFolder).sort() : undefined,
-      // Without the review when the repo did not ask for one.
+      // Without the review when the repo did not ask for one, and without new packages.
       results: Object.entries(needs).flatMap(([name, { result }]) =>
-        /^(review|judge)$|\d$/.test(name) && result === "skipped" ? [] : result,
+        /^(packages|review|judge)$|\d$/.test(name) && result === "skipped" ? [] : result,
       ),
       writes: writes.map(({ url }) => url),
       bodies: writes.map(({ body }): unknown => (body ? JSON.parse(body) : undefined)),

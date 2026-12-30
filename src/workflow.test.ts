@@ -15,6 +15,9 @@ const CLAUDE = ["copilot", "opencode", "codex"]
   .map((name) => `needs.gate.outputs.agent != '${name}'`)
   .join(" && ");
 const expression = (text: string) => `\u0024{{ ${text} }}`;
+/** `packages` is often skipped, and GitHub would skip all jobs after it without such a condition. */
+const after = (name: string, more = "") =>
+  expression(`!cancelled() && needs.${name}.result == 'success'${more}`);
 /** Artifacts of one run cannot have the same name. */
 const named = (name: string) => `${name}${expression("env.ROUND")}`;
 /** What report takes of the later rounds, and in which folder. */
@@ -47,9 +50,14 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["build", "github.event.label.name == 'forge:ready'", undefined],
     ["gate", undefined, "build"],
     ["implement", undefined, ["build", "gate"]],
-    ["publish", undefined, ["build", "gate", "implement"]],
-    ["verify", undefined, ["build", "gate", "publish"]],
-    ["review", "needs.gate.outputs.review == 'true'", ["build", "gate", "publish", "verify"]],
+    ["packages", "needs.implement.outputs.packages", ["build", "gate", "implement"]],
+    ["publish", after("implement"), ["build", "gate", "implement", "packages"]],
+    ["verify", after("publish"), ["build", "gate", "publish"]],
+    [
+      "review",
+      after("verify", " && needs.gate.outputs.review == 'true'"),
+      ["build", "gate", "publish", "verify"],
+    ],
     [
       "judge",
       expression("!cancelled() && needs.gate.outputs.budget && needs.verify.result == 'success'"),
@@ -86,6 +94,7 @@ it("AC1 starts when the label forge:ready is added, and only report runs after a
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'codex'"],
     ["implement", undefined, undefined, "needs.gate.outputs.agent == 'codex'"],
     ["implement", "save", named("agent-run"), expression("!cancelled()")],
+    ["publish", download, undefined, "env.PACKAGES"],
     ["publish", "explain", named("publish-failure"), expression("failure()")],
     ["review", download, undefined, "env.LAST_ROUND"],
     ["review", download, undefined, "env.SCREENSHOTS"],
@@ -186,6 +195,7 @@ it("AC2 publish puts the work item and Forge over the files of the agent", () =>
   );
   expect(downloads.map((step) => step.with)).toEqual([
     { "artifact-ids": expression("env.WORK") },
+    { "artifact-ids": expression("env.PACKAGES") },
     { "artifact-ids": expect.stringContaining(" needs.gate.outputs.artifact ") },
     {
       "artifact-ids": expect.stringContaining(" needs.build.outputs.artifact "),
@@ -255,6 +265,7 @@ it("AC2 every job works from the commit that the gate fixed, and none from the c
   expect(refs).toEqual([
     ["build", expression("job.workflow_sha")],
     ["implement", expression("needs.gate.outputs.base_sha")],
+    ["packages", expression("needs.gate.outputs.base_sha")],
     ["verify", expression("needs.gate.outputs.base_sha")],
     ["verify", expression("env.COMMIT")],
     ["review", expression("needs.gate.outputs.base_sha")],
@@ -301,6 +312,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     build: { contents: "read" }, // not in the table: packs Forge, without any secret
     gate: { contents: "read", issues: "write", "pull-requests": "read" },
     implement: { contents: "read" },
+    packages: { contents: "read" },
     publish: { contents: "write", "pull-requests": "write" },
     verify: { contents: "read" },
     review: { contents: "read" },
@@ -391,6 +403,7 @@ it("AC2 gives each job the permissions and secrets of the table and nothing else
     ["implement", cli("implement"), copilot],
     ["implement", cli("implement"), opencode],
     ["implement", cli("implement"), codex],
+    ["packages", cli("packages"), { FORGE_CHECKOUT: "checkout" }],
     ["publish", cli("publish"), { ...base, ...token }],
     ["verify", cli("verify"), checkouts],
     ["review", cli("review"), reviewer],
@@ -451,7 +464,7 @@ it("AC2 pins every action by commit and saves no token in a checkout", () => {
   const checkouts = jobs.flatMap(([, job]) =>
     job.steps.filter(({ uses }) => uses?.startsWith("actions/checkout@")),
   );
-  expect(checkouts.map((step) => step.with["persist-credentials"])).toEqual(Array(6).fill("false"));
+  expect(checkouts.map((step) => step.with["persist-credentials"])).toEqual(Array(7).fill("false"));
 });
 
 const LAST_WAY = [
@@ -562,6 +575,7 @@ it("AC1 AC3 of #18 gives the later rounds the same steps, permissions and limits
   ]) {
     const conditions = {
       implement: `needs.judge${last}.outputs.again == 'true'`,
+      packages: `${status(`implement${round}`)} && needs.implement${round}.outputs.packages`,
       publish: status(`implement${round}`),
       verify: status(`publish${round}`),
       review: `${status(`verify${round}`)} && needs.gate.outputs.review == 'true'`,
@@ -583,7 +597,7 @@ it("AC1 AC3 of #18 gives the later rounds the same steps, permissions and limits
       expect(later?.needs).toEqual(expect.arrayContaining([...used].map(([, need]) => need)));
     }
   }
-  expect(allJobs).toHaveLength(17);
+  expect(allJobs).toHaveLength(20);
 });
 
 it("the forge.yml of this repo points at files of the demo app", () => {
