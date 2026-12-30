@@ -12,6 +12,7 @@ import { type Api, createApi } from "../github/api.js";
 import { readCiRuns } from "../github/pilot.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder, repoName } from "../server/repo-list.js";
+import { OWN_VERSION } from "../update.js";
 import {
   type AdmissionGitHub,
   type Admitted,
@@ -21,6 +22,7 @@ import {
 } from "./admission.js";
 import { loadCandidate } from "./candidate.js";
 import { installClaude } from "./claude-program.js";
+import { drillProblem, runDrills } from "./drill.js";
 import { installImage } from "./image.js";
 import { type Entry, type Journal, noRun, openJournal, remainingOf } from "./journal.js";
 import { localKey } from "./local-agent.js";
@@ -46,6 +48,7 @@ import { workspaceOf } from "./workspace.js";
 const USAGE = `Usage: forge local <command>
 
   setup                      Get the worker and its agent, and check what this computer can do
+  drill                      Rehearse a whole run and its accidents here. It needs no key and no network
   check [OWNER/REPO]         Say what is missing for local runs. Run it in a clone of the repo
   allow OWNER/REPO [DOLLARS] Let stories of this repo run here, for at most so much each (default 5)
   forbid OWNER/REPO          Take that back
@@ -83,6 +86,7 @@ export type LocalOptions = {
   agent?: PreviewOptions["agent"];
   data?: string;
   api?: Api;
+  drills?: Parameters<typeof runDrills>[0]["drills"];
 };
 
 const DEFAULT_DOLLARS = 5;
@@ -105,6 +109,7 @@ export async function local(options: LocalOptions): Promise<number> {
   const commands: Record<string, (options: LocalOptions, args: string[]) => Promise<number>> = {
     ...{
       setup,
+      drill,
       check,
       allow,
       forbid,
@@ -155,6 +160,27 @@ async function setup(options: LocalOptions, args: string[]): Promise<number> {
   if (missing) throw new ExplainedError(missingText(missing));
   log("This computer can run a worker.");
   return 0;
+}
+
+/** A rehearsal with a scripted agent. Its result counts for this version of Forge. */
+async function drill(options: LocalOptions, args: string[]): Promise<number> {
+  if (args.length > 0) throw new UsageError();
+  const { environment, log } = options;
+  const { run, data } = parts(options);
+  const missing = await missingCapability({ run, data });
+  if (missing) throw new ExplainedError(missingText(missing));
+  log("Four drills with a small project and a scripted agent…");
+  const results = await runDrills({
+    ...{ run, environment, data, version: OWN_VERSION },
+    ...(options.now && { now: options.now }),
+    ...(options.drills && { drills: options.drills }),
+  });
+  for (const { id, found, problem } of results) {
+    log(problem ? `✗ ${id}: ${plain(problem)}` : `✓ ${id}: ${found}`);
+  }
+  const why = drillProblem(data, OWN_VERSION);
+  log(why ? `\nNo story may start by itself here. ${plain(why)}` : "\nAll drills went well.");
+  return why ? 1 : 0;
 }
 
 /** Asks no service, so it costs nothing and works without a network. */

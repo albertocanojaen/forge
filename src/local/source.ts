@@ -29,7 +29,8 @@ export async function keepCommit(input: {
 export function forgetSources(input: { data: string; journal: Journal; before: number }): void {
   const { data, journal, before } = input;
   const folder = sourcesFolder(data);
-  if (!existsSync(folder)) return;
+  // A newer Forge may have runs here that this one does not see.
+  if (!existsSync(folder) || journal.paused()) return;
   const used = new Set(
     journal
       .runs()

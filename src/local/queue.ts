@@ -121,6 +121,8 @@ export function createQueue(options: QueueOptions) {
     /** Once, when the service starts. It starts no agent. */
     async begin(): Promise<void> {
       const journal = openJournal({ data, now });
+      const paused = journal.paused();
+      if (paused) return log(paused);
       await pickUp(journal);
       for (const file of journal.quarantined) log(`A damaged record is in ${file}`);
       const removed = cleanUp({ data, journal, now: now() });
@@ -131,6 +133,7 @@ export function createQueue(options: QueueOptions) {
       let id = 0;
       try {
         const journal = openJournal({ data, now });
+        if (journal.paused()) return;
         await pickUp(journal);
         const all = journal.runs();
         if (all.some((entry) => isWorking(entry) && journal.isAlive(entry))) return;

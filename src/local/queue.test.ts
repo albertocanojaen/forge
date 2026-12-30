@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Grant } from "../core/execution-policy.js";
@@ -71,6 +71,21 @@ describe.skipIf(!canRun)("the service", () => {
     // The story is free, and nothing else starts.
     await queue.round();
     expect(journal().runs()).toHaveLength(1);
+  }, 30_000);
+
+  it("AC2 of #259 a service that is older than the records does nothing, and says why", async () => {
+    const id = await queued();
+    const folder = join(project.data, "journal/runs", String(id));
+    const [name = ""] = readdirSync(folder).sort().reverse();
+    const text = readFileSync(join(folder, name), "utf8");
+    const newer = text.replaceAll('"version": 1', '"version": 2');
+    writeFileSync(join(folder, name), newer);
+    const { queue, lines } = service();
+    await queue.begin();
+    await queue.round();
+    expect(lines).toEqual([expect.stringContaining("Run `forge update`")]);
+    expect(readFileSync(join(folder, name), "utf8")).toBe(newer);
+    expect(project.attempts()).toEqual([]);
   }, 30_000);
 
   it("AC4 of #258 says that a run lost its process, and pays for no other one", async () => {

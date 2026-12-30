@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApi, NoDraftsError } from "../github/api.js";
-import { digestOf } from "../github/starter.js";
+import { fakeRepo } from "../github/repo.fake.js";
+import { createStarter, digestOf } from "../github/starter.js";
 import { configFile, createRepoList } from "../server/repo-list.js";
 import type { AdmissionGitHub } from "./admission.js";
 import { createLocalDesk, type DeskOptions } from "./desk.js";
@@ -35,7 +36,7 @@ const remote = () => join(project.root, "remote.git");
 beforeEach(() => {
   project = createProject(files);
   project.git("clone", "--quiet", "--bare", project.repo, remote());
-  [inCi, pulls, drafts] = [undefined, [], true];
+  [inCi, pulls, drafts, writes] = [undefined, [], true, []];
   mkdirSync(join(config(), "forge"), { recursive: true });
   writeFileSync(join(config(), "forge/anthropic-key"), "sk-of-the-service", { mode: 0o600 });
   repos().save({ name: "Shop", repos: ["o/r", "o/s"], parallel: 2 });
@@ -43,7 +44,11 @@ beforeEach(() => {
 });
 afterEach(() => project.remove());
 
+/** What the desk and the service wrote to GitHub. */
+let writes: string[];
 const send: typeof fetch = async (address, init) => {
+  if (init?.method === "POST" && !String(address).endsWith("/graphql"))
+    writes.push(String(address));
   const at = "2026-01-02T00:00:00Z";
   if (String(address).includes("/actions/runs")) {
     const one = {
@@ -92,12 +97,12 @@ function desk(answers: Partial<AdmissionGitHub> = {}, change: Partial<DeskOption
     ...change,
   });
 }
-/** What a person saw: the text of the issue, and the plan. */
-const see = async () => {
-  const story = await project.gitHub().answers.issue(9);
-  const text = digestOf(story?.title ?? "", story?.body ?? "");
-  return { text, plan: (await desk().plan("o/r", 9)).digest };
+const seen = async () => {
+  const { title, body } = await project.gitHub().answers.issue(9);
+  return { text: digestOf(title, body) };
 };
+/** What a person saw: the text of the issue, and the plan. */
+const see = async () => ({ ...(await seen()), plan: (await desk().plan("o/r", 9)).digest });
 const start = async () => (await desk().start("o/r", 9, await see())).run;
 /** The service, with a script of Node as the agent. */
 function service() {
@@ -134,35 +139,35 @@ describe.skipIf(!canRun)("a start from the page", () => {
   }, 30_000);
 
   it("AC3 of #256 starts nothing when the story is another one now", async () => {
-    const seen = await see();
+    const saw = await see();
     const body = "## Acceptance criteria\n\n- AC1: It sends all keys.";
     const issue = async () => ({ open: true, title: "Add a cart", body });
-    await expect(desk({ issue }).start("o/r", 9, seen)).rejects.toThrow("changed after you read");
+    await expect(desk({ issue }).start("o/r", 9, saw)).rejects.toThrow("changed after you read");
     for (const other of [{ text: "0".repeat(64) }, { plan: "0".repeat(64) }]) {
-      const old = desk().start("o/r", 9, { ...seen, ...other });
+      const old = desk().start("o/r", 9, { ...saw, ...other });
       await expect(old).rejects.toThrow("nothing started");
     }
     expect(journal().runs()).toEqual([]);
   });
 
   it("AC3 of #256 says no without the grant, the service or a free story", async () => {
-    const seen = await see();
+    const saw = await see();
     const stopped = { state: async () => ({ installed: true, state: "stopped" as const }) };
     await expect(
-      desk({}, { service: stopped as DeskOptions["service"] }).start("o/r", 9, seen),
+      desk({}, { service: stopped as DeskOptions["service"] }).start("o/r", 9, saw),
     ).rejects.toThrow("The service of Forge does not run");
     inCi = "in_progress";
-    await expect(desk().start("o/r", 9, seen)).rejects.toThrow("A run in CI works on #9");
+    await expect(desk().start("o/r", 9, saw)).rejects.toThrow("A run in CI works on #9");
     inCi = undefined;
     await desk().forbid("o/r");
-    await expect(desk().start("o/r", 9, seen)).rejects.toThrow("did not allow local runs");
+    await expect(desk().start("o/r", 9, saw)).rejects.toThrow("did not allow local runs");
     await expect(desk().plan("o/other", 9)).rejects.toThrow("not in your list");
     expect(journal().runs()).toEqual([]);
   });
 
   it("AC3 of #256 two starts of a story make one run", async () => {
-    const seen = await see();
-    const both = [desk().start("o/r", 9, seen), desk().start("o/r", 9, seen)];
+    const saw = await see();
+    const both = [desk().start("o/r", 9, saw), desk().start("o/r", 9, saw)];
     const done = await Promise.allSettled(both);
     expect(done.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(journal().runs()).toHaveLength(1);
@@ -179,6 +184,34 @@ describe.skipIf(!canRun)("a start from the page", () => {
     await expect(desk().cancel("o/r", id)).rejects.toThrow("nothing to stop");
     await expect(desk().retry("o/r", id)).rejects.toThrow("Start the story again");
   });
+
+  it("AC3 of #259 back to CI stops what waits here, and sends no story there", async () => {
+    const id = await start();
+    expect(await desk().forbid("o/r")).toEqual([id]);
+    await service().round();
+    await service().round();
+    expect(desk().runs("o/r")).toMatchObject([{ run: id, state: "cancelled", attempt: 1 }]);
+    expect(project.attempts()).toEqual([]);
+    expect(writes).toEqual([]);
+    // In CI it starts as always, with the label, and only because a person does it.
+    const { text } = await seen();
+    const files = {
+      "forge.yml": "agent: { max_usd: 0.5 }\n",
+      ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+    };
+    const { title, body } = await project.gitHub().answers.issue(9);
+    const github = fakeRepo(files, {
+      "issues/9": { state: "open", title, body, labels: [] },
+      "actions/runs": { workflow_runs: [] },
+    });
+    const fetch: typeof send = (address, init) =>
+      String(init?.body).includes("issues(") ? send(address, init) : github.send(address, init);
+    const starter = createStarter({ api: createApi({ token: async () => "t", fetch }) });
+    const group = () => ({ repos: ["o/r"], parallel: 1 });
+    const [result] = await starter.start([{ repo: "o/r", number: 9, digest: text }], group);
+    expect(result).toEqual({ repo: "o/r", number: 9 });
+    expect(github.writes).toEqual([{ path: "issues/9/labels", body: { labels: ["forge:ready"] } }]);
+  }, 30_000);
 
   it("AC3 of #256 a run that lost its process goes on only when a person says so", async () => {
     const id = await start();

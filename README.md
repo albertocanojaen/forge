@@ -91,6 +91,7 @@ In WSL2 or Linux, Claude Code can work on one story here, and you get its patch 
 ```sh
 sudo apt install bubblewrap
 forge local setup                     # gets the worker, about 250 MB
+forge local drill                     # rehearses it all, without a key and without money
 export ANTHROPIC_API_KEY=...
 cd my-clone
 forge local check OWNER/REPO          # says what is missing, and costs nothing
@@ -98,6 +99,8 @@ forge local preview OWNER/REPO NUMBER # the agent makes a patch
 forge local verify RUN                # your tests on that patch, with the proof
 forge local publish RUN               # a draft pull request, when you read the patch
 ```
+
+`forge local drill` takes a small project and a scripted agent through a whole run in some seconds: the patch, the proof, one pull request on a GitHub that exists only in memory, and its tests in CI. It also tries what must never happen: that a worker sees your computer, that an old proof counts for a new patch, that a lost answer opens a second pull request, and that a lost run pays again by itself. The result counts for this version of Forge, so run it again after `forge update`.
 
 The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. Nothing is written to your clone, and nothing to GitHub before `publish`.
 
@@ -112,6 +115,10 @@ To let CI test it too, run `forge init --verify` once and merge the new file `.g
 `forge local measure OWNER/REPO` puts the runs in CI, on this computer, and on both next to each other: how long they waited and worked, how many were started again, what they cost, how often the first round proved everything, and the tools of the tests. What nobody knows it calls unknown. Dollars, AI credits and steps are never added together. It only reads, and sends the numbers nowhere.
 
 With that file, `forge local publish` starts the workflow for you. The comment then shows both sources and where they do not agree. `forge ui` merges such a pull request only after CI went well for its newest commit; GitHub itself does not know this rule.
+
+To go back to CI, use `forge local forbid OWNER/REPO`, or "Run only in CI" on the local page. What waits or works here stops, a patch that is ready stays, and no story starts in CI by itself: start it there with the label `forge:ready` or from the backlog. When a newer Forge wrote the records of this computer, an older one starts nothing and leaves them as they are.
+
+The local page does all of this too. Allow it for a repo under Configuration, "Where it runs", and choose "On this computer" when you start a story.
 
 The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.
 
