@@ -1,9 +1,11 @@
+import type { Keys } from "../../../../src/github/keys.js";
 import type { Settings } from "../../../../src/github/setup.js";
 import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
 import { Code, Empty, LINK, Loading, Problem, Section } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
+import { SecretHelp } from "../config/keys-page.js";
 import { groupLink, repoLink } from "../links.js";
 import { useGroups } from "../lists.js";
 import { type Agent, changesOf } from "../settings/agent-choice.js";
@@ -34,6 +36,32 @@ export function GroupAgent({ name }: { name: string }) {
         </Section>
       ))}
     </>
+  );
+}
+
+/** Without its key every run fails, so a person hears it before the change. */
+function AgentKey({ repo, runtime }: { repo: string; runtime: Agent["runtime"] }) {
+  const { data, error, loading, reload } = useLoad<Keys>(`repos/${repo}/keys?agent=${runtime}`);
+  const [key] = data?.github ?? [];
+  if (error) return <Problem text={error} retry={reload} />;
+  if (!key || key.state === "set") return null;
+  return (
+    <div className="mb-4 flex gap-3 border border-ink px-4 py-3">
+      <Icon name="warning" />
+      <div className="grid min-w-0 flex-1 justify-items-start gap-2">
+        <p>
+          {key.state === "missing"
+            ? "GitHub does not have this key yet: "
+            : "Forge cannot see if GitHub has this key: "}
+          <Code>{key.name}</Code>. Add it before you merge the pull request, because no run works
+          without it.
+        </p>
+        <SecretHelp repo={repo} name={key.name} />
+        <Button onClick={reload} busy={loading}>
+          {loading ? "Checking" : "Check again"}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -76,6 +104,7 @@ function RepoAgent({ repo, agent }: { repo: string; agent: Agent }) {
           </div>
         ))}
       </dl>
+      <AgentKey repo={repo} runtime={agent.runtime} />
       {problem && <Problem text={problem} />}
       <Button
         busy={busy ?? false}

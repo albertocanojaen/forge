@@ -1,4 +1,5 @@
 import { AGENT_SECRETS } from "../core/agent-run.js";
+import type { Runtime } from "../core/config.js";
 import { MCP_FILES, variablesIn } from "../core/variables.js";
 import { type Api, NoAccessError } from "./api.js";
 import { readSecretNames } from "./checks.js";
@@ -21,6 +22,8 @@ export async function readKeys(
   api: Api,
   repo: string,
   isSet: (name: string) => boolean,
+  /** An agent that a person wants. Without it, the one of `forge.yml`. */
+  runtime?: Runtime,
 ): Promise<Keys> {
   const [{ base, values }, there] = await Promise.all([
     readSettings(api, repo),
@@ -39,7 +42,7 @@ export async function readKeys(
       servers.set(name, new Set([...(servers.get(name) ?? []), ...own]));
     }
   });
-  const key = AGENT_SECRETS[values.agent.runtime];
+  const key = AGENT_SECRETS[runtime ?? values.agent.runtime];
   const board = "FORGE_PROJECT_TOKEN";
   return {
     github: [
