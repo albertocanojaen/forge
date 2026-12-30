@@ -91,6 +91,7 @@ it("creates the labels, and changes only one setting of Actions", async () => {
   await fixCheck(api, "o/r", "labels");
   expect(writes).toEqual([
     { path: "labels", body: expect.objectContaining({ name: "forge:blocked" }) },
+    { path: "labels", body: expect.objectContaining({ name: "forge:tracked" }) },
   ]);
   await fixCheck(api, "o/r", "actions");
   const body = { default_workflow_permissions: "write", can_approve_pull_request_reviews: true };

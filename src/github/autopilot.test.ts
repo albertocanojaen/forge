@@ -127,6 +127,11 @@ it("AC1 of #73 takes the first story of the goal that is not blocked", async () 
   );
 });
 
+it("starts no run on a story that somebody builds without Forge", async () => {
+  github.issues = [issue(1, { labels: [{ name: "forge:tracked" }] }), issue(5)];
+  expect((await next()).next?.number).toBe(5);
+});
+
 it("AC1 of #73 starts nothing while a run is going on", async () => {
   github.issues = [issue(5)];
   github.runs = [run(1, 11, { status: "in_progress", conclusion: null })];

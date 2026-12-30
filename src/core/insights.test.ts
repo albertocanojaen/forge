@@ -121,3 +121,18 @@ it("AC3 of #255 counts the real cost of a model that is not in the list", () => 
     { name: "claude-code/brand-new-9", merged: 5, costOfMerged: { usd: 0.7, whole: true } },
   ]);
 });
+
+it("counts stories without Forge as delivered, and leaves them out of the cost of a merged one", () => {
+  const outside = () => story("merged", [], { outside: true });
+  const stories = [...times(5, () => story("merged", [round()])), ...times(5, outside)];
+  expect(summarize(stories)).toMatchObject({
+    ...{ stories: 10, finished: 10, merged: 10 },
+    costOfMerged: { usd: 1, whole: true },
+  });
+  expect(byModel(stories).map(({ name, merged }) => [name, merged])).toContainEqual([
+    "without Forge",
+    5,
+  ]);
+  // Five stories without Forge are not enough to say what one of Forge costs.
+  expect(summarize([story("merged", [round()]), ...times(5, outside)]).costOfMerged).toBeNull();
+});
