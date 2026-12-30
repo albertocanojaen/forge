@@ -2410,7 +2410,7 @@ test("AC1 AC2 of #255 says when a person checked the models, and how to update a
   await page.goto(`${url}#/w/o/shop/insights`);
   const main = page.getByRole("main");
   await expect(main).toContainText("last checked the list of models in Forge on January 5, 2026");
-  await expect(main).toContainText("npm install --global @albertocanojaen/forge@beta");
+  await expect(main).toContainText("npm install --global @albertocanojaen/forge@latest");
 });
 
 test("AC3 of #215 says why there are no numbers, and what to do", async ({ page }) => {
