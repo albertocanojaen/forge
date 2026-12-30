@@ -40,9 +40,12 @@ export function writeExport(
   const file: Exported = {
     ...{ version: VERSION, from, to, complete, repos },
     // Field by field, because a story of GitHub has much more.
-    stories: stories.map(({ repo, kind, state, costs, records }) => ({
-      ...{ repo: repos.indexOf(repo), kind, state, costs, records },
-    })),
+    // Those without Forge have no numbers, and an older Forge would take their cost for 0.
+    stories: stories
+      .filter(({ outside }) => !outside)
+      .map(({ repo, kind, state, costs, records }) => ({
+        ...{ repo: repos.indexOf(repo), kind, state, costs, records },
+      })),
   };
   return `${JSON.stringify(exportSchema.parse(file), null, 1)}\n`;
 }

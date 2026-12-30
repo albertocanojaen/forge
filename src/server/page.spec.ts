@@ -857,7 +857,11 @@ test("creates the labels after a click, and looks at the repo again", async ({ p
   });
   await label.getByRole("button", { name: "Create the labels" }).click();
   await expect(label).toContainText("Passed");
-  expect(shop.writes.map(({ body }) => body.name)).toEqual(["forge:ready", "forge:blocked"]);
+  expect(shop.writes.map(({ body }) => body.name)).toEqual([
+    "forge:ready",
+    "forge:blocked",
+    "forge:tracked",
+  ]);
 });
 
 test("AC4 says what to do without a login, and goes on after it", async ({ page }) => {

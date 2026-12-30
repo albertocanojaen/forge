@@ -49,6 +49,8 @@ Or do it by hand:
 4. If you want Forge to move the card of the issue on a project board, add the secret `FORGE_PROJECT_TOKEN`: a classic token with the scope `project`, and `repo` for a private repo. The field "Status" needs the options "In Progress", "In Review" and "Blocked".
 5. Create the label `forge:ready`, and add it to an issue with acceptance criteria.
 
+You can build a story without Forge and still see it there. Create the label `forge:tracked`, add it to the issue, and write `Closes #N` in the pull request. It starts no run. The stories and Insights then count it as delivered, without a cost, because Forge does not know one. It has a proof only when its branch is `forge/issue-N` and you start [Forge verify](#try-a-story-on-this-computer) for it.
+
 ```yaml
 name: Forge
 on:

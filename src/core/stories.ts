@@ -4,6 +4,9 @@ import { BLOCKED_LABEL } from "./failure.js";
 import type { Kind } from "./kind.js";
 import type { RunRecord } from "./run-record.js";
 
+/** Shows and counts a story that somebody builds without Forge. It never starts a run. */
+export const TRACKED_LABEL = "forge:tracked";
+
 export type StoryState =
   /** The label is there, but no run is known. */
   | "waiting"
@@ -54,6 +57,8 @@ export type Story = {
   records: RunRecord[];
   /** Why the last run stopped. */
   reason?: string | undefined;
+  /** Somebody built it without Forge, so nobody knows what it cost. */
+  outside?: boolean | undefined;
 };
 
 export function storyState(facts: {
