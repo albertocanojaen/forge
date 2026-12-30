@@ -11,6 +11,7 @@ import type { ServiceVersion, Updater } from "../core/version.js";
 import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { createApp } from "./app.js";
+import type { Asker } from "./ask.js";
 import { ghToken } from "./login.js";
 import type { Projects } from "./new-project.js";
 import { configFile, createRepoList } from "./repo-list.js";
@@ -18,6 +19,7 @@ import type { TemplateMaker } from "./template-maker.js";
 
 /** Every use of it fails, which is right for tests that create no project. */
 const noMaker = {} as TemplateMaker;
+const noAsker = {} as Asker;
 const noProjects = {} as Projects;
 let folder: string;
 let file: string;
@@ -75,6 +77,7 @@ const open = ({ token, github }: Fakes = {}) =>
     terminals: createTerminals({ root: folder, environment: {} }),
     projects: noProjects,
     maker: noMaker,
+    asker: noAsker,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: (line) => logged.push(line),
@@ -305,6 +308,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     terminals,
     projects: noProjects,
     maker: noMaker,
+    asker: noAsker,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: () => {},
