@@ -7,6 +7,8 @@
 
 Forge turns a GitHub issue into a reviewed pull request that proves it is done. You write the acceptance criteria and add a label. Forge runs a coding agent in your own CI, opens a draft PR, and posts one comment that shows each criterion next to the test and screenshot that prove it. A human always merges.
 
+[See what it does](https://albertocanojaen.github.io/forge/), follow the [tutorial](https://albertocanojaen.github.io/forge/tutorial.html) or read the [documentation](https://albertocanojaen.github.io/forge/docs.html).
+
 **Status:** version 0.1, the first stable one. It works on GitHub with Claude Code, GitHub Copilot, OpenCode or Codex. Read the [known limits](#known-limits) before you use it on something that matters.
 
 ## Install

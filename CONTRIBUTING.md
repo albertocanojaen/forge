@@ -16,6 +16,8 @@ pnpm test:ui                          # the page of forge ui, in a real browser
 
 No test needs a key or costs money. Those with a real agent are skipped.
 
+The public pages are in `site/`. `node scripts/site.mjs` builds them into `site-dist/` and finds broken links. They go online from `main`. When a screen of the Studio changes, take its picture in `site/img/` again, in both themes and only with sample data.
+
 ## Change something
 
 1. Make a branch from `develop`.
