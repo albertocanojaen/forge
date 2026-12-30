@@ -174,6 +174,18 @@ it("AC1 of #103 refuses a name that is taken or cannot be in an address, and a w
   expect((await call("workspaces")).body).toMatchObject({ workspaces: [{ name: "Shop" }] });
 });
 
+it("AC1 of #365 keeps the agent of a workspace, and refuses one that forge.yml would refuse", async () => {
+  const { body } = await call("agent-choices");
+  const [agent] = body.agents as object[];
+  expect(agent).toMatchObject({ runtime: "claude-code", model: expect.any(String) });
+  await save({ name: "Shop", agent: { ...agent, effort: "high" } });
+  const kept = { workspaces: [{ name: "Shop", agent: { ...agent, effort: "high" } }] };
+  expect((await call("workspaces")).body).toMatchObject(kept);
+  const wrong = await save({ name: "Shop", agent: { ...agent, effort: "huge" } }, "Shop");
+  expect(wrong.body.error).toContain("agent.effort");
+  expect((await call("workspaces")).body).toMatchObject(kept);
+});
+
 it("AC5 of #103 removes a workspace without repos, and takes a removed repo out of it", async () => {
   await save({ name: "Shop", repos: ["o/api", "o/web"] });
   await call("repos/o/WEB", "DELETE");

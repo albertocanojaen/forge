@@ -25,6 +25,7 @@ const TABS = [
   ["backlog", "Backlog"],
   ["pulls", "Pull requests"],
   ["insights", "Insights"],
+  ["agent", "Agent"],
 ] as const;
 
 type Props = {

@@ -888,6 +888,7 @@ test("AC1 AC2 AC3 AC5 of #103 groups repos in a workspace with all their stories
   await expect(page.getByRole("heading", { name: "Client A & B" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("1 repo, up to 3 runs at once")).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "Stories", exact: true }).click();
   const story = storyRow(page, "Say when the cart is empty");
   await expect(story).toContainText("o/shop");
   await expect(page.getByRole("heading", { name: "Working" })).toBeVisible();
@@ -935,6 +936,31 @@ test("AC1 AC2 of #365 asks for a workspace before anything else, and takes the r
   await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
   await expect(page.getByLabel("o/new")).toBeChecked();
   await expect(page.getByLabel("o/shop")).not.toBeChecked();
+});
+
+test("AC1 AC5 of #365 gives a workspace its model, and opens a pull request in a repo with another one", async ({
+  page,
+}) => {
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
+  await page.goto(url);
+  await page.getByLabel("Name", { exact: true }).fill("Atelier");
+  await page.getByLabel("Model of Claude Code").selectOption("Claude Opus 5.6");
+  await page.getByRole("radio", { name: /^High/ }).check();
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  const main = page.getByRole("main");
+  await expect(main.getByText("claude-sonnet-5-6 changes to claude-opus-5-6")).toBeVisible();
+  await expect(main.getByText("automatic changes to high")).toBeVisible();
+  // Nothing goes to GitHub before the person says so.
+  expect(shop.writes).toEqual([]);
+  await main.getByRole("button", { name: "Open a pull request in o/shop" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["model: claude-opus-5-6", "effort: high"]) expect(text).toContain(part);
+
+  files["forge.yml"] =
+    "agent: { model: claude-opus-5-6, effort: high, max_usd: 5, max_turns: 60, timeout_minutes: 30 }\n";
+  await page.reload();
+  await expect(main.getByText("The same as the workspace")).toBeVisible();
 });
 
 test("AC4 of #365 shows the plans and pull requests of all repos of a workspace", async ({

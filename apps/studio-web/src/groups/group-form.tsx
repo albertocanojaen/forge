@@ -1,19 +1,22 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import type { AgentChoices } from "../../../../src/github/setup.js";
 import type { Workspace } from "../../../../src/server/repo-list.js";
-import { call, messageOf } from "../api.js";
+import { call, messageOf, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Choice, Field, Group, Input } from "../components/form.js";
 import { Loading, Page, PageHeader, Problem } from "../components/parts.js";
 import { notify, notifyUndo, type Undoable } from "../components/toasts.js";
 import { groupLink } from "../links.js";
 import { type Groups, has, setGroups, useGroups, useRepos } from "../lists.js";
+import { type Agent, AgentChoice, useAgent } from "../settings/agent-choice.js";
 
 /** Without a name it makes a new one. `first` is for the start, when nothing else can be done. */
 export function GroupFormPage({ name, first = false }: { name?: string; first?: boolean }) {
   const repos = useRepos();
   const groups = useGroups();
-  const error = repos.error ?? groups.error;
+  const choices = useLoad<AgentChoices>("agent-choices");
+  const error = repos.error ?? groups.error ?? choices.error;
   const all = groups.data?.workspaces;
   const group = all?.find((one) => one.name === name);
   return (
@@ -26,7 +29,7 @@ export function GroupFormPage({ name, first = false }: { name?: string; first?: 
             : "The repos of a workspace share these limits, and their work is on the same screens."
         }
       />
-      {!repos.data || !all ? (
+      {!repos.data || !all || !choices.data ? (
         error ? (
           <Problem text={error} />
         ) : (
@@ -37,7 +40,13 @@ export function GroupFormPage({ name, first = false }: { name?: string; first?: 
       ) : name && !group ? (
         <Problem text="There is no such workspace any more." />
       ) : (
-        <Form group={group} repos={repos.data.repos} groups={all} free={groups.data?.free ?? []} />
+        <Form
+          group={group}
+          repos={repos.data.repos}
+          groups={all}
+          free={groups.data?.free ?? []}
+          choices={choices.data}
+        />
       )}
     </Page>
   );
@@ -48,9 +57,12 @@ type FormProps = {
   repos: string[];
   groups: Workspace[];
   free: string[];
+  choices: AgentChoices;
 };
 
-function Form({ group, repos, groups, free }: FormProps) {
+function Form({ group, repos, groups, free, choices }: FormProps) {
+  const [first] = choices.agents;
+  const agent = useAgent(choices.agents, group?.agent ?? (first as Agent));
   const [name, setName] = useState(group?.name ?? "");
   const [chosen, setChosen] = useState(group?.repos ?? free);
   const [parallel, setParallel] = useState(String(group?.parallel ?? 2));
@@ -91,8 +103,11 @@ function Form({ group, repos, groups, free }: FormProps) {
         const saved = {
           ...{ name: name.trim(), repos: chosen, parallel: Number(parallel) },
           ...(budget && { budget: Number(budget) }),
+          agent: agent.value,
         };
-        send("PUT", { workspace: saved, was: group?.name }, groupLink(saved.name));
+        // Its repos take another agent only with a pull request, and that screen opens them.
+        const next = saved.repos.length > 0 && (!group?.agent || agent.changed) ? "agent" : "";
+        send("PUT", { workspace: saved, was: group?.name }, groupLink(saved.name, next));
       }}
     >
       <div className="grid grid-cols-[2fr_1fr] gap-4 @max-md:grid-cols-1">
@@ -130,6 +145,7 @@ function Form({ group, repos, groups, free }: FormProps) {
           />
         </Field>
       </div>
+      <AgentChoice choices={choices} agent={agent} />
       <Group title="Repos">
         {group && (
           <p className="text-quiet">

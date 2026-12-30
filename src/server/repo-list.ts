@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
+import { agentSchema } from "../core/config.js";
 import { type Grant, grantSchema } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import type { Group } from "../github/starter.js";
@@ -25,6 +26,8 @@ export const workspaceSchema = z.object({
   parallel: z.int().min(1).max(20).default(2),
   /** Dollars for the runs of a month. Without it there is no limit. */
   budget: z.number().positive().max(1_000_000).optional(),
+  /** What its runs should use. Only `forge.yml` counts, so a pull request takes it to each repo. */
+  agent: agentSchema.optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 
