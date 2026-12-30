@@ -2,9 +2,11 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## 0.1.1
+## Next
 
-Only the page on npm changed: it has keywords and says which agents Forge runs, so that people can find it. Nothing else is new since 0.1.0, and your workflows can stay as they are.
+### New
+
+- **Easier to find on npm.** The package has keywords, and its description names the agents that Forge runs.
 
 ## 0.1.0
 
