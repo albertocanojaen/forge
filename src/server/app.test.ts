@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { createConnections } from "../agent/connections.js";
 import { createTerminals } from "../agent/terminal.js";
+import { ExplainedError } from "../core/failure.js";
 import { countCalls } from "../core/sessions.js";
 import type { ServiceVersion, Updater } from "../core/version.js";
 import { createService } from "../daemon/service.js";
@@ -486,7 +487,7 @@ it("AC3 of #256 changes no permission for a request from elsewhere, or without a
   expect((await call("repos/o/r/local/runs", "GET", { app })).body).toEqual({ runs: [] });
 });
 
-it("AC3 of #256 starts, pays again and publishes only with what the person saw", async () => {
+it("AC3 of #256 pays again and publishes only with what the person saw", async () => {
   const asked: unknown[] = [];
   const note =
     (name: string) =>
@@ -494,7 +495,7 @@ it("AC3 of #256 starts, pays again and publishes only with what the person saw",
       asked.push([name, ...input]);
       return {};
     };
-  const names = ["plan", "start", "cancel", "retry", "publish"];
+  const names = ["plan", "cancel", "retry", "publish"];
   const local = {
     ...noLocal,
     ...Object.fromEntries(names.map((name) => [name, note(name)])),
@@ -503,22 +504,44 @@ it("AC3 of #256 starts, pays again and publishes only with what the person saw",
   const post = async (path: string, body: object = {}) =>
     (await call(`repos/o/r/local/${path}`, "POST", { app, body })).status;
   const seen = "a".repeat(64);
-  expect(await post("stories/9")).toBe(502);
-  expect(await post("stories/9", { digest: "all" })).toBe(502);
   expect(await post("runs/5/retry")).toBe(502);
   expect(await post("runs/5/publish", { normal: true })).toBe(502);
   expect(await post("runs/..%2F5/cancel")).not.toBe(200);
   expect(asked).toEqual([]);
   expect(await post("stories/9/check")).toBe(200);
-  expect(await post("stories/9", { digest: seen })).toBe(200);
   expect(await post("runs/5/cancel")).toBe(200);
   expect(await post("runs/5/retry", { confirmed: true })).toBe(200);
   expect(await post("runs/5/publish", { patch: seen })).toBe(200);
   expect(asked).toEqual([
     ["plan", "o/r", 9],
-    ["start", "o/r", 9, seen],
     ["cancel", "o/r", 5],
     ["retry", "o/r", 5],
     ["publish", "o/r", 5, { patch: seen }],
+  ]);
+});
+
+it("AC3 of #257 one request starts a story here, and says why another did not", async () => {
+  const asked: unknown[] = [];
+  const local = {
+    ...noLocal,
+    start: async (...input: unknown[]) => {
+      asked.push(input);
+      if (input[1] === 4) throw new ExplainedError("The service of Forge does not run.");
+      return { run: 5 };
+    },
+  } as LocalDesk;
+  const [text, here] = ["a".repeat(64), "b".repeat(64)];
+  const stories = [3, 4].map((number) => ({ repo: "o/r", number, digest: text, here }));
+  const app = open({ local });
+  const { body } = await call("start", "POST", { app, body: { stories } });
+  expect(body).toEqual({
+    results: [
+      { repo: "o/r", number: 3 },
+      { repo: "o/r", number: 4, error: "The service of Forge does not run." },
+    ],
+  });
+  expect(asked).toEqual([
+    ["o/r", 3, { text, plan: here }],
+    ["o/r", 4, { text, plan: here }],
   ]);
 });

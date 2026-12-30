@@ -98,6 +98,9 @@ export type LocalPlan = {
 /** `normal` when the repo has no drafts, and the person has to say yes to a normal pull request. */
 export type Published = { pull: number; ci?: string; problem?: string } | { normal: true };
 
+/** The digests of the text that a person read, and of the plan that they saw. */
+export type Seen = { text: string; plan: string };
+
 const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 function planOf({ workItem, baseBranch, config, textDigest }: Admitted, tools: Environment) {
@@ -240,10 +243,10 @@ export function createLocalDesk(options: DeskOptions) {
     plan: async (repo: string, issue: number): Promise<LocalPlan> =>
       (await prepare(repo, issue)).plan,
     /** Hands a story to the service, only when it is still what the person saw. */
-    async start(repo: string, issue: number, digest: string): Promise<{ run: number }> {
+    async start(repo: string, issue: number, seen: Seen): Promise<{ run: number }> {
       await requireReady();
       const { github, story, clone, plan } = await prepare(repo, issue);
-      if (plan.digest !== digest) {
+      if (plan.digest !== seen.plan || story.textDigest !== seen.text) {
         throw new ExplainedError(
           "The story, its branch or forge.yml changed after you read it, so nothing started. Read it again.",
         );

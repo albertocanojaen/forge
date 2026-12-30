@@ -52,7 +52,7 @@ import {
   readSetup,
 } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
-import { createStarter, type Group } from "../github/starter.js";
+import { createStarter, type Group, type StartResult } from "../github/starter.js";
 import { createStoryReader } from "../github/stories.js";
 import type { LocalDesk } from "../local/desk.js";
 import type { Asker } from "./ask.js";
@@ -206,13 +206,14 @@ const startSchema = z.strictObject({
         digest,
         setup: startSetupSchema.omit({ by: true }).optional(),
         kind: z.enum(KINDS).optional(),
+        /** For this computer: what the person saw of the run. */
+        here: digest.optional(),
       }),
     )
     .min(1)
     .max(20),
 });
 
-const seenSchema = z.strictObject({ digest });
 /** The first try may have cost its whole limit, so a person has to say yes to another one. */
 const paySchema = z.strictObject({ confirmed: z.literal(true) });
 const sendSchema = z.strictObject({ patch: digest, normal: z.boolean().optional() });
@@ -485,7 +486,21 @@ export function createApp({
   });
   app.post("/:token/api/start", async (c) => {
     const { stories } = await bodyOf(c, startSchema);
-    return c.json({ results: await starter.start(stories, repos.groupOf) });
+    const results: StartResult[] = [];
+    for (const { repo, number, digest, here } of stories) {
+      if (!here) continue;
+      try {
+        await local.start(repo, number, { text: digest, plan: here });
+        results.push({ repo, number });
+      } catch (error) {
+        // The others can still start.
+        if (!(error instanceof ExplainedError)) throw error;
+        results.push({ repo, number, error: error.message });
+      }
+    }
+    const inCi = stories.filter(({ here }) => !here);
+    if (inCi.length > 0) results.push(...(await starter.start(inCi, repos.groupOf)));
+    return c.json({ results });
   });
   app.post("/:token/api/repos/:owner/:name/stories/:number/stop", async (c) => {
     const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
@@ -672,10 +687,6 @@ export function createApp({
   app.post(`${localPath}/stories/:number/check`, async (c) =>
     c.json(await local.plan(repoOf(c), idIn(c, "number"))),
   );
-  app.post(`${localPath}/stories/:number`, async (c) => {
-    const { digest } = await bodyOf(c, seenSchema);
-    return c.json(await local.start(repoOf(c), idIn(c, "number"), digest));
-  });
   app.post(`${localPath}/runs/:run/cancel`, async (c) => {
     await local.cancel(repoOf(c), idIn(c, "run"));
     return c.json({});

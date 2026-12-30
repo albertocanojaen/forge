@@ -17,6 +17,7 @@ import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
+import type { LocalPlan } from "../local/desk.js";
 import type { Check } from "../local/readiness.js";
 import { proofComment } from "../report/proof-comment.js";
 import { startUi } from "./ui.js";
@@ -67,11 +68,19 @@ let files: Record<string, string>;
 let active: boolean;
 /** What this computer has for local runs. */
 let computer: Check[];
+/** What went to the service of this computer. */
+let startedHere: { repo: string; issue: number; plan: string }[];
 let folder: string;
 let server: ServerType | undefined;
 let terminals: Terminals;
 let url: string;
 
+const HERE: LocalPlan = {
+  ...{ issue: 3, title: "Show the price", criteria: ["AC1"], base: "develop", sha: "c".repeat(40) },
+  agent: { runtime: "claude-code", model: "claude-sonnet-5-6" },
+  ...{ limit: 4, minutes: 30, commands: ["npm ci", "npm test"], tools: "Node 24.0.0, npm 11.0.0" },
+  ...{ isReviewed: true, digest: "d".repeat(64) },
+};
 const issue = (number: number, title: string, blocked = false) => ({
   number,
   title,
@@ -348,6 +357,7 @@ test.beforeEach(async () => {
   version = { own, installed: own, service };
   github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
+  startedHere = [];
   computer = [
     { id: "isolation", found: "a worker can run here" },
     { id: "key", found: "there is one" },
@@ -402,6 +412,13 @@ test.beforeEach(async () => {
     },
     // Never the runs of this computer.
     local: { data: join(folder, "data"), check: async () => computer },
+    desk: {
+      plan: async (_repo, issue) => ({ ...HERE, issue }),
+      start: async (repo, issue, seen) => {
+        startedHere.push({ repo, issue, plan: seen.plan });
+        return { run: 5 };
+      },
+    },
     args: [],
     environment: { DOCS_KEY: "a-secret-value" },
     log: () => {},
@@ -2679,5 +2696,54 @@ test("AC2 of #257 says why an agent cannot run here, and changes no agent", asyn
   await expect(page.getByText('chooses the agent "copilot"')).toBeVisible();
   await page.getByLabel(/^I read this/).check();
   await expect(page.getByRole("button", { name: "Allow this computer" })).toBeDisabled();
+  expect(github.writes).toEqual([]);
+});
+
+test("AC2 AC3 of #257 shows all of a run on this computer, and sends one request", async ({
+  page,
+}) => {
+  withShop();
+  github.running = false;
+  shop = fakeRepo(FORGE_FILES);
+  installService();
+  const open = async () => {
+    await page.goto(`${url}#/w/o/shop/backlog`);
+    await page.reload();
+    await page.getByLabel("Choose Show the price").check();
+    await page.getByRole("button", { name: "Read and start" }).click();
+    await expect(page.getByText("This can cost up to about")).toBeVisible();
+  };
+  await open();
+  await expect(page.getByLabel(/^On this computer/)).toHaveCount(0);
+
+  await page.request.put(`${url}api/repos/o/shop/local`, {
+    data: { max_usd: 4, confirmed: true },
+  });
+  computer = [{ id: "key", problem: "The service needs a key. Write it to the file." }];
+  await open();
+  await expect(page.getByLabel(/^In CI/)).toBeChecked();
+  await page.getByLabel(/^On this computer/).check();
+  await expect(page.getByText("The service needs a key. Write it to the file.")).toBeVisible();
+  const go = page.getByRole("button", { name: "Start 1 run" });
+  await expect(go).toBeDisabled();
+  computer = [{ id: "key", found: "there is one" }];
+  await page.getByRole("button", { name: "Look again" }).click();
+
+  const main = page.getByRole("main");
+  await expect(main.getByText("develop at ccccccc")).toBeVisible();
+  await expect(main.getByText("Claude Code with claude-sonnet-5-6")).toBeVisible();
+  await expect(main.getByText("$4.00 for all rounds and reviews together")).toBeVisible();
+  await expect(main.getByText("npm test", { exact: true })).toBeVisible();
+  await expect(main.getByText("A second agent judges each criterion.")).toBeVisible();
+  await expect(page.getByLabel(/ForgeDev suggests/)).toHaveCount(0);
+  await expect(main.getByText("This can cost up to about $4.00")).toBeVisible();
+  const requests: string[] = [];
+  page.on("request", (one) => {
+    if (one.method() !== "GET") requests.push(one.url().split("/api/")[1] ?? "");
+  });
+  await go.click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  expect(requests).toEqual(["start"]);
+  expect(startedHere).toEqual([{ repo: "o/shop", issue: 3, plan: HERE.digest }]);
   expect(github.writes).toEqual([]);
 });

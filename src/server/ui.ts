@@ -15,7 +15,7 @@ import { type Api, createApi } from "../github/api.js";
 import type { CopyRepo } from "../github/copy.js";
 import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
-import { createLocalDesk, type DeskOptions } from "../local/desk.js";
+import { createLocalDesk, type DeskOptions, type LocalDesk } from "../local/desk.js";
 import { EXAMPLE } from "../templates.js";
 import { createUpdater, UPDATE_MS } from "../update.js";
 import { createApp, type PageFiles } from "./app.js";
@@ -63,6 +63,8 @@ export type UiOptions = {
   ask?: { token: () => Promise<string>; copy: CopyRepo };
   /** Other places and programs for the local runs, for tests. */
   local?: Partial<DeskOptions>;
+  /** Another way to do a part of them, for tests. */
+  desk?: Partial<LocalDesk>;
   /** Where the logs of Claude Code are, and which repo a folder has, for tests. */
   sessions?: Parameters<typeof readSessions>[0];
   /** Where the list of repos is. */
@@ -121,6 +123,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       run: createRun(userEnvironment(process.env)),
       ...options.local,
     });
+    Object.assign(local, options.desk);
     const app = createApp({
       updater: options.updater ?? createUpdater({ run, service, data }),
       sessions: (repo, since) => readSessions(logs, repo, since),

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApi, NoDraftsError } from "../github/api.js";
+import { digestOf } from "../github/starter.js";
 import { configFile, createRepoList } from "../server/repo-list.js";
 import type { AdmissionGitHub } from "./admission.js";
 import { createLocalDesk, type DeskOptions } from "./desk.js";
@@ -91,10 +92,13 @@ function desk(answers: Partial<AdmissionGitHub> = {}, change: Partial<DeskOption
     ...change,
   });
 }
-const start = async () => {
-  const { digest } = await desk().plan("o/r", 9);
-  return (await desk().start("o/r", 9, digest)).run;
+/** What a person saw: the text of the issue, and the plan. */
+const see = async () => {
+  const story = await project.gitHub().answers.issue(9);
+  const text = digestOf(story?.title ?? "", story?.body ?? "");
+  return { text, plan: (await desk().plan("o/r", 9)).digest };
 };
+const start = async () => (await desk().start("o/r", 9, await see())).run;
 /** The service, with a script of Node as the agent. */
 function service() {
   const program = join(project.root, "service-agent");
@@ -130,32 +134,35 @@ describe.skipIf(!canRun)("a start from the page", () => {
   }, 30_000);
 
   it("AC3 of #256 starts nothing when the story is another one now", async () => {
-    const { digest } = await desk().plan("o/r", 9);
+    const seen = await see();
     const body = "## Acceptance criteria\n\n- AC1: It sends all keys.";
     const issue = async () => ({ open: true, title: "Add a cart", body });
-    await expect(desk({ issue }).start("o/r", 9, digest)).rejects.toThrow("changed after you read");
-    await expect(desk().start("o/r", 9, "0".repeat(64))).rejects.toThrow("nothing started");
+    await expect(desk({ issue }).start("o/r", 9, seen)).rejects.toThrow("changed after you read");
+    for (const other of [{ text: "0".repeat(64) }, { plan: "0".repeat(64) }]) {
+      const old = desk().start("o/r", 9, { ...seen, ...other });
+      await expect(old).rejects.toThrow("nothing started");
+    }
     expect(journal().runs()).toEqual([]);
   });
 
   it("AC3 of #256 says no without the grant, the service or a free story", async () => {
-    const { digest } = await desk().plan("o/r", 9);
+    const seen = await see();
     const stopped = { state: async () => ({ installed: true, state: "stopped" as const }) };
     await expect(
-      desk({}, { service: stopped as DeskOptions["service"] }).start("o/r", 9, digest),
+      desk({}, { service: stopped as DeskOptions["service"] }).start("o/r", 9, seen),
     ).rejects.toThrow("The service of Forge does not run");
     inCi = "in_progress";
-    await expect(desk().start("o/r", 9, digest)).rejects.toThrow("A run in CI works on #9");
+    await expect(desk().start("o/r", 9, seen)).rejects.toThrow("A run in CI works on #9");
     inCi = undefined;
     await desk().forbid("o/r");
-    await expect(desk().start("o/r", 9, digest)).rejects.toThrow("did not allow local runs");
+    await expect(desk().start("o/r", 9, seen)).rejects.toThrow("did not allow local runs");
     await expect(desk().plan("o/other", 9)).rejects.toThrow("not in your list");
     expect(journal().runs()).toEqual([]);
   });
 
   it("AC3 of #256 two starts of a story make one run", async () => {
-    const { digest } = await desk().plan("o/r", 9);
-    const both = [desk().start("o/r", 9, digest), desk().start("o/r", 9, digest)];
+    const seen = await see();
+    const both = [desk().start("o/r", 9, seen), desk().start("o/r", 9, seen)];
     const done = await Promise.allSettled(both);
     expect(done.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(journal().runs()).toHaveLength(1);
