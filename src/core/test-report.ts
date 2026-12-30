@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { criteriaIn } from "./criteria.js";
+import { MAX_NEW_PACKAGES, newPackageSchema } from "./new-packages.js";
 import { toolsSchema } from "./run-record.js";
 
 /** In characters. */
@@ -282,13 +283,17 @@ const checks = z.array(checkSchema).min(1).max(MAX_CHECKS).optional();
 /** What CI ran them with. Code of the agent ran next to this file, so it is no proof. */
 const tools = toolsSchema.optional();
 
+/** What the story asks for and the repo did not have. Only there when something is new. */
+const packages = z.array(newPackageSchema).min(1).max(MAX_NEW_PACKAGES).optional();
+
 export const testResultsSchema = z.union([
-  z.strictObject({ report: testReportSchema, checks, tools }),
+  z.strictObject({ report: testReportSchema, checks, packages, tools }),
   z.strictObject({
     problem: z.enum(Object.keys(TEST_PROBLEMS) as [TestProblem, ...TestProblem[]]),
-    /** The end of the output, when the test command failed. Untrusted text. */
+    /** The end of the output, when the install or the tests failed. Untrusted text. */
     message: z.string().min(1).max(MAX_TEST_MESSAGE).optional(),
     checks,
+    packages,
     tools,
   }),
 ]);
