@@ -485,3 +485,40 @@ it("AC3 of #256 changes no permission for a request from elsewhere, or without a
   expect(changes).toEqual([["o/r", 3], "o/r"]);
   expect((await call("repos/o/r/local/runs", "GET", { app })).body).toEqual({ runs: [] });
 });
+
+it("AC3 of #256 starts, pays again and publishes only with what the person saw", async () => {
+  const asked: unknown[] = [];
+  const note =
+    (name: string) =>
+    async (...input: unknown[]) => {
+      asked.push([name, ...input]);
+      return {};
+    };
+  const names = ["plan", "start", "cancel", "retry", "publish"];
+  const local = {
+    ...noLocal,
+    ...Object.fromEntries(names.map((name) => [name, note(name)])),
+  } as unknown as LocalDesk;
+  const app = open({ local });
+  const post = async (path: string, body: object = {}) =>
+    (await call(`repos/o/r/local/${path}`, "POST", { app, body })).status;
+  const seen = "a".repeat(64);
+  expect(await post("stories/9")).toBe(502);
+  expect(await post("stories/9", { digest: "all" })).toBe(502);
+  expect(await post("runs/5/retry")).toBe(502);
+  expect(await post("runs/5/publish", { normal: true })).toBe(502);
+  expect(await post("runs/..%2F5/cancel")).not.toBe(200);
+  expect(asked).toEqual([]);
+  expect(await post("stories/9/check")).toBe(200);
+  expect(await post("stories/9", { digest: seen })).toBe(200);
+  expect(await post("runs/5/cancel")).toBe(200);
+  expect(await post("runs/5/retry", { confirmed: true })).toBe(200);
+  expect(await post("runs/5/publish", { patch: seen })).toBe(200);
+  expect(asked).toEqual([
+    ["plan", "o/r", 9],
+    ["start", "o/r", 9, seen],
+    ["cancel", "o/r", 5],
+    ["retry", "o/r", 5],
+    ["publish", "o/r", 5, { patch: seen }],
+  ]);
+});

@@ -212,6 +212,11 @@ const startSchema = z.strictObject({
     .max(20),
 });
 
+const seenSchema = z.strictObject({ digest });
+/** The first try may have cost its whole limit, so a person has to say yes to another one. */
+const paySchema = z.strictObject({ confirmed: z.literal(true) });
+const sendSchema = z.strictObject({ patch: digest, normal: z.boolean().optional() });
+
 const messageSchema = z.strictObject({
   text: z.string().trim().max(MAX_MESSAGE, `Use at most ${MAX_MESSAGE} characters.`),
   digest,
@@ -663,6 +668,26 @@ export function createApp({
   });
   app.delete(localPath, async (c) => c.json({ stopped: await local.forbid(repoOf(c)) }));
   app.get(`${localPath}/runs`, (c) => c.json({ runs: local.runs(repoOf(c)) }));
+  /** The story as it would start now. Forge gets the commit for that, and starts nothing. */
+  app.post(`${localPath}/stories/:number/check`, async (c) =>
+    c.json(await local.plan(repoOf(c), idIn(c, "number"))),
+  );
+  app.post(`${localPath}/stories/:number`, async (c) => {
+    const { digest } = await bodyOf(c, seenSchema);
+    return c.json(await local.start(repoOf(c), idIn(c, "number"), digest));
+  });
+  app.post(`${localPath}/runs/:run/cancel`, async (c) => {
+    await local.cancel(repoOf(c), idIn(c, "run"));
+    return c.json({});
+  });
+  app.post(`${localPath}/runs/:run/retry`, async (c) => {
+    await bodyOf(c, paySchema);
+    await local.retry(repoOf(c), idIn(c, "run"));
+    return c.json({});
+  });
+  app.post(`${localPath}/runs/:run/publish`, async (c) =>
+    c.json(await local.publish(repoOf(c), idIn(c, "run"), await bodyOf(c, sendSchema))),
+  );
   app.get(`${repoPath}/harness`, async (c) => {
     const from = c.req.query("from");
     const source = from === undefined ? undefined : repoName.safeParse(from);
