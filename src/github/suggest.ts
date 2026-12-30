@@ -78,15 +78,15 @@ export function limitOf({ agent, review }: Pick<Config, "agent" | "review">): Ru
   }
 }
 
-/** If the Forge that a workflow names has the file that reads a choice. */
-export function createVersions(api: Api) {
+/** If the Forge that a workflow names has a file. The first one is what reads a choice. */
+export function createVersions(api: Api, file = "src/core/start-setup.ts") {
   const known = new Map<string, boolean>();
   return async ({ repo, ref }: ForgeSource): Promise<boolean> => {
     const key = `${repo}@${ref}`;
     const before = known.get(key);
     if (before !== undefined) return before;
     try {
-      const text = await readText(api, repo, encodeURIComponent(ref), "src/core/start-setup.ts");
+      const text = await readText(api, repo, encodeURIComponent(ref), file);
       // A full commit never changes, but a branch does.
       if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)) known.set(key, text !== undefined);
       return text !== undefined;
@@ -97,8 +97,17 @@ export function createVersions(api: Api) {
   };
 }
 
+/** Every Forge with this file knows `forgedev` in `forge.yml`. An older one stops there. */
+export const knowsForgeDev = (api: Api, forge: ForgeSource): Promise<boolean> =>
+  createVersions(api, "src/core/trial.ts")(forge);
+
 const LEARN_MS = 90 * 24 * 60 * 60 * 1_000;
 const KEEP_MS = 10 * 60_000;
+
+/** How the finished stories of a repo went, for the gate. It rejects when GitHub does not say it. */
+export async function readTries(api: Api, repo: string, now: number): Promise<Try[]> {
+  return triesOf((await readHistory(api, repo, new Date(now - LEARN_MS), [])).stories);
+}
 
 /** The stories of the last months. The page asks often, so an answer is kept a while. */
 export function createExperience(api: Api, now: () => number) {

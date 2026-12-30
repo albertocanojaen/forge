@@ -87,7 +87,7 @@ export const recordSchema = z
     proven: count.nullable(),
     criteria: count.nullable(),
     /** Who chose the setup. Missing when it was the one of `forge.yml`, and for a review. */
-    by: z.enum(["forgedev", "person", "trial"]).optional(),
+    by: z.enum(["forgedev", "person", "trial", "automatic"]).optional(),
     /** Missing when nobody wrote them down, and for a review. */
     tools: toolsSchema.optional(),
     /** How many times the model answered. Only OpenCode says it. */

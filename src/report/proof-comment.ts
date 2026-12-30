@@ -75,6 +75,8 @@ export type Proof = (InCi | OnThisComputer) & {
     /** What the last round did not solve. Untrusted text. */
     open: string[];
   };
+  /** What ForgeDev decided by itself, and why. */
+  decision?: string | undefined;
   /** The model and effort of the first round, when it was a trial of a cheaper setup. */
   trial?: { model: string; effort?: string | undefined } | undefined;
   /** When a round with the stronger setup did not start, because too little money was left. */
@@ -144,6 +146,8 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutScreenshots(proof, limit),
     aboutReview(proof.review),
     (proof.local || !proof.verifyOnly) && aboutRun(proof.run),
+    proof.decision &&
+      `**Setup without a person:** ${proof.decision} \`forgedev.choice\` in \`forge.yml\` allows it.`,
     proof.trial && aboutTrial(proof.trial),
     aboutRounds(proof.rounds, limit),
     proof.short &&

@@ -7,6 +7,7 @@ import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import { INIT_PATHS } from "../core/init.js";
 import { KIND_LABELS, type Kind, kindOf } from "../core/kind.js";
+import { chooseSetup } from "../core/route.js";
 import { setupProblem, writeStartSetup } from "../core/start-setup.js";
 import { trialOf } from "../core/trial.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "../core/work-item.js";
@@ -353,12 +354,16 @@ function commentFor(
   const item = workItemOf(issue.title, issue.body ?? "");
   const named = kindIn(issue);
   const kind = named === "unknown" ? said : named;
+  const isAutomatic = config.forgedev?.choice === "automatic";
   if (alone && !setup) {
-    const found =
-      trials && trialOf({ ...trials, story: { ...item, kind }, config, tries, usual: file });
+    const usual = isAutomatic ? chooseSetup({ ...item, kind }, config, tries).setup : file;
+    const found = trials && trialOf({ ...trials, story: { ...item, kind }, config, tries, usual });
     return found && writeStartSetup({ ...found.setup, by: "trial" });
   }
-  if (!setup || isDeepStrictEqual(setup, file)) return undefined;
+  if (!setup || isDeepStrictEqual(setup, file)) {
+    // Without a comment, the gate would choose, and not the person.
+    return isAutomatic ? writeStartSetup({ ...file, by: "person" }) : undefined;
+  }
   const suggested = suggest(item, kind, config, tries, trials).byKind[kind];
   if (isTrial && !isDeepStrictEqual(setup, suggested?.trial?.setup)) {
     throw new ExplainedError(

@@ -1,9 +1,8 @@
 import { parseArgs } from "node:util";
 import { ExplainedError } from "./core/failure.js";
-import { type OldStory, replay, replayText } from "./core/replay.js";
+import { replayText } from "./core/replay.js";
 import type { Api } from "./github/api.js";
-import { readHistory } from "./github/history.js";
-import { readRun } from "./github/starter.js";
+import { readReplay } from "./github/replay.js";
 import { repoName } from "./server/repo-list.js";
 
 export type ReplayOptions = {
@@ -35,26 +34,12 @@ export async function replayStories({ args, api, log, now = Date.now }: ReplayOp
     });
     if (repos.length === 0) throw new ExplainedError("There is no repo to read.");
     const since = new Date(now() - days * DAY_MS);
-    const found = await Promise.all(
-      repos.map(async (repo) => {
-        const [{ config }, history] = await Promise.all([
-          readRun(api, repo),
-          readHistory(api, repo, since),
-        ]);
-        const done = history.stories.filter(
-          ({ state }) => state === "merged" || state === "closed",
-        );
-        return {
-          stories: done.map((story): OldStory => ({ repo, story, config })),
-          complete: history.complete,
-        };
-      }),
-    );
+    const found = await readReplay(api, repos, since);
     log(
       `The last ${days} days of ${repos.join(", ")}, with the forge.yml and the text of the issues as they are today. No agent runs, so this costs nothing.\n`,
     );
-    log(replayText(replay(found.flatMap(({ stories }) => stories))));
-    if (found.some(({ complete }) => !complete)) {
+    log(replayText(found));
+    if (!found.complete) {
       log("\nGitHub had more than Forge read, so some stories or costs can be missing.");
     }
     return 0;

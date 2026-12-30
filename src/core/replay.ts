@@ -111,7 +111,8 @@ export function replayText({ stories, left, forgedev, file }: Replay): string {
   ].join("\n");
 }
 
-function verdict(forgedev: Side, file: Side): string {
+/** If it saved money, or what is missing to say it. */
+export function verdict(forgedev: Side, file: Side): string {
   const missing = [
     [forgedev, "the setup of ForgeDev"],
     [file, "the one of forge.yml"],
