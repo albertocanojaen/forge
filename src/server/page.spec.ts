@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ServerType } from "@hono/node-server";
 import { expect, type Page, test } from "@playwright/test";
 import { z } from "zod";
@@ -382,6 +382,15 @@ test.beforeEach(async () => {
         mkdirSync(join(parent, name), { recursive: true });
         writeFileSync(join(parent, name, "package.json"), "{}");
         return join(parent, name);
+      },
+    },
+    ask: {
+      token,
+      copy: async ({ folder: to }) => {
+        for (const [path, text] of Object.entries(files)) {
+          mkdirSync(dirname(join(to, path)), { recursive: true });
+          writeFileSync(join(to, path), text);
+        }
       },
     },
     args: [],
@@ -1001,6 +1010,48 @@ test("says how to give GitHub the Copilot token before a repo changes to Copilot
   await main.getByRole("button", { name: "Open a pull request in o/shop" }).click();
   await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
   expect(JSON.stringify(shop.writes[0]?.body.tree)).toContain("runtime: copilot");
+});
+
+test("AC1 AC2 AC4 of #375 asks an agent about a workspace, after it shows the MCP servers", async ({
+  page,
+}) => {
+  withShop();
+  const variable = (name: string) => `\${${name}}`;
+  const servers = {
+    docs: { type: "http", url: "https://docs.example/mcp", headers: { a: variable("DOCS_KEY") } },
+    board: { command: "npx", args: ["board@1"], env: { KEY: variable("BOARD_KEY") } },
+  };
+  files[".mcp.json"] = JSON.stringify({ mcpServers: servers });
+  writeFileSync(
+    join(folder, "claude"),
+    `#!/bin/bash\nls repos/o/shop -a | grep mcp\nread -r line; echo "You asked $line"; read -r line\n`,
+    { mode: 0o755 },
+  );
+  await page.goto(`${url}#/g/My%20work`);
+  const main = page.getByRole("main");
+  await main.getByRole("link", { name: "Ask", exact: true }).click();
+  await expect(main.getByText("Runs on this computer: npx board@1")).toBeVisible();
+  await expect(main.getByText("Connects to https://docs.example/mcp")).toBeVisible();
+  await expect(main.getByText("Set BOARD_KEY in the terminal")).toBeVisible();
+  await expect(main).not.toContainText("DOCS_KEY");
+  await expect(main.getByText("OpenCode is not installed.")).toBeVisible();
+
+  // Somebody merges another server while the page is open.
+  files[".mcp.json"] = JSON.stringify({ mcpServers: { ...servers, more: { command: "more" } } });
+  await main.getByRole("button", { name: "Ask Claude Code" }).click();
+  await expect(main.getByText("The MCP servers changed since you saw them.")).toBeVisible();
+  await expect(main.getByText("Runs on this computer: more")).toBeVisible();
+  await main.getByRole("button", { name: "Ask Claude Code" }).click();
+  await expect(main.getByText("Claude Code is running.")).toBeVisible();
+  const screen = page.locator(".xterm-rows");
+  await expect(screen).toContainText(".mcp.json");
+  await page.keyboard.type("why");
+  await page.keyboard.press("Enter");
+  await expect(screen).toContainText("You asked why");
+  await page.reload();
+  await expect(screen).toContainText("You asked why");
+  await main.getByRole("button", { name: "Stop" }).click();
+  await expect(main.getByRole("button", { name: "Ask Claude Code" })).toBeVisible();
 });
 
 test("AC4 of #365 shows the plans and pull requests of all repos of a workspace", async ({
