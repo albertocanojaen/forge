@@ -103,3 +103,11 @@ it("AC2 of #288 gives the next round each command that failed, with what it said
     "This command failed: npm run build",
   ]);
 });
+
+it("gives the next round the output of tests whose results cannot be read", () => {
+  const results = { problem: "bad_junit" as const, message: "no table" };
+  expect(findingsOf(results, undefined, (text) => text)).toEqual([
+    "The test command failed, and its results cannot be read. Its output ends with: no table",
+  ]);
+  expect(findingsOf({ problem: "bad_junit" }, undefined, (text) => text)).toEqual([]);
+});

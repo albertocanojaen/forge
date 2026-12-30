@@ -189,8 +189,11 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
     // The clock of the file system is a few milliseconds behind, so leave a gap around this moment.
     since = Date.now() + 10;
     await wait(30);
-    const { ok, crashed } = await run(app.test, "test", timeoutMs);
-    return !ok && crashed ? problem("crashed") : collect(ok, since, expected);
+    const { ok, crashed, output } = await run(app.test, "test", timeoutMs);
+    if (!ok && crashed) return problem("crashed");
+    const found = collect(ok, since, expected);
+    const message = !ok && "problem" in found && cleanEnd(output, environment);
+    return message ? { ...found, message } : found;
   };
   if ((await run(app.install, "install", limits.installMs)).ok) {
     const end = Date.now() + limits.testMs;
