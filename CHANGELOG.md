@@ -2,6 +2,10 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## 0.1.1
+
+Only the page on npm changed: it has keywords and says which agents Forge runs, so that people can find it. Nothing else is new since 0.1.0, and your workflows can stay as they are.
+
 ## 0.1.0
 
 The first stable version. Forge turns a GitHub issue into a reviewed pull request, with proof for each criterion. New since beta 7: you work in workspaces and can ask an agent about all of their code, the agent can add the packages that it needs, and stories that you build yourself count too.
