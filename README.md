@@ -9,14 +9,14 @@ Forge turns a GitHub issue into a reviewed pull request that proves it is done. 
 
 [See what it does](https://albertocanojaen.github.io/forge/), follow the [tutorial](https://albertocanojaen.github.io/forge/tutorial.html) or read the [documentation](https://albertocanojaen.github.io/forge/docs.html).
 
-**Status:** beta, on the way to version 0.1. It works on GitHub with Claude Code, GitHub Copilot, OpenCode or Codex. Read the [known limits](#known-limits) before you use it on something that matters.
+**Status:** version 0.1, the first stable one. It works on GitHub with Claude Code, GitHub Copilot, OpenCode or Codex. Read the [known limits](#known-limits) before you use it on something that matters.
 
 ## Install
 
 You need Node 24 or newer, Git and the [GitHub CLI](https://cli.github.com), with `gh auth login` done. The package has the name `@albertocanojaen/forge`, and the command is `forge`:
 
 ```sh
-npm install --global @albertocanojaen/forge@beta
+npm install --global @albertocanojaen/forge
 forge --help
 ```
 
@@ -190,7 +190,7 @@ Without `extends` and `base/`, all files of the repo are the template. It needs 
 - **Blockers in other repos** are checked on the local page, but not when a person adds the label by hand.
 - **Node itself crashes sometimes** in tests with PGlite, which the template `product` uses. It is [a bug without a fix](https://github.com/nodejs/node/issues/67556). Run the tests again.
 - **Other tools have a command `forge` too**, such as Foundry and the one of Atlassian. The first one in your `PATH` runs.
-- **To update**, run `forge update`, or open "Background" in `forge ui`. It shows the new version and asks, and then the service of `forge daemon` runs it too. It lists the repos whose workflow still uses another Forge; those change only when you merge it. `forge update VERSION` goes back to an older one. From a version before 0.1.0-beta.5, run `npm install --global @albertocanojaen/forge@beta` and then `forge daemon install`, if you use the service.
+- **To update**, run `forge update`, or open "Background" in `forge ui`. It shows the new version and asks, and then the service of `forge daemon` runs it too. It lists the repos whose workflow still uses another Forge; those change only when you merge it. `forge update VERSION` goes back to an older one. From a version before 0.1.0-beta.5, run `npm install --global @albertocanojaen/forge@latest` and then `forge daemon install`, if you use the service.
 
 ## Help and problems
 
