@@ -15,60 +15,108 @@ import { Start } from "./start.js";
 import { StartFrom } from "./start-from.js";
 import { DRAFT, useTemplates } from "./templates.js";
 
-export const ProjectPage = ({ plan }: { plan: string | undefined }) => (
-  <>
-    <Page className="flex-none">
-      <Start way={NEW_PROJECT}>
-        <p className="mt-5 text-quiet">Nothing is created before the last step.</p>
-      </Start>
-    </Page>
-    <div className="flex-none border-t border-line" />
-    <PlanStack
-      repo={DRAFT}
-      chosen={plan}
-      link={(id) => `${NEW_PROJECT}/${id}`}
-      suggest={(count) => `Project ${count}`}
-      noun="project"
-    >
-      {({ id, start }) => (
-        <PlanDesk<ProjectReview>
-          place={`${DRAFT}/${id}`}
-          check="new/check"
-          prompt={`new-prompt?plan=${id}`}
-          about="Choose an agent of this computer. It asks what you want to build, recommends the decisions one by one, and writes the plan with you. You read it before Forge creates anything."
-          before={(go) => ({
-            id: "template",
-            name: "Template",
-            note: start?.template ?? "Agent recommends",
-            done: !!start,
-            content: <StartFrom plan={id} start={start} onNext={() => go(AGENT)} />,
-          })}
-          later={["Decisions", "Stories", "Create"]}
-          sum={({ name, stories }) => `${name} with ${issues(stories.length)}`}
-        >
-          {({ review, text, go }) => [
-            {
-              id: "decisions",
-              name: "Decisions",
-              content: <Decisions review={review} onNext={() => go("stories")} />,
-            },
-            {
-              id: "stories",
-              name: "Stories",
-              note: issues(review.stories.length),
-              content: <Stories review={review} onNext={() => go("create")} />,
-            },
-            {
-              id: "create",
-              name: "Create",
-              content: <Create review={review} text={text} plan={id} template={start?.template} />,
-            },
-          ]}
-        </PlanDesk>
-      )}
-    </PlanStack>
-  </>
-);
+export function ProjectPage({ plan }: { plan: string | undefined }) {
+  /** The project that this page created. Its draft leaves the list as soon as it is there. */
+  const [made, setMade] = useState<string>();
+  return (
+    <>
+      <Page className="flex-none">
+        <Start way={NEW_PROJECT}>
+          <p className="mt-5 text-quiet">Nothing is created before the last step.</p>
+        </Start>
+        {made && <Ready project={made} />}
+      </Page>
+      <div className="flex-none border-t border-line" />
+      <PlanStack
+        repo={DRAFT}
+        chosen={plan}
+        link={(id) => `${NEW_PROJECT}/${id}`}
+        suggest={(count) => `Project ${count}`}
+        noun="project"
+      >
+        {({ id, start }) => (
+          <PlanDesk<ProjectReview>
+            place={`${DRAFT}/${id}`}
+            check="new/check"
+            prompt={`new-prompt?plan=${id}`}
+            about="Choose an agent of this computer. It asks what you want to build, recommends the decisions one by one, and writes the plan with you. You read it before Forge creates anything."
+            before={(go) => ({
+              id: "template",
+              name: "Template",
+              note: start?.template ?? "Agent recommends",
+              done: !!start,
+              content: <StartFrom plan={id} start={start} onNext={() => go(AGENT)} />,
+            })}
+            later={["Decisions", "Stories", "Create"]}
+            sum={({ name, stories }) => `${name} with ${issues(stories.length)}`}
+          >
+            {({ review, text, go }) => [
+              {
+                id: "decisions",
+                name: "Decisions",
+                content: <Decisions review={review} onNext={() => go("stories")} />,
+              },
+              {
+                id: "stories",
+                name: "Stories",
+                note: issues(review.stories.length),
+                content: <Stories review={review} onNext={() => go("create")} />,
+              },
+              {
+                id: "create",
+                name: "Create",
+                content: (
+                  <Create
+                    review={review}
+                    text={text}
+                    plan={id}
+                    template={start?.template}
+                    onCreate={setMade}
+                  />
+                ),
+              },
+            ]}
+          </PlanDesk>
+        )}
+      </PlanStack>
+    </>
+  );
+}
+
+const useJob = () =>
+  useLoad<{ job?: ProjectJob }>("new", (found) => (found?.job?.state === "working" ? 1 : 60));
+const nameOf = ({ owner, name }: ProjectJob) => `${owner}/${name}`;
+
+/** Only when it comes in, because it is the same function each time. */
+const show = (place: HTMLElement | null) => place?.scrollIntoView({ block: "center" });
+
+/** Outside of the plan, so that it stays when the plan is gone. */
+function Ready({ project }: { project: string }) {
+  const job = useJob().data?.job;
+  const done = job?.state === "done" && nameOf(job) === project;
+  useEffect(() => {
+    if (!done) return;
+    // The server added them to the list.
+    queries.invalidateQueries({ queryKey: ["repos"] });
+    queries.invalidateQueries({ queryKey: ["workspaces"] });
+  }, [done]);
+  if (!done) return null;
+  return (
+    <div className="mt-5" ref={show}>
+      <Done>
+        {project} is ready. Set it up, and then build its first sprint:{" "}
+        {job.repos.map((one, i) => (
+          <span key={one}>
+            {i > 0 && ", "}
+            <a href={repoLink(one, "config")} className={LINK}>
+              {one}
+            </a>
+          </span>
+        ))}
+      </Done>
+    </div>
+  );
+}
 
 type StepProps = { review: ProjectReview; onNext: () => void };
 
@@ -122,9 +170,10 @@ type CreateProps = {
   plan: number;
   /** The one that the person chose. */
   template: string | undefined;
+  onCreate: (project: string) => void;
 };
 
-function Create({ review, text, plan, template }: CreateProps) {
+function Create({ review, text, plan, template, onCreate }: CreateProps) {
   const wanted = useTemplates().data?.templates.find(({ id }) => id === template)?.name;
   const { name, owners, repos, stories, harness } = review;
   const several = repos.length > 1;
@@ -136,21 +185,14 @@ function Create({ review, text, plan, template }: CreateProps) {
   const [problem, setProblem] = useState<string>();
   const [asked, setAsked] = useState(false);
   const repo = `${owner}/${name}`;
-  const { data, reload } = useLoad<{ job?: ProjectJob }>("new", (found) =>
-    found?.job?.state === "working" ? 1 : 60,
-  );
+  const { data, reload } = useJob();
   // An older one can be of another plan.
-  const job = data?.job && `${data.job.owner}/${data.job.name}` === repo ? data.job : undefined;
+  const job = data?.job && nameOf(data.job) === repo ? data.job : undefined;
   const busy = asked || job?.state === "working";
   const done = job?.state === "done";
-  useEffect(() => {
-    if (!done) return;
-    // The server added them to the list.
-    queries.invalidateQueries({ queryKey: ["repos"] });
-    queries.invalidateQueries({ queryKey: ["workspaces"] });
-  }, [done]);
   const create = async () => {
     setAsked(true);
+    onCreate(repo);
     setProblem(undefined);
     try {
       await call("new/create", "POST", {
@@ -247,19 +289,7 @@ function Create({ review, text, plan, template }: CreateProps) {
       </p>
       {(problem ?? job?.error) && <Problem text={problem ?? job?.error ?? ""} />}
       {job?.state === "working" && <Working>{job.steps.at(-1) ?? "Starting"}</Working>}
-      {done ? (
-        <Done>
-          {repo} is ready. Set it up, and then build its first sprint:{" "}
-          {job.repos.map((one, i) => (
-            <span key={one}>
-              {i > 0 && ", "}
-              <a href={repoLink(one, "config")} className={LINK}>
-                {one}
-              </a>
-            </span>
-          ))}
-        </Done>
-      ) : (
+      {!done && (
         <div>
           <Button variant="main" busy={busy} onClick={create}>
             {busy

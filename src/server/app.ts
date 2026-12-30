@@ -23,7 +23,7 @@ import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
 import type { Updater } from "../core/version.js";
 import type { Service } from "../daemon/service.js";
-import type { Api } from "../github/api.js";
+import { type Api, TooManyError } from "../github/api.js";
 import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
@@ -49,7 +49,7 @@ import {
 } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
 import { createStarter, type Group } from "../github/starter.js";
-import { readStories } from "../github/stories.js";
+import { createStoryReader } from "../github/stories.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
 import type { TemplateMaker } from "./template-maker.js";
@@ -288,6 +288,7 @@ export function createApp({
 }: AppOptions) {
   const app = new Hono();
   const starter = createStarter({ api });
+  const stories = createStoryReader(api);
 
   const refuse = (c: Context, why: string) =>
     c.json({ error: `${why} Open the address that "forge ui" printed.` }, 403, HEADERS);
@@ -302,10 +303,13 @@ export function createApp({
     if (!same(c.req.path.split("/")[1] ?? "", token))
       return refuse(c, "The address has no token, or one of an earlier start.");
     await next();
+    if (c.req.method !== "GET") stories.forget();
     for (const [name, value] of Object.entries(HEADERS)) c.header(name, value);
   });
 
   app.onError((error, c) => {
+    if (error instanceof TooManyError)
+      return c.json({ error: error.message, wait: error.seconds }, 502, HEADERS);
     if (error instanceof ExplainedError || error instanceof ConfigError)
       return c.json({ error: error.message }, 502, HEADERS);
     // As JSON, so its text cannot send commands to the terminal.
@@ -355,7 +359,7 @@ export function createApp({
     });
   });
   app.get("/:token/api/repos/:owner/:name/stories", async (c) =>
-    c.json({ stories: await readStories(api, repoOf(c)) }),
+    c.json({ stories: await stories.read(repoOf(c)) }),
   );
 
   app.get("/:token/api/workspaces", (c) => c.json({ workspaces: repos.workspaces() }));
@@ -380,7 +384,7 @@ export function createApp({
     // One repo with a problem must not hide the others.
     const read = async (repo: string): Promise<RepoStories> => {
       try {
-        return { repo, stories: await readStories(api, repo) };
+        return { repo, stories: await stories.read(repo) };
       } catch (error) {
         if (error instanceof ExplainedError) return { repo, stories: [], error: error.message };
         throw error;

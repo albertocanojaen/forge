@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { failureComment } from "../core/failure.js";
 import { PROOF_MARKER } from "../report/proof-comment.js";
 import { createApi } from "./api.js";
-import { readStories } from "./stories.js";
+import { createStoryReader, readStories } from "./stories.js";
 
 const web = "https://github.com/o/r";
 const bot = { login: "github-actions", __typename: "Bot" };
@@ -120,4 +120,29 @@ it("AC2 asks no more when a repo has no stories", async () => {
   const { stories, queries } = read([], {}, []);
   expect(await stories).toEqual([]);
   expect(queries).toHaveLength(1);
+});
+
+it("AC3 of #364 reads the stories again only after a change, or when they are old", async () => {
+  let updated_at = "1";
+  let time = 0;
+  const asked: string[] = [];
+  const send: typeof fetch = async (url, init) => {
+    if (String(url).includes("/actions/runs?")) return Response.json({ workflow_runs: [] });
+    if (String(url).includes("/issues?")) return Response.json([{ number: 1, updated_at }]);
+    asked.push(JSON.parse(String(init?.body)).query);
+    return Response.json({ data: { repository: { issues: { nodes: [] } } } });
+  };
+  const reader = createStoryReader(createApi({ token: async () => "t", fetch: send }), () => time);
+  await reader.read("o/r");
+  await reader.read("O/R");
+  expect(asked).toHaveLength(1);
+  updated_at = "2";
+  await reader.read("o/r");
+  expect(asked).toHaveLength(2);
+  time = 60_000;
+  await reader.read("o/r");
+  expect(asked).toHaveLength(3);
+  reader.forget();
+  await reader.read("o/r");
+  expect(asked).toHaveLength(4);
 });

@@ -63,7 +63,7 @@ export function GroupPage({ name, view, children }: Props) {
 export function GroupStories({ name }: { name: string }) {
   const { data, error, reload } = useLoad<{ repos: RepoStories[] }>(
     `stories?workspace=${encodeURIComponent(name)}`,
-    (found) => (found?.repos.some(({ stories }) => stories.some(isWorking)) ? 20 : 120),
+    (found) => (found?.repos.some(({ stories }) => stories.some(isWorking)) ? 5 : 10),
   );
   const stories = data?.repos.flatMap(({ repo, stories }) =>
     stories.map((story) => ({ ...story, repo })),

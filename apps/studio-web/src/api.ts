@@ -4,6 +4,30 @@ import { useCallback } from "react";
 /** Where the server answers. Relative, because the address of the page has the token. */
 export const addressOf = (path: string) => `api/${path}`;
 
+/** GitHub wants no more questions for some time. */
+export class WaitError extends Error {
+  constructor(
+    text: string,
+    readonly seconds: number,
+  ) {
+    super(text);
+  }
+}
+
+/** These change nothing that another screen shows, and some come with every key. */
+const QUIET = /\/agent\/(keys|size)$|\/check$/;
+/** GitHub can need some seconds until its lists have a change. */
+const LATE_MS = 4_000;
+
+/** Loads all that is on the screen again, now and once more when GitHub is late. */
+function refreshAll() {
+  const again = () =>
+    queries.invalidateQueries({ predicate: ({ state }) => !mustWait(state.error) });
+  again();
+  setTimeout(again, LATE_MS);
+}
+const mustWait = (error: unknown) => error instanceof WaitError;
+
 /** Asks the server of `forge ui`. Every error has a text for people. */
 export async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   let response: Response;
@@ -16,7 +40,11 @@ export async function call<T>(path: string, method = "GET", body?: unknown): Pro
     throw new Error("Forge is not running any more. Start `forge ui` again in a terminal.");
   }
   const answer = await response.json().catch(() => ({}));
-  if (response.ok) return answer;
+  if (response.ok) {
+    if (method !== "GET" && !QUIET.test(path)) refreshAll();
+    return answer;
+  }
+  if (answer.wait) throw new WaitError(answer.error, answer.wait);
   throw new Error(answer.error ?? `Forge answered ${response.status}. Try again.`);
 }
 
@@ -29,8 +57,8 @@ export const queries = new QueryClient({
       // The server is on this computer, so a second try gives the same answer.
       retry: false,
       networkMode: "always",
-      // Every question can be one to GitHub. The screens say how often they ask.
-      refetchOnWindowFocus: false,
+      // Who comes back sees what is true now, but not when GitHub wants a pause.
+      refetchOnWindowFocus: ({ state }) => !mustWait(state.error),
     },
   },
 });
@@ -48,7 +76,12 @@ export type Loaded<T> = {
   reload: () => void;
 };
 
-/** Loads now and again after `seconds`, but not while nobody sees the page. */
+/** For a screen that does not say how often it asks, because its data costs more or changes less. */
+const SLOW_S = 300;
+/** Coming back twice in this time asks once. */
+const FRESH_MS = 3_000;
+
+/** Loads now and again after `seconds`, but not while nobody sees the page. 0 is never. */
 export function useLoad<T>(
   path: string,
   seconds?: (data: T | undefined) => number,
@@ -58,7 +91,11 @@ export function useLoad<T>(
     enabled,
     queryKey: [path],
     queryFn: () => call<T>(path),
-    refetchInterval: ({ state }) => (seconds ? seconds(state.data) * 1_000 : false),
+    staleTime: seconds ? FRESH_MS : 10 * FRESH_MS,
+    refetchInterval: ({ state }) => {
+      if (state.error instanceof WaitError) return state.error.seconds * 1_000;
+      return (seconds ? seconds(state.data) : SLOW_S) * 1_000 || false;
+    },
   });
   const reload = useCallback(async () => {
     const { isSuccess } = await refetch();
