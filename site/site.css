@@ -34,7 +34,6 @@ footer a + a { margin-left: 16px; }
 .copy button { flex: none; min-width: 72px; height: 32px; margin: 6px; padding: 0 12px; background: var(--bg); color: var(--ink); border: 1px solid var(--edge); font: 650 13px/20px Archivo, sans-serif; cursor: pointer; }
 .copy button:hover { background: var(--soft); border-color: var(--ink); }
 .shot { border: 1px solid var(--line); }
-.shot a { display: block; }
 .shot img { width: 100%; }
 figcaption { padding: 8px 12px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 13px; line-height: 20px; }
 .you::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; background: var(--signal); }

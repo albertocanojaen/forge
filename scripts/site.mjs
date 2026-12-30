@@ -16,7 +16,7 @@ cpSync(join(root, "assets/logo"), join(out, "logo"), { recursive: true });
 
 const shot = (_, name, caption) => {
   const alt = caption.replaceAll('"', "&quot;");
-  return `<figure class="shot"><a href="img/${name}-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="img/${name}-dark.webp"><img src="img/${name}-light.webp" alt="Forge Studio: ${alt}" width="1920" height="1200" loading="lazy"></picture></a><figcaption>${caption}</figcaption></figure>`;
+  return `<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/${name}-dark.webp"><img src="img/${name}-light.webp" alt="Forge Studio: ${alt}" width="1920" height="1200" loading="lazy"></picture><figcaption>${caption}</figcaption></figure>`;
 };
 const layout = readFileSync(join(from, "layout.html"), "utf8");
 const pages = new Map();
