@@ -3,6 +3,7 @@ import { parseConfig, RUNTIMES, type StartSetup } from "./config.js";
 import type { Try } from "./experience.js";
 import { type GateGitHub, type GateInput, runGate } from "./gate.js";
 import { type StartComment, writeStartSetup } from "./start-setup.js";
+import { workItemSchema } from "./work-item.js";
 
 const at = "2026-01-02T03:04:05Z";
 const early = (seconds: number) => new Date(Date.parse(at) - seconds * 1_000).toISOString();
@@ -183,6 +184,29 @@ it("AC5 of #252 the choice of a person wins", async () => {
   expect(result.allowed && result.workItem.decision).toBeUndefined();
   expect(() => writeStartSetup({ ...mine, by: "automatic" })).toThrow("Only the gate");
 });
+
+it("AC1 of #252 a sensitive story loses later rounds with the cheapest model, as in the backlog", async () => {
+  const file = `${AUTOMATIC}later_rounds: { model: claude-haiku-5-5 }\n`;
+  const { setup } = await start([], { file, text: "Pay with a card." }, {}, none);
+  expect(setup).toMatchObject({ by: "automatic", agent: { model: "claude-sonnet-5-6" } });
+  expect(setup?.later_rounds).toBeUndefined();
+});
+
+it.each(["claude-haiku-5-5", "eu/claude@2026+a, `b` <c>"])(
+  "AC4 of #252 a note about the model %s stops no later job",
+  async (model) => {
+    for (const text of ["", "Pay with a card."]) {
+      const file = `${AUTOMATIC}later_rounds: { model: big@1+b }\n`.replace(
+        "{ max_usd: 2 }",
+        JSON.stringify({ model, effort: "low" }),
+      );
+      const result = await start([], { file, text }, {}, none);
+      if (!result.allowed) throw new Error(result.reason);
+      expect(result.workItem.decision).toMatch(/^ForgeDev chose/);
+      expect(workItemSchema.parse(result.workItem)).toEqual(result.workItem);
+    }
+  },
+);
 
 it("AC4 of #252 a problem takes the setup of forge.yml and a note, and never stops the story", async () => {
   const broken = () => Promise.reject(new Error("secret detail"));

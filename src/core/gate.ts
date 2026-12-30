@@ -214,7 +214,8 @@ async function chooseAlone(
   try {
     const kind = kindOf({ title, labels: labels.map(({ name }) => name) });
     const choice = chooseSetup({ ...workItem, kind }, file, await tries());
-    if (isDeepStrictEqual(choice.setup.agent, file.agent)) {
+    const { agent, later_rounds } = file;
+    if (isDeepStrictEqual(choice.setup, { agent, ...(later_rounds && { later_rounds }) })) {
       return { decision: `ForgeDev chose the setup of forge.yml. ${choice.reason}` };
     }
     const setup: StartSetup = { ...choice.setup, by: "automatic" };
