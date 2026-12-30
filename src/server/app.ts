@@ -25,7 +25,7 @@ import {
 import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
 import type { Updater } from "../core/version.js";
-import type { Service } from "../daemon/service.js";
+import type { Service, ServiceState } from "../daemon/service.js";
 import { type Api, TooManyError } from "../github/api.js";
 import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readBudget } from "../github/budget.js";
@@ -179,6 +179,12 @@ const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
 export type ListedPlan = PlanEntry & { progress?: Progress | undefined };
+/** The service, and how many stories may run on this computer at once. */
+export type Background = ServiceState & {
+  log: string;
+  /** `room` is how many fit in its memory and processors. */
+  workers: { now: number; room: number };
+};
 export type AutopilotState = Partial<Decision> & {
   settings?: Autopilot | undefined;
   /** The open milestones to choose from. */
@@ -316,7 +322,7 @@ export function createApp({
   log,
 }: AppOptions) {
   const app = new Hono();
-  const starter = createStarter({ api });
+  const starter = createStarter({ api, here: local.working });
   const stories = createStoryReader(api);
 
   const refuse = (c: Context, why: string) =>
@@ -540,7 +546,14 @@ export function createApp({
 
   app.get("/:token/api/daemon", async (c) => {
     const state = await service.state();
-    return c.json({ ...state, log: state.installed ? await service.log(200) : "" });
+    const log = state.installed ? await service.log(200) : "";
+    const workers = { now: repos.workers(), room: local.room() };
+    return c.json({ ...state, log, workers } satisfies Background);
+  });
+  app.put("/:token/api/daemon/workers", async (c) => {
+    const { workers } = await bodyOf(c, z.strictObject({ workers: z.int().min(1).max(16) }));
+    repos.setWorkers(workers);
+    return c.json({});
   });
   app.post("/:token/api/daemon/restart", async (c) => {
     updater.requireQuiet();

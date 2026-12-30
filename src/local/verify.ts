@@ -26,7 +26,8 @@ import { HOME, requireWorker, type WorkerLimits } from "./worker.js";
 import { checkOutPatch, removeTree, type Workspace } from "./workspace.js";
 
 /** More than the agent gets, because it installs and builds. `diskMb` is only for `/tmp`. */
-const LIMITS: WorkerLimits = { memoryMb: 6_144, cpus: 4, processes: 2_048, diskMb: 2_048 };
+/** The tests take more than the agent, so this is the most that a run takes at a time. */
+export const LIMITS: WorkerLimits = { memoryMb: 6_144, cpus: 4, processes: 2_048, diskMb: 2_048 };
 /** What an install may take from the disk, and what always stays free. */
 const MOST_DISK = 10_000_000_000;
 const LEAST_FREE = 1_000_000_000;

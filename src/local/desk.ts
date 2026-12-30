@@ -8,6 +8,7 @@ import { type ExecutionState, stateOf } from "../core/execution.js";
 import { type Grant, grantFor, resolveMode } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { localSteps, type RunStep } from "../core/run-steps.js";
+import { capacityOf } from "../core/turns.js";
 import { plain, type Run } from "../daemon/run.js";
 import type { Service } from "../daemon/service.js";
 import type { Api } from "../github/api.js";
@@ -24,7 +25,8 @@ import {
 } from "./admission.js";
 import { loadCandidate } from "./candidate.js";
 import { changesOf } from "./changes.js";
-import { type Entry, openJournal, unfinished } from "./journal.js";
+import { type Entry, type Journal, openJournal, unfinished } from "./journal.js";
+import { thisMachine } from "./places.js";
 import { localProof } from "./proof.js";
 import { type Publisher, publisherOf, publishRun, verifyInCi } from "./publish.js";
 import { type Check, checkComputer, requireAll, requireEnvironment } from "./readiness.js";
@@ -33,6 +35,7 @@ import { cancelRun, isBusy, reconcile, revoke } from "./recovery.js";
 import { asksReview } from "./review.js";
 import { keepCommit } from "./source.js";
 import { claimStory, limitOf, sameStory } from "./start.js";
+import { LIMITS } from "./verify.js";
 import { workspaceOf } from "./workspace.js";
 
 export type DeskOptions = {
@@ -162,6 +165,17 @@ export function spentHere(entries: Entry[], repos: string[], since: number): Cos
   );
   return addCosts(own.map(({ budget }) => ({ usd: budget.spent, whole: budget.whole })));
 }
+
+/** The repos of the runs that a worker works on now, one for each run. */
+export const workingHere = (journal: Pick<Journal, "runs" | "isAlive">): string[] =>
+  journal
+    .runs()
+    .filter((entry) => isBusy(entry) && !isQueued(entry) && journal.isAlive(entry))
+    .map(({ execution }) => execution.repository);
+const isQueued = ({ execution }: Entry) => stateOf(execution) === "queued";
+/** How many of them are of these repos. */
+export const countHere = (journal: Pick<Journal, "runs" | "isAlive">, repos: string[]): number =>
+  workingHere(journal).filter((one) => repos.some((repo) => isSame(repo, one))).length;
 
 export type LocalDesk = ReturnType<typeof createLocalDesk>;
 
@@ -429,6 +443,9 @@ export function createLocalDesk(options: DeskOptions) {
       };
     },
     /** For the budget of a workspace, next to what its runs in CI cost. */
+    /** How many runs fit in this computer at once. */
+    room: (): number => capacityOf(thisMachine(), LIMITS),
+    working: (names: string[]): number => countHere(journal(), names),
     spent: (names: string[], since: number): Cost => spentHere(journal().runs(), names, since),
   };
 }

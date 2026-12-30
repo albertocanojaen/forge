@@ -9,8 +9,9 @@ import type { SpentHere } from "../github/budget.js";
 import { createStarter } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import { createAdmissionGitHub } from "../local/admission.js";
-import { spentHere } from "../local/desk.js";
+import { countHere, spentHere } from "../local/desk.js";
 import { openJournal } from "../local/journal.js";
+import { createPlaces, type Places } from "../local/places.js";
 import { createQueue } from "../local/queue.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder } from "../server/repo-list.js";
@@ -224,8 +225,11 @@ async function watchForever(
     stories: (repo) => readStories(api, repo),
     log,
   });
-  const starter = createStarter({ api });
   const data = dataFolder(environment);
+  const starter = createStarter({
+    api,
+    here: (repos) => countHere(openJournal({ data }), repos),
+  });
   const spent: SpentHere = (repos, since) => spentHere(openJournal({ data }).runs(), repos, since);
   const startNext = createAutopilot({
     settings: list.autopilots,
@@ -237,7 +241,8 @@ async function watchForever(
   });
   writeRunning(data, OWN_VERSION);
   log(`Forge ${OWN_VERSION} started`);
-  void runQueue(environment, log, list);
+  const { groupOf } = list;
+  void runQueue(environment, log, list, createPlaces({ ...{ api, groupOf, spent }, ...starter }));
   for (;;) {
     await round();
     await startNext();
@@ -250,10 +255,11 @@ async function runQueue(
   environment: NodeJS.ProcessEnv,
   log: DaemonOptions["log"],
   list: ReturnType<typeof createRepoList>,
+  places: Places,
 ): Promise<never> {
   const queue = createQueue({
     ...{ run: createRun(userEnvironment(environment)), data: dataFolder(environment) },
-    ...{ environment, grants: list.grants, log },
+    ...{ environment, grants: list.grants, workers: list.workers, places, log },
     github: async (repo) =>
       createAdmissionGitHub({ api: createApi({ token: ghToken }), repo, token: await ghToken() }),
   });

@@ -116,7 +116,13 @@ const issueSchema = z.object({
 const REMEMBER_MS = 120_000;
 
 /** Starts and stops runs for a person. A label starts a run, so all checks of the gate still count. */
-export function createStarter({ api, now = Date.now }: { api: Api; now?: () => number }) {
+export function createStarter(input: {
+  api: Api;
+  now?: () => number;
+  /** How many stories of these repos run on this computer. They take the same places. */
+  here?: (repos: string[]) => number;
+}) {
+  const { api, now = Date.now, here = () => 0 } = input;
   const started = new Map<string, number>();
   const takesChoice = createVersions(api);
   const experience = createExperience(api, now);
@@ -191,9 +197,10 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
     if (busy.has(keyOf(repo, number))) {
       throw new ExplainedError("A run already works on this issue.");
     }
-    if (busy.size >= group.parallel) {
+    const count = busy.size + here(group.repos);
+    if (count >= group.parallel) {
       throw new ExplainedError(
-        `${group.name ? `The workspace ${group.name}` : "This repo"} has ${busy.size} of ${group.parallel} runs going on. Wait until one ends${group.name ? ", or change the limit of the workspace" : ""}.`,
+        `${group.name ? `The workspace ${group.name}` : "This repo"} has ${count} of ${group.parallel} runs going on. Wait until one ends${group.name ? ", or change the limit of the workspace" : ""}.`,
       );
     }
     const { config, forge } = await readRun(api, repo);
@@ -246,13 +253,14 @@ export function createStarter({ api, now = Date.now }: { api: Api; now?: () => n
   }
 
   return {
+    working,
     async backlog(group: Group): Promise<Backlog> {
       const [repos, busy] = await Promise.all([
         Promise.all(group.repos.map((repo) => readRepo(repo, group.repos))),
         // A repo with a problem already says so in its own part.
         working(group.repos).catch(() => new Set()),
       ]);
-      return { repos, parallel: group.parallel, working: busy.size };
+      return { repos, parallel: group.parallel, working: busy.size + here(group.repos) };
     },
     start: (requests: StartRequest[], groupOf: (repo: string) => Group) =>
       inOrder(async () => {

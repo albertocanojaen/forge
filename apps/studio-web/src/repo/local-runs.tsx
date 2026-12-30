@@ -56,6 +56,9 @@ export function LocalRuns({ repo, showRepo = false }: { repo: string; showRepo?:
                   {isWorking && <Spinner size={14} />}
                   {word}
                 </p>
+                {run.state === "queued" && run.reason && (
+                  <p className="text-quiet wrap-anywhere">{run.reason}</p>
+                )}
               </div>
               <span className="text-quiet">{run.cost}</span>
               <Button asChild>

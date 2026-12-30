@@ -425,6 +425,7 @@ test.beforeEach(async () => {
     // Never the runs of this computer.
     local: { data: join(folder, "data"), check: async () => computer },
     desk: {
+      room: () => 3,
       plan: async (_repo, issue) => ({ ...HERE, issue }),
       start: async (repo, issue, seen) => {
         startedHere.push({ repo, issue, plan: seen.plan });
@@ -1450,6 +1451,22 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   await expect(page.getByRole("main").getByRole("status")).toContainText("Stopped");
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("main").getByRole("status")).toContainText("Running");
+});
+
+test("AC1 AC4 of #261 one story runs here at a time, until a person allows more", async ({
+  page,
+}) => {
+  withShop();
+  installService();
+  await page.goto(`${url}#/background`);
+  const choice = page.getByLabel("Runs at once");
+  await expect(choice).toHaveValue("1");
+  await expect(choice.locator("option")).toHaveText(["1", "2", "3"]);
+  await choice.selectOption("2");
+  await expect(page.getByText("2 stories can run here.")).toBeVisible();
+  await page.reload();
+  await expect(choice).toHaveValue("2");
+  expect(readFileSync(join(folder, "config.yaml"), "utf8")).toContain("workers: 2");
 });
 
 test("AC1 AC2 AC3 of #332 updates Forge after a second click, and says what still runs the old one", async ({
@@ -2777,6 +2794,18 @@ function withLocalRuns() {
   symlinkSync(project.data, join(folder, "data"));
   return { project, journal: () => openJournal({ data: project.data }) };
 }
+
+test("AC3 of #261 the list of stories says why a local run does not start yet", async ({
+  page,
+}) => {
+  const { project } = withLocalRuns();
+  const lease = project.claimed();
+  lease.note("The budget of Shop for this month is spent.");
+  lease.handOver();
+  await page.goto(`${url}#/w/o/r`);
+  await expect(page.getByText("Waits for the service")).toBeVisible();
+  await expect(page.getByText("The budget of Shop for this month is spent.")).toBeVisible();
+});
 
 test("AC1 of #258 shows a local run with its stages and evidence, also after a reload", async ({
   page,

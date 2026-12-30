@@ -1,16 +1,19 @@
 import { stateOf } from "../core/execution.js";
 import type { Grant } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
+import { capacityOf, inTurn, type Machine } from "../core/turns.js";
 import type { Run } from "../daemon/run.js";
 import { textOf } from "../daemon/watch.js";
 import { type AdmissionGitHub, recheck } from "./admission.js";
 import { type Entry, type Journal, type Lease, openJournal, StaleLease } from "./journal.js";
 import { localKey } from "./local-agent.js";
+import { type Places, thisMachine } from "./places.js";
 import { type PreviewOptions, preview } from "./preview.js";
 import { proveCandidate } from "./proof.js";
 import { checkComputer, isFailed, requireAll, requireEnvironment } from "./readiness.js";
 import { cleanUp, reconcile } from "./recovery.js";
 import { asksReview, reviewCandidate } from "./review.js";
+import { LIMITS } from "./verify.js";
 import { workspaceOf } from "./workspace.js";
 
 export type QueueOptions = {
@@ -22,23 +25,41 @@ export type QueueOptions = {
   github: (repo: string) => Promise<AdmissionGitHub>;
   log: (line: string) => void;
   now?: () => number;
+  /** How many may run at once, when the computer has room for them. Without it, one. */
+  workers?: () => number;
+  /** The limits that a repo shares with CI. */
+  places?: Places;
   /** Only for tests. */
+  machine?: () => Machine;
   agent?: PreviewOptions["agent"];
 };
 
 const isWorking = ({ execution }: Entry) =>
   ["implementing", "verifying", "reviewing"].includes(stateOf(execution));
-
-/** The local runs of the service: one after the other, each one approved by a person before. */
+const repoOf = ({ execution }: Entry) => execution.repository;
+export type Queue = ReturnType<typeof createQueue>;
+/** The local runs of the service, each one approved by a person before. */
 export function createQueue(options: QueueOptions) {
   const { run, data, environment, grants, github, log, agent } = options;
-  const { now = Date.now } = options;
+  const { now = Date.now, workers = () => 1, places, machine = thisMachine } = options;
+  /** What this process works on, also before the record says it. */
+  const active = new Map<number, Promise<void>>();
   const said = new Map<number, string>();
   /** The same reason is logged once. */
   const say = (id: number, text: string) => {
     if (said.get(id) !== text) log(`Local run ${id}: ${text}`);
     said.set(id, text);
   };
+
+  /** Says why a story does not start yet, where the person looks. It stays in the queue. */
+  function wait({ execution, reason }: Entry, why: string): void {
+    const { run: id } = execution;
+    say(id, `waits. ${why}`);
+    if (reason === why) return;
+    const lease = openJournal({ data, now }).resume(id);
+    lease.note(why);
+    lease.handOver();
+  }
 
   /** The tests cost nothing, so they need no new question. */
   async function prove(lease: Lease) {
@@ -57,7 +78,7 @@ export function createQueue(options: QueueOptions) {
     const { clone, baseBranch, textDigest } = request;
     // What can be solved without a new approval only makes the run wait.
     const missing = (await checkComputer({ run, data, environment, by: "service" })).find(isFailed);
-    if (missing) return say(id, `waits. ${missing.id}: ${missing.problem}`);
+    if (missing) return wait(entry, `${missing.id}: ${missing.problem}`);
     const admission = await recheck(
       { repo: repository, baseBranch, textDigest, workItem: { issue, baseSha } },
       { github: await github(repository), grants: grants() },
@@ -128,24 +149,62 @@ export function createQueue(options: QueueOptions) {
       const removed = cleanUp({ data, journal, now: now() });
       if (removed.length > 0) log(`Deleted the files of old local runs: ${removed.join(", ")}`);
     },
-    /** Takes the oldest story that waits, when nothing else works here. It never rejects. */
+    /** Starts the stories whose turn it is, and does not wait for their end. It never rejects. */
     async round(): Promise<void> {
-      let id = 0;
       try {
         const journal = openJournal({ data, now });
         if (journal.paused()) return;
         await pickUp(journal);
         const all = journal.runs();
-        if (all.some((entry) => isWorking(entry) && journal.isAlive(entry))) return;
-        const next = all.findLast(
-          ({ execution, request }) => request.by === "service" && stateOf(execution) === "queued",
-        );
-        if (!next || journal.isAlive(next)) return;
-        id = next.execution.run;
-        await work(next);
+        const isActive = (entry: Entry) =>
+          active.has(entry.execution.run) || (isWorking(entry) && journal.isAlive(entry));
+        const going = all.filter(isActive).map(repoOf);
+        const waiting = all
+          .filter(
+            (entry) =>
+              entry.request.by === "service" &&
+              stateOf(entry.execution) === "queued" &&
+              !active.has(entry.execution.run) &&
+              !journal.isAlive(entry),
+          )
+          .map((entry) => ({ repo: repoOf(entry), run: entry.execution.run, entry }));
+        const starts = all.flatMap(({ execution }) => {
+          const { at } = execution.events.find(({ to }) => to === "implementing") ?? {};
+          return at ? [{ repo: execution.repository, at: Date.parse(at) }] : [];
+        });
+        for (const { repo, run: id, entry } of inTurn(waiting, starts)) {
+          const { freeMb, ...room } = machine();
+          if (going.length >= Math.min(workers(), capacityOf(room, LIMITS))) return;
+          try {
+            if (going.length > 0 && freeMb < LIMITS.memoryMb) {
+              const need = `${freeMb} MB of memory are free, and one more run can need ${LIMITS.memoryMb} MB.`;
+              return wait(entry, need);
+            }
+            const why = await places?.blocked(repo, going);
+            if (why) {
+              wait(entry, why);
+              continue;
+            }
+          } catch (error) {
+            // Such as a person who cancels it at this moment.
+            say(id, textOf(error));
+            continue;
+          }
+          going.push(repo);
+          const done = work(entry)
+            .catch((error: unknown) =>
+              say(id, error instanceof ExplainedError ? error.message : textOf(error)),
+            )
+            .finally(() => active.delete(id));
+          active.set(id, done);
+        }
       } catch (error) {
-        say(id, error instanceof ExplainedError ? error.message : textOf(error));
+        say(0, textOf(error));
       }
+    },
+    /** Waits for all that this process started. */
+    async idle(): Promise<void> {
+      await Promise.all(active.values());
     },
   };
 }

@@ -18,6 +18,7 @@ function setUp(
   {
     files = READY as Record<string, string>,
     late = false,
+    here = 0,
     staging = undefined as string | undefined,
     past = [] as object[],
   } = {},
@@ -106,7 +107,7 @@ function setUp(
   };
   let time = 0;
   const api = createApi({ token: async () => "t", fetch: send });
-  const starter = createStarter({ api, now: () => time });
+  const starter = createStarter({ api, now: () => time, here: () => here });
   const group: Group = { name: "Shop", repos: ["o/r"], parallel: 2 };
   const start = async (...numbers: number[]) => {
     const [found] = (await starter.backlog(group)).repos;
@@ -167,6 +168,14 @@ it("AC2 adds the label to each chosen issue, and gives a stopped one a new label
     "DELETE issues/2/labels/forge%3Ablocked",
     "POST issues/2/labels",
   ]);
+});
+
+it("AC5 of #261 the runs on this computer take places of the workspace too", async () => {
+  const { starter, group, start, issues } = setUp({ 1: story("1"), 2: story("2") }, { here: 1 });
+  expect((await starter.backlog(group)).working).toBe(1);
+  const [, refused] = await (await start(1, 2)).go();
+  expect(refused?.error).toContain("workspace Shop has 2 of 2 runs going on");
+  expect(issues[2]?.labels).toEqual([]);
 });
 
 it.each([false, true])(

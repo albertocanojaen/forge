@@ -166,6 +166,7 @@ const recovery: Drill = async (input) => {
     },
   });
   await queue.round();
+  await queue.idle();
   const entry = journal.read(lost.run);
   must(entry !== undefined, "The record of a run got lost.");
   must(stateOf(entry.execution) === "interrupted", "A run without a process does not say so.");

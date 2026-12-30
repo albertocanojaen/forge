@@ -9,7 +9,7 @@ import { configFile, createRepoList } from "../server/repo-list.js";
 import type { AdmissionGitHub } from "./admission.js";
 import { createLocalDesk, type DeskOptions } from "./desk.js";
 import { type Owner, openJournal } from "./journal.js";
-import { agentEnds, canRun, createProject, now, run } from "./local.fake.js";
+import { agentEnds, canRun, createProject, now, round, run } from "./local.fake.js";
 import type { PublishApi, PullRequest } from "./publish.js";
 import { createQueue } from "./queue.js";
 import { sourceOf } from "./source.js";
@@ -134,7 +134,7 @@ describe.skipIf(!canRun)("a start from the page", () => {
     expect(journal().read(id)?.request).toMatchObject({
       ...{ by: "service", clone: sourceOf(project.data, "o/r") },
     });
-    await service().round();
+    await round(service());
     expect(desk().runs("o/r")).toMatchObject([{ state: "verified", cost: "about $0.12" }]);
   }, 30_000);
 
@@ -188,8 +188,8 @@ describe.skipIf(!canRun)("a start from the page", () => {
   it("AC3 of #259 back to CI stops what waits here, and sends no story there", async () => {
     const id = await start();
     expect(await desk().forbid("o/r")).toEqual([id]);
-    await service().round();
-    await service().round();
+    await round(service());
+    await round(service());
     expect(desk().runs("o/r")).toMatchObject([{ run: id, state: "cancelled", attempt: 1 }]);
     expect(project.attempts()).toEqual([]);
     expect(writes).toEqual([]);
@@ -222,7 +222,7 @@ describe.skipIf(!canRun)("a start from the page", () => {
     expect(desk().runs("o/r")).toMatchObject([{ state: "implementing", isLeft: true }]);
     await desk().retry("o/r", id);
     expect(desk().runs("o/r")).toMatchObject([{ state: "queued", attempt: 2 }]);
-    await service().round();
+    await round(service());
     expect(journal().state(id)).toBe("verified");
   }, 30_000);
 });

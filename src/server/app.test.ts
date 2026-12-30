@@ -22,7 +22,11 @@ import type { TemplateMaker } from "./template-maker.js";
 /** Every use of it fails, which is right for tests that create no project. */
 const noMaker = {} as TemplateMaker;
 const noAsker = {} as Asker;
-const noLocal = { spent: () => ({ usd: 0, whole: true }) } as unknown as LocalDesk;
+const noLocal = {
+  spent: () => ({ usd: 0, whole: true }),
+  working: () => 0,
+  room: () => 3,
+} as unknown as LocalDesk;
 const noProjects = {} as Projects;
 let folder: string;
 let file: string;

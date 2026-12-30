@@ -41,6 +41,8 @@ const schema = z.looseObject({
   sessions: z.array(repoName).optional(),
   /** The repos whose stories a person lets run on this computer. */
   local: z.array(grantSchema).optional(),
+  /** How many of them may run at once. */
+  workers: z.int().min(1).max(16).optional(),
   /** Repos to make new projects from, at the commit that the person saw. */
   templates: z
     .array(z.object({ repo: repoName, sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/) }))
@@ -149,6 +151,8 @@ export function createRepoList(file: string) {
       change(({ local = [] }) => ({
         local: [...local.filter((one) => !isSame(one.repo, repo)), ...(grant ? [grant] : [])],
       })),
+    workers: () => read().workers ?? 1,
+    setWorkers: (workers: number) => change(() => ({ workers })),
     countsSessions: (repo: string) => (read().sessions ?? []).some((one) => isSame(one, repo)),
     setSessions: (repo: string, on: boolean) =>
       change(({ sessions = [] }) => ({
