@@ -469,3 +469,11 @@ it("AC1 AC2 AC3 of #337 counts no test from before the story as proof, but still
     { status: "proven", tests: ["AC2 new"] },
   ]);
 });
+
+it("keeps the end of the output when the tests fail and their file cannot be read", async () => {
+  const broken = "mkdir -p out; echo '<testsuite>' > out/j.xml; echo no table";
+  const failed = await verify({ test: `${broken}; exit 1` });
+  expect(failed.results).toEqual({ problem: "bad_junit", message: "no table" });
+  const passed = await verify({ test: broken });
+  expect(passed.results).toEqual({ problem: "bad_junit" });
+});
