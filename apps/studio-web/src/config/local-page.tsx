@@ -7,6 +7,7 @@ import { Icon } from "../components/icon.js";
 import { LINK, Loading, Page, PageHeader, Problem, Section, Text } from "../components/parts.js";
 import { notify } from "../components/toasts.js";
 import { BACKGROUND } from "../links.js";
+import { AloneView } from "./alone.js";
 
 export const localPath = (repo: string) => `repos/${repo}/local`;
 export const useLocal = (repo: string, enabled = true) =>
@@ -74,6 +75,7 @@ export function LocalPage({ repo }: { repo: string }) {
             <LocalChecks state={data} />
           </Section>
           <Permission key={data.grant?.since} repo={repo} state={data} />
+          {data.grant && <AloneView repo={repo} />}
         </>
       )}
     </Page>

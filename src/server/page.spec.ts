@@ -25,6 +25,7 @@ import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
+import type { AdmissionGitHub } from "../local/admission.js";
 import type { LocalPlan } from "../local/desk.js";
 import { openJournal } from "../local/journal.js";
 import { createProject } from "../local/local.fake.js";
@@ -439,6 +440,7 @@ test.beforeEach(async () => {
         return seen.normal ? { pull: 40 } : { normal: true };
       },
     },
+    unattended: { version: "1.0.0", github: async () => admission },
     args: [],
     environment: { DOCS_KEY: "a-secret-value" },
     log: () => {},
@@ -2781,6 +2783,63 @@ test("AC2 AC3 of #257 shows all of a run on this computer, and sends one request
   await expect(page.getByRole("status")).toContainText("1 run started");
   expect(requests).toEqual(["start"]);
   expect(startedHere).toEqual([{ repo: "o/shop", issue: 3, plan: HERE.digest }]);
+  expect(github.writes).toEqual([]);
+});
+
+/** What GitHub says when a story may start here by itself. */
+const admission: AdmissionGitHub = {
+  me: async () => {
+    throw new ExplainedError("GitHub does not answer.");
+  },
+  issue: async () => ({ open: true, title: WAITING.title, body: WAITING.body }),
+  defaultBranch: async () => "main",
+  permissionOf: async () => "write",
+  readFile: async () => "",
+  branchTip: async () => undefined,
+  openPullRequests: async () => [],
+  openBlockers: async () => [],
+  commentsBefore: async () => [],
+};
+
+test("AC2 AC4 of #262 a person approves the exact text of a story that starts here by itself", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo(FORGE_FILES);
+  github.running = false;
+  const config = () => readFileSync(join(folder, "config.yaml"), "utf8");
+  await page.request.put(`${url}api/repos/o/shop/local`, {
+    data: { max_usd: 4, confirmed: true },
+  });
+  await page.goto(`${url}#/w/o/shop/config/local`);
+  const main = page.getByRole("main");
+  await expect(main.getByText("No drill showed yet")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Set up" })).toHaveCount(0);
+
+  const ids = ["isolation", "stale-proof", "duplicate-publication", "recovery"];
+  const drills = ids.map((id) => ({ id }));
+  const at = new Date().toISOString();
+  mkdirSync(join(folder, "data"), { recursive: true });
+  writeFileSync(join(folder, "data/drills.json"), JSON.stringify({ version: "1.0.0", at, drills }));
+  await page.reload();
+  await main.getByRole("button", { name: "Set up" }).click();
+  await main.getByLabel("Most for 24 hours, in dollars").fill("3");
+  await expect(main.getByText("It never publishes a patch")).toBeVisible();
+  expect(config()).not.toContain("max_per_day");
+  await main.getByRole("button", { name: "Switch on" }).click();
+  await expect(main.getByText("At most $3 for 24 hours.")).toBeVisible();
+
+  await main.getByText(WAITING.title).click();
+  await expect(main.getByText("<!-- hidden -->")).toBeVisible();
+  await main.getByRole("button", { name: "Approve this text" }).click();
+  await expect(main.getByText("Approved", { exact: true })).toBeVisible();
+  await expect(main.getByText("#3 waits. GitHub does not answer.")).toBeVisible();
+  expect(config()).toMatch(/number: 3\n\s+digest: [0-9a-f]{64}/);
+  await main.getByRole("button", { name: "Take the approval back" }).click();
+  await expect(main.getByText("Approved", { exact: true })).toHaveCount(0);
+  await main.getByRole("button", { name: "Switch off" }).click();
+  await expect(main.getByText("Off. You start each story.")).toBeVisible();
+  expect(config()).not.toContain("max_per_day");
   expect(github.writes).toEqual([]);
 });
 
