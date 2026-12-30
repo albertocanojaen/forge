@@ -68,7 +68,26 @@ export function createApi({ token, fetch: send = fetch, timeoutMs = 15_000 }: Ap
     );
   }
 
+  /**
+   * The log of a job. GitHub gives an address elsewhere that works for a minute without a login, so
+   * the token does not go there.
+   */
+  async function log(path: string): Promise<string> {
+    const authorization = `Bearer ${await token()}`;
+    const signal = AbortSignal.timeout(timeoutMs);
+    const headers = { authorization, "user-agent": "forge", "x-github-api-version": "2022-11-28" };
+    const first = await send(`${API}/${path}`, { headers, redirect: "manual", signal });
+    const address = first.headers.get("location");
+    if (first.status !== 302 || !address?.startsWith("https://")) {
+      throw new NoAccessError(first.status);
+    }
+    const answer = await send(address, { redirect: "error", signal });
+    if (!answer.ok) throw new NoAccessError(answer.status);
+    return await answer.text();
+  }
+
   return {
+    log,
     get: request as <T>(path: string, schema: z.ZodType<T>) => Promise<T>,
     post: request as <T>(path: string, schema: z.ZodType<T>, body: unknown) => Promise<T>,
     patch: <T>(path: string, schema: z.ZodType<T>, body: unknown) =>
