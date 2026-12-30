@@ -10,6 +10,7 @@ import { countCalls } from "../core/sessions.js";
 import type { ServiceVersion, Updater } from "../core/version.js";
 import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
+import type { LocalDesk } from "../local/desk.js";
 import { createApp } from "./app.js";
 import type { Asker } from "./ask.js";
 import { ghToken } from "./login.js";
@@ -20,6 +21,7 @@ import type { TemplateMaker } from "./template-maker.js";
 /** Every use of it fails, which is right for tests that create no project. */
 const noMaker = {} as TemplateMaker;
 const noAsker = {} as Asker;
+const noLocal = { spent: () => ({ usd: 0, whole: true }) } as unknown as LocalDesk;
 const noProjects = {} as Projects;
 let folder: string;
 let file: string;
@@ -60,8 +62,9 @@ type Fakes = {
   body?: unknown;
   token?: () => Promise<string>;
   github?: typeof fetch;
+  local?: LocalDesk;
 };
-const open = ({ token, github }: Fakes = {}) =>
+const open = ({ token, github, local = noLocal }: Fakes = {}) =>
   createApp({
     sessions: async (repo) => {
       opened.push(repo);
@@ -78,6 +81,7 @@ const open = ({ token, github }: Fakes = {}) =>
     projects: noProjects,
     maker: noMaker,
     asker: noAsker,
+    local,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: (line) => logged.push(line),
@@ -309,6 +313,7 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     projects: noProjects,
     maker: noMaker,
     asker: noAsker,
+    local: noLocal,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: () => {},
@@ -447,4 +452,36 @@ it("AC3 of #339 takes back a removal exactly, once, and keeps what changed after
     const again = await call("undo", "POST", { app, body: { id: gone.undo } });
     expect(again.body.error).toContain("too late");
   }
+});
+
+it("AC3 of #256 changes no permission for a request from elsewhere, or without a yes", async () => {
+  const changes: unknown[] = [];
+  const local = {
+    ...noLocal,
+    look: async () => ({ checks: [], service: false }),
+    allow: (...input: unknown[]) => void changes.push(input),
+    forbid: async (repo: string) => {
+      changes.push(repo);
+      return [];
+    },
+    runs: () => [],
+  } as LocalDesk;
+  const app = open({ local });
+  const send = async (method: string, body?: object, headers = {}, token = "T") => {
+    const init = { method, headers: { host: "127.0.0.1:1", ...headers } };
+    const url = `http://127.0.0.1:1/${token}/api/repos/o/r/local`;
+    return (await app.request(url, { ...init, ...(body && { body: JSON.stringify(body) }) }))
+      .status;
+  };
+  const yes = { max_usd: 3, confirmed: true };
+  expect(await send("PUT", yes, { origin: "https://evil.example" })).toBe(403);
+  expect(await send("DELETE", undefined, { origin: "null" })).toBe(403);
+  expect(await send("PUT", yes, {}, "X")).toBe(403);
+  expect(await send("PUT", { max_usd: 3 })).toBe(502);
+  expect(await send("PUT", { max_usd: -1, confirmed: true })).toBe(502);
+  expect(changes).toEqual([]);
+  expect(await send("PUT", yes)).toBe(200);
+  expect(await send("DELETE")).toBe(200);
+  expect(changes).toEqual([["o/r", 3], "o/r"]);
+  expect((await call("repos/o/r/local/runs", "GET", { app })).body).toEqual({ runs: [] });
 });

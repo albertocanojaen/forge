@@ -39,7 +39,7 @@ import {
   requireAll,
   requireEnvironment,
 } from "./readiness.js";
-import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile } from "./recovery.js";
+import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile, revoke } from "./recovery.js";
 import { asksReview, baseConfig, reviewCandidate } from "./review.js";
 import { missingCapability, missingText } from "./worker.js";
 import { workspaceOf } from "./workspace.js";
@@ -213,8 +213,12 @@ async function askGrant(options: LocalOptions, repo: string, dollars: number) {
 async function forbid(options: LocalOptions, args: string[]): Promise<number> {
   if (args.length !== 1) throw new UsageError();
   const repo = repoIn(args[0]);
-  parts(options).list.setGrant(repo);
-  options.log(`Stories of ${repo} do not run on this computer any more.`);
+  const { run, list } = parts(options);
+  const stopped = await revoke({ run, journal: await runsOf(options), repos: list, repo });
+  if (stopped.length > 0) options.log(`Stopped: ${stopped.join(", ")}`);
+  options.log(
+    `Stories of ${repo} do not run on this computer any more. In CI they start as before, with the label or from \`forge ui\`.`,
+  );
   return 0;
 }
 

@@ -9,6 +9,7 @@ import { ASK_AGENTS, type AskAgent } from "../core/ask.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import type { Budget } from "../core/budget.js";
 import { ConfigError, EFFORTS, RUNTIMES, startSetupSchema } from "../core/config.js";
+import { grantSchema } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { choiceSchema } from "../core/harness.js";
 import { KINDS } from "../core/kind.js";
@@ -53,6 +54,7 @@ import {
 import { openSpec } from "../github/spec.js";
 import { createStarter, type Group } from "../github/starter.js";
 import { createStoryReader } from "../github/stories.js";
+import type { LocalDesk } from "../local/desk.js";
 import type { Asker } from "./ask.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
@@ -83,6 +85,8 @@ export type AppOptions = {
   maker: TemplateMaker;
   /** Starts an agent on a whole workspace. */
   asker: Asker;
+  /** The stories that run on this computer. */
+  local: LocalDesk;
   /** Reads the sessions of Claude Code on this computer, only for a repo where that is on. */
   sessions: (repo: string, since: number) => Promise<SessionNumbers & { skipped: number }>;
   /** The variables of this computer. The page gets only if one is there. */
@@ -166,6 +170,11 @@ const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
 /** `unchecked` when the person said yes to a merge without checks. */
 const mergeSchema = z.strictObject({ sha: z.string(), unchecked: z.boolean().optional() });
 const fixSchema = z.strictObject({ id: z.enum(["labels", "actions", "junit"]) });
+/** Only after the person read what a local run means. */
+const allowSchema = z.strictObject({
+  max_usd: grantSchema.shape.max_usd,
+  confirmed: z.literal(true),
+});
 const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
@@ -295,6 +304,7 @@ export function createApp({
   projects,
   maker,
   asker,
+  local,
   sessions,
   environment,
   log,
@@ -439,7 +449,7 @@ export function createApp({
   );
 
   const budgetOf = async (group: Group) =>
-    ({ budget: await readBudget(api, group, Date.now()) }) satisfies GroupBudget;
+    ({ budget: await readBudget(api, group, Date.now(), local.spent) }) satisfies GroupBudget;
   app.get("/:token/api/budget", async (c) => c.json(await budgetOf(spaceOf(c))));
   app.get("/:token/api/repos/:owner/:name/budget", async (c) =>
     c.json(await budgetOf(repos.groupOf(repoOf(c)))),
@@ -606,7 +616,8 @@ export function createApp({
     };
     if (!settings) return c.json(known satisfies AutopilotState);
     try {
-      const decision = await decide(api, settings, Date.now(), repos.groupOf(repo));
+      const group = repos.groupOf(repo);
+      const decision = await decide(api, settings, Date.now(), group, local.spent);
       return c.json({ ...known, ...decision } satisfies AutopilotState);
     } catch (error) {
       if (!(error instanceof ExplainedError || error instanceof ConfigError)) throw error;
@@ -643,6 +654,15 @@ export function createApp({
     });
     return c.json({});
   });
+  const localPath = `${repoPath}/local`;
+  app.get(localPath, async (c) => c.json(await local.look(repoOf(c))));
+  app.put(localPath, async (c) => {
+    const { max_usd } = await bodyOf(c, allowSchema);
+    local.allow(repoOf(c), max_usd);
+    return c.json({});
+  });
+  app.delete(localPath, async (c) => c.json({ stopped: await local.forbid(repoOf(c)) }));
+  app.get(`${localPath}/runs`, (c) => c.json({ runs: local.runs(repoOf(c)) }));
   app.get(`${repoPath}/harness`, async (c) => {
     const from = c.req.query("from");
     const source = from === undefined ? undefined : repoName.safeParse(from);

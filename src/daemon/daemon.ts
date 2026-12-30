@@ -5,9 +5,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ExplainedError } from "../core/failure.js";
 import { createApi } from "../github/api.js";
 import { decide } from "../github/autopilot.js";
+import type { SpentHere } from "../github/budget.js";
 import { createStarter } from "../github/starter.js";
 import { readStories } from "../github/stories.js";
 import { createAdmissionGitHub } from "../local/admission.js";
+import { spentHere } from "../local/desk.js";
+import { openJournal } from "../local/journal.js";
 import { createQueue } from "../local/queue.js";
 import { ghToken } from "../server/login.js";
 import { configFile, createRepoList, dataFolder } from "../server/repo-list.js";
@@ -222,15 +225,17 @@ async function watchForever(
     log,
   });
   const starter = createStarter({ api });
+  const data = dataFolder(environment);
+  const spent: SpentHere = (repos, since) => spentHere(openJournal({ data }).runs(), repos, since);
   const startNext = createAutopilot({
     settings: list.autopilots,
-    decide: (settings) => decide(api, settings, Date.now(), list.groupOf(settings.repo)),
+    decide: (settings) => decide(api, settings, Date.now(), list.groupOf(settings.repo), spent),
     start: async (repo, { number, digest }) =>
       (await starter.start([{ repo, number, digest }], list.groupOf))[0],
     stop: (repo) => list.setAutopilot(repo, (old) => old && { ...old, stopped: true }),
     log,
   });
-  writeRunning(dataFolder(environment), OWN_VERSION);
+  writeRunning(data, OWN_VERSION);
   log(`Forge ${OWN_VERSION} started`);
   void runQueue(environment, log, list);
   for (;;) {

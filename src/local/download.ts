@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createWriteStream, rmSync } from "node:fs";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import type { ReadableStream } from "node:stream/web";
 import { ExplainedError } from "../core/failure.js";
 
 /** The hash that a file must have, as registries write it: "sha256:<hex>" or "sha512-<base64>". */
@@ -32,7 +33,8 @@ export async function download(input: {
     const response = await input.fetch(url, { headers, signal: AbortSignal.timeout(600_000) });
     if (!response.ok || !response.body) throw new Error(`the answer was ${response.status}`);
     await pipeline(
-      Readable.fromWeb(response.body),
+      // The page reads the types of this file too, and a browser has another type of this name.
+      Readable.fromWeb(response.body as ReadableStream),
       check,
       createWriteStream(file, { flags: "wx" }),
     );

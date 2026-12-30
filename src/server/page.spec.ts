@@ -393,6 +393,8 @@ test.beforeEach(async () => {
         }
       },
     },
+    // Never the runs of this computer.
+    local: { data: join(folder, "data") },
     args: [],
     environment: { DOCS_KEY: "a-secret-value" },
     log: () => {},

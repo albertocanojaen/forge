@@ -4,6 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { isOver, stateOf } from "../core/execution.js";
 import { ExplainedError } from "../core/failure.js";
 import type { Run } from "../daemon/run.js";
+import type { RepoList } from "../server/repo-list.js";
 import { type Entry, type Journal, type Lease, noRun, StaleLease } from "./journal.js";
 import { liveWorkers, stopWorker } from "./worker.js";
 import { attemptsFolder, disposeWorkspace } from "./workspace.js";
@@ -67,6 +68,30 @@ export async function cancelRun(input: { run: Run; journal: Journal; id: number 
   } finally {
     lease.release();
   }
+}
+
+/**
+ * Takes back what a person allowed for a repo, and stops its work that waits or goes on. A patch that
+ * is ready stays. The permission goes first, so nothing new starts in between.
+ */
+export async function revoke(input: {
+  run: Run;
+  journal: Journal;
+  repos: Pick<RepoList, "setGrant">;
+  repo: string;
+}): Promise<number[]> {
+  const { run, journal, repos, repo } = input;
+  repos.setGrant(repo);
+  const stopped: number[] = [];
+  for (const { execution } of journal.runs()) {
+    const isWork = ["queued", "implementing", "verifying", "reviewing"].includes(
+      stateOf(execution),
+    );
+    if (!isWork || execution.repository.toLowerCase() !== repo.toLowerCase()) continue;
+    await cancelRun({ run, journal, id: execution.run });
+    stopped.push(execution.run);
+  }
+  return stopped;
 }
 
 /**
