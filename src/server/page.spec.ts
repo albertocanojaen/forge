@@ -440,7 +440,7 @@ test.beforeEach(async () => {
         return seen.normal ? { pull: 40 } : { normal: true };
       },
     },
-    unattended: { version: "1.0.0", github: async () => admission },
+    unattended: { version: "1.0.0", github: async () => admission, token: async () => "t" },
     args: [],
     environment: { DOCS_KEY: "a-secret-value" },
     log: () => {},
