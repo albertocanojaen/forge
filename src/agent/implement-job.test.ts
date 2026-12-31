@@ -544,3 +544,10 @@ it("AC2 of #361 says when the packages of the repo changed, and only then", asyn
   await implement(`fs.writeFileSync("package.json", "{}"); ${report()}`);
   expect(existsSync(inRoot("packages.json"))).toBe(true);
 });
+
+it("AC1 of #424 asks for the job that formats when forge.yml has a command", async () => {
+  writeFileSync(inCheckout("forge.yml"), "app: { format: pnpm run format }\n");
+  commit();
+  await implement(`fs.writeFileSync("a.txt", "x"); ${report()}`);
+  expect(existsSync(inRoot("packages.json"))).toBe(true);
+});

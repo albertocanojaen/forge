@@ -48,13 +48,13 @@ There is one exception to "in CI": on the local page, a person can talk to their
 
 ## Flow
 
-One workflow with seven jobs, one of them only for new packages, and an eighth that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
+One workflow with seven jobs, one of them only for new packages and the format, and an eighth that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
 | `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue and what it waits for, writes `work-item.json`, and the earlier work as a patch when a person sent a message about it | Read contents and pull requests, write issues | The project token, only in its last step |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
-| `packages` | Only when the agent changed which packages the repo uses. Puts in the newest versions and updates the lockfile, writes a new `changes.patch`. It can run code of the repo. When it fails, the patch of the agent goes on and `verify` says why the install fails | Read contents | None |
+| `packages` | Only when the agent changed which packages the repo uses, or with `app.format`. Puts in the newest versions, updates the lockfile and formats the files of the agent, writes a new `changes.patch`. It can run code of the repo. When it fails, the patch of the agent goes on and `verify` says why the install fails | Read contents | None |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
 | `review` | Only when `review` is on. A second agent judges each criterion from the changes, the tests and the screenshots, writes `review.json` | Read contents | Only the key of the chosen agent |
@@ -212,6 +212,7 @@ app:
   install: pnpm install --frozen-lockfile
   test: pnpm test
   checks: []                      # commands that must go well too, such as [pnpm lint, pnpm build]
+  # format: pnpm run format       # formats what the agent changed, without the agent
   junit: reports/junit.xml
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
@@ -298,6 +299,8 @@ The gate looks up the newest commit of that branch once. All jobs use that commi
 Someone who can push to the base branch but not to the default one cannot change the workflow, the version of Forge or where the PR goes. They can change the limits, commands and instructions of a run. With write access to the repo that is no gain: they can already push a branch with a workflow of their own that reads the same key. It is a gain for an app that may push code but no workflows, or when a rule keeps people from pushing to `.github/`. In those cases protect the base branch like the default one.
 
 ### Protected paths
+
+`app.format` is the command that formats the project, such as `biome check --write`. In CI, Forge installs the project and runs it after the agent, before the pull request and the tests, so no model is paid for that. It takes only the files that the agent changed. Many formatters end with an error when something is left that they cannot correct, so what they wrote still counts. When the install fails, or the command does not end in 2 minutes, the work of the agent goes on as it was. It takes a minute or two of GitHub Actions for each round. A local run does not do this yet.
 
 `app.checks` has up to 10 commands that must go well too, such as the lint, type check and build of your CI. They run after the tests, in what is left of the 30 minutes of the tests. When one fails, the next round gets its output from the first error on, and the proof names it. The status of a criterion stays about its tests. Name only commands that go well without the change and need no secret: Forge does not know if one failed before, and the agent would be paid to solve it.
 
