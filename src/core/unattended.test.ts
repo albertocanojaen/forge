@@ -41,4 +41,8 @@ it("AC2 of #262 two bad ends one after the other stop it, and a good one between
   // What a person ended says nothing, and what was before the start does not count.
   expect(twice(paid(3, "failed"), paid(2, "cancelled"), paid(1, "failed"))).toBe(true);
   expect(twice(paid(12, "failed"), paid(1, "failed"))).toBe(false);
+  // AC9 of #400: a question is no failure, and hides none.
+  const asked = (hoursAgo: number) => ({ ...paid(hoursAgo, "failed"), asked: true });
+  expect(twice(asked(3), asked(2), asked(1))).toBe(false);
+  expect(twice(paid(3, "failed"), asked(2), paid(1, "failed"))).toBe(true);
 });

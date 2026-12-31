@@ -110,7 +110,7 @@ review: false             # true: a second agent judges each criterion</code></p
 <p>This is off until you set it up in the Backlog of a repo. You choose a sprint, the most to spend in 24 hours, and the most open pull requests. It needs the <a href="#background">service in the background</a>.</p>
 <ul>
 <li>It starts one story at a time, in the order of the sprint, and only when the full limit of the next run still fits.</li>
-<li>Two failed runs in a row end it, until you start it again.</li>
+<li>Two failed runs in a row end it, until you start it again. A story whose agent <a href="#questions">asks something</a> only waits, and the next one starts.</li>
 <li>A story of somebody without write access waits until you approve its text.</li>
 <li>It never merges.</li>
 </ul>

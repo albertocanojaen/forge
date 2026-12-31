@@ -22,6 +22,9 @@ const files = {
 };
 const WORKS = `require("node:fs").writeFileSync("tests.cjs", ${JSON.stringify(testsWith("AC1 x"))}); ${agentEnds()}`;
 const FAILS = "process.exit(1);";
+const QUESTIONS = JSON.stringify({ questions: [{ about: ["AC1"], question: "With tax?" }] });
+const ASKS = `console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false,
+  total_cost_usd: 0.1, result: ${JSON.stringify(QUESTIONS)} }));`;
 let project: ReturnType<typeof createProject>;
 let answers: Partial<AdmissionGitHub>;
 let attempts: number;
@@ -159,6 +162,18 @@ describe.skipIf(!canRun)("stories that start here by themselves", () => {
     expect(readFileSync(file(), "utf8")).toContain("stopped: true");
     here().allow("o/r", 5);
     expect((await here().state("o/r")).next).toMatchObject({ number: 9 });
+  }, 60_000);
+
+  it("AC9 of #400 goes on after two runs that only asked", async () => {
+    await switchOn();
+    const { queue, lines } = service(ASKS);
+    for (let i = 0; i < 3; i++) {
+      await round(queue);
+      if (i < 2) await here().approve("o/r", 9, await textOf());
+    }
+    expect(states()).toEqual(["failed", "failed", "failed"]);
+    expect(lines.join()).toContain("1. AC1: With tax?");
+    expect(lines.join()).not.toContain("Two runs failed");
   }, 60_000);
 
   it("AC3 of #262 starts nothing after a person switched it off or took the permission", async () => {

@@ -330,7 +330,7 @@ In the backlog of a repo, a person chooses a sprint, the most for 24 hours and t
 - It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by".
 - Nothing starts while a run is going on in the repo, or while the workspace has no free run.
 - Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. Each attempt of a run counts with its exact cost, also when it failed; see "What a run costs". One whose whole cost is unknown, or that has not ended, counts with its full limit from `forge.yml`. With a review that limit is twice as high. With OpenCode nothing starts by itself, because it has no limit in dollars.
-- Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again.
+- Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again. A run that ended with questions of the agent does not count: its story waits, and the next one starts.
 - A story of somebody without write access waits until a person with write access has read and approved it on the page. The approval is for that text: after a change, it waits again.
 - The page says why nothing starts, and the log of the service too. It never merges.
 

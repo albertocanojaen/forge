@@ -29,7 +29,7 @@ export type NextHere = { next?: Prepared; why?: string; stopped?: boolean };
 function paidRuns(data: string, entries: Entry[], repo: string): PaidRun[] {
   return entries
     .filter(({ execution }) => execution.repository.toLowerCase() === repo.toLowerCase())
-    .map(({ execution, budget }) => {
+    .map(({ execution, budget, records }) => {
       let isUnproven = false;
       if (["verified", "published"].includes(stateOf(execution))) {
         try {
@@ -39,7 +39,8 @@ function paidRuns(data: string, entries: Entry[], repo: string): PaidRun[] {
           // Its files are deleted after some days, and then nobody can say it any more.
         }
       }
-      return { execution, budget, isUnproven };
+      const last = records?.findLast(({ job }) => job === "implement");
+      return { execution, budget, isUnproven, asked: last?.status === "asked" };
     });
 }
 
