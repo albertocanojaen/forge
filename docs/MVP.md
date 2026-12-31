@@ -101,7 +101,7 @@ type WorkItem = {
 };
 
 type AgentRun = {
-  status: "ok" | "no_changes" | "limit_reached" | "failed";
+  status: "ok" | "no_changes" | "limit_reached" | "failed" | "asked";
   summary: string;
   costUsd: number | null;                      // an estimate reported by the agent; null when it reports none
   durationMs: number;
@@ -165,6 +165,17 @@ type CriterionResult = {
 
 The proof ends with the last words of the agent, for people. Nobody checked them, and the reviewer never gets them.
 
+### Questions before the code
+
+A test can prove a criterion that says the wrong thing. So the agent compares the criteria with each other, with the story and with the code before it changes a file.
+
+- It stops when two of them cannot both be true, or when one can be read in two ways that a person would notice and nothing in the issue or the repo decides it. It asks at most 5 questions, with the ids of the criteria and possible answers. For all else it makes the simplest choice and names it.
+- It is the same run and not another agent, so a clear story costs nothing more. A run with questions costs what the agent used until then, and has no patch and no pull request.
+- The issue gets the questions and the label `forge:blocked`. On the page of the story, a person corrects the criteria that they are about, adds a message, and starts again. The criteria must be right themselves, because the tests and the reviewer only look at them.
+- It asks only when there is no earlier work: not in a later round, and not after a message about an open pull request.
+- In `forge:runs` such a run has the status `asked`. It does not count for or against the setup, in ForgeDev and in the rounds of Insights.
+- With `questions: false` the agent never stops for this. Forge cannot see if the agent missed a contradiction, so read the criteria yourself too.
+
 ### The review
 
 With `review: true` in `forge.yml`, a second run of the same agent says for each criterion if it accepts it, and why.
@@ -205,6 +216,7 @@ app:
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
   protected_paths: []             # added to the built-in list
+questions: true                   # the agent may stop before it writes code and ask about unclear criteria
 review: false                     # true, or a model and effort: a second agent judges each criterion; costs money too
 # later_rounds: { model: …, effort: … }   # a stronger setup for the rounds after the first one
 # forgedev:

@@ -253,6 +253,18 @@ it("AC2 takes the words of the agent without the values of the environment", asy
   ]);
 });
 
+it("AC1 AC6 of #400 puts the questions of the agent on the issue, all of them, and no pull request", async () => {
+  const text = Array.from({ length: 5 }, (_, i) => `${i + 1}. AC1: ${"word ".repeat(99)}?`);
+  save("run.json", run("asked", text.join("\n\n")));
+  expect((await report(IMPLEMENT)).code).toBe(0);
+  expect(calls).toEqual([
+    expect.stringMatching(/^comment 8 \*\*The agent has questions before it writes code\.\*\*\n/),
+    "add 8 forge:blocked",
+  ]);
+  expect(calls[0]?.match(/^\d\. AC1/gm)).toHaveLength(5);
+  expect(readRecords(calls[0] ?? "")).toMatchObject([{ status: "asked" }]);
+});
+
 it.each([
   ["no file", undefined],
   ["a file with another shape", { summary: "from the agent" }],

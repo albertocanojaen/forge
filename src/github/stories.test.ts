@@ -128,6 +128,26 @@ it("AC2 says why a run stopped, only with the words of Forge", async () => {
   ]);
 });
 
+it("AC4 of #400 says which criteria the agent asks about, only while the story waits for that", async () => {
+  const reason = "1. AC2, AC1: Which one?";
+  const runUrl = `${web}/actions/runs/70/attempts/1`;
+  const body = failureComment({
+    ...{ job: "implement", cancelled: false, asked: true },
+    reason,
+    runUrl,
+  });
+  const comments = { nodes: [by(bot, body)] };
+  const labels = { nodes: [{ name: "forge:blocked" }] };
+  const { stories } = read(
+    [issue(1, "one", { labels, comments }), issue(2, "two", { comments })],
+    {},
+    [],
+  );
+  const [waits, other] = await stories;
+  expect(waits).toMatchObject({ state: "stopped", reason, asks: ["AC2", "AC1"] });
+  expect(other).not.toHaveProperty("asks");
+});
+
 const tracked = { labels: { nodes: [{ name: "forge:tracked" }] } };
 const plain = { comments: { nodes: [] } };
 

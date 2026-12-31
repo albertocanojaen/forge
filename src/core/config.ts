@@ -158,6 +158,8 @@ const fileSchema = z.strictObject({
       trials: z.boolean().default(false),
     })
     .optional(),
+  /** The agent may stop before it writes code and ask about criteria that are not clear. */
+  questions: z.boolean().default(true),
   /** What always holds in this project. A change that breaks one is not published. */
   restrictions: restrictionsSchema.default([]),
 });

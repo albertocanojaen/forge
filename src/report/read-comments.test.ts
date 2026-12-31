@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { readCosts } from "../core/cost.js";
 import { failureComment } from "../core/failure.js";
 import { type Proof, proofComment } from "./proof-comment.js";
-import { readFailure, readProof, readRunUrl } from "./read-comments.js";
+import { hasQuestions, readFailure, readProof, readRunUrl } from "./read-comments.js";
 
 const runUrl = "https://github.com/o/r/actions/runs/77/attempts/2";
 const test = (name: string, status: "passed" | "failed", ...criteria: string[]) => ({
@@ -83,6 +83,23 @@ it("AC2 reads why a run stopped", () => {
   expect(readFailure(comment("a ```b```\n\nc"))).toBe("gate: a ```b```\n\nc");
   expect(readFailure(comment(undefined, true))).toContain("gate: The run was cancelled");
   expect(readRunUrl(comment("x"))).toBe("https://github.com/o/r/actions/runs/77");
+});
+
+it("AC1 AC4 of #400 brings the questions of the agent from the comment to the page", () => {
+  const reason = "1. AC1, AC3: Which **currency**?\n   a) Euro\n   b) Dollar";
+  const comment = failureComment({
+    job: "implement",
+    cancelled: false,
+    asked: true,
+    reason,
+    runUrl,
+  });
+  expect(comment).toContain("Correct these criteria on the page of the story");
+  expect(comment).toContain("A run does not read comments.");
+  expect(hasQuestions(comment)).toBe(true);
+  expect(readFailure(comment)).toBe(reason);
+  // Somebody can quote it.
+  expect(hasQuestions(`> ${comment}`)).toBe(false);
 });
 
 it("AC2 takes nothing from other comments", () => {

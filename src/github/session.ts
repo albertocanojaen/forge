@@ -2,10 +2,10 @@ import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 import { addMessage, MAX_MESSAGE, type Message, messagesIn } from "../core/messages.js";
 import { type RunStep, stepsOf } from "../core/run-steps.js";
-import { WorkItemError } from "../core/work-item.js";
+import { correctCriteria, type WorkItem, WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import { readIssue } from "./refine.js";
-import { digestOf, type RunLimit, readLimit } from "./starter.js";
+import { digestOf, judge, type RunLimit, readLimit } from "./starter.js";
 
 const jobsSchema = z.object({
   jobs: z.array(
@@ -67,6 +67,8 @@ export async function readChanged(api: Api, repo: string, pull: number): Promise
 
 export type Chat = {
   messages: Message[];
+  /** Empty when a run could not read them. */
+  criteria: WorkItem["criteria"];
   /** Names the text of the story that a person saw. */
   digest: string;
   /** How many characters a message can have. */
@@ -83,15 +85,23 @@ export async function readChat(api: Api, repo: string, number: number): Promise<
     readLimit(api, repo).catch(() => undefined),
   ]);
   const digest = digestOf(title, body);
-  return { messages: messagesIn(body), digest, most: MAX_MESSAGE, limit };
+  const { criteria } = judge(title, body);
+  return { messages: messagesIn(body), criteria, digest, most: MAX_MESSAGE, limit };
 }
 
-/** Adds a message to the story, and gives the digest of the new text. The next run reads it. */
+/**
+ * Corrects criteria of the story, adds a message to it, or both. Gives the digest of the new text,
+ * which the next run reads.
+ */
 export async function writeMessage(
   api: Api,
   repo: string,
   number: number,
-  { text, digest }: { text: string; digest: string },
+  {
+    text,
+    criteria = {},
+    digest,
+  }: { text: string; criteria?: Record<string, string>; digest: string },
   now = new Date(),
 ): Promise<string> {
   const old = await readIssue(api, repo, number);
@@ -100,13 +110,15 @@ export async function writeMessage(
       "The story changed after you opened it, so nothing was sent. Read it again and send your message once more.",
     );
   }
-  let body: string;
+  const { title } = old;
+  let { body } = old;
   try {
-    body = addMessage(old, text, now);
+    if (Object.keys(criteria).length > 0) body = correctCriteria(old, criteria);
+    if (text) body = addMessage({ title, body }, text, now);
   } catch (error) {
     if (error instanceof WorkItemError) throw new ExplainedError(error.message);
     throw error;
   }
   await api.patch(`repos/${repo}/issues/${number}`, z.unknown(), { body });
-  return digestOf(old.title, body);
+  return digestOf(title, body);
 }

@@ -1,11 +1,13 @@
 import { z } from "zod";
 import type { Config, Runtime } from "./config.js";
 import { CREDITS_PER_USD, type Spent, spentFields } from "./cost.js";
+import { ASK_RULE } from "./questions.js";
 import { addTokens, type Tokens, usedBy, usedSchema } from "./run-record.js";
 import type { WorkItem } from "./work-item.js";
 
 export const agentRunSchema = z.strictObject({
-  status: z.enum(["ok", "no_changes", "limit_reached", "failed"]),
+  /** "asked": it wrote no code, and `summary` has its questions about the story. */
+  status: z.enum(["ok", "no_changes", "limit_reached", "failed", "asked"]),
   summary: z.string(),
   ...spentFields,
   durationMs: z.int().nonnegative(),
@@ -45,7 +47,7 @@ export type AgentExit = {
 /** The task for the agent. Only the text around the JSON comes from Forge. */
 export function buildPrompt(
   workItem: WorkItem,
-  { app, restrictions }: Pick<Config, "app" | "restrictions">,
+  { app, restrictions, questions }: Pick<Config, "app" | "restrictions" | "questions">,
   /**
    * Only when the earlier work is in the files already: what a later round has to solve, or nothing
    * when a person sent a message about that work.
@@ -69,7 +71,11 @@ export function buildPrompt(
 - "outOfScope" is what you must not do.
 
 How to work here:
-- Nobody can answer questions. Make the simplest choice that meets the criteria and name it in your answer.
+${
+  questions && findings === undefined
+    ? ASK_RULE
+    : "- Nobody can answer questions. Make the simplest choice that meets the criteria and name it in your answer."
+}
 - You can read and edit files in this repo. You cannot run commands or tests; Forge runs the tests later.
 ${
   packages

@@ -64,6 +64,11 @@ fs.appendFileSync("examples/demo-app/cart.ts", "// changed\\n");
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false,
   total_cost_usd: 0.12, result: "Done." }));`;
 
+const ASKS = AGENT.replace(
+  '"Done."',
+  JSON.stringify('{"questions":[{"about":["AC1"],"question":"With tax?"}]}'),
+);
+
 /** The command with a person who answers, a fake GitHub, and a script of Node as Claude Code. */
 async function forge(args: string[], change: Partial<LocalOptions> = {}, script = AGENT) {
   const program = join(root, "claude");
@@ -185,6 +190,11 @@ describe.skipIf(!canRun)("in a real worker", () => {
     for (const [script, reason] of [
       ['console.error("boom"); process.exit(1);', /The agent stopped with an error/],
       [bad, /These paths cannot be changed by a run/],
+      // AC7 of #400
+      [
+        ASKS,
+        /because it has questions[\s\S]+1\. AC1: With tax\?[\s\S]+Correct the criteria in the text/,
+      ],
     ] as const) {
       const { code, text } = await forge(["preview", "o/r", "9"], {}, script);
       expect(code).toBe(1);
