@@ -157,6 +157,22 @@ describe.skipIf(!canRun)("in a real worker", () => {
     expect(own()).toEqual(before);
   }, 30_000);
 
+  it("AC1 AC2 of #411 an allowed Claude Code works here when the default agent cannot", async () => {
+    writeFileSync(
+      join(clone, "forge.yml"),
+      "agent: { runtime: copilot }\nother_agents: [{ model: claude-haiku-5-5, max_usd: 0.4 }]\n",
+    );
+    git("commit", "--quiet", "--message", "agents", "forge.yml");
+    baseSha = git("rev-parse", "HEAD");
+    const { code, text } = await forge(["preview", "o/r", "9"]);
+    expect(code).toBe(0);
+    expect(text).toContain("Agent:     claude-code, claude-haiku-5-5");
+    expect(text).toContain("Limit:     $0.4, 30 minutes");
+    expect(text).toContain("Changes: 1 file");
+    const [attempt = ""] = attempts();
+    expect(state(attempt).runtime).toBe("claude-code");
+  }, 30_000);
+
   it("AC2 AC3 of #227 an interrupted run leaves no worker and no patch that counts", async () => {
     const before = own();
     const stop = new AbortController();

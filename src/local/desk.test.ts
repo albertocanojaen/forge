@@ -61,6 +61,9 @@ describe("the desk for local runs", () => {
     expect(await checkOf("agent: { runtime: copilot }\n")).toMatchObject({
       ...{ id: "runtime", problem: expect.stringContaining('chooses the agent "copilot"') },
     });
+    // AC3 of #411
+    const no = await checkOf("agent: { runtime: copilot }\nother_agents: [{ runtime: codex }]\n");
+    expect(no?.problem).toContain('supports only "claude-code". Allow one of them under');
     desk().allow("o/r", 0.2);
     expect(await checkOf()).toMatchObject({
       ...{ id: "limit", problem: expect.stringContaining("you allowed at most $0.2") },
@@ -69,6 +72,13 @@ describe("the desk for local runs", () => {
     expect(await checkOf("", { api: empty })).toMatchObject({
       problem: expect.stringContaining("Forge is not set up"),
     });
+  });
+
+  it("AC1 AC2 of #411 shows the allowed agent that can run here, with its limit", async () => {
+    const both = "agent: { runtime: copilot }\nother_agents: [{ max_usd: 2 }]\nreview: true\n";
+    const state = await desk(both).look("o/r");
+    expect(state).toMatchObject({ agent: "claude-code", needs: 4 });
+    expect(state.checks[0]).toEqual({ id: "runtime", found: "claude-code can run here" });
   });
 
   it("AC2 of #256 keeps the choice after a restart, and starts nothing by itself", async () => {

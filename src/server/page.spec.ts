@@ -56,6 +56,8 @@ let github: {
   /** The stories that Insights counts, by the days that it asks for. */
   past?: (days: number) => ReturnType<typeof pastStory>[];
   /** The text of the story that has no run yet. */
+  /** The last run of the story that stopped. */
+  last?: RunRecord;
   /** The names on GitHub. Without them there is only "main". */
   branches?: string[];
   waiting?: string;
@@ -117,6 +119,10 @@ const issue = (number: number, title: string, blocked = false) => ({
               reason: github.asks ?? "The agent reached its limit of 60 turns.",
               asked: github.asks !== undefined,
               runUrl: `${web}/actions/runs/70/attempts/1`,
+              ...(github.last && {
+                records: [github.last],
+                cost: { run: github.last.run, attempt: 1, usd: 0, whole: false },
+              }),
             }),
           },
         ]
@@ -1127,22 +1133,77 @@ test("AC3 of #404 starts a story with another agent, and says what it can cost",
 }) => {
   withShop();
   github.running = false;
-  shop = fakeRepo({
+  const files = {
     "forge.yml": "agent: { max_usd: 2 }\nother_agents: [{ runtime: codex, max_tokens: 200000 }]\n",
     ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
     "src/core/start-setup.ts": "x",
-  });
+  };
+  shop = fakeRepo(files, { "actions/secrets": { secrets: [] } });
   await page.goto(`${url}#/w/o/shop/backlog`);
   await page.getByLabel("Choose Show the price").check();
   await page.getByRole("button", { name: "Read and start" }).click();
   await expect(page.getByLabel(/ForgeDev suggests/)).toBeChecked();
   await page.getByLabel(/^Codex: /).check();
+  // AC3 of #410
+  await expect(page.getByRole("main")).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
   await expect(page.getByText(/This can cost up to about .*200.?000/)).toBeVisible();
   await page.getByRole("button", { name: "Start 1 run" }).click();
   await expect(page.getByRole("status")).toContainText("1 run started");
   expect(github.writes).toEqual(
     ["comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`),
   );
+});
+
+test("AC1 AC2 AC3 AC5 of #410 goes on with the agent of the last run, or another one", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo(
+    {
+      "forge.yml":
+        "agent: { max_usd: 2 }\nother_agents: [{ runtime: codex, max_tokens: 200000 }]\n",
+      ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+      "src/core/start-setup.ts": "x",
+    },
+    { "actions/secrets": { secrets: [{ name: "ANTHROPIC_API_KEY" }] } },
+  );
+  github.running = false;
+  github.last = {
+    ...{ run: 70, attempt: 1, round: 1, job: "implement", status: "failed", by: "person" },
+    ...{ usd: null, whole: false, ms: 1, proven: 0, criteria: 1 },
+    used: { runtime: "codex", model: "gpt-6.2-sol", effort: null, tokens: null },
+  };
+  await page.goto(`${url}#/w/o/shop/s/2`);
+  const agent = page.getByLabel("Agent of the next run");
+  await expect(agent).toHaveValue("codex");
+  await expect(page.getByText(/It uses up to about 200.000 tokens/)).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
+  await agent.selectOption("Claude Code (default)");
+  await expect(page.getByText("It uses up to about $2.00.")).toBeVisible();
+  await expect(main).not.toContainText("gh secret set");
+  await agent.selectOption("Codex");
+  await page.getByRole("button", { name: "Start a new run" }).click();
+  await expect(page.getByRole("status")).toContainText("A new run has started");
+  expect(github.writes.filter((one) => one.startsWith("POST"))).toEqual(
+    ["comments", "labels"].map((what) => `POST o/shop/issues/2/${what}`),
+  );
+});
+
+test("AC4 of #410 opens the closed part of the form that has a wrong value", async ({ page }) => {
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
+  await page.goto(url);
+  await page.getByLabel("Name", { exact: true }).fill("Atelier");
+  await page.getByLabel("Codex", { exact: true }).check();
+  const part = page.getByText("Model and limits of Codex");
+  await part.click();
+  const tokens = page.getByLabel("Tokens, without those from the cache", { exact: true });
+  await tokens.fill("");
+  await part.click();
+  await expect(tokens).toBeHidden();
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  await expect(tokens).toBeVisible();
+  await expect(tokens).toBeFocused();
 });
 
 test("shows which story runs, also when the computer wants less movement", async ({ page }) => {

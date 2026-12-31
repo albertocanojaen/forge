@@ -1,15 +1,13 @@
-import type { Keys } from "../../../../src/github/keys.js";
 import type { Settings } from "../../../../src/github/setup.js";
 import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
 import { Code, Empty, LINK, Loading, Problem, Section } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
-import { SecretHelp } from "../config/keys-page.js";
+import { AgentKey } from "../config/agent-key.js";
 import { groupLink, repoLink } from "../links.js";
 import { useGroups } from "../lists.js";
 import { type Agent, changesOf, otherChanges } from "../settings/agent-choice.js";
-import { AGENTS } from "../settings/agent-fields.js";
 
 /** A run reads `forge.yml` of its repo, so a pull request in each one takes the agent there. */
 export function GroupAgent({ name }: { name: string }) {
@@ -37,31 +35,6 @@ export function GroupAgent({ name }: { name: string }) {
         </Section>
       ))}
     </>
-  );
-}
-
-/** Without its key every run fails, so a person hears it before the change. */
-function AgentKey({ repo, runtime }: { repo: string; runtime: Agent["runtime"] }) {
-  const { data, error, loading, reload } = useLoad<Keys>(`repos/${repo}/keys?agent=${runtime}`);
-  const [key] = data?.github ?? [];
-  if (error) return <Problem text={error} retry={reload} />;
-  if (!key || key.state === "set") return null;
-  return (
-    <div className="mb-4 flex gap-3 border border-ink px-4 py-3">
-      <Icon name="warning" />
-      <div className="grid min-w-0 flex-1 justify-items-start gap-2">
-        <p>
-          {key.state === "missing"
-            ? "GitHub does not have this key yet: "
-            : "Forge cannot see if GitHub has this key: "}
-          <Code>{key.name}</Code>. Without it, no run of {AGENTS[runtime].name} works.
-        </p>
-        <SecretHelp repo={repo} name={key.name} />
-        <Button onClick={reload} busy={loading}>
-          {loading ? "Checking" : "Check again"}
-        </Button>
-      </div>
-    </div>
   );
 }
 

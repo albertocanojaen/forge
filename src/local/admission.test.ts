@@ -129,3 +129,19 @@ it("AC3 of #223 needs no workflow in the repo", async () => {
   expect(result.allowed).toBe(true);
   expect(new Set(read)).toEqual(new Set(["forge.yml"]));
 });
+
+it("AC1 AC4 of #411 gives the jobs the agent that works here, and changes nothing for the default", async () => {
+  const from = async (file: string) => {
+    const result = await admit({ readFile: async () => file });
+    if (!result.allowed) throw new Error(result.reason);
+    return result.story;
+  };
+  const other = await from(
+    "agent: { runtime: copilot }\nother_agents: [{ runtime: codex }, { max_usd: 2 }]\nreview: { model: auto }\n",
+  );
+  const agent = { runtime: "claude-code", max_usd: 2 };
+  expect(other).toMatchObject({ config: { agent, review: true }, workItem: { setup: { agent } } });
+  const usual = await from("agent: { max_usd: 1 }\nother_agents: [{ runtime: codex }]\n");
+  expect(usual.config.agent).toMatchObject({ runtime: "claude-code", max_usd: 1 });
+  expect(usual.workItem).not.toHaveProperty("setup");
+});

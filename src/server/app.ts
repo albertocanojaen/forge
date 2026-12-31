@@ -249,6 +249,8 @@ const messageSchema = z.strictObject({
     .default({}),
   digest,
   start: z.boolean(),
+  /** Another agent than the default one, for the next run. */
+  setup: startSetupSchema.omit({ by: true }).optional(),
 });
 
 const autopilotChoice = autopilotSchema.pick({
@@ -559,13 +561,13 @@ export function createApp({
   /** Without a text or a criterion, it only starts the next run. */
   app.post(chatPath, async (c) => {
     const [repo, number] = [repoOf(c), idIn(c, "number")];
-    const { text, criteria, digest: seen, start } = await bodyOf(c, messageSchema);
+    const { text, criteria, digest: seen, start, setup } = await bodyOf(c, messageSchema);
     const isNew = text || Object.keys(criteria).length > 0;
     const digest = isNew
       ? await writeMessage(api, repo, number, { text, criteria, digest: seen })
       : seen;
     if (!start) return c.json({});
-    const [result] = await starter.start([{ repo, number, digest }], repos.groupOf);
+    const [result] = await starter.start([{ repo, number, digest, setup }], repos.groupOf);
     return c.json({ error: result?.error });
   });
 
