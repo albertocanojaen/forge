@@ -607,7 +607,7 @@ test("AC3 AC4 of #339 removes a repo in its own tab, and Undo brings back its gr
   const list = "repos: [o/shop]\nworkspaces:\n  - { name: Shops, repos: [o/shop], parallel: 3 }\n";
   writeFileSync(join(folder, "config.yaml"), list);
   await page.goto(`${url}#/w/o/shop/config/agent`);
-  await expect(page.getByRole("heading", { name: "Agent" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Agent", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove from list" })).toHaveCount(0);
   await page.getByRole("link", { name: "Remove", exact: true }).click();
   await page.getByRole("button", { name: "Remove from list" }).click();
@@ -706,7 +706,7 @@ test("AC5 of #339 keeps the sections on the screen", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto(`${url}#/w/o/shop/config/agent`);
   await page.getByRole("button", { name: "Nothing changed" }).scrollIntoViewIfNeeded();
-  await expect(page.getByRole("heading", { name: "Agent" })).not.toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Agent", exact: true })).not.toBeInViewport();
   await expect(page.getByRole("link", { name: "Harness", exact: true })).toBeInViewport();
 });
 
