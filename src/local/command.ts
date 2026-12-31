@@ -22,6 +22,7 @@ import {
 } from "./admission.js";
 import { loadCandidate } from "./candidate.js";
 import { installClaude } from "./claude-program.js";
+import { comparisonText, prepareComparison, resultText, runComparison } from "./compare.js";
 import { drillProblem, runDrills } from "./drill.js";
 import { installImage } from "./image.js";
 import { type Entry, type Journal, noRun, openJournal, remainingOf } from "./journal.js";
@@ -43,7 +44,7 @@ import { cancelRun, cleanUp, hasFiles, KEPT_DAYS, reconcile, revoke } from "./re
 import { asksReview, baseConfig, reviewCandidate } from "./review.js";
 import { claimStory, limitOf, sameStory } from "./start.js";
 import { missingCapability, missingText } from "./worker.js";
-import { workspaceOf } from "./workspace.js";
+import { removeTree, workspaceOf } from "./workspace.js";
 
 const USAGE = `Usage: forge local <command>
 
@@ -62,6 +63,7 @@ const USAGE = `Usage: forge local <command>
   cancel RUN                 Stop a run and its workers
   retry RUN                  Let the agent work again after a stop in the middle. It costs money
   measure OWNER/REPO…        Compare the runs here with those in CI (--days 30). It only reads
+  compare FILE               Run the stories in FILE with and without the brief. It costs money
   clean                      Delete the files of runs that are older than ${KEPT_DAYS} days
   show RUN                   Show the patch of a run and what its tests prove
 `;
@@ -123,6 +125,7 @@ export async function local(options: LocalOptions): Promise<number> {
       cancel,
       retry,
       measure,
+      compare,
       clean,
       show,
     },
@@ -181,6 +184,32 @@ async function drill(options: LocalOptions, args: string[]): Promise<number> {
   const why = drillProblem(data, OWN_VERSION);
   log(why ? `\nNo story may start by itself here. ${plain(why)}` : "\nAll drills went well.");
   return why ? 1 : 0;
+}
+
+/** For the makers of Forge, to see if the brief of the agent saves money. */
+async function compare(options: LocalOptions, args: string[]): Promise<number> {
+  const [file, ...more] = args;
+  if (!file || more.length > 0) throw new UsageError();
+  const { environment, folder, log, ask, signal, now, agent } = options;
+  const { run, data } = parts(options);
+  requireAll(await checkComputer({ run, data, environment }));
+  const comparison = prepareComparison({ file, folder, data });
+  try {
+    log(`${WARNING}\n\n${plain(comparisonText(comparison))}`);
+    if (!(await ask?.("Start these runs?"))) {
+      log(ask ? "Nothing started." : "Nothing started, because nobody can answer here.");
+      return 1;
+    }
+    const results = await runComparison(comparison, {
+      ...{ run, environment, data, signal, modelKey: localKey(environment) },
+      ...{ ...(now && { now }), ...(agent && { agent }) },
+      log: (line) => log(plain(line)),
+    });
+    log(`\n${plain(resultText(comparison.stories, results))}`);
+    return 0;
+  } finally {
+    removeTree(comparison.root);
+  }
 }
 
 /** Asks no service, so it costs nothing and works without a network. */

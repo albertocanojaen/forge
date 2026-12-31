@@ -233,6 +233,17 @@ restrictions: []                  # what always holds; see "Restrictions"
 
 With `brief: true`, Forge gives the agent a list of files before the first round, so that it searches less. Forge makes it without a model and runs no code of the repo: it compares the words of the story with the names and the text of each code file, and adds what a file exports, its test and what imports it. The files that the story names come first, and at most two examples of similar work come last. The list has up to 10 files and 6,000 characters, only from the base commit and never from a file such as `.env`. The prompt marks it as data. When Forge cannot make it, the run goes on without it, and the record of the run says so. On 48 finished stories of Forge itself, the list had a little under half of the files that a story really changed, and at least one of them in about 5 of 6 stories. It is off by default until a comparison shows that it saves money.
 
+`forge local compare FILE` runs stories with and without the list, in workers on this computer, and shows for both sides the proven criteria, the cost and the tokens. It first says the largest cost, and starts nothing without a yes. Run it in a clone of the repo. The two sides differ only in `brief`, and take turns. The file names the stories:
+
+```yaml
+times: 3                    # on each side
+agent: { max_usd: 0.5 }     # instead of `agent` in forge.yml, on both sides; you can leave it out
+stories:
+  - commit: 1f2e3d4c        # what the agent starts from
+    file: stories/total.md  # "# Title", and then the text of the issue
+    needs: [src/cart.ts]    # files that the story needs; the result shows those that the list does not name
+```
+
 In a repo with a harness (`.forge/harness.yml`), the agent then also gets the rules of it that fit the story: the ones for all files, the skill to build or to fix, and the ones for packages when a file in the list fits their pattern. They come from the base commit and have up to 8,000 characters. Whole rules that do not fit are left out, and the record of the run names them. What Forge says about how to work counts more than a rule. An agent of a run reads no other part of the harness, so the levels and the MCP servers are only for people.
 
 `other_agents` lists agents that a person can choose for one story on the page, each with the settings that it would have under `agent`. Each one is there once, and needs its own secret. A story without a choice starts with `agent`. The gate starts nothing with an agent that is not in the file, or above the limits there. The review then has the agent of that run, because the job gets only one key. On the page, a person can also let ForgeDev choose one of them. A run on this computer uses `agent` when it can run there, and otherwise Claude Code when it is in the list; the page and `forge local` show it before the start.
