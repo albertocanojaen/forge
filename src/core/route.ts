@@ -198,7 +198,7 @@ function whyCareful(
 }
 
 /** What looks like a file or folder in a text, each one once. */
-function pathsIn(text: string): string[] {
+export function pathsIn(text: string): string[] {
   const words = text.replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, " ").split(/[\s`"'<>(),;:]+/);
   const paths = words.map((word) => word.replace(/^(\.?\/)+|[.!?/]+$/g, ""));
   return [...new Set(paths.filter((path) => /[^/]\/[^/]|^\.\w|\w\.[a-z]\w{0,5}$/i.test(path)))];
