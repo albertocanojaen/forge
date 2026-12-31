@@ -27,6 +27,7 @@ To update, run `forge update`. Your repos keep working as they are. The question
 - **Easier to find on npm.** The package has keywords, and its description names the agents that Forge runs.
 
 - **Say what is still open, and what happens with it.** On the page of a story, each criterion without proof is "Broken", "Not tested" or "Waits for another task". Send the first two to the agent with the right task, or make a story of them for later, also after the merge. What waits is blocked by the issue that you name. An idea for later becomes an issue that no run can start before you refine it.
+- **Drafts without GitHub.** "Mark as ready for review" and "Turn into a draft" are next to each pull request and on the page of its story.
 
 ### Corrected
 

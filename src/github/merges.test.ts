@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { writeLocalNote } from "../core/local-note.js";
 import { proofComment } from "../report/proof-comment.js";
 import { createApi } from "./api.js";
-import { blockerOf, branchesOf, mergePull, openRelease, readMerges } from "./merges.js";
+import { blockerOf, branchesOf, mergePull, openRelease, readMerges, setDraft } from "./merges.js";
 
 const node = (number: number, head: string, base: string, change: object = {}) => ({
   ...{ id: `P${number}`, number, title: `Pull ${number}`, isDraft: true, mergeable: "MERGEABLE" },
@@ -15,7 +15,7 @@ const rollup = (state?: string) => ({
   commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
 });
 
-function setUp(nodes: object[], files: object[] = [{}], runs?: object[]) {
+function setUp(nodes: object[], files: object[] = [{}], runs?: object[], drafted?: object) {
   const writes: unknown[] = [];
   const api = createApi({
     token: async () => "t",
@@ -37,6 +37,7 @@ function setUp(nodes: object[], files: object[] = [{}], runs?: object[]) {
       if (path.includes("/forge-verify.yml/runs?")) return Response.json({ workflow_runs: runs });
       if (path === "repos/o/r") return Response.json({ default_branch: "develop" });
       if (path.includes("/compare/")) return Response.json({ ahead_by: 3, files });
+      if (drafted && path === "graphql") return Response.json(drafted);
       if (path.endsWith("/merge")) return Response.json({ merged: true });
       return Response.json({ number: 9, html_url: "https://github.com/o/r/pull/9" });
     },
@@ -139,6 +140,22 @@ it("AC2 of #426 says that a proof is for an earlier commit, and believes only Fo
   };
   expect(await of(proofNode("sha0"))).toMatchObject({ oldProof: true });
   expect((await of(proofNode("sha0", { login: "eve" })))?.open).toBeUndefined();
+});
+
+it("AC1 AC2 AC3 of #429 changes the draft only when it is another one, and says when GitHub refuses", async () => {
+  const said = (isDraft: boolean) => ({ data: { x: { pullRequest: { isDraft } } } });
+  const ready = setUp([node(1, "x", "develop")], [], undefined, said(false));
+  expect(await setDraft(ready.api, "o/r", { number: 1, draft: false })).toContain(
+    "ready for review",
+  );
+  expect(ready.writes).toEqual([["POST", "graphql", { id: "P1" }]]);
+  const same = setUp([node(1, "x", "develop")]);
+  await setDraft(same.api, "o/r", { number: 1, draft: true });
+  expect(same.writes).toEqual([]);
+  const refused = { data: { x: null }, errors: [{ message: "no" }] };
+  const { api } = setUp([node(1, "x", "develop")], [], undefined, refused);
+  await expect(setDraft(api, "o/r", { number: 1, draft: false })).rejects.toThrow("still a draft");
+  await expect(setDraft(api, "o/r", { number: 2, draft: false })).rejects.toThrow("not open");
 });
 
 it("opens a release only when production misses something", async () => {

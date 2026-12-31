@@ -11,7 +11,7 @@ export const useMerges = (repo: string, enabled = true) =>
 
 /** Merges a pull request or opens the release, and then reads again what is open. */
 export function useMergeActions(repo: string) {
-  /** The number of the pull request, or 0 for the release. */
+  /** The number of the pull request that merges, minus it for a change of its draft, or 0 for the release. */
   const [busy, setBusy] = useState<number>();
   const [problem, setProblem] = useState<string>();
   const act = async (id: number, path: string, body: unknown) => {
@@ -36,6 +36,7 @@ export function useMergeActions(repo: string) {
         sha,
         ...(yes && { unchecked: checks === "none", open: open?.map(({ id }) => id) }),
       }),
+    turn: ({ number, draft }: Row) => act(-number, `merges/${number}/draft`, { draft: !draft }),
     release: () => act(0, "release", {}),
   };
 }

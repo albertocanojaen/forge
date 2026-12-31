@@ -21,7 +21,7 @@ import {
 import { Signal } from "../components/sidebar.js";
 import { notify } from "../components/toasts.js";
 import { localRunLink, repoLink } from "../links.js";
-import { MergeButton } from "../pulls/merge-button.js";
+import { DraftButton, MergeButton } from "../pulls/merge-button.js";
 import { useMergeActions, useMerges } from "../pulls/merges.js";
 import { Chat, type Draft } from "./chat.js";
 import { useLocalRuns } from "./local-runs.js";
@@ -253,10 +253,12 @@ function Decision({ repo, story, draft, onStop }: DecisionProps) {
         </div>
       )}
       <div className="mb-6 grid gap-2 *:h-11 *:justify-center @max-lg:flex @max-lg:flex-wrap">
+        {open && <DraftButton pull={open} actions={actions} />}
         {pull && (
           <Button asChild variant={state === "review" && !method ? "main" : "plain"}>
             <Out href={pull.url} className="no-underline">
               {state === "review" ? "Review pull request" : "Pull request"} #{pull.number}
+              {open?.draft && ", draft"}
             </Out>
           </Button>
         )}

@@ -75,6 +75,10 @@ let github: {
   checks?: { command: string; status: "passed" | "failed" }[];
   /** Another proof for the pull requests of Forge. */
   proof?: string;
+  /** The ids of the pull requests that are drafts. With it, pull request 12 is in the list. */
+  drafts?: string[];
+  /** GitHub Free has none for private repos. */
+  noDrafts?: boolean;
   /** Pull request 12 is merged. */
   merged?: boolean;
   /** What a person wrote on pull request 12. */
@@ -318,6 +322,14 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
   const { query, variables } = JSON.parse(String(init?.body));
+  const [, change] = /^mutation[^{]*\{\s*(\w+PullRequest\w*)/.exec(query) ?? [];
+  if (change) {
+    if (github.noDrafts) return Response.json({ data: { [change]: null }, errors: [{}] });
+    const isDraft = change === "convertPullRequestToDraft";
+    const others = (github.drafts ?? []).filter((id) => id !== variables.id);
+    github.drafts = isDraft ? [...others, variables.id] : others;
+    return Response.json({ data: { [change]: { pullRequest: { isDraft } } } });
+  }
   if (query.includes("issueOrPullRequest")) {
     return Response.json(fakeBlockers(variables, github.blockers ?? {}));
   }
@@ -332,14 +344,15 @@ const answer: typeof fetch = async (address, init) => {
   if (query.includes("statusCheckRollup")) {
     const proof = github.proof && { author: bot, body: github.proof };
     const pull = (number: number, title: string, head: string, base: string, state?: string) => ({
-      ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
+      ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}` },
+      isDraft: github.drafts?.includes(`P${number}`) ?? false,
       ...{ headRefName: head, baseRefName: base, headRefOid: "abc", isCrossRepository: false },
       mergeable: "MERGEABLE",
       ...{ body: "", comments: { nodes: proof && head.startsWith("forge/") ? [proof] : [] } },
       commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
     });
     const nodes = [
-      ...(github.failing
+      ...(github.failing || github.drafts
         ? [pull(12, "Say when the cart is empty", "forge/issue-1", "develop", "FAILURE")]
         : []),
       pull(31, "Show the price", "forge/issue-3", "develop", "SUCCESS"),
@@ -2579,8 +2592,8 @@ test("AC5 of #144 offers the one right way to merge, and only after the checks",
     row("Release develop to main").getByRole("button", { name: "Create a merge commit" }),
   ).toBeEnabled();
   await expect(row("Skip staging")).toContainText("Send this to develop.");
-  await expect(row("Skip staging").getByRole("button")).toHaveCount(0);
-  await expect(row("Break the build").getByRole("button")).toHaveCount(0);
+  await expect(row("Skip staging").getByRole("button", { name: /merge/i })).toHaveCount(0);
+  await expect(row("Break the build").getByRole("button", { name: /merge/i })).toHaveCount(0);
   await expect(
     row("Break the build").getByRole("link", { name: "See the checks" }),
   ).toHaveAttribute("href", /\/pull\/34\/checks$/);
@@ -2629,6 +2642,38 @@ test("AC2 of #426 says on the story that its proof is for an earlier commit", as
   Object.assign(github, { running: false, proof: openProof("older") });
   await page.goto(`${url}#/w/o/shop/s/1`);
   await expect(page.getByRole("main")).toContainText("This proof is for an earlier commit.");
+});
+
+test("AC1 AC2 of #429 turns a pull request into a draft and back, on both pages", async ({
+  page,
+}) => {
+  withShop();
+  Object.assign(github, { running: false, drafts: ["P12"] });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const column = page.getByRole("complementary", { name: "Decision" });
+  await expect(column.getByRole("link", { name: "#12, draft" })).toBeVisible();
+  await column.getByRole("button", { name: "Mark as ready for review" }).click();
+  await expect(page.getByRole("status")).toContainText("#12 is ready for review now.");
+  await expect(column.getByRole("button", { name: "Turn into a draft" })).toBeVisible();
+  expect(github.drafts).toEqual([]);
+
+  await page.goto(`${url}#/w/o/shop/pulls`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show the price" });
+  await expect(row).not.toContainText("draft.");
+  await row.getByRole("button", { name: "Turn into a draft" }).click();
+  await expect(row).toContainText(", draft");
+  await expect(row.getByRole("button", { name: "Mark as ready for review" })).toBeVisible();
+  expect(github.drafts).toEqual(["P31"]);
+});
+
+test("AC3 of #429 says why nothing changed", async ({ page }) => {
+  withShop();
+  github.noDrafts = true;
+  await page.goto(`${url}#/w/o/shop/pulls`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show the price" });
+  await row.getByRole("button", { name: "Turn into a draft" }).click();
+  await expect(page.getByRole("alert")).toContainText("GitHub Free has no drafts");
+  await expect(row.getByRole("button", { name: "Turn into a draft" })).toBeEnabled();
 });
 
 const OPEN_BODY = `## Acceptance criteria

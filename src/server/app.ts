@@ -38,7 +38,7 @@ import { createFollowUps, createIdea, draftFollowUps } from "../github/follow-up
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { readInsights } from "../github/insights.js";
 import { readKeys } from "../github/keys.js";
-import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
+import { blockerOf, mergePull, openRelease, readMerges, setDraft } from "../github/merges.js";
 import { readModelAdvice } from "../github/model-advice.js";
 import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
@@ -700,6 +700,10 @@ export function createApp({
     if (!number.success) return c.notFound();
     const seen = await bodyOf(c, mergeSchema);
     return c.json({ text: await mergePull(api, repoOf(c), { number: number.data, ...seen }) });
+  });
+  app.post(`${repoPath}/merges/:number/draft`, async (c) => {
+    const { draft } = await bodyOf(c, z.strictObject({ draft: z.boolean() }));
+    return c.json({ text: await setDraft(api, repoOf(c), { number: idIn(c, "number"), draft }) });
   });
   app.post(`${repoPath}/release`, async (c) => {
     const { number } = await openRelease(api, repoOf(c));
