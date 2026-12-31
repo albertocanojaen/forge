@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { type Config, ConfigError, parseConfig } from "../core/config.js";
+import { type Config, ConfigError, parseConfig, type Runtime } from "../core/config.js";
 import type { Try } from "../core/experience.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
@@ -24,6 +24,7 @@ import {
   limitOf,
   type RepoSetup,
   type RunLimit,
+  readyAgents,
   repoSetup,
   type Suggestions,
   suggest,
@@ -192,6 +193,7 @@ export function createStarter(input: {
       const canChoose = "config" in setup && setup.takes;
       // Only one story can be the next trial, so only the first one that fits gets the offer.
       let trials = config && canChoose ? await trialsNow(repo, config, group) : undefined;
+      const ready = config && canChoose ? await readyAgents(api, repo, config) : [];
       return {
         repo,
         ...("config" in setup
@@ -214,6 +216,7 @@ export function createStarter(input: {
                   config,
                   tries,
                   stopped || waitsFor.length > 0 ? undefined : trials,
+                  ready,
                 )
               : undefined;
           if (Object.values(suggestions?.byKind ?? {}).some(({ trial }) => trial)) {
@@ -261,7 +264,8 @@ export function createStarter(input: {
     const tries = await experience.tries(group.repos);
     const isWanted = request.trial || (request.alone && (await takesChoice(forge)));
     const trials = isWanted ? await trialsNow(repo, config, group, true) : undefined;
-    const comment = commentFor(request, issue, config, tries, trials);
+    const ready = request.setup ? await readyAgents(api, repo, config) : [];
+    const comment = commentFor(request, issue, config, { tries, trials, ready });
     if (comment && !(await takesChoice(forge))) {
       throw new ExplainedError(
         "This repo uses a Forge that takes no setup from here. Update the commit in its workflow, or start with the setup of `forge.yml`.",
@@ -347,9 +351,9 @@ function commentFor(
   { setup, kind: said = "unknown", trial: isTrial, alone }: StartRequest,
   issue: z.infer<typeof issueSchema>,
   config: Config,
-  tries: Try[],
-  trials: Awaited<Parameters<typeof suggest>[4]>,
+  known: { tries: Try[]; trials: Parameters<typeof suggest>[4]; ready: Runtime[] },
 ): string | undefined {
+  const { tries, trials, ready } = known;
   const file = repoSetup(config, true).file;
   const item = workItemOf(issue.title, issue.body ?? "");
   const named = kindIn(issue);
@@ -364,7 +368,7 @@ function commentFor(
     // Without a comment, the gate would choose, and not the person.
     return isAutomatic ? writeStartSetup({ ...file, by: "person" }) : undefined;
   }
-  const suggested = suggest(item, kind, config, tries, trials).byKind[kind];
+  const suggested = suggest(item, kind, config, tries, trials, ready).byKind[kind];
   if (isTrial && !isDeepStrictEqual(setup, suggested?.trial?.setup)) {
     throw new ExplainedError(
       "This story cannot be a trial any more, for example because another one started. Read it again.",

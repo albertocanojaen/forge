@@ -1247,6 +1247,7 @@ test("AC3 of #404 starts a story with another agent, and says what it can cost",
   await expect(page.getByLabel(/^Claude Code: .*The default\. /)).toBeChecked();
   await page.getByLabel(/^Codex: /).check();
   await expect(page.getByText("Model for this story")).toHaveCount(0);
+  await expect(page.getByLabel(/^ForgeDev chooses: Claude Code: /)).not.toBeChecked();
   // AC3 of #410
   await expect(page.getByRole("main")).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
   await expect(page.getByText(/This can cost up to about .*200.?000/)).toBeVisible();
@@ -1500,14 +1501,14 @@ test("starts a chosen story with the agent that forge.yml names now, not the one
   // A pull request with Copilot is merged while the page is open.
   files["forge.yml"] = "agent: { runtime: copilot, model: auto, max_credits: 500 }\n";
   await page.clock.fastForward(21_000);
-  await expect(page.getByText(/^Agent GitHub Copilot: /)).toBeVisible();
+  await expect(page.getByLabel(/^GitHub Copilot: .*The default/)).toBeChecked();
   await expect(page.getByText(/up to about .*500/).first()).toBeVisible();
   await page.getByRole("button", { name: "Start 1 run" }).click();
   await expect(page.getByRole("status")).toContainText("1 run started");
   expect(github.writes).toEqual(["POST o/shop/issues/3/labels"]);
 });
 
-test("AC7 of #432 AC1 of #243 starts as the tab Agent says, and shows what ForgeDev suggests", async ({
+test("AC7 of #432 AC1 of #243 starts as the tab Agent says, and lets ForgeDev choose", async ({
   page,
 }) => {
   const files = {
@@ -1532,29 +1533,59 @@ test("AC7 of #432 AC1 of #243 starts as the tab Agent says, and shows what Forge
 
   shop = fakeRepo({ ...files, "src/core/start-setup.ts": "x" });
   await open();
-  await expect(page.getByText(/^Agent Claude Code: Claude Sonnet 5.6/)).toBeVisible();
+  const byDefault = page.getByLabel(/^Claude Code: Claude Sonnet 5.6.*The default\. /);
+  await expect(byDefault).toBeChecked();
   const usual = page.getByLabel(/^As in the tab Agent: Claude Sonnet 5.6/);
   await expect(usual).toBeHidden();
   await page.getByText("Model for this story").click();
   await expect(usual).toBeChecked();
-  await page.getByLabel("What kind of work is it?").selectOption("Something new");
-  const suggested = page.getByLabel(/ForgeDev suggests Claude Haiku 5.5, medium effort/);
-  await expect(suggested).not.toBeChecked();
   await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
+  const forgedev = page.getByLabel(/^ForgeDev chooses: /);
+  await forgedev.check();
+  await expect(page.getByText("Model for this story")).toHaveCount(0);
+  await page.getByLabel("What kind of work is it?").selectOption("Something new");
+  await expect(page.getByLabel(/chooses: Claude Code: Claude Haiku 5.5, medium/)).toBeChecked();
   await expect(page.getByText("The story is small and clear")).toContainText("Up to about $1.00.");
-  await suggested.check();
   await expect(page.getByText("This can cost up to about $1.00")).toBeVisible();
-  await usual.check();
+  await byDefault.check();
+  await page.getByText("Model for this story").click();
   await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
   await page.getByLabel(/Another model/).check();
   await page.getByRole("combobox", { name: /^Model/ }).selectOption("claude-opus-5-6");
   await page.getByRole("combobox", { name: /^Effort/ }).selectOption("high");
-  await suggested.check();
+  await forgedev.check();
   await page.getByRole("button", { name: "Start 1 run" }).click();
   await expect(page.getByRole("status")).toContainText("1 run started");
   // The kind, the choice and the start, in this order.
   const writes = ["labels", "comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`);
   expect(github.writes).toEqual(writes);
+});
+
+test("AC1 AC6 of #437 starts exactly the agent that ForgeDev chose", async ({ page }) => {
+  withShop();
+  github.running = false;
+  github.past = () => [pastStory(1, "claude-haiku-5-5", 0.1)];
+  shop = fakeRepo(
+    {
+      ...FORGE_FILES,
+      "forge.yml":
+        "agent: { model: claude-haiku-5-5 }\nother_agents: [{ runtime: copilot, max_credits: 200 }]\n",
+    },
+    { "actions/secrets": { secrets: [{ name: "COPILOT_GITHUB_TOKEN" }] } },
+  );
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: "Read and start" }).click();
+  const forgedev = page.getByLabel(/^ForgeDev chooses: /);
+  await forgedev.check();
+  await page.getByLabel("What kind of work is it?").selectOption("Something new");
+  await expect(page.getByLabel(/^ForgeDev chooses: GitHub Copilot: /)).toBeChecked();
+  await expect(page.getByText("so ForgeDev learns from it")).toContainText("0 finished stories");
+  await expect(page.getByText(/This can cost up to about .*100/)).toBeVisible();
+  const sent = page.waitForRequest((one) => one.url().endsWith("/api/start"));
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  expect((await sent).postData()).toContain('"runtime":"copilot","model":"auto","max_credits":100');
+  await expect(page.getByRole("status")).toContainText("1 run started");
 });
 
 test("AC4 of #253 says that a story is a trial, and lets a person take the usual setup", async ({

@@ -1,6 +1,7 @@
 import type { Kind } from "../../../../src/core/kind.js";
 import type { BacklogIssue, RunLimit } from "../../../../src/github/starter.js";
 import type { ChosenSetup, RepoSetup, Suggestion } from "../../../../src/github/suggest.js";
+import { cn } from "../cn.js";
 import { Card, Field, Select } from "../components/form.js";
 import { ModelsChecked } from "../components/models-checked.js";
 import { Fold, LINK } from "../components/parts.js";
@@ -122,88 +123,94 @@ export function SetupChoice(props: {
     );
   }
   const later = suggestion.setup.later_rounds;
-  const isFile = JSON.stringify(suggestion.setup) === JSON.stringify(file);
   const { trial } = suggestion;
   const from = pick.from ?? (trial ? "trial" : "file");
-  const isOther = from === "other";
   const radio = (value: NonNullable<Pick["from"]>) => ({
     ...{ name, value, checked: from === value },
     onChange: () => onPick({ ...pick, from: value }),
   });
+  const agentRadio = (checked: boolean, next: Pick) => ({
+    ...{ name: `${name} agent`, checked },
+    onChange: () => onPick(next),
+  });
+  const { from: _, runtime: __, ...usual } = pick;
+  const isDefault = from !== "other" && from !== "forgedev";
+  const mine = startOf(story, isDefault ? pick : { ...pick, from: "file" });
+  const nameOf = (agent: ChosenSetup["agent"]) => `${AGENTS[agent.runtime].name}: ${say(agent)}`;
   // A sensitive story gets the same answer for each kind.
-  const asks = suggestions.kind === "unknown" && suggestions.byKind.unknown?.level === "file";
-  const mine = isOther ? file : now;
-  const nameOf = ({ runtime }: ChosenSetup["agent"]) => AGENTS[runtime].name;
-  const usual = `${nameOf(file.agent)}: ${say(mine.agent)}`;
+  const asks = suggestions.kind === "unknown" && suggestions.byKind.unknown?.level === "file" && (
+    <Field
+      label="What kind of work is it?"
+      hint="ForgeDev can then give advice, and the issue gets a label."
+      className="max-w-[372px]"
+    >
+      <Select
+        value={pick.kind ?? "unknown"}
+        onChange={({ target }) => {
+          const kind = KINDS.find(([id]) => id === target.value)?.[0] ?? "unknown";
+          onPick({ ...pick, kind });
+        }}
+      >
+        {KINDS.map(([id, words]) => (
+          <option key={id} value={id}>
+            {words}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
   return (
     <div className="mt-4 grid gap-4">
-      {others.length === 0 ? (
-        <p>
-          <span className="font-semibold">Agent</span> {usual}.{" "}
-          <a href={repoLink(repo, "config/agent")} className={LINK}>
-            Change the agents
-          </a>
-        </p>
-      ) : (
-        <fieldset className="grid gap-2">
-          <legend className="mb-1.5 font-semibold">Agent</legend>
+      <fieldset className="grid gap-2">
+        <legend className="mb-1.5 font-semibold">Who runs it</legend>
+        <Card
+          title={nameOf((mine.setup ?? file).agent)}
+          about={`The default. ${cost(mine.limit)}`}
+          {...agentRadio(isDefault, usual)}
+        />
+        {others.map(({ agent, limit }) => (
           <Card
-            title={usual}
-            about={`The default. ${cost(isOther ? limit : startOf(story, pick).limit)}`}
-            name={`${name} agent`}
-            checked={!isOther}
-            onChange={() => {
-              const { from: _, runtime: __, ...rest } = pick;
-              onPick(rest);
-            }}
+            key={agent.runtime}
+            title={nameOf(agent)}
+            about={cost(limit)}
+            {...agentRadio(from === "other" && pick.runtime === agent.runtime, {
+              ...{ ...pick, from: "other", runtime: agent.runtime },
+            })}
           />
-          {others.map(({ agent, limit }) => (
-            <Card
-              key={agent.runtime}
-              title={`${nameOf(agent)}: ${say(agent)}`}
-              about={cost(limit)}
-              name={`${name} agent`}
-              checked={isOther && pick.runtime === agent.runtime}
-              onChange={() => onPick({ ...pick, from: "other", runtime: agent.runtime })}
-            />
-          ))}
-        </fieldset>
-      )}
-      {!isOther && (
+        ))}
+        <Card
+          title={`ForgeDev chooses: ${nameOf(suggestion.setup.agent)}`}
+          about={[
+            suggestion.reason,
+            ...(later ? [`Later rounds: ${say(later)}.`] : []),
+            cost(suggestion.limit),
+          ].join(" ")}
+          {...agentRadio(from === "forgedev", { ...usual, from: "forgedev" })}
+        />
+        <a href={repoLink(repo, "config/agent")} className={cn(LINK, "justify-self-start")}>
+          Change the agents
+        </a>
+      </fieldset>
+      {from === "forgedev" && asks}
+      {isDefault && (
         <Fold
           title={
             <>
               <span>Model for this story</span>
               <span className="text-quiet">
-                {trial || !isFile ? "ForgeDev has advice" : "As in the tab Agent"}
+                {from === "trial"
+                  ? "A trial"
+                  : from === "own"
+                    ? "Another one"
+                    : "As in the tab Agent"}
               </span>
             </>
           }
           className="border-y border-line"
-          open={!!trial || !isFile}
+          open={!!trial}
         >
           <div className="grid gap-4 pt-2">
-            {asks && (
-              <Field
-                label="What kind of work is it?"
-                hint="ForgeDev can then give advice, and the issue gets a label."
-                className="max-w-[372px]"
-              >
-                <Select
-                  value={pick.kind ?? "unknown"}
-                  onChange={({ target }) => {
-                    const kind = KINDS.find(([id]) => id === target.value)?.[0] ?? "unknown";
-                    onPick({ ...pick, kind });
-                  }}
-                >
-                  {KINDS.map(([id, words]) => (
-                    <option key={id} value={id}>
-                      {words}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            )}
+            {asks}
             <fieldset className="grid gap-2">
               <legend className="mb-1.5 font-semibold">Model and effort</legend>
               {trial && (
@@ -218,17 +225,6 @@ export function SetupChoice(props: {
                 about={cost(limit)}
                 {...radio("file")}
               />
-              {!isFile && (
-                <Card
-                  title={`ForgeDev suggests ${say(suggestion.setup.agent)}`}
-                  about={[
-                    suggestion.reason,
-                    ...(later ? [`Later rounds: ${say(later)}.`] : []),
-                    cost(suggestion.limit),
-                  ].join(" ")}
-                  {...radio("forgedev")}
-                />
-              )}
               {models.length > 1 && (
                 <Card
                   title="Another model"
@@ -236,7 +232,6 @@ export function SetupChoice(props: {
                   {...radio("own")}
                 />
               )}
-              {isFile && <p className="text-quiet">ForgeDev: {suggestion.reason}</p>}
             </fieldset>
             {from === "own" && <OwnModel {...{ repoSetup, pick, onPick }} />}
           </div>
