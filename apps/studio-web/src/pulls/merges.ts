@@ -30,9 +30,12 @@ export function useMergeActions(repo: string) {
   return {
     busy,
     problem,
-    /** `unchecked` when the person said yes to a merge without checks. */
-    merge: ({ number, sha }: Row, unchecked = false) =>
-      act(number, `merges/${number}`, { sha, unchecked }),
+    /** `yes` when the person was asked about missing checks and open criteria. */
+    merge: ({ number, sha, checks, open }: Row, yes = false) =>
+      act(number, `merges/${number}`, {
+        sha,
+        ...(yes && { unchecked: checks === "none", open: open?.map(({ id }) => id) }),
+      }),
     release: () => act(0, "release", {}),
   };
 }

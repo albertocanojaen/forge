@@ -6,6 +6,7 @@ import { kindOf } from "../core/kind.js";
 import { askedAbout } from "../core/questions.js";
 import { mergeRecords, readRecords } from "../core/run-record.js";
 import {
+  proofFor,
   type Story,
   type StoryPull,
   type StoryRun,
@@ -19,6 +20,7 @@ import { type Api, TooManyError } from "./api.js";
 const NEWEST = 30;
 
 export const COMMENTS = "nodes { body author { login __typename } }";
+const PULL = "number url state isCrossRepository headRefOid";
 /** What makes an issue a story. */
 export const STORY_LABELS = [READY_LABEL, BLOCKED_LABEL, TRACKED_LABEL];
 const ISSUES = `query ($owner: String!, $name: String!, $labels: [String!]) {
@@ -63,6 +65,8 @@ export const pullSchema = z.object({
   url: z.url(),
   state: z.enum(["OPEN", "CLOSED", "MERGED"]),
   isCrossRepository: z.boolean(),
+  /** The newest commit. */
+  headRefOid: z.string().optional(),
   comments: commentsSchema,
 });
 type Pull = z.infer<typeof pullSchema>;
@@ -167,7 +171,7 @@ export async function readPulls<P extends Pull>(
         .map(
           ({ number }) => `i${number}: pullRequests(
         first: 5, headRefName: "forge/issue-${number}", orderBy: { field: CREATED_AT, direction: DESC }
-      ) { nodes { number url state isCrossRepository ${more} comments(first: 50) { ${moreOfComments} ${COMMENTS} } } }`,
+      ) { nodes { ${PULL} ${more} comments(first: 50) { ${moreOfComments} ${COMMENTS} } } }`,
         )
         .join("\n")}
     }
@@ -189,7 +193,7 @@ export async function readPulls<P extends Pull>(
         .map(
           ({ number }) => `i${number}: issue(number: ${number}) {
         closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {
-          nodes { number url state isCrossRepository ${more} comments(first: 50) { ${moreOfComments} ${COMMENTS} } }
+          nodes { ${PULL} ${more} comments(first: 50) { ${moreOfComments} ${COMMENTS} } }
         }
       }`,
         )
@@ -234,7 +238,8 @@ export function storyOf(issue: Issue, issues: Issue[], own: Pull[], runs: Run[])
     state: from.state,
   };
   const proofBody = from && ofForge(from.comments).find((body) => readProof(body));
-  const proof = proofBody ? readProof(proofBody) : undefined;
+  const read = proofBody ? readProof(proofBody) : undefined;
+  const proof = read && proofFor(read, from?.headRefOid);
   const failure = ofForge(issue.comments).findLast((body) => readFailure(body));
   const labels = issue.labels.nodes.map((label) => label.name);
   const state = storyState({ open: issue.state === "OPEN", labels, run, pull, proof });
@@ -282,7 +287,7 @@ export const isForge = (run: z.infer<typeof runSchema>) =>
   );
 
 /** People can copy a comment of Forge, but not its author. */
-const ofForge = ({ nodes }: Comments) =>
+export const ofForge = ({ nodes }: Comments) =>
   nodes.flatMap(({ author, body }) =>
     author?.__typename === "Bot" && author.login === "github-actions" ? [body] : [],
   );

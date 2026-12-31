@@ -34,6 +34,10 @@ export type StoryProof = {
   openChecks?: string[] | undefined;
   /** What the agent said at the end. Nobody checked it. */
   answer?: string | undefined;
+  /** The commit that was tested. A run on a computer names none here. */
+  commit?: string | undefined;
+  /** The pull request has a newer commit, which this proof does not know. */
+  old?: boolean | undefined;
 };
 
 export type StoryRun = { url: string; active: boolean; good: boolean };
@@ -64,6 +68,14 @@ export type Story = {
   /** Somebody built it without Forge, so nobody knows what it cost. */
   outside?: boolean | undefined;
 };
+
+/** The proof, with a mark when it is not for the newest commit of its pull request. */
+export const proofFor = (proof: StoryProof, newest: string | undefined): StoryProof =>
+  proof.commit && newest && proof.commit !== newest ? { ...proof, old: true } : proof;
+
+/** What no test proves. Only a person can say that a merge is right without it. */
+export const openOf = ({ criteria }: Pick<StoryProof, "criteria">) =>
+  criteria.flatMap(({ id, status }) => (status === "proven" ? [] : [{ id, status }]));
 
 export function storyState(facts: {
   open: boolean;

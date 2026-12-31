@@ -39,11 +39,13 @@ export function readProof(comment: string): StoryProof | undefined {
   const [, checks = ""] = body.split(`\n${OPEN_CHECKS}`);
   const [, list = ""] = /^[^\n]*\n\n<ul>\n([\s\S]*?)\n<\/ul>/.exec(checks) ?? [];
   const openChecks = texts(list);
+  const commit = /^Tested commit: (\w+)$/m.exec(body)?.[1];
   return {
     ...{ criteria, tests: tests ?? "no test results", cost, duration },
     ...(reviewCost && { reviewCost }),
     ...(openChecks.length > 0 && { openChecks }),
     ...(answer && { answer }),
+    ...(commit && { commit }),
   };
 }
 
