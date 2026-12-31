@@ -56,6 +56,8 @@ let github: {
   /** The stories that Insights counts, by the days that it asks for. */
   past?: (days: number) => ReturnType<typeof pastStory>[];
   /** The text of the story that has no run yet. */
+  /** The names on GitHub. Without them there is only "main". */
+  branches?: string[];
   waiting?: string;
   /** With this, one more story waits for issue 29. */
   blockers?: { open?: string[]; closed?: string[] };
@@ -270,6 +272,13 @@ const answer: typeof fetch = async (address, init) => {
   const { query, variables } = JSON.parse(String(init?.body));
   if (query.includes("issueOrPullRequest")) {
     return Response.json(fakeBlockers(variables, github.blockers ?? {}));
+  }
+  if (query.includes("refs/heads/")) {
+    const refs = {
+      nodes: (github.branches ?? ["main"]).map((name) => ({ name })),
+      pageInfo: { hasNextPage: false, endCursor: null },
+    };
+    return Response.json({ data: { repository: { defaultBranchRef: { name: "main" }, refs } } });
   }
   if (query.includes("expression: $p0")) return shop.send(address, init);
   if (query.includes("headRefOid")) {
@@ -2063,7 +2072,7 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   withFiles();
   await page.goto(`${url}#/w/o/shop`);
   const files = page.getByRole("complementary", { name: "Files" });
-  await expect(files.getByText("main", { exact: true })).toBeVisible();
+  await expect(files.getByLabel("Branch").locator("option:checked")).toHaveText("main");
   await expect(files.getByRole("list", { name: "All files" }).getByRole("listitem")).toHaveText([
     "src",
     "data.bin",
@@ -2118,6 +2127,51 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   await expect(files).toHaveCount(0);
   await page.getByRole("button", { name: "Open the files" }).click();
   await expect(files).toBeVisible();
+});
+
+test("AC1 AC2 AC3 AC4 of #405 reads another branch, and keeps the list of branches right", async ({
+  page,
+}) => {
+  const encoded = (text: string) => ({
+    ...{ type: "file", encoding: "base64" },
+    content: Buffer.from(text).toString("base64"),
+  });
+  shop = fakeRepo(
+    { "a.txt": "from main\n" },
+    { "contents/a.txt?ref=refs%2Fheads%2Fstaging": encoded("from staging\n") },
+  );
+  withShop();
+  github.branches = ["main", "staging"];
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/files/a.txt`);
+  const files = page.getByRole("complementary", { name: "Files" });
+  const branch = files.getByLabel("Branch");
+  await expect(branch.getByRole("option")).toHaveText(["main", "staging"]);
+  const source = page.getByRole("region", { name: "a.txt" });
+  await expect(source).toContainText("from main");
+
+  await branch.selectOption("staging");
+  await expect(source).toContainText("from staging");
+  await page.reload();
+  await expect(source).toContainText("from staging");
+  await expect(branch).toHaveValue("staging");
+  await expect(page.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute(
+    "href",
+    "https://github.com/o/shop/blob/staging/a.txt",
+  );
+  // It stays on a screen without a file, and a file from there is of the same branch.
+  await page.getByRole("link", { name: "Backlog" }).click();
+  await expect(branch).toHaveValue("staging");
+  await files.getByRole("link", { name: "a.txt" }).click();
+  await expect(source).toContainText("from staging");
+
+  github.branches = ["main", "new", "123"];
+  await page.clock.fastForward(61_000);
+  await expect(branch.getByRole("option")).toHaveText(["main", "staging (gone)", "new", "123"]);
+  await branch.selectOption("123");
+  await expect(files.getByRole("alert")).toContainText("The branch 123 is not in o/shop any more");
+  await branch.selectOption("main");
+  await expect(source).toContainText("from main");
 });
 
 test("AC5 of #135 refuses a path outside the repo", async ({ page }) => {
