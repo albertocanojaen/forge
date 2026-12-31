@@ -3,7 +3,7 @@ import { Icon, TURNS } from "../components/icon.js";
 import { Code, Empty, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
 import { ago } from "../health/headline.js";
 import { repoLink } from "../links.js";
-import { BlockerLink, MergeButton } from "./merge-button.js";
+import { BlockerLink, DraftButton, MergeButton } from "./merge-button.js";
 import { type Row, useMergeActions, useMerges } from "./merges.js";
 
 const KINDS = { work: "Change", release: "Release", hotfix: "Hotfix", sync: "Sync" } as const;
@@ -86,7 +86,8 @@ export function RepoPulls({ repo }: { repo: string }) {
                   </p>
                   <p className="text-quiet">{blocker ?? ("why" in route ? route.why : "")}</p>
                 </div>
-                <div className="flex-none @max-md:flex-initial">
+                <div className="flex flex-none flex-wrap items-start justify-end gap-2 @max-md:flex-initial @max-md:justify-start">
+                  <DraftButton pull={pull} actions={actions} />
                   <MergeButton pull={pull} actions={actions} />
                   <BlockerLink pull={pull} />
                 </div>

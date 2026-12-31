@@ -253,6 +253,41 @@ export async function mergePull(
   return `#${pull.number} is merged into ${pull.base} ("${BUTTONS[route.method]}").`;
 }
 
+const DRAFT = `mutation ($id: ID!) {
+  convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } }
+}`;
+const changedSchema = z.object({
+  data: z
+    .record(
+      z.string(),
+      z.object({ pullRequest: z.object({ isDraft: z.boolean() }).nullable() }).nullable(),
+    )
+    .nullish(),
+});
+
+/** Marks an open pull request as ready for review, or turns it back into a draft. */
+export async function setDraft(
+  api: Api,
+  repo: string,
+  { number, draft }: { number: number; draft: boolean },
+): Promise<string> {
+  const pull = (await read(api, repo)).pulls.find((one) => one.number === number);
+  if (!pull) throw new ExplainedError(`#${number} is not open any more. Reload the page.`);
+  if (pull.draft !== draft) {
+    // GitHub answers with 200 and an error in the text when it refuses this.
+    const { data } = await api.query(draft ? DRAFT : READY, { id: pull.id }, changedSchema);
+    const [changed] = Object.values(data ?? {});
+    if (changed?.pullRequest?.isDraft !== draft) {
+      throw new ExplainedError(
+        draft
+          ? `#${number} is no draft, because GitHub refused it. A private repo on GitHub Free has no drafts, and your login must be able to write in ${repo}.`
+          : `#${number} is still a draft, because GitHub refused the change. Your login must be able to write in ${repo}.`,
+      );
+    }
+  }
+  return `#${number} is ${draft ? "a draft" : "ready for review"} now.`;
+}
+
 /** Opens the pull request that brings the work to production. */
 export async function openRelease(
   api: Api,

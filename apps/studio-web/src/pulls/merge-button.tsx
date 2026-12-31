@@ -60,6 +60,18 @@ export function MergeButton({ pull, actions: { busy, merge }, variant, target = 
   );
 }
 
+type DraftProps = Pick<Props, "pull" | "actions">;
+
+/** Says on GitHub that people can review it, or that they should wait. */
+export function DraftButton({ pull, actions: { busy, turn } }: DraftProps) {
+  if (busy === -pull.number) return <Button busy>Saving</Button>;
+  return (
+    <Button disabled={busy !== undefined} onClick={() => turn(pull)}>
+      {pull.draft ? "Mark as ready for review" : "Turn into a draft"}
+    </Button>
+  );
+}
+
 /** Where a person solves what is in the way. */
 export function BlockerLink({ pull: { blocker, checks, conflicts, route, url } }: { pull: Row }) {
   if (!blocker) return null;
