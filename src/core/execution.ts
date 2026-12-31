@@ -162,6 +162,7 @@ export function recordOf(
     ms: work?.durationMs ?? null,
     ...(work?.steps !== undefined && { steps: work.steps }),
     ...(work?.brief && { brief: work.brief }),
+    ...(work?.left_out && { left_out: work.left_out }),
     ...{ proven, criteria },
   };
 }
