@@ -5,7 +5,7 @@ export const COMMANDS = {
   ui: "Open the local page of Forge in the browser",
   daemon: "Keep Forge running in WSL2: install, start, stop, status, logs, uninstall",
   local:
-    "Run stories on this computer, in a worker of their own: setup, check, allow, forbid, preview, queue, verify, review, revise, publish, list, show, cancel, retry, clean",
+    "Run stories on this computer, in a worker of their own: setup, drill, check, allow, forbid, preview, queue, verify, review, revise, publish, list, show, cancel, retry, clean",
   update: "Install the newest Forge, also for the service: [VERSION]",
   check: "Check that this commit keeps the restrictions of forge.yml: --base BRANCH",
   replay: "Show what the setups of ForgeDev cost on old stories: OWNER/REPO",

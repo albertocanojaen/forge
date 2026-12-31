@@ -5,10 +5,10 @@ import { Card, Field, Select } from "../components/form.js";
 import { ModelsChecked } from "../components/models-checked.js";
 import { costOf } from "./cost.js";
 
-/** What a person picked for one story. Without anything, it is what ForgeDev suggests. */
+/** What a person picked for one story. Without anything, it is the trial or what ForgeDev suggests. */
 export type Pick = {
   kind?: Kind;
-  from?: "forgedev" | "file" | "own";
+  from?: "trial" | "forgedev" | "file" | "own";
   model?: string;
   effort?: string;
 };
@@ -28,6 +28,7 @@ export type Start = {
   kind?: Kind | undefined;
   /** Missing for the one of `forge.yml`. */
   setup?: ChosenSetup | undefined;
+  trial?: true;
   limit: RunLimit | undefined;
 };
 type Story = Partial<{ suggestions: BacklogIssue["suggestions"]; repoSetup: RepoSetup }> & {
@@ -43,8 +44,12 @@ function suggestionOf({ suggestions, repoSetup }: Story, { kind }: Pick): Sugges
 export function startOf(story: Story, pick: Pick = {}): Start {
   const { limit, repoSetup } = story;
   const suggestion = suggestionOf(story, pick);
-  const { kind, from = "forgedev" } = pick;
+  const { kind, from = suggestion?.trial ? "trial" : "forgedev" } = pick;
   if (!suggestion || !repoSetup || from === "file") return { kind, limit };
+  if (from === "trial" && suggestion.trial) {
+    const { setup, limit } = suggestion.trial;
+    return { kind, setup, trial: true, limit };
+  }
   if (from === "own") return { kind, setup: ownSetup(repoSetup, pick), limit };
   return { kind, setup: suggestion.setup, limit: suggestion.limit };
 }
@@ -91,7 +96,8 @@ export function SetupChoice(props: {
   }
   const later = suggestion.setup.later_rounds;
   const isFile = JSON.stringify(suggestion.setup) === JSON.stringify(file);
-  const from = pick.from ?? "forgedev";
+  const { trial } = suggestion;
+  const from = pick.from ?? (trial ? "trial" : "forgedev");
   const radio = (value: NonNullable<Pick["from"]>) => ({
     ...{ name, value, checked: from === value },
     onChange: () => onPick({ ...pick, from: value }),
@@ -123,6 +129,13 @@ export function SetupChoice(props: {
       )}
       <fieldset className="grid gap-2">
         <legend className="mb-1.5 font-semibold">Setup of this run</legend>
+        {trial && (
+          <Card
+            title={`Trial of a cheaper setup: ${say(trial.setup.agent)}`}
+            about={`${trial.reason} ${cost(trial.limit)} forge.yml allows trials for at most 1 of 10 safe stories. Take another one below if this story should start as usual.`}
+            {...radio("trial")}
+          />
+        )}
         <Card
           title={`ForgeDev suggests ${say(suggestion.setup.agent)}`}
           about={[

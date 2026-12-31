@@ -6,7 +6,7 @@ import { CAN_WRITE, READY_LABEL } from "../core/gate.js";
 import { TRACKED_LABEL } from "../core/stories.js";
 import { type Api, NoAccessError } from "./api.js";
 import { openBlockers } from "./blockers.js";
-import { readBudget } from "./budget.js";
+import { readBudget, type SpentHere } from "./budget.js";
 import { readRunsAfter, withCosts } from "./paid-runs.js";
 import { digestOf, type Group, judge, readLimit } from "./starter.js";
 import { readStories } from "./stories.js";
@@ -53,6 +53,7 @@ export async function decide(
   { repo, goal, max_per_day, max_open_pulls, since, stopped, approved }: Autopilot,
   now: number,
   group: Group,
+  spentHere?: SpentHere,
 ): Promise<Decision> {
   const no = (why: string, more: Partial<Decision> = {}) => ({ why, unapproved: [], ...more });
   const FAILED =
@@ -72,7 +73,8 @@ export async function decide(
   }
   const inDollars = "usd" in limit;
   const costs = stories.flatMap((story) => story.costs);
-  const all = withCosts(runs, costs);
+  const records = stories.flatMap((story) => story.records);
+  const all = withCosts(runs, costs, records);
   if (failedTwice(all, since)) return no(FAILED, { stopped: true });
 
   // Before the limits, so that a person sees what waits for them in any case.
@@ -108,7 +110,7 @@ export async function decide(
     );
   }
   // It can be the money of other repos too, so it counts before the limit for a day.
-  const budget = await readBudget(api, group, now);
+  const budget = await readBudget(api, group, now, spentHere);
   if (budget?.state === "spent") {
     return wait(
       `The budget of ${budget.group} for this month is spent: ${budget.spent} of ${budget.limit}. Raise it in the group, or start stories by hand.`,

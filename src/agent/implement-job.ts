@@ -20,6 +20,7 @@ import {
 } from "../core/agent-run.js";
 import { type Config, laterAgentOf, parseConfig, type Runtime } from "../core/config.js";
 import { isPackageFile } from "../core/new-packages.js";
+import { readQuestions } from "../core/questions.js";
 import { BEFORE, ROUND_FILE, type Round, roundSchema, shareOf } from "../core/rounds.js";
 import { withSetupOf } from "../core/start-setup.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
@@ -123,8 +124,11 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     if (snapshot.diff().length > 0) {
       throw new Error("The checkout is not a clean copy of the base commit. Check it out again.");
     }
-    const config = withSetupOf(parseConfig(snapshot.readFile("forge.yml")), workItem.setup);
+    const file = parseConfig(snapshot.readFile("forge.yml"));
     const round = env.data.ROUND ? readRound(folder) : undefined;
+    // A trial is only about the first round, so what it left open gets the usual setup.
+    const isUsual = round && workItem.setup?.by === "trial";
+    const config = isUsual ? file : withSetupOf(file, workItem.setup);
     const limits = limitsOf(round ? { ...config, agent: laterAgentOf(config) } : config, round);
     // From `gate` in the first round, when a person sent a message about the earlier work.
     const patchBefore = join(folder, BEFORE, "changes.patch");
@@ -156,7 +160,14 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
       }),
       limits,
     );
-    if (run.status === "ok") {
+    // Later there is work already, and what is open then is about that.
+    const questions =
+      run.status === "ok" && config.questions && !goesOn
+        ? readQuestions(run.summary, workItem.criteria)
+        : undefined;
+    if (questions) {
+      run = { ...run, status: "asked", summary: questions };
+    } else if (run.status === "ok") {
       try {
         patch = snapshot.diff();
         if (patch.length === 0 || patch.equals(before)) run.status = "no_changes";

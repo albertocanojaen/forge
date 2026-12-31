@@ -15,8 +15,10 @@ import { type Api, createApi } from "../github/api.js";
 import type { CopyRepo } from "../github/copy.js";
 import type { Package } from "../github/setup.js";
 import { packedCommit, storyTemplate } from "../init.js";
+import { createLocalDesk, type DeskOptions, type LocalDesk } from "../local/desk.js";
+import { createUnattended, type UnattendedOptions } from "../local/unattended.js";
 import { EXAMPLE } from "../templates.js";
-import { createUpdater, UPDATE_MS } from "../update.js";
+import { createUpdater, OWN_VERSION, UPDATE_MS } from "../update.js";
 import { createApp, type PageFiles } from "./app.js";
 import { createAsker } from "./ask.js";
 import { ghToken } from "./login.js";
@@ -60,6 +62,11 @@ export type UiOptions = {
   templateUrl?: (repo: string) => string;
   /** Another login and way to get the code of a repo, for tests. */
   ask?: { token: () => Promise<string>; copy: CopyRepo };
+  /** Other places and programs for the local runs, for tests. */
+  local?: Partial<DeskOptions>;
+  unattended?: Partial<UnattendedOptions>;
+  /** Another way to do a part of them, for tests. */
+  desk?: Partial<LocalDesk>;
   /** Where the logs of Claude Code are, and which repo a folder has, for tests. */
   sessions?: Parameters<typeof readSessions>[0];
   /** Where the list of repos is. */
@@ -112,6 +119,17 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
     const logs = options.sessions ?? { folder: sessionsFolder(process.env), repoOf: repoOfFolder };
     const service = options.service ?? systemService(process.env);
     const run = createRun(userEnvironment(process.env), UPDATE_MS);
+    const environment = options.environment ?? process.env;
+    const local = createLocalDesk({
+      ...{ api, data, environment, repos, service },
+      run: createRun(userEnvironment(process.env)),
+      ...options.local,
+    });
+    Object.assign(local, options.desk);
+    const unattended = createUnattended({
+      ...{ api, version: OWN_VERSION, repos, data: options.local?.data ?? data },
+      ...options.unattended,
+    });
     const app = createApp({
       updater: options.updater ?? createUpdater({ run, service, data }),
       sessions: (repo, since) => readSessions(logs, repo, since),
@@ -124,10 +142,12 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       projects,
       maker,
       asker,
+      local,
+      unattended,
       service,
       terminals,
       connections,
-      environment: options.environment ?? process.env,
+      environment,
       log,
     });
     const server = createAdaptorServer({ fetch: app.fetch });

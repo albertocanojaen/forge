@@ -106,7 +106,11 @@ export async function preview(options: PreviewOptions): Promise<Preview> {
     pay();
     if (signal?.aborted) return stopped();
     if (work?.status !== "ok") {
-      const reason = work?.summary ?? (said.join("\n") || "The agent did not start.");
+      const why = work?.summary ?? (said.join("\n") || "The agent did not start.");
+      const reason =
+        work?.status === "asked"
+          ? `The agent wrote no code, because it has questions about the criteria.\n\n${why}\n\nCorrect the criteria in the text of the issue, and start the story again.`
+          : why;
       lease.enter("failed", reason);
       return { ...finish(), ok: false, reason };
     }

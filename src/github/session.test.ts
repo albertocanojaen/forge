@@ -41,6 +41,24 @@ it("writes only over the story that the person saw", async () => {
   expect(writes).toHaveLength(1);
 });
 
+it("AC4 AC5 of #400 corrects a criterion and adds a message in one change, only over what was seen", async () => {
+  const { api, now, writes } = setUp();
+  const { digest, criteria } = await readChat(api, "o/r", 1);
+  expect(criteria).toEqual([{ id: "AC1", text: "Given a, when b, then c." }]);
+  const answer = { text: "For a day.", criteria: { AC1: "Given a, when b, then d." }, digest };
+  const next = await writeMessage(api, "o/r", 1, answer);
+  expect(writes).toEqual([{ body: now.body }]);
+  expect(await readChat(api, "o/r", 1)).toMatchObject({
+    criteria: [{ id: "AC1", text: "Given a, when b, then d." }],
+    messages: [{ text: "For a day." }],
+    digest: next,
+  });
+  await expect(writeMessage(api, "o/r", 1, answer)).rejects.toThrow("changed after");
+  const only = { text: "", criteria: { AC1: "x <!-- y" }, digest: next };
+  await expect(writeMessage(api, "o/r", 1, only)).rejects.toThrow("nothing changed");
+  expect(writes).toHaveLength(1);
+});
+
 it("writes nothing for a closed story, or when the story has no criteria", async () => {
   const closed = setUp({ state: "closed" });
   await expect(readChat(closed.api, "o/r", 1)).rejects.toThrow("not an open issue");

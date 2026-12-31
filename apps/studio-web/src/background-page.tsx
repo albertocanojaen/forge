@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { ServiceState } from "../../../src/daemon/service.js";
+import type { Background } from "../../../src/server/app.js";
 import { call, messageOf, useLoad } from "./api.js";
 import { Button } from "./components/button.js";
+import { Field, Select } from "./components/form.js";
 import { Icon } from "./components/icon.js";
 import {
   Command,
@@ -13,9 +14,8 @@ import {
   Problem,
   Section,
 } from "./components/parts.js";
+import { notify } from "./components/toasts.js";
 import { VersionPart } from "./version.js";
-
-type Background = ServiceState & { log: string };
 
 const STATES = {
   running: { word: "Running", icon: "check", color: "" },
@@ -40,6 +40,20 @@ export function BackgroundPage() {
       reload();
     }
   }
+  async function allow(workers: number) {
+    setProblem(undefined);
+    try {
+      await call("daemon/workers", "PUT", { workers });
+      notify(workers === 1 ? "One story runs here at a time." : `${workers} stories can run here.`);
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      reload();
+    }
+  }
+  const { room = 1, now = 1 } = data?.workers ?? {};
+  // A choice from a bigger computer, or from the file, stays visible.
+  const choices = Array.from({ length: Math.max(room, now) }, (_, i) => i + 1);
   const running = data?.state === "running";
   const state = data?.installed ? STATES[data.state] : undefined;
   return (
@@ -81,6 +95,19 @@ export function BackgroundPage() {
             <span className="font-[650]">{state.word}</span>
             {data.since && <span className="text-quiet">since {data.since}</span>}
           </p>
+          <Section title="Stories on this computer">
+            <Field
+              label="Runs at once"
+              hint={`This computer has room for ${room}. Runs here and in CI share the limit of their workspace.`}
+              className="max-w-[372px]"
+            >
+              <Select value={now} onChange={({ target }) => allow(Number(target.value))}>
+                {choices.map((count) => (
+                  <option key={count}>{count}</option>
+                ))}
+              </Select>
+            </Field>
+          </Section>
           <Section title="Log">
             <Plain>{data.log || "The log is empty."}</Plain>
           </Section>

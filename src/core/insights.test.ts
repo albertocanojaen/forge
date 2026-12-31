@@ -53,6 +53,9 @@ it("AC2 of #214 gives the part proven in the first round, and the rounds", () =>
   const summary = summarize([...times(3, () => story("merged", [round()])), ...times(2, two)]);
   expect(summary.firstRound).toEqual({ proven: 3, of: 5 });
   expect(summary.rounds).toBe(1.4);
+  // AC6 of #400: a run that only asked is no round.
+  const asked = () => story("merged", [round({ status: "asked", proven: null }), round()]);
+  expect(summarize(times(5, asked))).toMatchObject({ firstRound: { proven: 5, of: 5 }, rounds: 1 });
 });
 
 it("AC2 of #214 a story whose first run is not known does not count as proven or not", () => {

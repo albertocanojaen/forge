@@ -18,6 +18,7 @@ import { Loading, Page, PageHeader } from "./components/parts.js";
 import { Shell } from "./components/shell.js";
 import { ConfigTabs } from "./config/config-tabs.js";
 import { KeysPage } from "./config/keys-page.js";
+import { LocalPage } from "./config/local-page.js";
 import { RemovePage } from "./config/remove-page.js";
 import { FilePage } from "./files/file-page.js";
 import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
@@ -37,6 +38,7 @@ import { TemplatePage } from "./new/template-page.js";
 import { TemplatesPage } from "./new/templates-page.js";
 import { PlansPage } from "./plans/plans-page.js";
 import { PullsPage } from "./pulls/pulls-page.js";
+import { LocalRunPage } from "./repo/local-run-page.js";
 import { StoriesPage } from "./repo/stories-page.js";
 import { StoryPage } from "./repo/story-page.js";
 import { SettingsPage } from "./settings/settings-page.js";
@@ -231,6 +233,9 @@ const routeTree = root.addChildren([
     partScreen("s/$part", ({ repo, part }) => (
       <StoryPage key={part} repo={repo} number={Number(part)} />
     )),
+    partScreen("here/$part", ({ repo, part }) => (
+      <LocalRunPage key={part} repo={repo} run={Number(part)} />
+    )),
     screen("backlog", BacklogPage),
     screen("pulls", PullsPage),
     screen("insights", InsightsPage),
@@ -241,6 +246,7 @@ const routeTree = root.addChildren([
     configScreen("config/agent", SettingsPage),
     configScreen("config/harness", HarnessPage),
     configScreen("config/keys", KeysPage),
+    configScreen("config/local", LocalPage),
     configScreen("config/remove", RemovePage),
   ]),
 ]);

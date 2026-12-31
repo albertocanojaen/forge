@@ -2,10 +2,23 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Next
+## 0.2.0
+
+Stories can run on your own computer, from the page as well as from the terminal, with the same proof as in CI. And ForgeDev can now choose the model of a story by itself, when you allow it.
+
+To update, run `forge update`. Your repos keep working as they are. The questions of the agent, "Automatic" and the trials of ForgeDev need the new workflow: run `forge init` again in that repo and merge its files. Do that before you add a new line to `forge.yml`, because an older Forge stops at a line that it does not know.
 
 ### New
 
+- **Run stories on this computer from the page.** Allow a repo under "Configuration", "Where it runs", and choose "On this computer" when you start a story. Until then, everything runs in CI as before. It needs WSL2 or Linux and Claude Code.
+- **A page for each local run.** It shows the steps, the patch, each criterion with its test, and the cost. There you stop it, start it again, or open the pull request, and only after you say that you read exactly that patch. It says what this computer proved and what CI did.
+- **Rehearse it without money.** `forge local drill` takes a small project through a whole run in some seconds, and tries what must never happen, such as an old proof for a new patch or a second pull request.
+- **More than one story at a time here.** The page "Background" says how many fit in the memory and the processors, and you choose. The default is still one. Runs here and in CI share the budget and "runs at once" of their workspace.
+- **Stories that start here by themselves.** Off until you switch it on for a repo, and only after the drills went well. It starts only a story whose exact text you approved, stays below your limit for 24 hours, and stops after two failed runs in a row. It never publishes.
+- **The second local run of a repo downloads nothing.** Forge keeps the packages of the base commit for npm and pnpm, at most 5 GB. No agent can write there.
+- **The agent asks before it builds something unclear.** When two criteria contradict each other, or one can mean two things, it writes no code and puts its questions on the story. There you correct the criteria and start again. A clear story costs nothing more, and `questions: false` in `forge.yml` switches it off. When stories start by themselves, one with questions waits and the next one starts. The agent that plans looks for the same before it writes a plan.
+- **ForgeDev can try a cheaper setup.** With `forgedev: { trials: true }`, at most 1 of 10 safe stories starts with it, so that ForgeDev learns when it is good enough. The backlog and the proof say it, and a next round has your usual setup.
+- **ForgeDev can choose by itself.** With `choice: automatic` under `forgedev`, it takes the setup of a story that starts without you, inside the limits of `forge.yml`, and the proof says why. It is off by default: nothing has shown yet that it saves money, and the settings of the repo say what is missing to know.
 - **Easier to find on npm.** The package has keywords, and its description names the agents that Forge runs.
 
 ## 0.1.0

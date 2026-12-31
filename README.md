@@ -91,6 +91,7 @@ In WSL2 or Linux, Claude Code can work on one story here, and you get its patch 
 ```sh
 sudo apt install bubblewrap
 forge local setup                     # gets the worker, about 250 MB
+forge local drill                     # rehearses it all, without a key and without money
 export ANTHROPIC_API_KEY=...
 cd my-clone
 forge local check OWNER/REPO          # says what is missing, and costs nothing
@@ -99,9 +100,11 @@ forge local verify RUN                # your tests on that patch, with the proof
 forge local publish RUN               # a draft pull request, when you read the patch
 ```
 
+`forge local drill` takes a small project and a scripted agent through a whole run in some seconds: the patch, the proof, one pull request on a GitHub that exists only in memory, and its tests in CI. It also tries what must never happen: that a worker sees your computer, that an old proof counts for a new patch, that a lost answer opens a second pull request, and that a lost run pays again by itself. The result counts for this version of Forge, so run it again after `forge update`.
+
 The agent works in a worker without your files, your logins and the network. It can reach only the model service. Forge asks once for each repo, and again before each run, with the limit in dollars. Nothing is written to your clone, and nothing to GitHub before `publish`.
 
-The tests run in new workers too, without a login and without the network; only the install reaches the npm and Yarn registries. To close the terminal in the meantime, use `forge local queue OWNER/REPO NUMBER`. The service of `forge daemon` then does both steps, one story after the other. It reads the key from `~/.config/forge/anthropic-key`, which only you may read (`chmod 600`). `forge local list` shows all runs, and `forge local cancel RUN` stops one.
+The tests run in new workers too, without a login and without the network; only the install reaches the npm and Yarn registries. With npm and pnpm, Forge keeps the packages of the base commit for the next run, at most 5 GB for all repos. It gets them in a worker of their own, without scripts, so nothing that an agent wrote gets there. To close the terminal in the meantime, use `forge local queue OWNER/REPO NUMBER`. The service of `forge daemon` then does both steps, one story after the other. The page Background can allow more at once, as many as fit in the memory and the processors. Runs here and in CI share "runs at once" and the budget of their workspace, the repos take turns, and a story that has to wait says why. It reads the key from `~/.config/forge/anthropic-key`, which only you may read (`chmod 600`). `forge local list` shows all runs, and `forge local cancel RUN` stops one.
 
 When `forge.yml` has `review`, a second agent can judge the patch with `forge local review RUN`, and the service does it after the tests. Without that review, the proof says that it is not complete. `forge local revise RUN "what to change"` gives the agent one more round on its own patch, with what the tests and the review found. A run has at most three rounds, and all of them with their reviews stay within one limit: `max_usd`, or twice that with a review, as in CI.
 
@@ -112,6 +115,12 @@ To let CI test it too, run `forge init --verify` once and merge the new file `.g
 `forge local measure OWNER/REPO` puts the runs in CI, on this computer, and on both next to each other: how long they waited and worked, how many were started again, what they cost, how often the first round proved everything, and the tools of the tests. What nobody knows it calls unknown. Dollars, AI credits and steps are never added together. It only reads, and sends the numbers nowhere.
 
 With that file, `forge local publish` starts the workflow for you. The comment then shows both sources and where they do not agree. `forge ui` merges such a pull request only after CI went well for its newest commit; GitHub itself does not know this rule.
+
+To go back to CI, use `forge local forbid OWNER/REPO`, or "Run only in CI" on the local page. What waits or works here stops, a patch that is ready stays, and no story starts in CI by itself: start it there with the label `forge:ready` or from the backlog. When a newer Forge wrote the records of this computer, an older one starts nothing and leaves them as they are.
+
+The service can also start stories here by itself, when you switch that on under "Where it runs". It starts only a story whose exact text you approved there, each one once and one after the other, and only while its blockers are closed and your limit for 24 hours has room. After two failed runs in a row it stops. It never publishes: you read the patch and decide. It needs the four drills of `forge local drill` with this version of Forge, and it is always off after an update from 0.1.
+
+The local page does all of this too. Allow it for a repo under Configuration, "Where it runs", and choose "On this computer" when you start a story.
 
 The worker has Node 24 and your package manager, and no Git, browser, Docker or compiler. A project whose tests need those keeps running in CI.
 

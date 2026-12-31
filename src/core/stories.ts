@@ -57,6 +57,8 @@ export type Story = {
   records: RunRecord[];
   /** Why the last run stopped. */
   reason?: string | undefined;
+  /** The criteria that `reason` asks about, when the agent has questions. */
+  asks?: string[] | undefined;
   /** Somebody built it without Forge, so nobody knows what it cost. */
   outside?: boolean | undefined;
 };

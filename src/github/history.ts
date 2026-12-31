@@ -64,10 +64,16 @@ const mergedSchema = pullSchema.extend({
 });
 
 /** All stories of a repo with a label of Forge that changed since a time, the oldest first. */
-export async function readHistory(api: Api, repo: string, since: Date): Promise<History> {
+export async function readHistory(
+  api: Api,
+  repo: string,
+  since: Date,
+  /** Without them, no story counts as running. The gate may not read them, and needs only old ones. */
+  known?: Awaited<ReturnType<typeof readRuns>>,
+): Promise<History> {
   const [owner, name] = repo.split("/");
   const found = new Map<number, Issue>();
-  const runs = await readRuns(api, repo);
+  const runs = known ?? (await readRuns(api, repo));
   let after: string | null = null;
   let more = true;
   for (let page = 0; more && page < MAX_PAGES; page++) {

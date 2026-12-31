@@ -140,7 +140,8 @@ const RULES = `- "key" is a short name that no other story has. Keep it when you
 - "needs" has the keys of stories that must be done first. Those come earlier in the file.
 - "sprint" has a name and one goal that a person can try at the end. Put in it only the stories that the goal needs.
 - "brief", "sprint", "read_first", "out_of_scope" and "needs" can be left out. Use no other fields.
-- Put texts with ": " or "#" between quotes, because the file is YAML.`;
+- Put texts with ": " or "#" between quotes, because the file is YAML.
+- Before you write the file, read all criteria like somebody who knows only them. Look for two that cannot both be true, also in different stories, for words that can mean two things, for a limit without a number, and for what is missing when something goes wrong. Ask me about each one that you find. Do not choose for me.`;
 
 export const CHECKS = `  - { kind: imports, in: [paths], never: [packages or paths], except: [the same] }: these files do not import those
   - { kind: packages, never: [names] }: no package.json asks for these

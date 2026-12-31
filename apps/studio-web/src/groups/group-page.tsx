@@ -16,6 +16,7 @@ import { ADD_REPO, groupLink, planLink, repoLink } from "../links.js";
 import { useGroups } from "../lists.js";
 import { stateOf } from "../plans/plan-stack.js";
 import { RepoPulls } from "../pulls/pulls-page.js";
+import { LocalRuns } from "../repo/local-runs.js";
 import { isWorking } from "../repo/state.js";
 import { StoriesView } from "../repo/stories-view.js";
 
@@ -98,6 +99,9 @@ export function GroupStories({ name }: { name: string }) {
           </Button>
         </Empty>
       )}
+      {data?.repos.map(({ repo }) => (
+        <LocalRuns key={repo} repo={repo} showRepo />
+      ))}
       <StoriesView stories={stories ?? []} showRepo />
     </>
   );

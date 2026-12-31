@@ -1,5 +1,5 @@
 title: Forge documentation
-description: How a run works, how to write a story, forge.yml, agents and keys, limits, automatic starts, local runs, updates and security.
+description: How a run works, how to write a story, forge.yml, ForgeDev, agents and keys, limits, automatic starts, local runs, updates and security.
 <h1>Documentation</h1>
 <p>What you need to use Forge every day. New here? The <a href="tutorial.html">tutorial</a> goes through it once, with screenshots.</p>
 
@@ -39,6 +39,15 @@ so that I do not think the page is broken.
 <li>"Blocked by" is optional. The backlog does not start the story before that issue is done.</li>
 </ul>
 
+<h3 id="questions">When the agent asks</h3>
+<p>A test can prove a criterion that says the wrong thing. So the agent compares your criteria with each other and with the code before it writes anything. When two contradict each other, or one can mean two things, it stops and asks.</p>
+<ol>
+<li>The issue shows the questions, with the criteria that they are about and possible answers. There is no code and no pull request yet.</li>
+<li>Open the story in the Studio, correct those criteria, and add a message if you want.</li>
+<li>Press <strong>Send and start a new run</strong>.</li>
+</ol>
+<p>A clear story costs nothing more, and a run with questions costs what the agent used until it stopped. The agent can miss a contradiction, so read your criteria too. <code>questions: false</code> in <code>forge.yml</code> lets it always decide by itself. This needs the workflow of Forge 0.2 or newer.</p>
+
 <h2 id="config">Configure a repo</h2>
 <p>The settings are in <code>forge.yml</code>. The tab Agent under Configuration changes them with a pull request. The file is optional, and these are the most important defaults:</p>
 <pre data-copy><code>version: 1
@@ -62,6 +71,19 @@ review: false             # true: a second agent judges each criterion</code></p
 <li>To work from another branch than the default one, set <code>base_branch: develop</code> in the file of the default branch.</li>
 </ul>
 <p><a href="https://github.com/albertocanojaen/forge/blob/main/docs/MVP.md#configuration">Every setting of forge.yml</a></p>
+
+<h2 id="forgedev">Let ForgeDev choose the model</h2>
+<p>Before you start a story, the Backlog shows the model and effort that ForgeDev suggests, why, and the largest cost. ForgeDev uses fixed rules and the results of your finished stories, and no model. You can always take another one.</p>
+<p>Two settings in <code>forge.yml</code> let it do more. Both are off, and the tab Agent changes them with a pull request:</p>
+<pre data-copy><code>forgedev:
+  choice: automatic  # chooses when a story starts without you
+  trials: true       # tries a cheaper setup on at most 1 of 10 safe stories</code></pre>
+<ul>
+<li>It never goes above the limits of <code>forge.yml</code>, and a sensitive story, such as one about payments, never gets the cheapest model.</li>
+<li>The proof on the pull request says what it chose and why.</li>
+<li>Nobody knows yet if it saves money in your repo. <code>forge replay OWNER/REPO</code> says it from 10 finished stories of each setup, and shows until then what is missing.</li>
+<li>The workflow of the repo needs Forge 0.2 or newer, because an older one stops at these lines.</li>
+</ul>
 
 <h2 id="agents">Agents and keys</h2>
 <p>Each repo has one agent for its runs. Its key is a secret of the repo on GitHub.</p>
@@ -88,7 +110,7 @@ review: false             # true: a second agent judges each criterion</code></p
 <p>This is off until you set it up in the Backlog of a repo. You choose a sprint, the most to spend in 24 hours, and the most open pull requests. It needs the <a href="#background">service in the background</a>.</p>
 <ul>
 <li>It starts one story at a time, in the order of the sprint, and only when the full limit of the next run still fits.</li>
-<li>Two failed runs in a row end it, until you start it again.</li>
+<li>Two failed runs in a row end it, until you start it again. A story whose agent <a href="#questions">asks something</a> only waits, and the next one starts.</li>
 <li>A story of somebody without write access waits until you approve its text.</li>
 <li>It never merges.</li>
 </ul>
@@ -112,6 +134,14 @@ forge local preview OWNER/REPO NUMBER
 forge local verify RUN
 forge local publish RUN</code></pre>
 <p><code>check</code> costs nothing. <code>preview</code> runs the agent, and asks first. <code>verify</code> runs your tests, and <code>publish</code> opens a draft pull request. The worker has no browser, Docker or Git, so a project whose tests need those runs in CI.</p>
+<p>The Studio does the same. Allow the repo under Configuration, <strong>Where it runs</strong>, and choose "On this computer" when you start a story. The <a href="#background">service in the background</a> then does the work, with the key in <code>~/.config/forge/anthropic-key</code>.</p>
+[[local A run on this computer, with its proof and the patch to read before it is published]]
+<ul>
+<li><code>forge local drill</code> rehearses a whole run in some seconds, without a key and without money.</li>
+<li>One story runs at a time. The page Background allows more, as many as fit in this computer. They share the budget of the workspace with the runs in CI.</li>
+<li>Under "Where it runs" you can also let stories start here by themselves. You approve the text of each one and set the most to spend in 24 hours. It never publishes: you read the patch first.</li>
+<li>"Run only in CI" ends it for a repo. A patch that is ready stays.</li>
+</ul>
 
 <h2 id="harness">Skills and rules for your own agents</h2>
 <p>A harness gives the agents that you use yourself skills, rules, prompts and MCP servers, from <a href="https://github.com/albertocanojaen/forge-harness">forge-harness</a> or your own catalog. Choose them in the tab Harness under Configuration, or in a terminal:</p>

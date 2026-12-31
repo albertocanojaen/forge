@@ -52,7 +52,7 @@ export function summarize(stories: CountedStory[]): Summary {
 
 /** All rounds of work on a story, or `undefined` when a run from before the records is missing. */
 function roundsOf({ costs, records }: CountedStory): RunRecord[] | undefined {
-  const work = records.filter(({ job }) => job === "implement");
+  const work = records.filter(({ job, status }) => job === "implement" && status !== "asked");
   return work.length > 0 && isWhole({ costs, records }) ? work : undefined;
 }
 
