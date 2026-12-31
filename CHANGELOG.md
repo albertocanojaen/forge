@@ -2,6 +2,18 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## Next
+
+### New
+
+- Each agent has a tab of its own in the setup of a repo and of a workspace, with its model and limits. You turn on the ones that you want, and one is the default.
+- When you start a story, you choose between the default agent and the others that are on. Another model for that story and the advice of ForgeDev are in a closed part below.
+- The page Keys has a tab for GitHub, for this computer and for Notion, and each one says when a key is missing.
+
+### Changed
+
+- A story now starts as the tab Agent says, also when ForgeDev has other advice. A trial that `forge.yml` allows is still chosen first.
+
 ## 0.2.0
 
 Stories can run on your own computer, from the page as well as from the terminal, with the same proof as in CI. And ForgeDev can now choose the model of a story by itself, when you allow it.

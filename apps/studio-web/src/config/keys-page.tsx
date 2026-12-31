@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { Key, Keys } from "../../../../src/github/keys.js";
 import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
@@ -10,16 +10,29 @@ import {
   Out,
   Page,
   PageHeader,
+  PartPanel,
+  PartTabs,
   Problem,
-  Section,
 } from "../components/parts.js";
-import { NotionSection } from "./notion-section.js";
+import { NotionLogins } from "./notion-section.js";
 
 const TOKENS = "https://github.com/settings/personal-access-tokens/new";
+
+type Place = "github" | "computer" | "notion";
+
+/** A key that something cannot work without. */
+const lacks = (keys: Key[] = []) =>
+  keys.some(({ state, optional }) => state === "missing" && !optional);
+const MISSING = (
+  <>
+    <Icon name="close" size={14} className="text-bad" /> missing
+  </>
+);
 
 /** Where each key is, and how to add one. It has no field for a value. */
 export function KeysPage({ repo }: { repo: string }) {
   const { data, error, loading, reload } = useLoad<Keys>(`repos/${repo}/keys`);
+  const [shown, setShown] = useState<Place>("github");
   return (
     <Page>
       <PageHeader
@@ -30,50 +43,69 @@ export function KeysPage({ repo }: { repo: string }) {
           {loading ? "Checking" : "Check again"}
         </Button>
       </PageHeader>
-      {error && <Problem text={error} retry={reload} />}
-      {!data && !error && <Loading>Looking for the keys</Loading>}
-      {data && (
-        <>
-          <Section title="On GitHub, for the runs">
+      <div className="mt-6">
+        <PartTabs<Place>
+          label="Places of the keys"
+          shown={shown}
+          onShow={setShown}
+          parts={[
+            { id: "github", name: "GitHub", note: lacks(data?.github) && MISSING },
+            { id: "computer", name: "This computer", note: lacks(data?.computer) && MISSING },
+            { id: "notion", name: "Notion" },
+          ]}
+        />
+      </div>
+      {error && shown !== "notion" && <Problem text={error} retry={reload} />}
+      {!data && !error && shown !== "notion" && <Loading>Looking for the keys</Loading>}
+      <PartPanel id="github" shown={shown} className="pt-5">
+        {data && (
+          <>
+            <p className="mb-4 text-quiet">The runs in GitHub Actions use these.</p>
             <KeyList
               keys={data.github}
               help={({ name }) => <SecretHelp repo={repo} name={name} />}
             />
-          </Section>
-          <Section title="On this computer, for the agents that you use yourself">
+          </>
+        )}
+      </PartPanel>
+      <PartPanel id="computer" shown={shown} className="pt-5">
+        {data && (
+          <>
+            <p className="mb-4 text-quiet">
+              The agents that you use yourself need these. Forge sees the variables of the terminal
+              where <Code>forge ui</Code> started.
+            </p>
             {data.computer.length === 0 ? (
-              <p className="text-quiet">No MCP server of this repo needs a key.</p>
+              <p>No MCP server of this repo needs a key.</p>
             ) : (
-              <KeyList
-                keys={data.computer}
-                help={({ name }) => (
-                  <>
-                    <p className="text-quiet">
-                      Add this line with your value to the profile of your shell, such as{" "}
-                      <Code>~/.bashrc</Code>. Never write the value in the repo. Then open a new
-                      terminal, and start <Code>forge ui</Code> and your agent again.
-                    </p>
-                    <Command>{`export ${name}="YOUR VALUE"`}</Command>
-                    {name === "GITHUB_MCP_TOKEN" && (
-                      <p>
-                        <Out href={TOKENS}>Create a token on GitHub</Out> that can only read the
-                        repos that your agent needs.
-                      </p>
-                    )}
-                  </>
-                )}
-              />
+              <KeyList keys={data.computer} help={({ name }) => <VariableHelp name={name} />} />
             )}
-          </Section>
-          <p className="mt-6 text-quiet">
-            Forge sees the variables of the terminal where <Code>forge ui</Code> started.
-          </p>
-        </>
-      )}
-      <NotionSection />
+          </>
+        )}
+      </PartPanel>
+      <PartPanel id="notion" shown={shown} className="pt-5">
+        <NotionLogins />
+      </PartPanel>
     </Page>
   );
 }
+
+const VariableHelp = ({ name }: { name: string }) => (
+  <>
+    <p className="text-quiet">
+      Add this line with your value to the profile of your shell, such as <Code>~/.bashrc</Code>.
+      Never write the value in the repo. Then open a new terminal, and start <Code>forge ui</Code>{" "}
+      and your agent again.
+    </p>
+    <Command>{`export ${name}="YOUR VALUE"`}</Command>
+    {name === "GITHUB_MCP_TOKEN" && (
+      <p>
+        <Out href={TOKENS}>Create a token on GitHub</Out> that can only read the repos that your
+        agent needs.
+      </p>
+    )}
+  </>
+);
 
 type HelpProps = { repo: string; name: string };
 

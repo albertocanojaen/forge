@@ -3,7 +3,7 @@ import type { Connection } from "../../../../src/agent/connections.js";
 import { call, messageOf, queries, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon } from "../components/icon.js";
-import { LINK, Loading, Problem, Section } from "../components/parts.js";
+import { LINK, Loading, Problem } from "../components/parts.js";
 
 const PATH = "connections";
 /** The only pages outside GitHub that this page has a link to, whatever the agent prints. */
@@ -11,16 +11,16 @@ const LOGIN_PAGES = "https://mcp.notion.com/";
 type Answer = { connections: Connection[] };
 
 /** The logins to Notion of the agents on this computer. They are the same for every repo. */
-export function NotionSection() {
+export function NotionLogins() {
   const { data, error, reload } = useLoad<Answer>(PATH, (now) =>
     now?.connections.some(({ login }) => login) ? 2 : 0,
   );
   return (
-    <Section title="Notion, for the agents that you use yourself">
+    <>
       <p className="mb-4 text-quiet">
-        An agent that is connected can read your pages, and also write there with your rights. The
-        agent keeps the login for all your projects, and Forge never sees it. The runs do not use
-        it.
+        An agent that you use yourself and that is connected can read your pages, and also write
+        there with your rights. The agent keeps the login for all your projects, and Forge never
+        sees it. The runs do not use it.
       </p>
       {error && <Problem text={error} retry={reload} />}
       {!data && !error && <Loading count={2}>Asking the agents of this computer</Loading>}
@@ -34,7 +34,7 @@ export function NotionSection() {
           ))}
         </ul>
       )}
-    </Section>
+    </>
   );
 }
 
