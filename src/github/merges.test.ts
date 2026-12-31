@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { writeLocalNote } from "../core/local-note.js";
+import { proofComment } from "../report/proof-comment.js";
 import { createApi } from "./api.js";
 import { blockerOf, branchesOf, mergePull, openRelease, readMerges } from "./merges.js";
 
@@ -89,6 +90,55 @@ it("merges without checks only when the person said yes to that", async () => {
     mergePull(failed.api, "o/r", { number: 1, sha: "sha1", unchecked: true }),
   ).rejects.toThrow("A check failed");
   expect(failed.writes).toEqual([]);
+});
+
+const proofNode = (commit: string, author: object = { login: "github-actions" }) => ({
+  author: { __typename: "Bot", ...author },
+  body: proofComment({
+    criteria: ["AC1", "AC2", "AC3"].map((id) => ({ id, text: `Given ${id}, then x.` })),
+    results: {
+      report: {
+        ...{ passed: 1, failed: 1, skipped: 0 },
+        tests: [
+          { name: "AC1 x", status: "passed", criteria: ["AC1"] },
+          { name: "AC2 x", status: "failed", criteria: ["AC2"] },
+        ],
+      },
+    },
+    screenshots: undefined,
+    run: undefined,
+    ...{ commit, runUrl: "https://github.com/o/r/actions/runs/7/attempts/1" },
+    ...{ resultsUrl: undefined, screenshotsUrl: undefined },
+  }),
+});
+
+it("AC1 of #426 merges open criteria only after a yes to exactly these", async () => {
+  const comments = { nodes: [proofNode("sha1")] };
+  const { api, writes } = setUp([
+    node(1, "forge/issue-1", "develop", { isDraft: false, comments }),
+  ]);
+  const [pull] = (await readMerges(api, "o/r")).pulls;
+  expect(pull?.open).toEqual([
+    { id: "AC2", status: "failed" },
+    { id: "AC3", status: "no_proof" },
+  ]);
+  expect(pull?.oldProof).toBeUndefined();
+  const seen = { number: 1, sha: "sha1" };
+  await expect(mergePull(api, "o/r", seen)).rejects.toThrow("No test proves AC2, AC3 of #1");
+  // Such as a page from before the last run.
+  await expect(mergePull(api, "o/r", { ...seen, open: ["AC2"] })).rejects.toThrow("proves AC3 of");
+  expect(writes).toEqual([]);
+  await mergePull(api, "o/r", { ...seen, open: ["AC2", "AC3"] });
+  expect(writes).toHaveLength(2);
+});
+
+it("AC2 of #426 says that a proof is for an earlier commit, and believes only Forge", async () => {
+  const of = async (one: object) => {
+    const comments = { nodes: [one] };
+    return (await readMerges(setUp([node(1, "x", "develop", { comments })]).api, "o/r")).pulls[0];
+  };
+  expect(await of(proofNode("sha0"))).toMatchObject({ oldProof: true });
+  expect((await of(proofNode("sha0", { login: "eve" })))?.open).toBeUndefined();
 });
 
 it("opens a release only when production misses something", async () => {

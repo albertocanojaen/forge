@@ -177,7 +177,11 @@ const wishSchema = z.strictObject({
 const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
 
 /** `unchecked` when the person said yes to a merge without checks. */
-const mergeSchema = z.strictObject({ sha: z.string(), unchecked: z.boolean().optional() });
+const mergeSchema = z.strictObject({
+  sha: z.string(),
+  unchecked: z.boolean().optional(),
+  open: z.array(z.string()).optional(),
+});
 const fixSchema = z.strictObject({ id: z.enum(["labels", "actions", "junit"]) });
 /** Only after the person read what a local run means. */
 const aloneSchema = autopilotSchema

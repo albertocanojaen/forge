@@ -36,6 +36,7 @@ const proof = (change: Partial<Proof> = {}): Proof => ({
 it("AC2 reads back the proof that Forge wrote, with every character", () => {
   const body = proofComment(proof());
   expect(readProof(body)).toEqual({
+    commit: "abc",
     criteria: [
       {
         id: "AC1",

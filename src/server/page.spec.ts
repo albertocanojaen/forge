@@ -73,6 +73,8 @@ let github: {
   /** The check of pull request 12 failed. */
   failing?: boolean;
   checks?: { command: string; status: "passed" | "failed" }[];
+  /** Another proof for the pull requests of Forge. */
+  proof?: string;
   /** What the agent asks about story 2, which stopped. */
   asks?: string;
   /** The new text of issue 3. */
@@ -161,6 +163,26 @@ const proofWith = (checks?: { command: string; status: "passed" | "failed" }[]) 
     runUrl: `${web}/actions/runs/71/attempts/1`,
     resultsUrl: undefined,
     screenshotsUrl: undefined,
+  });
+
+/** One criterion is proven, one failed and one has no test. */
+const openProof = (commit: string) =>
+  proofComment({
+    criteria: [
+      { id: "AC1", text: "Given a cart, when it is empty, then the page says so." },
+      { id: "AC2", text: "Given a sold painting, when a guest adds it, then the cart refuses it." },
+      { id: "AC3", text: "Given a cart, when a guest pays, then the order is saved." },
+    ],
+    results: {
+      report: {
+        ...{ passed: 1, failed: 1, skipped: 0 },
+        tests: [passed, { name: "AC2 sold", status: "failed", criteria: ["AC2"] }],
+      },
+    },
+    screenshots: { saved: [], skipped: [], complete: true },
+    run: { costUsd: 0.42, durationMs: 90_000 },
+    ...{ commit, runUrl: `${web}/actions/runs/71/attempts/1` },
+    ...{ resultsUrl: undefined, screenshotsUrl: undefined },
   });
 
 const answer: typeof fetch = async (address, init) => {
@@ -296,12 +318,13 @@ const answer: typeof fetch = async (address, init) => {
     return Response.json({ data: { repository: { defaultBranchRef: { name: "main" }, refs } } });
   }
   if (query.includes("expression: $p0")) return shop.send(address, init);
-  if (query.includes("headRefOid")) {
+  if (query.includes("statusCheckRollup")) {
+    const proof = github.proof && { author: bot, body: github.proof };
     const pull = (number: number, title: string, head: string, base: string, state?: string) => ({
       ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
       ...{ headRefName: head, baseRefName: base, headRefOid: "abc", isCrossRepository: false },
       mergeable: "MERGEABLE",
-      ...{ body: "", comments: { nodes: [] } },
+      ...{ body: "", comments: { nodes: proof && head.startsWith("forge/") ? [proof] : [] } },
       commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
     });
     const nodes = [
@@ -370,7 +393,8 @@ const answer: typeof fetch = async (address, init) => {
     url: `${web}/pull/12`,
     state: "OPEN",
     isCrossRepository: false,
-    comments: { nodes: [{ author: bot, body: proofWith(github.checks) }] },
+    headRefOid: "abc",
+    comments: { nodes: [{ author: bot, body: github.proof ?? proofWith(github.checks) }] },
   };
   const repository = query.includes("issues(")
     ? { issues: { nodes: github.empty ? [] : issues } }
@@ -2564,6 +2588,29 @@ test("merges without checks after a second question, and refreshes the list", as
   github.writes.push("o/shop/pulls/31/merge");
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByRole("main")).not.toContainText("Show the price");
+});
+
+test("AC1 AC2 of #426 names what is not proven, and merges only after a second click", async ({
+  page,
+}) => {
+  withShop();
+  github.proof = openProof("older");
+  await page.goto(`${url}#/w/o/shop/pulls`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show the price" });
+  await row.getByRole("button", { name: "Merge with open criteria" }).click();
+  await expect(row).toContainText("Not every criterion is proven: AC2 (failed), AC3 (no test).");
+  await expect(row).toContainText("That proof is for an earlier commit.");
+  expect(github.writes).toEqual([]);
+  await row.getByRole("button", { name: "Squash and merge" }).click();
+  await expect(page.getByRole("status")).toContainText("#31 is merged into develop");
+  expect(github.writes).toEqual(['o/shop/pulls/31/merge {"merge_method":"squash","sha":"abc"}']);
+});
+
+test("AC2 of #426 says on the story that its proof is for an earlier commit", async ({ page }) => {
+  withShop();
+  Object.assign(github, { running: false, proof: openProof("older") });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  await expect(page.getByRole("main")).toContainText("This proof is for an earlier commit.");
 });
 
 test("AC2 of #143 shows the restrictions before the project is created", async ({ page }) => {

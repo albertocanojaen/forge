@@ -74,6 +74,13 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
           </span>
         </p>
         <PageHeader title={title} intro={introOf(story)} />
+        {proof?.old && (
+          <p className="mt-4 flex items-center gap-2">
+            <Icon name="warning" size={16} />
+            This proof is for an earlier commit. The pull request has a newer one, so look at its
+            checks too.
+          </p>
+        )}
         {error && <Problem text={error} retry={reload} />}
         {here && (
           <p className="mt-4 text-quiet">
