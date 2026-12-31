@@ -130,12 +130,16 @@ export async function runGate(input: GateInput): Promise<GateResult> {
   try {
     const base = await findBase(input);
     ({ baseBranch, config: file } = base);
-    workItem = parseWorkItem({
-      issue: issue.number,
-      title: issue.title,
-      body: issue.body,
-      baseSha: base.baseSha,
-    });
+    const kind = kindOf({ title: issue.title, labels: issue.labels.map(({ name }) => name) });
+    workItem = {
+      ...parseWorkItem({
+        issue: issue.number,
+        title: issue.title,
+        body: issue.body,
+        baseSha: base.baseSha,
+      }),
+      ...(kind !== "unknown" && { kind }),
+    };
   } catch (error) {
     if (error instanceof WorkItemError || error instanceof ConfigError) {
       return refuse(`Forge did not start. ${error.message}`);

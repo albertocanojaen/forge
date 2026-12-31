@@ -18,9 +18,10 @@ import {
   buildPrompt,
   readAgentExit,
 } from "../core/agent-run.js";
-import { buildBrief, isSource } from "../core/brief.js";
+import { type Brief, buildBrief, isSource } from "../core/brief.js";
 import { type Config, laterAgentOf, parseConfig, type Runtime } from "../core/config.js";
 import { CREDITS_PER_USD } from "../core/cost.js";
+import { kindOf } from "../core/kind.js";
 import { isPackageFile } from "../core/new-packages.js";
 import { readQuestions } from "../core/questions.js";
 import {
@@ -32,6 +33,7 @@ import {
   shareOf,
 } from "../core/rounds.js";
 import { withSetupOf } from "../core/start-setup.js";
+import { rulesFor, type StoryRules } from "../core/story-rules.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
 import { runCodex } from "./codex.js";
@@ -129,7 +131,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   let patch: Buffer | undefined;
   let started = false;
   let formats = false;
-  let briefed: AgentRun["brief"];
+  let briefed: Pick<AgentRun, "brief" | "left_out"> = {};
   try {
     const snapshot = takeSnapshot(checkout, join(temp, "base.git"), workItem.baseSha);
     if (snapshot.diff().length > 0) {
@@ -153,9 +155,12 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     mkdirSync(home);
 
     const isFirst = config.brief && !goesOn;
-    const { brief, state } = isFirst ? briefOf(workItem, snapshot) : {};
+    const { state, leftOut = [], ...help } = isFirst ? briefOf(workItem, snapshot) : {};
     if (state === "failed") log("Forge could not make the brief, so the agent starts without it.");
-    briefed = state;
+    briefed = {
+      ...(state && { brief: state }),
+      ...(leftOut.length > 0 && { left_out: leftOut }),
+    };
 
     started = true;
     formats = packages !== false && config.app.format !== undefined;
@@ -169,7 +174,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
           config,
           round?.findings ?? (goesOn ? [] : undefined),
           packages,
-          brief,
+          help,
         ),
         limits,
         modelKey,
@@ -209,7 +214,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   for (const secret of secrets) summary = summary.replaceAll(secret, "[model key]");
   const result = agentRunSchema.parse({
     ...run,
-    ...(briefed && { brief: briefed }),
+    ...briefed,
     summary,
     attempt: attemptOf(environment),
     durationMs: Math.max(0, Math.round(now() - start)),
@@ -228,13 +233,20 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   return result.status === "ok" ? 0 : 1;
 }
 
+type Help = {
+  state?: AgentRun["brief"];
+  brief?: Brief | undefined;
+  rules?: StoryRules["rules"];
+  leftOut?: string[];
+};
 /** Only a help, so a problem never stops the run. */
-function briefOf(workItem: WorkItem, snapshot: Snapshot) {
+function briefOf(workItem: WorkItem, { readFile, readFiles }: Snapshot): Help {
   try {
-    const brief = buildBrief(workItem, snapshot.readFiles(isSource));
-    return { brief, state: brief ? "used" : "empty" } as const;
+    const brief = buildBrief(workItem, readFiles(isSource));
+    const kind = workItem.kind ?? kindOf({ title: workItem.title, labels: [] });
+    return { state: brief ? "used" : "empty", brief, ...rulesFor({ kind, brief, readFile }) };
   } catch {
-    return { state: "failed" } as const;
+    return { state: "failed" };
   }
 }
 

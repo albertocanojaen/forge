@@ -596,3 +596,28 @@ it("AC6 AC7 of #440 runs without a brief when it is off, or when Forge cannot ma
   expect(run.brief).toBe("failed");
   expect(log).toContain("the agent starts without it");
 });
+
+it("AC3 AC4 AC6 of #441 gives the rules of the base commit, and names those that are too long", async () => {
+  const path = ".claude/rules/long.md";
+  const text = `commit: ""\nversion: "1"\nchoice: "${"0".repeat(64)}"\nfiles:\n`;
+  const entry = (name: string) => `  - { path: ${name}, sha256: "${"0".repeat(64)}" }\n`;
+  mkdirSync(inCheckout(".forge"));
+  mkdirSync(inCheckout(".claude/rules"), { recursive: true });
+  writeFileSync(inCheckout(".forge/harness.yml"), "environments: [claude-code]\nbundles: {}\n");
+  writeFileSync(
+    inCheckout(".forge/harness.lock"),
+    text + entry(".claude/rules/code.md") + entry(path),
+  );
+  writeFileSync(inCheckout(".claude/rules/code.md"), "Rule of the base\n");
+  writeFileSync(inCheckout(path), "x".repeat(9_000));
+  withBrief();
+  const { seen, run } = await implement(report());
+  expect(seen.prompt).toContain("Rule of the base");
+  expect(run).toMatchObject({ brief: "used", left_out: ["long"] });
+
+  rmSync(inCheckout(".forge"), { recursive: true });
+  commit();
+  const without = await implement(report());
+  expect(without.seen.prompt).not.toContain("project-rules");
+  expect(without.run).not.toHaveProperty("left_out");
+});

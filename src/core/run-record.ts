@@ -72,6 +72,9 @@ export type Tools = z.infer<typeof toolsSchema>;
 /** "empty": nothing in the repo fits the story. "failed": the run went on without it. */
 export const briefState = z.enum(["used", "empty", "failed"]);
 
+/** Names of files in `.forge/harness.lock`. */
+export const leftOut = z.array(z.string().regex(/^[\w.-]{1,100}$/)).max(50);
+
 export const recordSchema = z
   .strictObject({
     run: z.int().positive(),
@@ -97,6 +100,8 @@ export const recordSchema = z
     steps: count.optional(),
     /** If the agent got a list of files. Missing when `forge.yml` does not ask for one. */
     brief: briefState.optional(),
+    /** Rules of the harness that were too long for this run. */
+    left_out: leftOut.optional(),
   })
   .refine(({ usd, whole }) => usd !== null || !whole);
 /** One run of an agent for a story. It has no text of the story or of the agent. */

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { startSetupSchema } from "./config.js";
+import { KINDS } from "./kind.js";
 
 export const workItemSchema = z.strictObject({
   issue: z.int().positive(),
@@ -12,6 +13,8 @@ export const workItemSchema = z.strictObject({
   readFirst: z.string(),
   outOfScope: z.string(),
   baseSha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+  /** From the labels and the title. Missing when they do not say it. */
+  kind: z.enum(KINDS).optional(),
   /** What the person who started the run chose. Never from the issue. */
   setup: startSetupSchema.optional(),
   /** What ForgeDev decided by itself and why, for the proof. It has no text of the story. */
