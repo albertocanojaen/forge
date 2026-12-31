@@ -140,6 +140,7 @@ export function BacklogView({ path, budget, stories }: Props) {
                 }
               >
                 <SetupChoice
+                  repo={one.repo}
                   story={one}
                   name={keyOf(one)}
                   pick={setups[setupKey(one)]}

@@ -3,6 +3,7 @@ import type { BacklogIssue, RunLimit } from "../../../../src/github/starter.js";
 import type { ChosenSetup, RepoSetup, Suggestion } from "../../../../src/github/suggest.js";
 import { Card, Field, Select } from "../components/form.js";
 import { ModelsChecked } from "../components/models-checked.js";
+import { AgentKey } from "../config/agent-key.js";
 import { AGENTS } from "../settings/agent-fields.js";
 import { costOf } from "./cost.js";
 
@@ -85,13 +86,14 @@ function ownSetup({ file, efforts }: RepoSetup, { model, effort }: Pick): Chosen
 type Words = { model?: string | undefined; effort?: string | undefined };
 
 export function SetupChoice(props: {
+  repo: string;
   story: Story;
   /** Makes the names of the radio buttons different for each story. */
   name: string;
   pick: Pick | undefined;
   onPick: (pick: Pick) => void;
 }) {
-  const { story, name, onPick } = props;
+  const { repo, story, name, onPick } = props;
   const pick = knownPick(story, props.pick);
   const { repoSetup, suggestions, limit } = story;
   if (!repoSetup || !suggestions) return null;
@@ -103,12 +105,17 @@ export function SetupChoice(props: {
   };
   const cost = (one: RunLimit | undefined) => `Up to about ${costOf([one])}.`;
   const suggestion = suggestionOf(story, pick);
+  const runtime = (startOf(story, pick).setup ?? file).agent.runtime;
+  const key = <AgentKey key={runtime} repo={repo} runtime={runtime} isStart />;
   if (!suggestion) {
     return (
-      <p className="mt-3 text-quiet">
-        It starts with {say(file.agent)}, as forge.yml says. This repo uses a Forge from before
-        ForgeDev could suggest a setup. Update the commit in its workflow to get suggestions.
-      </p>
+      <>
+        <p className="mt-3 text-quiet">
+          It starts with {say(file.agent)}, as forge.yml says. This repo uses a Forge from before
+          ForgeDev could suggest a setup. Update the commit in its workflow to get suggestions.
+        </p>
+        {key}
+      </>
     );
   }
   const later = suggestion.setup.later_rounds;
@@ -223,6 +230,7 @@ export function SetupChoice(props: {
           </div>
         </div>
       )}
+      {key}
     </div>
   );
 }

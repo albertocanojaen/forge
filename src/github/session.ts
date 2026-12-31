@@ -1,11 +1,13 @@
 import { z } from "zod";
+import type { Config } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { addMessage, MAX_MESSAGE, type Message, messagesIn } from "../core/messages.js";
 import { type RunStep, stepsOf } from "../core/run-steps.js";
 import { correctCriteria, type WorkItem, WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import { readIssue } from "./refine.js";
-import { digestOf, judge, type RunLimit, readLimit } from "./starter.js";
+import { digestOf, judge, type RunLimit, readRun } from "./starter.js";
+import { limitOf, repoSetup } from "./suggest.js";
 
 const jobsSchema = z.object({
   jobs: z.array(
@@ -73,20 +75,26 @@ export type Chat = {
   digest: string;
   /** How many characters a message can have. */
   most: number;
-  /** What one more run may cost. */
-  limit?: RunLimit | undefined;
+  /** Who can do one more run, and what it may cost. The default agent is first. */
+  agents: { agent: Config["agent"]; limit: RunLimit }[];
 };
 
 /** What people wrote to the agent of an open story. */
 export async function readChat(api: Api, repo: string, number: number): Promise<Chat> {
-  const [{ title, body }, limit] = await Promise.all([
+  const [{ title, body }, agents] = await Promise.all([
     readIssue(api, repo, number),
-    // A start says what is wrong.
-    readLimit(api, repo).catch(() => undefined),
+    readRun(api, repo).then(
+      ({ config }) => [
+        { agent: config.agent, limit: limitOf(config) },
+        ...repoSetup(config, true).others,
+      ],
+      // A start says what is wrong.
+      () => [],
+    ),
   ]);
   const digest = digestOf(title, body);
   const { criteria } = judge(title, body);
-  return { messages: messagesIn(body), criteria, digest, most: MAX_MESSAGE, limit };
+  return { messages: messagesIn(body), criteria, digest, most: MAX_MESSAGE, agents };
 }
 
 /**

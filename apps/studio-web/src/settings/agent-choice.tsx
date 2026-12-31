@@ -139,7 +139,14 @@ export function AgentChoice({ choices: { guide, modelsChecked }, agent }: Props)
                 {AGENTS[name].name}
               </Choice>
               {agent.allowed.includes(name) && (
-                <Fold title={`Model and limits of ${AGENTS[name].name}`} className="ml-6">
+                <Fold
+                  title={`Model and limits of ${AGENTS[name].name}`}
+                  className="ml-6"
+                  // The browser can only show what is wrong when it is open.
+                  onInvalidCapture={({ currentTarget }) => {
+                    currentTarget.open = true;
+                  }}
+                >
                   <div className="grid gap-6 pt-2">{fields(name)}</div>
                 </Fold>
               )}

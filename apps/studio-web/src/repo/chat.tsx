@@ -4,9 +4,11 @@ import type { Chat as Found } from "../../../../src/github/session.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { costOf } from "../backlog/cost.js";
 import { Button } from "../components/button.js";
-import { Field, TextArea } from "../components/form.js";
+import { Field, Select, TextArea } from "../components/form.js";
 import { Loading, Problem, Section } from "../components/parts.js";
 import { notify } from "../components/toasts.js";
+import { AgentKey } from "../config/agent-key.js";
+import { AGENTS } from "../settings/agent-fields.js";
 import { isWorking } from "./state.js";
 
 /** What a person writes. The column with the decision can put a failed check in it. */
@@ -24,6 +26,7 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
   const path = `repos/${repo}/stories/${story.number}/messages`;
   const { data, error, reload } = useLoad<Found>(path, () => 15);
   const [edits, setEdits] = useState<Edits>({ texts: {} });
+  const [runtime, setRuntime] = useState<string>();
   const [sent, setSent] = useState<{ busy?: boolean; problem?: string }>({});
   const works = isWorking(story);
   const wrote = text.trim() !== "";
@@ -37,7 +40,11 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
   );
   const isEmpty = Object.values(criteria).includes("");
   const corrected = Object.keys(criteria).length > 0;
-  const cost = costOf([data?.limit]);
+  const agents = data?.agents ?? [];
+  // The agent of the last run knows the story, so it goes on when nobody says something else.
+  const last = story.records.findLast(({ job }) => job === "implement")?.used?.runtime;
+  const next = agents.find(({ agent }) => agent.runtime === (runtime ?? last)) ?? agents[0];
+  const cost = costOf([next?.limit]);
   const over = data ? text.trim().length - data.most : 0;
 
   async function send() {
@@ -46,7 +53,8 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
     try {
       // The page reads the issue again and again, but the person corrected what was there at first.
       const digest = (corrected && edits.digest) || data.digest;
-      const body = { text, criteria, digest, start: !works };
+      const setup = next && next !== agents[0] ? { agent: next.agent } : undefined;
+      const body = { text, criteria, digest, start: !works, ...(!works && { setup }) };
       const { error } = await call<{ error?: string }>(path, "POST", body);
       setText("");
       setEdits({ texts: {} });
@@ -137,6 +145,26 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
               }}
             />
           </Field>
+          {!works && agents.length > 1 && next && (
+            <Field label="Agent of the next run" className="mt-5 max-w-[372px]">
+              <Select
+                value={next.agent.runtime}
+                onChange={({ target }) => setRuntime(target.value)}
+              >
+                {agents.map(({ agent }, i) => (
+                  <option key={agent.runtime} value={agent.runtime}>
+                    {AGENTS[agent.runtime].name}
+                    {i === 0 && " (default)"}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {!works && next && (
+            <div className="mt-4 empty:hidden">
+              <AgentKey key={next.agent.runtime} repo={repo} runtime={next.agent.runtime} isStart />
+            </div>
+          )}
           {over > 0 && data && (
             <Problem
               text={`This message is ${over.toLocaleString("en")} characters too long. Up to ${data.most.toLocaleString("en")} fit. Of a log, the part around the first error is enough.`}
@@ -150,8 +178,11 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
             disabled={
               over > 0 ||
               isEmpty ||
-              // Without an answer here, the person can have corrected the issue on GitHub.
-              (!wrote && !corrected && !story.asks && (works || data.messages.length === 0))
+              // What stopped the last run can be corrected somewhere else, such as a key or the issue.
+              (!wrote &&
+                !corrected &&
+                story.state !== "stopped" &&
+                (works || data.messages.length === 0))
             }
             onClick={send}
           >
