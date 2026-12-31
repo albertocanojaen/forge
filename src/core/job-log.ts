@@ -63,6 +63,10 @@ const visible = (text: string) =>
     .replace(/<(?=[a-z!?/])/gi, "< ")
     .replace(/^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)\[/gm, "$1\\[");
 
+/** What a command of the project said, for the agent that corrects it. */
+export const cleanCommand = (output: string, environment: NodeJS.ProcessEnv = {}): string =>
+  shorten(cleanLog(output, environment).replace(/\n\s*(?=\n)/g, ""));
+
 function shorten(text: string): string {
   if (text.length <= MAX_EXCERPT) return text;
   const lines = text.split("\n");

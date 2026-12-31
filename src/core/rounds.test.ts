@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
+import { parseConfig } from "./config.js";
 import { cleanMessage } from "./failure.js";
 import type { Review } from "./review.js";
-import { budgetOf, findingsOf, nextRound, roundSchema, shareOf } from "./rounds.js";
+import { budgetOf, dollarsOf, findingsOf, nextRound, roundSchema, shareOf } from "./rounds.js";
 
 const test = (name: string, status: "passed" | "failed") => ({ name, status, criteria: [] });
 const review: Review = {
@@ -117,4 +118,24 @@ it("AC4 of #361 gives the next round the reason that a package cannot be install
   expect(findingsOf(results, undefined, (text) => text)).toEqual([
     "The install command failed, so no test ran. Its output ends with: shrap: 404",
   ]);
+});
+
+it("AC2 AC4 of #415 has a limit in dollars for Claude Code and Copilot, and none for the others", () => {
+  const of = (agent: string) => dollarsOf(parseConfig(`agent: ${agent}\n`).agent);
+  expect(of("{ max_usd: 2 }")).toBe(2);
+  expect(of("{ runtime: copilot, max_credits: 250 }")).toBe(2.5);
+  expect(of("{ runtime: codex }")).toBeUndefined();
+  expect(of("{ runtime: opencode, model: a/b }")).toBeUndefined();
+});
+
+it("AC1 of #415 gives a round each error of a long output, and not only its end", () => {
+  const errors = Array.from(
+    { length: 11 },
+    (_, i) => `src/file${i}.ts:1:1 lint\n\n  × Sort ${i}.\n`,
+  );
+  const message = ["$ biome check", ...errors, "Found 11 errors."].join("\n");
+  const checks = [{ command: "pnpm lint", status: "failed" as const, message }];
+  const report = { passed: 1, failed: 0, skipped: 0, tests: [test("AC1 a", "passed")] };
+  const [said = ""] = findingsOf({ report, checks }, undefined, cleanMessage);
+  for (const i of errors.keys()) expect(said).toContain(`src/file${i}.ts:1:1 lint\n  × Sort ${i}.`);
 });

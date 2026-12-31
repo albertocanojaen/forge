@@ -391,7 +391,7 @@ it("AC3 of #232 keeps the results without the messages when they are too large t
   expect(JSON.stringify(results)).not.toContain("message");
 });
 
-it("AC1 AC2 of #288 runs the checks after the tests, and keeps the end of the output of one that fails", async () => {
+it("AC1 AC2 of #288 runs the checks after the tests, and keeps what one that fails said", async () => {
   const bad = `for i in $(seq 900); do echo line-$i; done; echo "no types" >&2; exit 2`;
   const { code, results, log } = await verify({
     test: `${save("good.xml")}; touch tested`,
@@ -402,8 +402,8 @@ it("AC1 AC2 of #288 runs the checks after the tests, and keeps the end of the ou
   expect(tests).toMatchObject({ report: good });
   expect(checks?.map(({ status }) => status)).toEqual(["passed", "failed", "passed"]);
   const [, failed] = checks ?? [];
-  expect(failed?.message).toHaveLength(1_000);
-  expect(failed?.message).toMatch(/^…[\s\S]*line-900\nno types$/);
+  expect(failed?.message?.length).toBeLessThanOrEqual(6_010);
+  expect(failed?.message).toMatch(/^…\nline-1\n[\s\S]*\n…\n[\s\S]*line-900\nno types$/);
   expect(log).toContain('Check "true": passed.');
 });
 

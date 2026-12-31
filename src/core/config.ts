@@ -189,10 +189,7 @@ const configSchema = fileSchema.superRefine((config, context) => {
     }
   }
   if (later && agent.runtime !== "claude-code") {
-    add(
-      ["later_rounds"],
-      'only for "runtime: claude-code", because the other agents get one round. Remove it',
-    );
+    add(["later_rounds"], 'only for "runtime: claude-code". Remove it');
   } else if (later && !later.model && !later.effort) {
     add(["later_rounds"], 'give it "model", "effort" or both');
   }

@@ -5,7 +5,7 @@ import type { Try } from "./experience.js";
 import { kindOf } from "./kind.js";
 import { messagesIn } from "./messages.js";
 import { type OpenPullRequest, openPullsProblem, workBranch } from "./open-pulls.js";
-import { budgetOf } from "./rounds.js";
+import { budgetOf, dollarsOf } from "./rounds.js";
 import { chooseSetup } from "./route.js";
 import {
   readStartSetup,
@@ -230,12 +230,15 @@ async function chooseAlone(
   }
 }
 
-const agentOf = ({ agent, review, later_rounds }: Config) => ({
-  stronger: later_rounds !== undefined,
-  runtime: agent.runtime,
-  review: review !== false,
-  budget: agent.runtime === "claude-code" ? budgetOf(agent.max_usd, review !== false) : undefined,
-});
+function agentOf({ agent, review, later_rounds }: Config) {
+  const dollars = dollarsOf(agent);
+  return {
+    stronger: later_rounds !== undefined,
+    runtime: agent.runtime,
+    review: review !== false,
+    budget: dollars === undefined ? undefined : budgetOf(dollars, review !== false),
+  };
+}
 
 /** Looks up the base once, so that all jobs use the same commit when the branch moves later. */
 export async function findBase({

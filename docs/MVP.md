@@ -189,10 +189,10 @@ With `review: true` in `forge.yml`, a second run of the same agent says for each
 
 When tests fail or the reviewer does not accept a criterion, the agent works on the story again, up to two more times.
 
-- It starts from its own earlier changes, and gets the story and only what is still open: the tests that failed with the first 1,000 characters of what they said, and what the reviewer did not accept.
-- All rounds share one budget: `max_usd`, or twice that with a review. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
+- It starts from its own earlier changes, and gets the story and only what is still open: the tests that failed with the first 1,000 characters of what they said, up to 6,000 characters of each command that failed, and what the reviewer did not accept.
+- All rounds share one budget: `max_usd` or `max_credits`, or twice that with a review. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
 - With `later_rounds: { model: claude-opus-5-6, effort: high }` the first round can be a cheap one, and only what it did not solve goes to the stronger model. The reviewer stays the same. Such a round starts only when at least as much money is left as the round before it cost. Otherwise the proof says so.
-- There is no further round when the cost of one is not known completely, when less than a tenth of the budget is left, or when there are no test results. Only Claude Code has a limit in dollars, so the other agents get one round.
+- There is no further round when the cost of one is not known completely, when less than a tenth of the budget is left, or when there are no test results. Copilot needs at least 30 credits for a round, or 120 with a review, which can have two tries. The limits of OpenCode and Codex are not money, so they get one round.
 - The jobs of a later round are `implement2`, `publish2` and so on, with the same steps, permissions and keys. When one stops before it pushes, the proof is about the round before it and says so.
 - After the last round the proof lists what is still open, and a person decides.
 
@@ -299,7 +299,7 @@ Someone who can push to the base branch but not to the default one cannot change
 
 ### Protected paths
 
-`app.checks` has up to 10 commands that must go well too, such as the lint, type check and build of your CI. They run after the tests, in what is left of the 30 minutes of the tests. When one fails, the next round gets the end of its output, and the proof names it. The status of a criterion stays about its tests. Name only commands that go well without the change and need no secret: Forge does not know if one failed before, and the agent would be paid to solve it.
+`app.checks` has up to 10 commands that must go well too, such as the lint, type check and build of your CI. They run after the tests, in what is left of the 30 minutes of the tests. When one fails, the next round gets its output from the first error on, and the proof names it. The status of a criterion stays about its tests. Name only commands that go well without the change and need no secret: Forge does not know if one failed before, and the agent would be paid to solve it.
 
 When each package of a repo writes its own JUnit file, `junit` can be a list or a pattern, such as `"{apps,packages}/*/junit.xml"`. All files count as one report, and if one of them cannot be used, nothing is proven. Listing the path of each file is the safest: a missing one that is on the list is always noticed, so add each new package to it. With a `*`, Forge cannot notice a missing file while the test command succeeds, or a folder that is missing before the tests start. When the command fails, nothing is proven unless every folder found for the `*` has its file, and a pattern that finds no folder proves nothing either. Use one test command in each package, or a file for each command: a second one writes over the file of the first and can hide a failure. A `*` in the file name proves nothing after a failure. A `*` stands for one name, but not for a hidden one or `node_modules`. Give the tests a full run without a cache, because old files are removed first.
 

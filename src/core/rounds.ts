@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { addCosts, type Cost } from "./cost.js";
+import type { Config } from "./config.js";
+import { addCosts, type Cost, CREDITS_PER_USD } from "./cost.js";
+import { cleanCommand } from "./job-log.js";
 import type { Review } from "./review.js";
 import type { TestResults } from "./test-report.js";
 
@@ -27,6 +29,14 @@ export const roundSchema = z.strictObject({
     .max(100),
 });
 export type Round = z.infer<typeof roundSchema>;
+
+/** The limit of an agent in dollars. Without one, more rounds would have no common limit. */
+export function dollarsOf(agent: Config["agent"]): number | undefined {
+  if (agent.runtime === "claude-code") return agent.max_usd;
+  return agent.runtime === "copilot" ? agent.max_credits / CREDITS_PER_USD : undefined;
+}
+/** Copilot CLI takes no lower limit. */
+export const FEWEST_CREDITS = 30;
 
 /** All rounds share it. The first one gets what a run without rounds may cost. */
 export const budgetOf = (maxUsd: number, review: boolean) => (review ? 2 * maxUsd : maxUsd);
@@ -62,7 +72,7 @@ export function findingsOf(
     // First, because the next round gets only the first findings, and one check can explain many.
     ...(results?.checks ?? []).flatMap(({ command, status, message }) => {
       if (status !== "failed") return [];
-      const said = clean && message && clean(message);
+      const said = clean && message && cleanCommand(message);
       return [`This command failed: ${command}${said ? `\nIts output ends with: ${said}` : ""}`];
     }),
     ...(output ? [`${what} Its output ends with: ${output}`] : []),
@@ -102,6 +112,8 @@ type Judged = {
   findings: string[];
   /** When the next round has a stronger setup, which costs more. */
   stronger?: boolean;
+  /** What a round needs at least, when its agent takes no lower limit. */
+  least?: number;
 };
 
 /**
@@ -109,12 +121,13 @@ type Judged = {
  * a stronger round is missing: it needs at least what this round cost.
  */
 export function nextRound(judged: Judged): Round | "too_little" | undefined {
-  const { budget, left, costs, findings, stronger = false } = judged;
+  const { budget, left, costs, findings, stronger = false, least = 0 } = judged;
   const { usd, whole } = addCosts(costs);
   // When nobody knows the whole cost, it could have been all of it.
   const rest = whole ? left - usd : 0;
   if (findings.length === 0 || !whole) return undefined;
   if (stronger && rest < Math.max(usd, budget * SMALLEST)) return "too_little";
-  if (rest < budget * SMALLEST) return undefined;
+  // Sums of dollars are not exact, and a tenth of a cent is no reason to stop.
+  if (rest < Math.max(budget * SMALLEST, least - 0.001)) return undefined;
   return { left: rest, findings: findings.slice(0, 100) };
 }

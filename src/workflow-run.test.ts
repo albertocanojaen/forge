@@ -38,6 +38,34 @@ console.log("Done.");`;
   expect(JSON.stringify(bodies)).toContain("**Estimated cost:** about $0.05.");
 }, 60_000);
 
+it("AC1 AC2 of #415 lets Copilot correct what a command of the project found, with what is left", async () => {
+  const copilot = `const fs = require("node:fs");
+const { argv } = process;
+if (argv[2] === "skill") {
+  console.log("[]");
+  process.exit();
+}
+const flag = (name) => argv.find((arg) => arg.startsWith("--" + name + "=")).split("=")[1];
+const prompt = fs.readFileSync(0, "utf8");
+const again = prompt.includes("This command failed");
+if (flag("max-ai-credits") !== (again ? "95" : "100")) process.exit(1);
+fs.writeFileSync("a.txt", "new\\n");
+fs.writeFileSync("b.txt", again ? "sorted\\n" : "mixed\\n");
+fs.writeFileSync(flag("usage-output-file"), '{"totalNanoAiu":5000000000}');
+console.log("Done.");`;
+  const lint = `grep -q sorted b.txt || { echo "src/a.ts:1:1 is not sorted"; exit 1; }`;
+  const { errors, bodies, files } = await runWorkflow({
+    config: `agent: { runtime: copilot, max_credits: 100 }\napp: { checks: [${JSON.stringify(lint)}] }\n`,
+    programs: { copilot, npm: "", claude: "process.exit(1);" },
+    alone: true,
+  });
+  expect(errors).toEqual([]);
+  expect(files).toContain("b.txt");
+  const proof = JSON.stringify(bodies);
+  expect(proof).toContain("**Checks:** all 1 went well.");
+  expect(proof).toContain("about $0.10");
+}, 60_000);
+
 it("AC1 AC2 of #17 puts the verdict of the second agent in the proof, and goes on without one", async () => {
   // The first run changes a file. The second one has no checkout, and gives verdicts if it sees all
   // but the words of the first one, which are only for people.
