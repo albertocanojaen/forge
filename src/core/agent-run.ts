@@ -225,6 +225,9 @@ const usageSchema = z.object({
   aiCreditsStatus: z.string().default("complete"),
 });
 
+const WRONG_TOKEN =
+  'GitHub refused the token in the secret COPILOT_GITHUB_TOKEN, so the agent did no work. Create a new fine-grained token at https://github.com/settings/personal-access-tokens/new, with your own account as the resource owner and the account permission "Copilot Requests". A classic token does not work. Save it with `gh secret set COPILOT_GITHUB_TOKEN` in a folder of this repo, and start the story again.';
+
 function readCopilotExit(exit: AgentExit, maxCredits: number): Ended {
   const usage = usageSchema.safeParse(parseJson(exit.usage ?? "")).data;
   const credits = usage && usage.totalNanoAiu / 1e9;
@@ -246,6 +249,9 @@ function readCopilotExit(exit: AgentExit, maxCredits: number): Ended {
   const answer = exit.stdout.trim();
   if (exit.exitCode !== 0 || !answer) {
     const details = exit.stderr.trim().slice(-2_000) || answer.slice(-2_000);
+    if (/^Error: Authentication failed/m.test(exit.stderr)) {
+      return end("failed", `${WRONG_TOKEN}\n\n${details}`);
+    }
     return end(
       "failed",
       `The agent stopped with an error (exit code ${exit.exitCode ?? "none"}). Check the token in COPILOT_GITHUB_TOKEN and the model name, and run again.\n\n${details}`.trim(),

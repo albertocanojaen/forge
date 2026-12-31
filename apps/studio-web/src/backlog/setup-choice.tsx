@@ -3,12 +3,15 @@ import type { BacklogIssue, RunLimit } from "../../../../src/github/starter.js";
 import type { ChosenSetup, RepoSetup, Suggestion } from "../../../../src/github/suggest.js";
 import { Card, Field, Select } from "../components/form.js";
 import { ModelsChecked } from "../components/models-checked.js";
+import { AGENTS } from "../settings/agent-fields.js";
 import { costOf } from "./cost.js";
 
 /** What a person picked for one story. Without anything, it is the trial or what ForgeDev suggests. */
 export type Pick = {
   kind?: Kind;
-  from?: "trial" | "forgedev" | "file" | "own";
+  from?: "trial" | "forgedev" | "file" | "own" | "other";
+  /** For "other". */
+  runtime?: string;
   model?: string;
   effort?: string;
 };
@@ -40,8 +43,19 @@ function suggestionOf({ suggestions, repoSetup }: Story, { kind }: Pick): Sugges
   return suggestions.byKind[kind ?? suggestions.kind];
 }
 
+const otherOf = ({ repoSetup }: Story, { from, runtime }: Pick) =>
+  from === "other" ? repoSetup?.others.find(({ agent }) => agent.runtime === runtime) : undefined;
+
+/** Without an agent that `forge.yml` does not allow any more, so that the page shows what starts. */
+const knownPick = (story: Story, pick: Pick = {}): Pick => {
+  if (pick.from !== "other" || otherOf(story, pick)) return pick;
+  const { from: _, runtime: __, ...rest } = pick;
+  return rest;
+};
+
 /** What starts, and what it can cost. */
-export function startOf(story: Story, pick: Pick = {}): Start {
+export function startOf(story: Story, picked?: Pick): Start {
+  const pick = knownPick(story, picked);
   const { limit, repoSetup } = story;
   const suggestion = suggestionOf(story, pick);
   const { kind, from = suggestion?.trial ? "trial" : "forgedev" } = pick;
@@ -50,6 +64,8 @@ export function startOf(story: Story, pick: Pick = {}): Start {
     const { setup, limit } = suggestion.trial;
     return { kind, setup, trial: true, limit };
   }
+  const other = otherOf(story, pick);
+  if (other) return { kind, setup: { agent: other.agent }, limit: other.limit };
   if (from === "own") return { kind, setup: ownSetup(repoSetup, pick), limit };
   return { kind, setup: suggestion.setup, limit: suggestion.limit };
 }
@@ -75,10 +91,11 @@ export function SetupChoice(props: {
   pick: Pick | undefined;
   onPick: (pick: Pick) => void;
 }) {
-  const { story, name, pick = {}, onPick } = props;
+  const { story, name, onPick } = props;
+  const pick = knownPick(story, props.pick);
   const { repoSetup, suggestions, limit } = story;
   if (!repoSetup || !suggestions) return null;
-  const { file, models, efforts } = repoSetup;
+  const { file, others, models, efforts } = repoSetup;
   const say = ({ model, effort }: Words) => {
     const level = efforts.find(({ id }) => id && id === effort)?.name.toLowerCase();
     const known = models.find(({ id }) => id === model)?.name ?? model;
@@ -159,6 +176,16 @@ export function SetupChoice(props: {
             {...radio("own")}
           />
         )}
+        {others.map(({ agent, limit }) => (
+          <Card
+            key={agent.runtime}
+            title={`${AGENTS[agent.runtime].name}: ${say(agent)}`}
+            about={`Another agent that forge.yml allows, with its own limits. ${cost(limit)}`}
+            {...{ name, value: agent.runtime }}
+            checked={from === "other" && pick.runtime === agent.runtime}
+            onChange={() => onPick({ ...pick, from: "other", runtime: agent.runtime })}
+          />
+        ))}
       </fieldset>
       {from === "own" && (
         <div className="grid max-w-[760px] grid-cols-2 gap-4 @max-md:grid-cols-1">

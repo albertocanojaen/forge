@@ -8,13 +8,14 @@ import { PullDone, useSend } from "../components/pull.js";
 import { SecretHelp } from "../config/keys-page.js";
 import { groupLink, repoLink } from "../links.js";
 import { useGroups } from "../lists.js";
-import { type Agent, changesOf } from "../settings/agent-choice.js";
+import { type Agent, changesOf, otherChanges } from "../settings/agent-choice.js";
+import { AGENTS } from "../settings/agent-fields.js";
 
 /** A run reads `forge.yml` of its repo, so a pull request in each one takes the agent there. */
 export function GroupAgent({ name }: { name: string }) {
   const group = useGroups().data?.workspaces.find((one) => one.name === name);
   if (!group) return null;
-  const { agent, repos } = group;
+  const { agent, other_agents: others, repos } = group;
   if (!agent) {
     return (
       <Empty text="This workspace has no agent yet, so each repo uses its own.">
@@ -27,12 +28,12 @@ export function GroupAgent({ name }: { name: string }) {
   return (
     <>
       <p className="type-body mt-7 max-w-[780px]">
-        A run takes its model and limits from <Code>forge.yml</Code> of its repo. When a repo has
+        A run takes its agents and limits from <Code>forge.yml</Code> of its repo. When a repo has
         others than this workspace, a pull request changes them there.
       </p>
       {repos.map((repo) => (
         <Section key={repo} title={repo}>
-          <RepoAgent repo={repo} agent={agent} />
+          <RepoAgent repo={repo} agent={agent} others={others} />
         </Section>
       ))}
     </>
@@ -53,8 +54,7 @@ function AgentKey({ repo, runtime }: { repo: string; runtime: Agent["runtime"] }
           {key.state === "missing"
             ? "GitHub does not have this key yet: "
             : "Forge cannot see if GitHub has this key: "}
-          <Code>{key.name}</Code>. Add it before you merge the pull request, because no run works
-          without it.
+          <Code>{key.name}</Code>. Without it, no run of {AGENTS[runtime].name} works.
         </p>
         <SecretHelp repo={repo} name={key.name} />
         <Button onClick={reload} busy={loading}>
@@ -65,7 +65,14 @@ function AgentKey({ repo, runtime }: { repo: string; runtime: Agent["runtime"] }
   );
 }
 
-function RepoAgent({ repo, agent }: { repo: string; agent: Agent }) {
+type RepoProps = {
+  repo: string;
+  agent: Agent;
+  /** Missing when the workspace says nothing about them. */
+  others: Agent[] | undefined;
+};
+
+function RepoAgent({ repo, agent, others }: RepoProps) {
   const path = `repos/${repo}/settings`;
   const { data, error, reload } = useLoad<Settings>(path);
   const { busy, pull, error: problem, send } = useSend(path);
@@ -82,14 +89,22 @@ function RepoAgent({ repo, agent }: { repo: string; agent: Agent }) {
     );
   }
   const { base, values } = data;
-  const changes = changesOf(values.agent, agent);
+  const { other_agents: now = [] } = values;
+  const other_agents = others ?? now.filter(({ runtime }) => runtime !== agent.runtime);
+  const changes = [...changesOf(values.agent, agent), ...otherChanges(now, other_agents)];
+  const keys = [agent, ...other_agents].map(({ runtime }) => (
+    <AgentKey key={runtime} repo={repo} runtime={runtime} />
+  ));
   if (pull) return <PullDone pull={pull} />;
   if (changes.length === 0) {
     return (
-      <p className="flex items-center gap-2">
-        <Icon name="check" size={16} />
-        The same as the workspace
-      </p>
+      <>
+        <p className="mb-4 flex items-center gap-2">
+          <Icon name="check" size={16} />
+          The same as the workspace
+        </p>
+        {keys}
+      </>
     );
   }
   return (
@@ -104,12 +119,12 @@ function RepoAgent({ repo, agent }: { repo: string; agent: Agent }) {
           </div>
         ))}
       </dl>
-      <AgentKey repo={repo} runtime={agent.runtime} />
+      {keys}
       {problem && <Problem text={problem} />}
       <Button
         busy={busy ?? false}
         disabled={busy}
-        onClick={() => send({ base, values: { ...values, agent } })}
+        onClick={() => send({ base, values: { ...values, agent, other_agents } })}
         aria-label={`Open a pull request in ${repo}`}
       >
         {busy ? "Opening" : "Open a pull request"}

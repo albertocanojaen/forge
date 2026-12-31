@@ -216,3 +216,28 @@ it("AC4 of #252 a problem takes the setup of forge.yml and a note, and never sto
     "ForgeDev could not choose a setup, so this run has the one of forge.yml. It could not read how the finished stories went.",
   );
 });
+
+const two =
+  "agent: { runtime: copilot, model: auto }\nother_agents: [{ runtime: codex, max_tokens: 200000 }]\n";
+
+it("AC3 AC4 of #404 starts with another agent that forge.yml allows, inside its own limits", async () => {
+  const codex = setupOf({ runtime: "codex", max_tokens: 200_000 }, { by: "person" });
+  const by = (setup: StartSetup, file = two) => start([comment(writeStartSetup(setup))], { file });
+  expect(await by(codex)).toMatchObject({ allowed: true, setup: codex, runtime: "codex" });
+  // Without a choice it is the default one.
+  expect(await start([], { file: two })).toMatchObject({ allowed: true, runtime: "copilot" });
+
+  const above = setupOf({ runtime: "codex", max_tokens: 200_001 }, { by: "person" });
+  expect((await by(above)).reason).toContain("`forge.yml` allows at most 200000");
+  const unknown = setupOf({ runtime: "opencode" }, { by: "person" });
+  expect((await by(unknown)).reason).toContain('`forge.yml` has "copilot", "codex".');
+  expect((await by(codex, "")).reason).toContain('`forge.yml` has "claude-code".');
+});
+
+it("AC3 of #404 gives Claude Code its budget for all rounds when it is not the default", async () => {
+  const file =
+    "agent: { runtime: copilot }\nother_agents: [{ max_usd: 2 }]\nreview: { model: auto }\n";
+  const claude = setupOf({ max_usd: 2 }, { by: "person" });
+  const result = await start([comment(writeStartSetup(claude))], { file });
+  expect(result).toMatchObject({ allowed: true, runtime: "claude-code", review: true, budget: 4 });
+});

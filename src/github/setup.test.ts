@@ -149,6 +149,24 @@ it("AC6 of #252 turns the choice on with a PR, and only for a Forge that knows t
   expect(file?.content).not.toContain("trials");
 });
 
+it("AC2 AC6 of #404 adds other agents with a PR, and only for a Forge that knows them", async () => {
+  const uses = `    uses: x/forge/.github/workflows/forge.yml@${own.commit}\n`;
+  const files = { [INIT_PATHS.config]: "agent: { max_usd: 2 }\n", [INIT_PATHS.workflow]: uses };
+  const other_agents = [parseConfig("agent: { runtime: codex }").agent];
+  const old = repo(files);
+  const { base, values } = await readSettings(old.api, "o/r");
+  expect(values.other_agents).toEqual([]);
+  await expect(
+    openSettings(old.api, "o/r", { base, values: { ...values, other_agents } }),
+  ).rejects.toThrow("does not know other agents, so every run would stop. Update the commit");
+  expect(old.writes).toEqual([]);
+
+  const { api, writes } = repo({ ...files, "src/core/other-agents.ts": "" });
+  await openSettings(api, "o/r", { base, values: { ...values, other_agents } });
+  const [file] = (writes[0]?.body.tree ?? []) as { content: string }[];
+  expect(parseConfig(file?.content).other_agents).toEqual(other_agents);
+});
+
 const staging = "5".repeat(40);
 const inStaging = (text: string) => ({
   "git/ref/heads/staging": { object: { sha: staging } },

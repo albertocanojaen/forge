@@ -43,10 +43,17 @@ export async function readKeys(
     }
   });
   const key = AGENT_SECRETS[runtime ?? values.agent.runtime];
+  const others = runtime ? [] : (values.other_agents ?? []);
   const board = "FORGE_PROJECT_TOKEN";
   return {
     github: [
       { name: key, state: onGitHub(key), use: "The agent of each run. It says who pays." },
+      ...others.map(({ runtime }) => ({
+        name: AGENT_SECRETS[runtime],
+        state: onGitHub(AGENT_SECRETS[runtime]),
+        optional: true,
+        use: `The runs of a story for which you choose the agent "${runtime}".`,
+      })),
       {
         name: board,
         state: onGitHub(board),

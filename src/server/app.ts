@@ -32,7 +32,7 @@ import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { explainFailure } from "../github/failed-checks.js";
-import { contentOf, readFile, readTree } from "../github/files.js";
+import { contentOf, readBranches, readFile, readTree } from "../github/files.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { readInsights } from "../github/insights.js";
 import { readKeys } from "../github/keys.js";
@@ -115,37 +115,39 @@ const setupSchema = z.strictObject({
   work: z.string().optional(),
 });
 // Only the types. The rules are those of `forge.yml`, whose messages say what is wrong.
+const chosenAgent = z.discriminatedUnion("runtime", [
+  z.strictObject({
+    runtime: z.literal("claude-code"),
+    model: z.string(),
+    effort: z.enum(EFFORTS).optional(),
+    max_turns: z.number(),
+    max_usd: z.number(),
+    timeout_minutes: z.number(),
+  }),
+  z.strictObject({
+    runtime: z.literal("copilot"),
+    model: z.string(),
+    max_credits: z.number(),
+    timeout_minutes: z.number(),
+  }),
+  z.strictObject({
+    runtime: z.literal("opencode"),
+    model: z.string(),
+    max_steps: z.number(),
+    timeout_minutes: z.number(),
+  }),
+  z.strictObject({
+    runtime: z.literal("codex"),
+    model: z.string(),
+    max_tokens: z.number(),
+    timeout_minutes: z.number(),
+  }),
+]);
 const settingsSchema = z.strictObject({
   base: baseSchema,
   values: z.strictObject({
-    agent: z.discriminatedUnion("runtime", [
-      z.strictObject({
-        runtime: z.literal("claude-code"),
-        model: z.string(),
-        effort: z.enum(EFFORTS).optional(),
-        max_turns: z.number(),
-        max_usd: z.number(),
-        timeout_minutes: z.number(),
-      }),
-      z.strictObject({
-        runtime: z.literal("copilot"),
-        model: z.string(),
-        max_credits: z.number(),
-        timeout_minutes: z.number(),
-      }),
-      z.strictObject({
-        runtime: z.literal("opencode"),
-        model: z.string(),
-        max_steps: z.number(),
-        timeout_minutes: z.number(),
-      }),
-      z.strictObject({
-        runtime: z.literal("codex"),
-        model: z.string(),
-        max_tokens: z.number(),
-        timeout_minutes: z.number(),
-      }),
-    ]),
+    agent: chosenAgent,
+    other_agents: z.array(chosenAgent).optional(),
     app: z.strictObject({
       install: z.string(),
       test: z.string(),
@@ -635,10 +637,14 @@ export function createApp({
   app.post(`${repoPath}/setup`, async (c) =>
     c.json(await openSetup(api, repoOf(c), own, await bodyOf(c, setupSchema))),
   );
-  app.get(`${repoPath}/files`, async (c) => c.json(await readTree(api, repoOf(c))));
-  app.get(`${repoPath}/file`, async (c) =>
-    c.json(await readFile(api, repoOf(c), c.req.query("path") ?? "")),
+  app.get(`${repoPath}/branches`, async (c) => c.json(await readBranches(api, repoOf(c))));
+  app.get(`${repoPath}/files`, async (c) =>
+    c.json(await readTree(api, repoOf(c), c.req.query("branch") || undefined)),
   );
+  app.get(`${repoPath}/file`, async (c) => {
+    const { path = "", branch } = c.req.query();
+    return c.json(await readFile(api, repoOf(c), path, branch || undefined));
+  });
   app.get(`${repoPath}/merges`, async (c) => {
     const { pulls, ...rest } = await readMerges(api, repoOf(c));
     return c.json({ ...rest, pulls: pulls.map((one) => ({ ...one, blocker: blockerOf(one) })) });

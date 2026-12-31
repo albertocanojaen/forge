@@ -28,16 +28,23 @@ export type Suggestions = { kind: Kind; byKind: Partial<Record<Kind, Suggestion>
 export type RepoSetup = {
   /** The one of `forge.yml`. */
   file: Choice["setup"];
+  /** The other agents that `forge.yml` allows. */
+  others: { agent: Config["agent"]; limit: RunLimit }[];
   /** `false` when the Forge of the workflow is too old to read a choice. */
   takesChoice: boolean;
   /** The day on which a person checked `models`. */
   modelsChecked: string;
 } & Pick<AgentGuide[Runtime], "models" | "efforts">;
 
-export function repoSetup({ agent, later_rounds }: Config, takesChoice: boolean): RepoSetup {
+export function repoSetup(config: Config, takesChoice: boolean): RepoSetup {
+  const { agent, later_rounds, other_agents = [] } = config;
   const { models, efforts } = AGENT_GUIDE[agent.runtime];
   const file = { agent, ...(later_rounds && { later_rounds }) };
-  return { file, takesChoice, modelsChecked: MODELS_CHECKED, models, efforts };
+  const others = other_agents.map((agent) => ({
+    agent,
+    limit: limitOf(withSetupOf(config, { agent, by: "person" })),
+  }));
+  return { file, others, takesChoice, modelsChecked: MODELS_CHECKED, models, efforts };
 }
 
 export function suggest(
@@ -100,6 +107,10 @@ export function createVersions(api: Api, file = "src/core/start-setup.ts") {
 /** Every Forge with this file knows `forgedev` in `forge.yml`. An older one stops there. */
 export const knowsForgeDev = (api: Api, forge: ForgeSource): Promise<boolean> =>
   createVersions(api, "src/core/trial.ts")(forge);
+
+/** The same for `other_agents`. */
+export const knowsOtherAgents = (api: Api, forge: ForgeSource): Promise<boolean> =>
+  createVersions(api, "src/core/other-agents.ts")(forge);
 
 const LEARN_MS = 90 * 24 * 60 * 60 * 1_000;
 const KEEP_MS = 10 * 60_000;

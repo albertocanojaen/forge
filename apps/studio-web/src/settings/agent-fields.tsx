@@ -92,7 +92,7 @@ export function AgentFields({
           {presets.map((preset) => (
             <Card
               key={preset.name}
-              name="preset"
+              name={`preset-${runtime}`}
               title={preset.name}
               about={preset.about}
               checked={isSame(draft, preset)}
@@ -123,7 +123,7 @@ export function AgentFields({
               >
                 <input
                   type="radio"
-                  name="effort"
+                  name={`effort-${runtime}`}
                   checked={(draft.effort ?? "") === id}
                   onChange={() => onChange({ effort: id })}
                 />

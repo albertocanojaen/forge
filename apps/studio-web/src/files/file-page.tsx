@@ -6,10 +6,17 @@ import { Loading, Out, Page, PageHeader, Problem } from "../components/parts.js"
 import { encodePath } from "../links.js";
 import { Content } from "./source.js";
 
+type Props = {
+  repo: string;
+  path: string;
+  /** Without it, the default one. */
+  branch: string | undefined;
+};
+
 /** One file. Its text scrolls in its own box, so its name stays on the screen. */
-export function FilePage({ repo, path }: { repo: string; path: string }) {
+export function FilePage({ repo, path, branch }: Props) {
   const { data, error, reload } = useLoad<RepoFile>(
-    `repos/${repo}/file?path=${encodeURIComponent(path)}`,
+    `repos/${repo}/file?path=${encodeURIComponent(path)}${branch ? `&branch=${encodeURIComponent(branch)}` : ""}`,
   );
   const names = path.split("/");
   return (
@@ -25,7 +32,7 @@ export function FilePage({ repo, path }: { repo: string; path: string }) {
       >
         <Button asChild>
           <Out
-            href={`https://github.com/${repo}/blob/HEAD/${encodePath(path)}`}
+            href={`https://github.com/${repo}/blob/${branch ? encodePath(branch) : "HEAD"}/${encodePath(path)}`}
             className="no-underline"
           >
             Open on GitHub

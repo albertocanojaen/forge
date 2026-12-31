@@ -7,6 +7,7 @@ import {
   Outlet,
   useLocation,
   useParams,
+  useSearch,
 } from "@tanstack/react-router";
 import type { ComponentProps } from "react";
 import { AppSidebar } from "./app-sidebar.js";
@@ -47,12 +48,14 @@ const root = createRootRoute({
   component: function Root() {
     const path = useLocation({ select: ({ pathname }) => pathname });
     const { owner, name, _splat: file } = useParams({ strict: false });
+    const branch = useBranch();
     const { data } = useRepos();
     const groups = useGroups().data;
     // Every repo belongs to a workspace, so nothing else comes before that.
     const isFirst = groups && (groups.workspaces.length === 0 || groups.free.length > 0);
     const repo = owner && name ? `${owner}/${name}` : undefined;
-    const files = repo && has(data?.repos ?? [], repo) ? { repo, current: file } : undefined;
+    const files =
+      repo && has(data?.repos ?? [], repo) ? { repo, current: file, branch } : undefined;
     return (
       <Shell
         sidebar={<AppSidebar path={path} repo={repo} />}
@@ -88,6 +91,12 @@ const repoRoute = createRoute({
     );
   },
 });
+
+/** Of the open file. The address is from outside, so it can have anything there. */
+function useBranch(): string | undefined {
+  const { branch }: { branch?: unknown } = useSearch({ strict: false });
+  return typeof branch === "string" && branch ? branch : undefined;
+}
 
 function useRepo() {
   const { owner, name } = useParams({ from: "/w/$owner/$name" });
@@ -241,7 +250,10 @@ const routeTree = root.addChildren([
     screen("insights", InsightsPage),
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
-    partScreen("files/$", ({ repo, part }) => <FilePage key={part} repo={repo} path={part} />),
+    partScreen("files/$", function File({ repo, part }) {
+      const branch = useBranch();
+      return <FilePage key={`${branch} ${part}`} repo={repo} path={part} branch={branch} />;
+    }),
     configScreen("config", HealthPage),
     configScreen("config/agent", SettingsPage),
     configScreen("config/harness", HarnessPage),

@@ -219,6 +219,7 @@ guardrails:
 questions: true                   # the agent may stop before it writes code and ask about unclear criteria
 review: false                     # true, or a model and effort: a second agent judges each criterion; costs money too
 # later_rounds: { model: …, effort: … }   # a stronger setup for the rounds after the first one
+# other_agents: [{ runtime: codex }]      # what a person can choose for a story instead of `agent`
 # forgedev:
 #   choice: me        # or automatic: ForgeDev takes the setup when no person did
 #   trials: false     # true: at most 1 of 10 safe stories starts cheaper, so that ForgeDev learns
@@ -226,6 +227,8 @@ restrictions: []                  # what always holds; see "Restrictions"
 ```
 
 `agent.effort` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. It changes the cost more than most settings. Without it, Claude Code uses what it has for the model. The other agents do not have it.
+
+`other_agents` lists agents that a person can choose for one story on the page, each with the settings that it would have under `agent`. Each one is there once, and needs its own secret. A story without a choice starts with `agent`. The gate starts nothing with an agent that is not in the file, or above the limits there. The review then has the agent of that run, because the job gets only one key. Runs on this computer and ForgeDev use only `agent`.
 
 To use GitHub Copilot, set the runtime. It has its own limits, and the ones of Claude Code are an error:
 

@@ -37,9 +37,7 @@ export function KeysPage({ repo }: { repo: string }) {
           <Section title="On GitHub, for the runs">
             <KeyList
               keys={data.github}
-              help={({ name, optional }) => (
-                <SecretHelp repo={repo} name={name} optional={optional} />
-              )}
+              help={({ name }) => <SecretHelp repo={repo} name={name} />}
             />
           </Section>
           <Section title="On this computer, for the agents that you use yourself">
@@ -77,10 +75,10 @@ export function KeysPage({ repo }: { repo: string }) {
   );
 }
 
-type HelpProps = { repo: string; name: string; optional?: boolean | undefined };
+type HelpProps = { repo: string; name: string };
 
 /** How a person gives a key to GitHub. Forge never sees the value. */
-export const SecretHelp = ({ repo, name, optional = false }: HelpProps) => (
+export const SecretHelp = ({ repo, name }: HelpProps) => (
   <>
     {name === "COPILOT_GITHUB_TOKEN" ? (
       <p className="text-quiet">
@@ -91,7 +89,7 @@ export const SecretHelp = ({ repo, name, optional = false }: HelpProps) => (
       </p>
     ) : (
       <p className="text-quiet">
-        {optional
+        {name === "FORGE_PROJECT_TOKEN"
           ? "Use a token that can only change your projects."
           : "Use a separate key with a low spending limit."}{" "}
         The command asks for the value, and only GitHub gets it.

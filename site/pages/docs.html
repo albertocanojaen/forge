@@ -86,7 +86,7 @@ review: false             # true: a second agent judges each criterion</code></p
 </ul>
 
 <h2 id="agents">Agents and keys</h2>
-<p>Each repo has one agent for its runs. Its key is a secret of the repo on GitHub.</p>
+<p>Each repo has a default agent for its runs, and you can allow others. The key of each one is a secret of the repo on GitHub.</p>
 <table class="rows">
 <thead><tr><th scope="col">Agent</th><th scope="col">Runtime</th><th scope="col">Secret</th><th scope="col">Its limit</th></tr></thead>
 <tbody>
@@ -96,6 +96,13 @@ review: false             # true: a second agent judges each criterion</code></p
 <tr><th scope="row">Codex</th><td><code>codex</code></td><td><code>OPENAI_API_KEY</code><br>A ChatGPT plan does not work here</td><td>Tokens, no dollars</td></tr>
 </tbody>
 </table>
+<p>To use another agent for some stories, choose it under "Other agents" in the workspace and merge the pull request that Forge opens. The Backlog then offers it for each story, with its own limits:</p>
+<pre data-copy><code>agent:
+  runtime: copilot
+other_agents:
+  - runtime: codex
+    max_tokens: 500000</code></pre>
+<p>The workflow of the repo needs Forge 0.2 or newer. Runs on your computer use only the default agent.</p>
 <p>Set a spending limit at the provider too, above all for OpenCode and Codex. The agents in Plans are your own programs on your computer, and use your own login.</p>
 
 <h2 id="ask">Ask about a whole workspace</h2>

@@ -62,7 +62,7 @@ type FormProps = {
 
 function Form({ group, repos, groups, free, choices }: FormProps) {
   const [first] = choices.agents;
-  const agent = useAgent(choices.agents, group?.agent ?? (first as Agent));
+  const agent = useAgent(choices.agents, group?.agent ?? (first as Agent), group?.other_agents);
   const [name, setName] = useState(group?.name ?? "");
   const [chosen, setChosen] = useState(group?.repos ?? free);
   const [parallel, setParallel] = useState(String(group?.parallel ?? 2));
@@ -104,6 +104,7 @@ function Form({ group, repos, groups, free, choices }: FormProps) {
           ...{ name: name.trim(), repos: chosen, parallel: Number(parallel) },
           ...(budget && { budget: Number(budget) }),
           agent: agent.value,
+          other_agents: agent.others,
         };
         // Its repos take another agent only with a pull request, and that screen opens them.
         const next = saved.repos.length > 0 && (!group?.agent || agent.changed) ? "agent" : "";

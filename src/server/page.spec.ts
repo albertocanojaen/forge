@@ -56,6 +56,8 @@ let github: {
   /** The stories that Insights counts, by the days that it asks for. */
   past?: (days: number) => ReturnType<typeof pastStory>[];
   /** The text of the story that has no run yet. */
+  /** The names on GitHub. Without them there is only "main". */
+  branches?: string[];
   waiting?: string;
   /** With this, one more story waits for issue 29. */
   blockers?: { open?: string[]; closed?: string[] };
@@ -270,6 +272,13 @@ const answer: typeof fetch = async (address, init) => {
   const { query, variables } = JSON.parse(String(init?.body));
   if (query.includes("issueOrPullRequest")) {
     return Response.json(fakeBlockers(variables, github.blockers ?? {}));
+  }
+  if (query.includes("refPrefix")) {
+    const refs = {
+      nodes: (github.branches ?? ["main"]).map((name) => ({ name })),
+      pageInfo: { hasNextPage: false, endCursor: null },
+    };
+    return Response.json({ data: { repository: { defaultBranchRef: { name: "main" }, refs } } });
   }
   if (query.includes("expression: $p0")) return shop.send(address, init);
   if (query.includes("headRefOid")) {
@@ -1079,6 +1088,61 @@ test("AC1 AC5 of #365 gives a workspace its model, and opens a pull request in a
     "agent: { model: claude-opus-5-6, effort: high, max_usd: 5, max_turns: 60, timeout_minutes: 30 }\n";
   await page.reload();
   await expect(main.getByText("The same as the workspace")).toBeVisible();
+});
+
+test("AC1 AC2 of #404 allows Codex next to the default agent, and takes both to the repo", async ({
+  page,
+}) => {
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
+  shop = fakeRepo({
+    "forge.yml": "agent: { max_usd: 5 }\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+    "src/core/other-agents.ts": "x",
+  });
+  await page.goto(url);
+  await page.getByLabel("Name", { exact: true }).fill("Atelier");
+  await page.getByLabel("Codex", { exact: true }).check();
+  await page.getByText("Model and limits of Codex").click();
+  await page.getByLabel("Tokens, without those from the cache", { exact: true }).fill("200000");
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  const main = page.getByRole("main");
+  await expect(main.getByText("none changes to Codex (")).toContainText("max_tokens 200000");
+  await expect(main).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
+  await main.getByRole("button", { name: "Open a pull request in o/shop" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["other_agents:", "runtime: codex"]) expect(text).toContain(part);
+
+  // Later the two change places.
+  await page.goto(`${url}#/g/Atelier/edit`);
+  await page.getByLabel("Program").selectOption("Codex");
+  await expect(page.getByLabel("Claude Code", { exact: true })).toBeChecked();
+  await expect(
+    page.getByLabel("Tokens, without those from the cache", { exact: true }),
+  ).toHaveValue("200000");
+});
+
+test("AC3 of #404 starts a story with another agent, and says what it can cost", async ({
+  page,
+}) => {
+  withShop();
+  github.running = false;
+  shop = fakeRepo({
+    "forge.yml": "agent: { max_usd: 2 }\nother_agents: [{ runtime: codex, max_tokens: 200000 }]\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+    "src/core/start-setup.ts": "x",
+  });
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: "Read and start" }).click();
+  await expect(page.getByLabel(/ForgeDev suggests/)).toBeChecked();
+  await page.getByLabel(/^Codex: /).check();
+  await expect(page.getByText(/This can cost up to about .*200.?000/)).toBeVisible();
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  expect(github.writes).toEqual(
+    ["comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`),
+  );
 });
 
 test("shows which story runs, also when the computer wants less movement", async ({ page }) => {
@@ -2008,7 +2072,7 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   withFiles();
   await page.goto(`${url}#/w/o/shop`);
   const files = page.getByRole("complementary", { name: "Files" });
-  await expect(files.getByText("main", { exact: true })).toBeVisible();
+  await expect(files.getByLabel("Branch").locator("option:checked")).toHaveText("main");
   await expect(files.getByRole("list", { name: "All files" }).getByRole("listitem")).toHaveText([
     "src",
     "data.bin",
@@ -2063,6 +2127,51 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   await expect(files).toHaveCount(0);
   await page.getByRole("button", { name: "Open the files" }).click();
   await expect(files).toBeVisible();
+});
+
+test("AC1 AC2 AC3 AC4 of #405 reads another branch, and keeps the list of branches right", async ({
+  page,
+}) => {
+  const encoded = (text: string) => ({
+    ...{ type: "file", encoding: "base64" },
+    content: Buffer.from(text).toString("base64"),
+  });
+  shop = fakeRepo(
+    { "a.txt": "from main\n" },
+    { "contents/a.txt?ref=refs%2Fheads%2Fstaging": encoded("from staging\n") },
+  );
+  withShop();
+  github.branches = ["main", "staging"];
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/files/a.txt`);
+  const files = page.getByRole("complementary", { name: "Files" });
+  const branch = files.getByLabel("Branch");
+  await expect(branch.getByRole("option")).toHaveText(["main", "staging"]);
+  const source = page.getByRole("region", { name: "a.txt" });
+  await expect(source).toContainText("from main");
+
+  await branch.selectOption("staging");
+  await expect(source).toContainText("from staging");
+  await page.reload();
+  await expect(source).toContainText("from staging");
+  await expect(branch).toHaveValue("staging");
+  await expect(page.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute(
+    "href",
+    "https://github.com/o/shop/blob/staging/a.txt",
+  );
+  // It stays on a screen without a file, and a file from there is of the same branch.
+  await page.getByRole("link", { name: "Backlog" }).click();
+  await expect(branch).toHaveValue("staging");
+  await files.getByRole("link", { name: "a.txt" }).click();
+  await expect(source).toContainText("from staging");
+
+  github.branches = ["main", "new", "123"];
+  await page.clock.fastForward(61_000);
+  await expect(branch.getByRole("option")).toHaveText(["main", "staging (gone)", "new", "123"]);
+  await branch.selectOption("123");
+  await expect(files.getByRole("alert")).toContainText("The branch 123 is not in o/shop any more");
+  await branch.selectOption("main");
+  await expect(source).toContainText("from main");
 });
 
 test("AC5 of #135 refuses a path outside the repo", async ({ page }) => {

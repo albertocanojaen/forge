@@ -6,7 +6,10 @@ export const localRunLink = (repo: string, run: number) => repoLink(repo, `here/
 export const planLink = (repo: string, plan: number) => repoLink(repo, `plans/${plan}`);
 
 export const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
-export const fileLink = (repo: string, path: string) => repoLink(repo, `files/${encodePath(path)}`);
+/** Without a branch it is the default one. The quotes keep a name such as "123" a text. */
+export const fileLink = (repo: string, path: string, branch?: string) =>
+  repoLink(repo, `files/${encodePath(path)}`) +
+  (branch ? `?branch=${encodeURIComponent(JSON.stringify(branch))}` : "");
 
 /** Of a workspace: some repos that share a limit. */
 export const groupLink = (name: string, view = "") =>
