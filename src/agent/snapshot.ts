@@ -5,6 +5,8 @@ import { join, relative } from "node:path";
 export type Snapshot = {
   /** The text of a file in the base commit, or `undefined` when it has no such file. */
   readFile(path: string): string | undefined;
+  /** The texts of all normal files in the base commit that `choose` wants. */
+  readFiles(choose: (path: string, bytes: number) => boolean): { path: string; text: string }[];
   /**
    * Every difference between the base commit and the checkout, as a binary-safe patch. Without
    * `binary` it only says that such a file is different, which is enough to read.
@@ -24,7 +26,8 @@ export function takeSnapshot(
   baseSha: string,
   source = checkout,
 ): Snapshot {
-  const git = (...args: string[]) =>
+  const git = (...args: string[]) => gitWith(undefined, ...args);
+  const gitWith = (input: string | undefined, ...args: string[]) =>
     execFileSync("git", [`--git-dir=${gitDir}`, `--work-tree=${checkout}`, ...args], {
       cwd: checkout,
       env: {
@@ -35,7 +38,8 @@ export function takeSnapshot(
         PATH: process.env.PATH,
       },
       maxBuffer: 200_000_000,
-      stdio: ["ignore", "pipe", "pipe"],
+      ...(input !== undefined && { input }),
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
 
   if (hasSavedToken(checkout)) {
@@ -57,6 +61,23 @@ export function takeSnapshot(
         throw new Error(`${path} is a link. Replace it with a normal file and run again.`);
       }
       return git("cat-file", "blob", `${baseSha}:${path}`).toString();
+    },
+    readFiles(choose) {
+      const tree = git("ls-tree", "-r", "-l", "-z", "--full-tree", baseSha).toString();
+      const files = tree.split("\0").flatMap((line) => {
+        // "mode blob id size<tab>path". A link or a submodule has another mode.
+        const [, id, size, path] = /^100\d{3} blob (\w+) +(\d+)\t(.+)$/s.exec(line) ?? [];
+        return id && path && choose(path, Number(size)) ? [{ id, path, size: Number(size) }] : [];
+      });
+      if (files.length === 0) return [];
+      const ids = files.map(({ id }) => `${id}\n`).join("");
+      const all = gitWith(ids, "cat-file", "--batch");
+      let at = 0;
+      return files.map(({ path, size }) => {
+        const start = all.indexOf(10, at) + 1;
+        at = start + size + 1;
+        return { path, text: all.toString("utf8", start, start + size) };
+      });
     },
     apply(patchFile) {
       git("apply", "--whitespace=nowarn", patchFile);

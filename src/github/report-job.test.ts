@@ -333,6 +333,13 @@ it("AC4 takes no reason from the job that ran the code of the agent", async () =
   expect(calls[0]).not.toContain("from the agent");
 });
 
+it("AC6 of #440 records that the agent worked without the brief", async () => {
+  save("run.json", { ...run("ok", "done"), costUsd: 0.2, brief: "failed" });
+  save(RESULTS, passing);
+  await report(GOOD);
+  expect(readRecords(calls[0] ?? "")).toMatchObject([{ job: "implement", brief: "failed" }]);
+});
+
 it("AC2 of #243 records who chose the setup", async () => {
   save("run.json", { ...run("ok", "done"), costUsd: 0.2 });
   save(RESULTS, passing);

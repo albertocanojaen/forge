@@ -18,6 +18,7 @@ import {
   buildPrompt,
   readAgentExit,
 } from "../core/agent-run.js";
+import { buildBrief, isSource } from "../core/brief.js";
 import { type Config, laterAgentOf, parseConfig, type Runtime } from "../core/config.js";
 import { CREDITS_PER_USD } from "../core/cost.js";
 import { isPackageFile } from "../core/new-packages.js";
@@ -37,7 +38,7 @@ import { runCodex } from "./codex.js";
 import { runCopilot } from "./copilot.js";
 import { runOpenCode } from "./opencode.js";
 import type { AgentOptions } from "./program.js";
-import { takeSnapshot } from "./snapshot.js";
+import { type Snapshot, takeSnapshot } from "./snapshot.js";
 
 const envSchema = z.object({
   /** The clean checkout of the base commit that the agent works in. */
@@ -128,6 +129,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   let patch: Buffer | undefined;
   let started = false;
   let formats = false;
+  let briefed: AgentRun["brief"];
   try {
     const snapshot = takeSnapshot(checkout, join(temp, "base.git"), workItem.baseSha);
     if (snapshot.diff().length > 0) {
@@ -150,6 +152,11 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     const home = join(temp, "home");
     mkdirSync(home);
 
+    const isFirst = config.brief && !goesOn;
+    const { brief, state } = isFirst ? briefOf(workItem, snapshot) : {};
+    if (state === "failed") log("Forge could not make the brief, so the agent starts without it.");
+    briefed = state;
+
     started = true;
     formats = packages !== false && config.app.format !== undefined;
     run = readAgentExit(
@@ -162,6 +169,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
           config,
           round?.findings ?? (goesOn ? [] : undefined),
           packages,
+          brief,
         ),
         limits,
         modelKey,
@@ -201,6 +209,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   for (const secret of secrets) summary = summary.replaceAll(secret, "[model key]");
   const result = agentRunSchema.parse({
     ...run,
+    ...(briefed && { brief: briefed }),
     summary,
     attempt: attemptOf(environment),
     durationMs: Math.max(0, Math.round(now() - start)),
@@ -217,6 +226,16 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   // The summary can hold agent output, which GitHub Actions could read as a command in the log.
   log(`The agent run ended as "${result.status}". The summary is in run.json.`);
   return result.status === "ok" ? 0 : 1;
+}
+
+/** Only a help, so a problem never stops the run. */
+function briefOf(workItem: WorkItem, snapshot: Snapshot) {
+  try {
+    const brief = buildBrief(workItem, snapshot.readFiles(isSource));
+    return { brief, state: brief ? "used" : "empty" } as const;
+  } catch {
+    return { state: "failed" } as const;
+  }
 }
 
 /** Without it, a later round would start from nothing and with the whole budget. */

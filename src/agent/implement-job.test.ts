@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as brief from "../core/brief.js";
 import { parseConfig, type StartSetup } from "../core/config.js";
 import { implementJob, startAgent } from "./implement-job.js";
 
@@ -550,4 +551,48 @@ it("AC1 of #424 asks for the job that formats when forge.yml has a command", asy
   commit();
   await implement(`fs.writeFileSync("a.txt", "x"); ${report()}`);
   expect(existsSync(inRoot("packages.json"))).toBe(true);
+});
+
+/** A repo with `brief: true`, and a file outside of it that a link names. */
+function withBrief(on = true) {
+  writeFileSync(inRoot("outside.ts"), "export const total = 'not in the repo';");
+  symlinkSync(inRoot("outside.ts"), inCheckout("total-link.ts"));
+  writeFileSync(inCheckout("total é.ts"), "export const shownTotal = 'ñ';\n");
+  writeFileSync(inCheckout("later.ts"), "export const other = 1;\n");
+  writeFileSync(inCheckout(".env"), "TOTAL=secret\n");
+  writeFileSync(inCheckout("forge.yml"), `brief: ${on}\n`);
+  commit();
+}
+
+it("AC1 AC5 of #440 gives the agent the files of the base commit that fit, and no link", async () => {
+  withBrief();
+  const { seen, run } = await implement(report());
+  const [, data = ""] = /<repo-data>\n(\{.*?)\n<\/repo-data>/s.exec(seen.prompt) ?? [];
+  expect(JSON.parse(data)).toEqual({
+    files: [
+      {
+        path: "total é.ts",
+        why: "It has these words of the story: total, shown.",
+        exports: ["shownTotal"],
+      },
+    ],
+    examples: [],
+  });
+  expect(run.brief).toBe("used");
+});
+
+it("AC6 AC7 of #440 runs without a brief when it is off, or when Forge cannot make it", async () => {
+  const off = await implement(report());
+  expect(off.seen.prompt).not.toContain("repo-data");
+  expect(off.run).not.toHaveProperty("brief");
+
+  withBrief();
+  const before = vi.spyOn(brief, "buildBrief").mockImplementation(() => {
+    throw new Error("x");
+  });
+  const { seen, run, log } = await implement(report());
+  before.mockRestore();
+  expect(seen.prompt).not.toContain("repo-data");
+  expect(run.brief).toBe("failed");
+  expect(log).toContain("the agent starts without it");
 });

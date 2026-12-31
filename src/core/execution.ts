@@ -161,6 +161,7 @@ export function recordOf(
     ...{ usd, whole: usd !== null && !work?.costIncomplete },
     ms: work?.durationMs ?? null,
     ...(work?.steps !== undefined && { steps: work.steps }),
+    ...(work?.brief && { brief: work.brief }),
     ...{ proven, criteria },
   };
 }

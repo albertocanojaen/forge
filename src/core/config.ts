@@ -164,6 +164,8 @@ const fileSchema = z.strictObject({
     .optional(),
   /** The agent may stop before it writes code and ask about criteria that are not clear. */
   questions: z.boolean().default(true),
+  /** The agent gets a list of the files that fit the story. Off until it is known to save money. */
+  brief: z.boolean().default(false),
   /** What always holds in this project. A change that breaks one is not published. */
   restrictions: restrictionsSchema.default([]),
 });
