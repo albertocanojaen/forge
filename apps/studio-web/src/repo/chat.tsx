@@ -3,6 +3,7 @@ import type { Story } from "../../../../src/core/stories.js";
 import type { Chat as Found } from "../../../../src/github/session.js";
 import { call, messageOf, useLoad } from "../api.js";
 import { costOf } from "../backlog/cost.js";
+import { Refine } from "../backlog/refine.js";
 import { Button } from "../components/button.js";
 import { Field, Select, TextArea } from "../components/form.js";
 import { Loading, Problem, Section } from "../components/parts.js";
@@ -45,6 +46,10 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
   const last = story.records.findLast(({ job }) => job === "implement")?.used?.runtime;
   const next = agents.find(({ agent }) => agent.runtime === (runtime ?? last)) ?? agents[0];
   const cost = costOf([next?.limit]);
+  // As the gate decides it: only a message says what to change in the code that is there.
+  const isOpen = story.pull?.state === "OPEN";
+  const goesOn = isOpen && (wrote || (data?.messages.length ?? 0) > 0);
+  const canRefine = story.state === "stopped" || story.state === "check";
   const over = data ? text.trim().length - data.most : 0;
 
   async function send() {
@@ -130,7 +135,7 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
             hint={
               works
                 ? "The agent cannot read messages while it works. Add yours to the story now, and start again when this run ends."
-                : `${story.pull?.state === "OPEN" ? "A new run goes on from the last code and updates the same pull request." : "A new run builds the story with all messages."}${cost ? ` It uses up to about ${cost}.` : ""}`
+                : `${goesOn ? "A new run goes on from the last code and updates the same pull request." : isOpen ? "A new run builds the story again in the same pull request. With a message, it goes on from the last code." : "A new run builds the story with all messages."}${cost ? ` It uses up to about ${cost}.` : ""}`
             }
           >
             <TextArea
@@ -171,29 +176,34 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
             />
           )}
           {sent.problem && <Problem text={sent.problem} />}
-          <Button
-            className="mt-4"
-            variant={story.state === "review" ? "plain" : "main"}
-            busy={sent.busy}
-            disabled={
-              over > 0 ||
-              isEmpty ||
-              // What stopped the last run can be corrected somewhere else, such as a key or the issue.
-              (!wrote &&
-                !corrected &&
-                story.state !== "stopped" &&
-                (works || data.messages.length === 0))
-            }
-            onClick={send}
-          >
-            {sent.busy
-              ? "Sending"
-              : works
-                ? "Add to the story"
-                : wrote || corrected
-                  ? "Send and start a new run"
-                  : "Start a new run"}
-          </Button>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button
+              variant={story.state === "review" ? "plain" : "main"}
+              busy={sent.busy}
+              disabled={
+                over > 0 ||
+                isEmpty ||
+                // The next run can go well without a message, such as after a new key or a refined text.
+                (!wrote && !corrected && !canRefine && (works || data.messages.length === 0))
+              }
+              onClick={send}
+            >
+              {sent.busy
+                ? "Sending"
+                : works
+                  ? "Add to the story"
+                  : wrote || corrected
+                    ? "Send and start a new run"
+                    : "Start a new run"}
+            </Button>
+            {/* It leads to another screen, where the message would be lost. */}
+            {canRefine && !wrote && !corrected && <Refine repo={repo} number={story.number} />}
+          </div>
+          {canRefine && !wrote && !corrected && (
+            <p className="mt-2 text-quiet">
+              To change the story itself, refine it with your agent. Then come back and start.
+            </p>
+          )}
         </>
       )}
     </Section>

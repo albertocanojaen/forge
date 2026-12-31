@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 import { lineDiff } from "../core/init.js";
+import { keepMessages, messagesIn } from "../core/messages.js";
 import { blockersIn, issueBody, keyIn, MAX_REFINED, type Plan } from "../core/plan.js";
+import { WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import { createStories, type PlanResult, type PlanReview, reviewPlan } from "./plan.js";
 import { digestOf } from "./starter.js";
@@ -108,8 +110,12 @@ function replacement({ stories: [story] }: Plan, old: OldIssue): { title: string
   if (!story) throw new ExplainedError("The plan has no story.");
   const [, partOf] = /^## Part of\s+- #(\d+)/m.exec(old.body) ?? [];
   const kept = { ...story, key: keyIn(old.body) ?? story.key, needs: blockersIn(old.body) };
-  return {
-    title: story.title,
-    body: issueBody(kept, new Map(), partOf ? { partOf: Number(partOf) } : {}),
-  };
+  const { title } = story;
+  const body = issueBody(kept, new Map(), partOf ? { partOf: Number(partOf) } : {});
+  try {
+    return { title, body: keepMessages({ title, body }, messagesIn(old.body)) };
+  } catch (error) {
+    if (error instanceof WorkItemError) throw new ExplainedError(error.message);
+    throw error;
+  }
 }

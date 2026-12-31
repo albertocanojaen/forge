@@ -8,6 +8,8 @@ export const MAX_MESSAGE = 20_000;
 /** GitHub takes 65,536 for an issue. */
 const MAX_BODY = 65_000;
 const NOTE = "It counts more than the text above it.";
+/** For a message that stays when a person writes the story again. */
+const OLDER = "The story was refined after it, so the story and the criteria count more.";
 const MESSAGE = /^\*\*Message of (\d{4}-\d{2}-\d{2})\.\*\* .*\n\n((?:>.*(?:\n|$))+)/gm;
 
 export const messagesIn = (body: string): Message[] =>
@@ -31,7 +33,7 @@ export function addMessage(
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .trim();
   if (!text) throw new WorkItemError("The message is empty. Write what the agent should change.");
-  const next = withQuote({ title, body }, text, now);
+  const next = withQuote({ title, body }, text, now.toISOString().slice(0, 10));
   if (next === undefined) {
     throw new WorkItemError(
       "The agent would not get this message as you wrote it. Write it without links in square brackets and without HTML.",
@@ -45,8 +47,34 @@ export function addMessage(
   return next;
 }
 
+/**
+ * A refined text with the messages of the one before it. The next run still knows them, and goes on
+ * from the last code, but they do not change what the person refined.
+ */
+export function keepMessages(
+  { title, body }: { title: string; body: string },
+  messages: Message[],
+): string {
+  const next = messages.reduce<string | undefined>(
+    (text, { date, text: message }) =>
+      text === undefined ? undefined : withQuote({ title, body: text }, message, date, OLDER),
+    body,
+  );
+  if (next === undefined || next.length > MAX_BODY) {
+    throw new WorkItemError(
+      "The refined story has no room for the messages of the old one, or a run would not read them. Remove old messages from the issue, and check the plan again.",
+    );
+  }
+  return next;
+}
+
 /** Gives nothing when the agent would read something else than `text`. */
-function withQuote({ title, body }: { title: string; body: string }, text: string, now: Date) {
+function withQuote(
+  { title, body }: { title: string; body: string },
+  text: string,
+  date: string,
+  note = NOTE,
+) {
   const quote = text
     .split("\n")
     .map((line) => `> ${line}`.trimEnd())
@@ -55,7 +83,7 @@ function withQuote({ title, body }: { title: string; body: string }, text: strin
   const at = storyEnd(lines);
   const next = [
     lines.slice(0, at).join("\n").trimEnd(),
-    `**Message of ${now.toISOString().slice(0, 10)}.** ${NOTE}`,
+    `**Message of ${date}.** ${note}`,
     quote,
     lines.slice(at).join("\n"),
   ]

@@ -1955,6 +1955,59 @@ while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
   }
 });
 
+test("AC1 to AC3 of #417 refine a story that stopped, and start it again from its page", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  const said =
+    "**Message of 2026-01-02.** It counts more than the text above it.\n\n> Make it blue.";
+  github.body = `A cart\n\n${said}\n\n## Acceptance criteria\n\n- AC1: Given a cart, then x.\n`;
+  github.running = false;
+  const one = PLAN.split("\n  - key: total")[0] ?? "";
+  writeFileSync(join(folder, "one.yaml"), one.split("\n  - key: ").slice(0, 2).join("\n  - key: "));
+  writeFileSync(
+    join(folder, "codex"),
+    `#!/bin/bash\nread -r name; cat "${folder}/one.yaml" > forge-plan.yaml; sleep 60\n`,
+    { mode: 0o755 },
+  );
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${url}#/w/o/shop/s/2`);
+  const field = page.getByLabel("What should change?");
+  await field.fill("x");
+  await expect(page.getByRole("button", { name: "Refine" })).toHaveCount(0);
+  await field.fill("");
+  await page.getByRole("button", { name: "Refine" }).click();
+  await page.locator(".xterm").click();
+  await page.keyboard.type("go\n");
+  await page.getByRole("button", { name: "Review the plan" }).click();
+  await page.getByRole("button", { name: "Replace the text of #2" }).click();
+  await page.getByRole("link", { name: "Open the story to start a new run" }).click();
+  await expect(page.getByRole("list", { name: "Messages to the agent" })).toContainText(
+    "Make it blue.",
+  );
+  expect(github.body).toContain("The story was refined after it");
+  await page.getByRole("button", { name: "Start a new run" }).click();
+  await expect(page.getByText("A new run has started")).toBeVisible();
+  expect(github.writes).toEqual(["PATCH o/shop/issues/2", "POST o/shop/issues/2/labels"]);
+});
+
+test("AC1 AC4 of #417 says if a new run goes on from the code of the pull request", async ({
+  page,
+}) => {
+  withShop();
+  Object.assign(github, {
+    running: false,
+    checks: [{ command: "pnpm lint", status: "failed" as const }],
+  });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  await expect(page.getByRole("button", { name: "Refine" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start a new run" })).toBeEnabled();
+  await expect(page.getByText("A new run builds the story again in the same")).toBeVisible();
+  await page.getByLabel("What should change?").fill("Sort the imports.");
+  await expect(page.getByText("A new run goes on from the last code")).toBeVisible();
+});
+
 test("AC1 to AC3 of #72 create stories only from a spec that a person merged", async ({ page }) => {
   withShop();
   const spec = `spec:
@@ -3248,6 +3301,25 @@ test("AC1 of #258 shows a local run with its stages and evidence, also after a r
   await expect(main.getByText("All 4 steps are done")).toBeVisible();
   await expect(main.getByRole("button", { name: "End this run" })).toHaveCount(0);
   await expect(main.getByText("I read the patch")).toHaveCount(0);
+  project.remove();
+});
+
+test("AC5 of #417 leads from a local run that failed to a refined story and a new start", async ({
+  page,
+}) => {
+  const { project } = withLocalRuns();
+  const { lease } = project.previewed({ "a.txt": "a" });
+  lease.enter("verifying");
+  lease.enter("failed", "The tests could not run.");
+  lease.release();
+  await page.goto(`${url}#/w/o/r/here/${lease.run}`);
+  const main = page.getByRole("main");
+  await expect(main.getByText("The tests could not run.")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Refine" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Start it from the backlog" })).toHaveAttribute(
+    "href",
+    "#/w/o/r/backlog",
+  );
   project.remove();
 });
 
