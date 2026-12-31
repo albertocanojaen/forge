@@ -704,6 +704,27 @@ test("AC2 AC3 shows a run that ends, with its proof and links, without a reload"
   );
 });
 
+test("AC1 AC3 of #416 lets the time of the step that runs go on without the server", async ({
+  page,
+}) => {
+  withShop();
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const steps = page.getByRole("list", { name: "Steps on GitHub" }).getByRole("listitem");
+  const secondsOf = async () => {
+    const [, minutes, seconds] = /(\d+) min (\d+) s/.exec(await steps.nth(2).innerText()) ?? [];
+    return Number(minutes) * 60 + Number(seconds);
+  };
+  await expect(steps.nth(2)).toContainText("Running");
+  // From here on no answer comes.
+  await page.route("**/steps", () => {});
+  const before = await secondsOf();
+  await page.clock.runFor(3_000);
+  await expect.poll(secondsOf).toBeGreaterThanOrEqual(before + 3);
+  expect(await secondsOf()).toBeLessThan(before + 60);
+  await expect(steps.nth(1)).toContainText("1 min 5 sDone");
+});
+
 test("AC2 of #341 shows the steps on GitHub while they run, and what changed at the end", async ({
   page,
 }) => {
@@ -1227,9 +1248,13 @@ test("shows which story runs, also when the computer wants less movement", async
   await expect(storyRow(page, TITLE).locator("svg.animate-spin")).toHaveCount(0);
   const repo = sidebar.getByTitle("An agent is working");
   const story = sidebar.getByRole("link", { name: "Say when the cart is empty" });
-  for (const place of [row, repo, story]) await isMoving(place, "pulse");
+  // AC2 of #416: it still turns, but slowly.
+  for (const place of [row, repo, story]) {
+    await isMoving(place, "spin");
+    await expect(place.locator("svg.animate-spin")).toHaveCSS("animation-duration", "3s");
+  }
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  for (const place of [row, repo, story]) await isMoving(place, "spin");
+  await expect(row.locator("svg.animate-spin")).toHaveCSS("animation-duration", "1s");
 });
 
 test("says how to give GitHub the Copilot token before a repo changes to Copilot", async ({

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { RunStep, StepState } from "../../../../src/core/run-steps.js";
 import type { Changed } from "../../../../src/github/session.js";
 import { useLoad } from "../api.js";
@@ -18,6 +18,21 @@ const isActive = ({ state }: RunStep) => state === "running" || state === "waiti
 
 const lengthOf = (seconds: number) =>
   seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+
+/** The time of a step that runs. It goes on between two answers of the server, and never back. */
+function Running({ seconds }: { seconds: number }) {
+  const start = useRef(Number.POSITIVE_INFINITY);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    start.current = Math.min(start.current, Date.now() - seconds * 1_000);
+    setNow(Date.now());
+  }, [seconds]);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, []);
+  return lengthOf(Math.max(seconds, Math.floor((now - start.current) / 1_000)));
+}
 
 /** Such as "All 6 steps are done". */
 function sumOf(steps: RunStep[]): string {
@@ -71,7 +86,10 @@ export function StepList({ name, steps, folded }: StepListProps) {
                   <span className="text-quiet">, round {round}</span>
                 )}
               </span>
-              <span className="text-quiet">{seconds !== undefined && lengthOf(seconds)}</span>
+              <span className="text-quiet tabular-nums">
+                {seconds !== undefined &&
+                  (state === "running" ? <Running seconds={seconds} /> : lengthOf(seconds))}
+              </span>
               <span className={`w-20 ${color ?? ""}`}>{word}</span>
               <span className="w-8">
                 {url && (

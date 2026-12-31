@@ -27,6 +27,7 @@ To update, run `forge update`. Your repos keep working as they are. The question
 ### Corrected
 
 - **A failed lint or type check shows on the story.** Before, a story with all criteria proven was "Ready to review" also when a command of `app.checks` failed. Now it says "Checks failed", names the commands, and "Correct it with the agent" puts what they said in your message.
+- **A run that works looks like it.** The time of the step goes on each second, and not only when GitHub answers. And the small icon also turns when your computer has its animations off, only slowly. Before, it stood still there.
 - **Start a stopped story again without a message.** After you correct a key, the button on the page of the story works right away.
 - **A Copilot token that GitHub refuses.** The run says that the agent did no work, which token it needs and how to save it, and not only that something failed.
 
