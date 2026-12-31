@@ -1,4 +1,5 @@
 import type { CriterionResult } from "../core/criteria.js";
+import { ASKS } from "../core/failure.js";
 import type { StoryProof } from "../core/stories.js";
 import { ANSWER, PROOF_MARKER } from "./proof-comment.js";
 
@@ -44,12 +45,16 @@ export function readProof(comment: string): StoryProof | undefined {
 
 /** The reason in a comment of `failureComment`, or `undefined` when it is another comment. */
 export function readFailure(body: string): string | undefined {
+  if (hasQuestions(body)) return blockIn(body);
   const job = /^\*\*Forge stopped in the job `([a-z]+)`\.\*\*\n/.exec(body)?.[1];
   if (!job) return undefined;
   const block = /^\*\*Reason:\*\*\n\n/m.test(body) ? blockIn(body) : undefined;
   const line = /^\*\*Reason:\*\* (.+)$/m.exec(body)?.[1];
   return `${job}: ${block ?? line ?? "unknown"}`;
 }
+
+/** If the reason in a comment of `failureComment` is questions of the agent. */
+export const hasQuestions = (body: string) => body.startsWith(`${ASKS}\n`);
 
 /** The first text that `codeBlock` wrote. */
 const blockIn = (text: string) => /^(`{3,})text\n([\s\S]*?)\n\1$/m.exec(text)?.[2];

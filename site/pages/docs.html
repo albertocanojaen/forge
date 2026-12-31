@@ -39,6 +39,15 @@ so that I do not think the page is broken.
 <li>"Blocked by" is optional. The backlog does not start the story before that issue is done.</li>
 </ul>
 
+<h3 id="questions">When the agent asks</h3>
+<p>A test can prove a criterion that says the wrong thing. So the agent compares your criteria with each other and with the code before it writes anything. When two contradict each other, or one can mean two things, it stops and asks.</p>
+<ol>
+<li>The issue shows the questions, with the criteria that they are about and possible answers. There is no code and no pull request yet.</li>
+<li>Open the story in the Studio, correct those criteria, and add a message if you want.</li>
+<li>Press <strong>Send and start a new run</strong>.</li>
+</ol>
+<p>A clear story costs nothing more, and a run with questions costs what the agent used until it stopped. The agent can miss a contradiction, so read your criteria too. <code>questions: false</code> in <code>forge.yml</code> lets it always decide by itself. This needs the workflow of Forge 0.2 or newer.</p>
+
 <h2 id="config">Configure a repo</h2>
 <p>The settings are in <code>forge.yml</code>. The tab Agent under Configuration changes them with a pull request. The file is optional, and these are the most important defaults:</p>
 <pre data-copy><code>version: 1

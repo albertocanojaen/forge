@@ -11,6 +11,10 @@ export const STATES: Record<StoryState, string> = {
   closed: "Closed",
 };
 
+/** What a person reads about a story in one or a few words. */
+export const wordOf = ({ state, asks }: Pick<Story, "state" | "asks">) =>
+  asks ? "Has questions" : STATES[state];
+
 export const needsYou = ({ state }: Pick<Story, "state">) =>
   state === "stopped" || state === "check" || state === "review";
 

@@ -238,6 +238,13 @@ const sendSchema = z.strictObject({ patch: digest, normal: z.boolean().optional(
 
 const messageSchema = z.strictObject({
   text: z.string().trim().max(MAX_MESSAGE, `Use at most ${MAX_MESSAGE} characters.`),
+  /** Other words for some criteria, by their id. */
+  criteria: z
+    .record(
+      z.string().regex(/^AC[1-9]\d*$/),
+      z.string().trim().min(1, "Write each criterion.").max(5_000),
+    )
+    .default({}),
   digest,
   start: z.boolean(),
 });
@@ -547,11 +554,14 @@ export function createApp({
 
   const chatPath = "/:token/api/repos/:owner/:name/stories/:number/messages";
   app.get(chatPath, async (c) => c.json(await readChat(api, repoOf(c), idIn(c, "number"))));
-  /** Without a text, it only starts the next run. */
+  /** Without a text or a criterion, it only starts the next run. */
   app.post(chatPath, async (c) => {
     const [repo, number] = [repoOf(c), idIn(c, "number")];
-    const { text, digest: seen, start } = await bodyOf(c, messageSchema);
-    const digest = text ? await writeMessage(api, repo, number, { text, digest: seen }) : seen;
+    const { text, criteria, digest: seen, start } = await bodyOf(c, messageSchema);
+    const isNew = text || Object.keys(criteria).length > 0;
+    const digest = isNew
+      ? await writeMessage(api, repo, number, { text, criteria, digest: seen })
+      : seen;
     if (!start) return c.json({});
     const [result] = await starter.start([{ repo, number, digest }], repos.groupOf);
     return c.json({ error: result?.error });

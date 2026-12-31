@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { startSetupSchema } from "./config.js";
 
@@ -45,7 +46,7 @@ export function parseWorkItem({ issue, title, body, baseSha }: IssueInput): Work
   const headings = findHeadings(lines);
   const story = section(lines, headings, STORY) ?? lines.slice(0, headings[0]?.line);
   const textOf = (name: RegExp) => (section(lines, headings, name) ?? []).join("\n").trim();
-  const criteria = parseCriteria(section(lines, headings, /^(acceptance )?criteria$/i) ?? []);
+  const criteria = parseCriteria(section(lines, headings, CRITERIA) ?? []);
 
   return workItemSchema.parse({
     issue,
@@ -170,6 +171,7 @@ function section(lines: string[], headings: Heading[], name: RegExp): string[] |
 }
 
 const STORY = /^(user )?story$/i;
+const CRITERIA = /^(acceptance )?criteria$/i;
 
 /** The line after the story, as `parseWorkItem` finds it. */
 export function storyEnd(lines: string[]): number {
@@ -253,6 +255,59 @@ function splitItems(section: string[]): string[] {
     .split(/\n\s*\n/)
     .map(oneLine)
     .filter(Boolean);
+}
+
+/** The marks and the id before a criterion, and its text. */
+const CRITERION =
+  /^(\s*(?:(?:[-*+]|\d+[.)]|#{1,6})\s+)?(?:\[[ xX]\]\s+)?(?:\**AC\d+\**\s*[:.)–—-]\**\s*)?)(.*)$/i;
+
+/**
+ * The text of an issue with other words for some of its criteria, by their id. All else in it stays
+ * as it is. Rejects what a run would read in another way.
+ */
+export function correctCriteria(
+  { title, body }: { title: string; body: string },
+  changes: Record<string, string>,
+): string {
+  const read = (from: string) =>
+    parseWorkItem({ issue: 1, title, body: from, baseSha: "0".repeat(40) });
+  const old = read(body);
+  const wanted = old.criteria.map(({ id, text }) => ({ id, text: oneLine(changes[id] ?? text) }));
+  const lines = body.split(/\r\n?|\n/);
+  const headings = findHeadings(lines);
+  const start = (headings.find(({ name }) => CRITERIA.test(name))?.line ?? lines.length) + 1;
+  let from = start;
+  for (const [i, { text }] of old.criteria.entries()) {
+    const found = findText(lines, from, text);
+    const next = wanted[i]?.text;
+    if (!found || next === undefined) break;
+    if (next !== text) lines.splice(found.line, found.count, found.marks + next);
+    from = found.line + (next === text ? found.count : 1);
+  }
+  const changed = lines.join("\n");
+  try {
+    if (isDeepStrictEqual(read(changed), { ...old, criteria: wanted })) return changed;
+  } catch (error) {
+    if (!(error instanceof WorkItemError)) throw error;
+  }
+  throw new WorkItemError(
+    "Forge cannot put these criteria in the issue exactly like this, so nothing changed. Write each one as one plain line, or edit the issue on GitHub.",
+  );
+}
+
+/** Where a criterion is, which can have several lines. */
+function findText(lines: string[], from: number, text: string) {
+  for (let line = from; line < lines.length; line += 1) {
+    if (!lines[line]?.trim()) continue;
+    const [, marks = "", rest = ""] = CRITERION.exec(lines[line] ?? "") ?? [];
+    let whole = rest;
+    for (let count = 1; text.startsWith(oneLine(whole)); count += 1) {
+      if (oneLine(whole) === text) return { line, count, marks };
+      if (line + count >= lines.length) break;
+      whole += ` ${lines[line + count]}`;
+    }
+  }
+  return undefined;
 }
 
 function oneLine(text: string): string {

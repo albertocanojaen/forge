@@ -76,8 +76,8 @@ export const recordSchema = z
     round: z.int().min(1).max(3),
     job: z.enum(["implement", "review"]),
     used: usedSchema.nullable(),
-    /** How it ended. A review is "ok" when it gave verdicts. */
-    status: z.enum(["ok", "no_changes", "limit_reached", "failed"]).nullable(),
+    /** How it ended. A review is "ok" when it gave verdicts. "asked" is no try to build the story. */
+    status: z.enum(["ok", "no_changes", "limit_reached", "failed", "asked"]).nullable(),
     /** `null` when nobody knows. A record of CI says 0 then, with `whole` as `false`. */
     usd: z.number().nonnegative().max(1_000_000).nullable(),
     /** `false` when it cost more than `usd`, or nobody knows. */

@@ -20,6 +20,9 @@ export const withoutCommands = (text: string): string =>
 /** An error whose message is written for people, without values that Forge did not choose. */
 export class ExplainedError extends Error {}
 
+/** The first line of a comment with questions of the agent. */
+export const ASKS = "**The agent has questions before it writes code.**";
+
 /** What people see on the issue. `reason` is `undefined` when the job could not say why. */
 export function failureComment(input: {
   job: string;
@@ -29,18 +32,23 @@ export function failureComment(input: {
   cost?: RunCost | undefined;
   /** What each agent of this run did. Only together with `cost`. */
   records?: RunRecord[];
+  /** `reason` has the questions of the agent about the story. */
+  asked?: boolean;
 }): string {
-  const { job, cancelled, runUrl, cost, records = [] } = input;
+  const { job, cancelled, runUrl, cost, records = [], asked = false } = input;
   const again = `remove the label \`${READY_LABEL}\` from this issue and add it again`;
   const reason = cancelled ? undefined : input.reason;
   const why = cancelled
     ? "The run was cancelled, or the job reached its time limit."
     : "The job stopped before it could say why, for example by an error or its time limit.";
-  return `**Forge stopped in the job \`${job}\`.**
+  const next = asked
+    ? `Correct these criteria on the page of the story in \`forge ui\`, which starts a new run. Or edit the text of this issue, and then ${again}. A run does not read comments.`
+    : `${reason ? "Solve this" : `Read the log of \`${job}\` in the run`}, then ${again}.`;
+  return `${asked ? ASKS : `**Forge stopped in the job \`${job}\`.**`}
 
 **Reason:**${reason ? `\n\n${codeBlock(reason)}` : ` ${why}`}
 
-**Next step:** ${reason ? "Solve this" : `Read the log of \`${job}\` in the run`}, then ${again}.
+**Next step:** ${next}
 ${cost ? `\n**Estimated cost:** ${costText(cost)}.\n` : ""}
 [Open the run](${runUrl})${cost ? `\n\n${writeRecords(records)}\n\n${writeCosts([cost])}` : ""}`;
 }
@@ -92,13 +100,17 @@ function cleanOutput(source: string, environment: NodeJS.ProcessEnv): string {
  * Untrusted text without stack traces, invisible characters and the values of `environment`, and
  * not too long. Empty when nothing is left.
  */
-export function cleanReason(source: string, environment: NodeJS.ProcessEnv = {}): string {
+export function cleanReason(
+  source: string,
+  environment: NodeJS.ProcessEnv = {},
+  most = 1_500,
+): string {
   const kept = hideValues(source, environment)
     .slice(0, 20_000)
     .split(/\n[ \t]*\n/)
     .filter((paragraph) => paragraph.trim() && !TRACE.test(paragraph))
     .join("\n\n");
-  const lines = kept.slice(0, 1_500).split("\n").slice(0, 40).join("\n").trimEnd();
+  const lines = kept.slice(0, most).split("\n").slice(0, 40).join("\n").trimEnd();
   return lines.length < kept.trimEnd().length ? `${lines}…` : lines;
 }
 

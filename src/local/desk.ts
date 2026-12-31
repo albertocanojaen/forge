@@ -259,7 +259,7 @@ export function createLocalDesk(options: DeskOptions) {
       cost: costText({ usd: budget.spent, whole: budget.whole }),
       limit: budget.limit,
       pull: entry.publication?.pull,
-      reason: reason && plain(reason).slice(0, 2_000),
+      reason: reason && plain(reason).slice(0, 8_000),
     };
   }
 

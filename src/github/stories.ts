@@ -3,6 +3,7 @@ import { mergeCosts, readCosts } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { READY_LABEL } from "../core/gate.js";
 import { kindOf } from "../core/kind.js";
+import { askedAbout } from "../core/questions.js";
 import { mergeRecords, readRecords } from "../core/run-record.js";
 import {
   type Story,
@@ -11,7 +12,7 @@ import {
   storyState,
   TRACKED_LABEL,
 } from "../core/stories.js";
-import { readFailure, readProof, readRunUrl } from "../report/read-comments.js";
+import { hasQuestions, readFailure, readProof, readRunUrl } from "../report/read-comments.js";
 import { type Api, TooManyError } from "./api.js";
 
 /** How many stories the page shows. */
@@ -258,6 +259,7 @@ export function storyOf(issue: Issue, issues: Issue[], own: Pull[], runs: Run[])
     ...(outside && { outside }),
     run: url ? { url } : undefined,
     reason: stopped && readFailure(stopped),
+    ...(stopped && hasQuestions(stopped) && { asks: askedAbout(readFailure(stopped) ?? "") }),
   };
 }
 

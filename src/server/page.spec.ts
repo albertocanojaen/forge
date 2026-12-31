@@ -68,6 +68,8 @@ let github: {
   body?: string;
   /** The check of pull request 12 failed. */
   failing?: boolean;
+  /** What the agent asks about story 2, which stopped. */
+  asks?: string;
   /** The new text of issue 3. */
   patched?: { title: string; body: string };
 };
@@ -110,7 +112,8 @@ const issue = (number: number, title: string, blocked = false) => ({
             body: failureComment({
               job: "implement",
               cancelled: false,
-              reason: "The agent reached its limit of 60 turns.",
+              reason: github.asks ?? "The agent reached its limit of 60 turns.",
+              asked: github.asks !== undefined,
               runUrl: `${web}/actions/runs/70/attempts/1`,
             }),
           },
@@ -760,6 +763,53 @@ test("AC2 says why a run stopped, and shows a title as text", async ({ page }) =
   await expect(page.getByRole("main").locator("img")).toHaveCount(0);
   // Also nothing that the content security policy stopped.
   expect(problems).toEqual([]);
+});
+
+test("AC4 AC5 of #400 shows the questions, corrects the criterion and starts again", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  github.running = false;
+  github.body =
+    "I want a cart.\n\n## Criteria\n\n- AC1: The cart is kept for a day.\n- AC2: It has a <b>total</b>.\n- AC3: The cart is empty on each visit.\n";
+  github.asks = "1. AC1, AC3: Is the cart kept?\n   a) Yes, for a day\n   b) No";
+  await page.clock.install();
+  await page.goto(`${url}`);
+  const row = storyRow(page, TITLE);
+  await expect(row).toContainText("Has questions: 1. AC1, AC3: Is the cart kept?");
+  await row.getByRole("link", { name: "Open Show" }).click();
+  await expect(page.locator("pre")).toContainText("a) Yes, for a day");
+
+  // Only the criteria of the question.
+  const third = page.getByLabel("Criterion AC3");
+  await expect(page.getByLabel("Criterion AC1")).toHaveValue("The cart is kept for a day.");
+  await expect(third).toHaveValue("The cart is empty on each visit.");
+  await expect(page.getByLabel("Criterion AC2")).toHaveCount(0);
+  const send = page.getByRole("button", { name: "Send and start a new run" });
+  await third.fill(" ");
+  await expect(send).toBeDisabled();
+  await third.fill("The cart is empty after a day.");
+  await expect(
+    page.getByText("The issue says now: The cart is empty on each visit."),
+  ).toBeVisible();
+
+  // Somebody else changed the issue in the meantime, and the page reads it again by itself.
+  github.body = github.body.replace("on each visit", "at midnight");
+  await page.clock.runFor(16_000);
+  await expect(page.getByText("The issue says now: The cart is empty at midnight.")).toBeVisible();
+  await send.click();
+  await expect(page.getByRole("alert")).toContainText("changed after you opened it");
+  expect(github.writes).toEqual([]);
+
+  await page.getByLabel("Anything else?").fill("A day has 24 hours.");
+  await send.click();
+  await expect(page.getByRole("status")).toContainText("A new run has started");
+  expect(github.writes).toEqual(["PATCH o/shop/issues/2", "POST o/shop/issues/2/labels"]);
+  expect(github.body).toContain(
+    "- AC2: It has a <b>total</b>.\n- AC3: The cart is empty after a day.\n",
+  );
+  expect(github.body).toContain("> A day has 24 hours.");
 });
 
 test("AC1 of #110 shows nothing that a browser extension puts next to the page", async ({

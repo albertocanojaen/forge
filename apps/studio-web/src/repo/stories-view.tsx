@@ -5,7 +5,7 @@ import { Spinner } from "../components/icon.js";
 import { Section } from "../components/parts.js";
 import { Signal } from "../components/sidebar.js";
 import { storyLink } from "../links.js";
-import { isWorking, needsYou, STATES } from "./state.js";
+import { isWorking, needsYou, wordOf } from "./state.js";
 
 export type Listed = Story & { repo: string };
 
@@ -81,7 +81,7 @@ function Row({ story, showRepo }: { story: Listed; showRepo: boolean }) {
           {state === "running" && <Spinner size={14} />}
           <span className="min-w-0 wrap-anywhere">
             {showRepo && `${repo}. `}
-            {STATES[state]}
+            {wordOf(story)}
             {why && `: ${why}`}
           </span>
         </p>

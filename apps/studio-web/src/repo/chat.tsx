@@ -15,15 +15,28 @@ export type Draft = {
   setText: (text: string) => void;
   field: RefObject<HTMLTextAreaElement | null>;
 };
+/** Other words for criteria, over the text of the issue that `digest` names. */
+type Edits = { digest?: string | undefined; texts: Record<string, string> };
 type Props = { repo: string; story: Story; draft: Draft; onStart: () => void };
 
 /** What a person tells the agent. A run cannot get a message, so the next one reads it. */
 export function Chat({ repo, story, draft: { text, setText, field }, onStart }: Props) {
   const path = `repos/${repo}/stories/${story.number}/messages`;
   const { data, error, reload } = useLoad<Found>(path, () => 15);
+  const [edits, setEdits] = useState<Edits>({ texts: {} });
   const [sent, setSent] = useState<{ busy?: boolean; problem?: string }>({});
   const works = isWorking(story);
   const wrote = text.trim() !== "";
+  const asked = works ? [] : (story.asks ?? []);
+  const fields = data?.criteria.filter(({ id }) => asked.includes(id)) ?? [];
+  const criteria = Object.fromEntries(
+    fields.flatMap(({ id, text }) => {
+      const next = edits.texts[id]?.trim();
+      return next === undefined || next === text ? [] : [[id, next]];
+    }),
+  );
+  const isEmpty = Object.values(criteria).includes("");
+  const corrected = Object.keys(criteria).length > 0;
   const cost = costOf([data?.limit]);
   const over = data ? text.trim().length - data.most : 0;
 
@@ -31,10 +44,14 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
     if (!data) return;
     setSent({ busy: true });
     try {
-      const body = { text, digest: data.digest, start: !works };
+      // The page reads the issue again and again, but the person corrected what was there at first.
+      const digest = (corrected && edits.digest) || data.digest;
+      const body = { text, criteria, digest, start: !works };
       const { error } = await call<{ error?: string }>(path, "POST", body);
       setText("");
-      const saved = wrote ? "Your message is in the story" : "";
+      setEdits({ texts: {} });
+      const saved =
+        wrote || corrected ? `Your ${corrected ? "answer" : "message"} is in the story` : "";
       if (error) {
         setSent({ problem: saved ? `${saved}, but no run started. ${error}` : error });
       } else {
@@ -44,13 +61,15 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
       }
     } catch (error) {
       setSent({ problem: messageOf(error) });
+      // Below each field is what the issue says now, so the next try is over that.
+      setEdits(({ texts }) => ({ texts }));
     }
     reload();
     onStart();
   }
 
   return (
-    <Section title="Messages to the agent">
+    <Section title={fields.length > 0 ? "Your answer" : "Messages to the agent"}>
       {error && <Problem text={error} retry={reload} />}
       {!data && !error && (
         <Loading shape="text" count={2}>
@@ -76,8 +95,30 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
               <p className="type-body whitespace-pre-line wrap-anywhere">{story.proof.answer}</p>
             </div>
           )}
+          {fields.map(({ id, text: now }) => (
+            <Field
+              key={id}
+              className="mb-5"
+              label={`Criterion ${id}`}
+              hint={id in criteria && `The issue says now: ${now}`}
+            >
+              <TextArea
+                rows={3}
+                className="font-sans text-[15px]"
+                spellCheck
+                value={edits.texts[id] ?? now}
+                onChange={({ target }) => {
+                  setEdits(({ digest = data.digest, texts }) => ({
+                    digest,
+                    texts: { ...texts, [id]: target.value },
+                  }));
+                  setSent({});
+                }}
+              />
+            </Field>
+          ))}
           <Field
-            label="What should change?"
+            label={fields.length > 0 ? "Anything else?" : "What should change?"}
             hint={
               works
                 ? "The agent cannot read messages while it works. Add yours to the story now, and start again when this run ends."
@@ -106,14 +147,19 @@ export function Chat({ repo, story, draft: { text, setText, field }, onStart }: 
             className="mt-4"
             variant={story.state === "review" ? "plain" : "main"}
             busy={sent.busy}
-            disabled={over > 0 || (!wrote && (works || data.messages.length === 0))}
+            disabled={
+              over > 0 ||
+              isEmpty ||
+              // Without an answer here, the person can have corrected the issue on GitHub.
+              (!wrote && !corrected && !story.asks && (works || data.messages.length === 0))
+            }
             onClick={send}
           >
             {sent.busy
               ? "Sending"
               : works
                 ? "Add to the story"
-                : wrote
+                : wrote || corrected
                   ? "Send and start a new run"
                   : "Start a new run"}
           </Button>

@@ -105,6 +105,10 @@ it("reads how a story went from its first round and its whole cost", () => {
       ...{ solved: true, usd: 1.5, criteria: 2, run: 5, merged: true },
     },
   ]);
+  // AC6 of #400: a run that only asked is no try, but its cost is a part of the story.
+  const asked = record({ run: 4, status: "asked", proven: null });
+  expect(triesOf([past([asked, record({})])])).toMatchObject([{ solved: true, usd: 1.5, run: 5 }]);
+  expect(triesOf([past([asked])])).toEqual([]);
   const second = record({ round: 2 });
   const unknown = [{ run: 5, attempt: 1, usd: 1, whole: false }];
   expect(

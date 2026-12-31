@@ -24,7 +24,7 @@ import { useMergeActions, useMerges } from "../pulls/merges.js";
 import { Chat, type Draft } from "./chat.js";
 import { useLocalRuns } from "./local-runs.js";
 import { ChangedFiles, Workflow } from "./session.js";
-import { isWorking, needsYou, STATES, useStories } from "./state.js";
+import { isWorking, needsYou, useStories, wordOf } from "./state.js";
 import { provenOf } from "./stories-view.js";
 
 /** One story: what it had to do, what proves it, and what the person can do now. */
@@ -56,7 +56,7 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
       </Page>
     );
   }
-  const { title, state, pull, run, reason, proof } = story;
+  const { title, state, pull, run, reason, proof, asks } = story;
   const working = isWorking(story);
   const steps = run && <Workflow repo={repo} run={run.url} active={working} />;
   return (
@@ -65,7 +65,7 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
         <p className="mb-1.5 flex flex-wrap items-center gap-2">
           {needsYou(story) && <Signal />}
           {state === "running" && <Spinner size={16} />}
-          <span className="font-semibold">{STATES[state]}</span>
+          <span className="font-semibold">{wordOf(story)}</span>
           <span className="text-quiet">
             Issue #{number}
             {pull && `, pull request #${pull.number}`}
@@ -83,7 +83,13 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
           </p>
         )}
         {reason && (
-          <Section title="Why it stopped">
+          <Section title={asks ? "What the agent asks" : "Why it stopped"}>
+            {asks && (
+              <p className="mb-3">
+                It wrote no code yet. Correct the criteria below, because the tests and the reviewer
+                only look at them.
+              </p>
+            )}
             <Plain>{reason}</Plain>
           </Section>
         )}
