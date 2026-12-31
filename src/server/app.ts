@@ -11,6 +11,7 @@ import type { Budget } from "../core/budget.js";
 import { ConfigError, EFFORTS, RUNTIMES, startSetupSchema } from "../core/config.js";
 import { grantSchema } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
+import { OPEN_KINDS } from "../core/follow-up.js";
 import { choiceSchema } from "../core/harness.js";
 import { KINDS } from "../core/kind.js";
 import { MAX_MESSAGE } from "../core/messages.js";
@@ -33,6 +34,7 @@ import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { explainCommands, explainFailure } from "../github/failed-checks.js";
 import { contentOf, readBranches, readFile, readTree } from "../github/files.js";
+import { createFollowUps, createIdea, draftFollowUps } from "../github/follow-up.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { readInsights } from "../github/insights.js";
 import { readKeys } from "../github/keys.js";
@@ -242,6 +244,20 @@ const startSchema = z.strictObject({
 const paySchema = z.strictObject({ confirmed: z.literal(true) });
 const sendSchema = z.strictObject({ patch: digest, normal: z.boolean().optional() });
 
+const followUpSchema = z.strictObject({
+  choices: z
+    .array(
+      z.strictObject({
+        id: z.string().regex(/^AC[1-9]\d*$/),
+        kind: z.enum(OPEN_KINDS),
+        after: z.int().positive().optional(),
+      }),
+    )
+    .min(1),
+  /** Without it, the page only shows the text. */
+  create: z.boolean(),
+});
+const ideaSchema = z.strictObject({ text: z.string().trim().min(1).max(5_000) });
 const messageSchema = z.strictObject({
   text: z.string().trim().max(MAX_MESSAGE, `Use at most ${MAX_MESSAGE} characters.`),
   /** Other words for some criteria, by their id. */
@@ -578,6 +594,25 @@ export function createApp({
     if (!start) return c.json({});
     const [result] = await starter.start([{ repo, number, digest, setup }], repos.groupOf);
     return c.json({ error: result?.error });
+  });
+
+  /** What a person decides about the criteria that no test proves. */
+  const storyPath = "/:token/api/repos/:owner/:name/stories/:number";
+  const storyIn = async (c: Context) => {
+    const number = idIn(c, "number");
+    const story = (await stories.read(repoOf(c))).find((one) => one.number === number);
+    if (story) return story;
+    throw new ExplainedError(`#${number} is not one of the newest stories. Do this on GitHub.`);
+  };
+  app.post(`${storyPath}/follow-ups`, async (c) => {
+    const { choices, create } = await bodyOf(c, followUpSchema);
+    const story = await storyIn(c);
+    if (!create) return c.json({ drafts: await draftFollowUps(api, repoOf(c), story, choices) });
+    return c.json({ made: await createFollowUps(api, repoOf(c), story, choices) });
+  });
+  app.post(`${storyPath}/ideas`, async (c) => {
+    const { text } = await bodyOf(c, ideaSchema);
+    return c.json(await createIdea(api, repoOf(c), await storyIn(c), text));
   });
 
   app.get("/:token/api/daemon", async (c) => {

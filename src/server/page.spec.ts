@@ -75,6 +75,10 @@ let github: {
   checks?: { command: string; status: "passed" | "failed" }[];
   /** Another proof for the pull requests of Forge. */
   proof?: string;
+  /** Pull request 12 is merged. */
+  merged?: boolean;
+  /** What a person wrote on pull request 12. */
+  comments?: string[];
   /** What the agent asks about story 2, which stopped. */
   asks?: string;
   /** The new text of issue 3. */
@@ -193,6 +197,13 @@ const answer: typeof fetch = async (address, init) => {
   }
   const path = String(address);
   const { method = "GET" } = init ?? {};
+  if (path.endsWith("/issues/12/comments")) {
+    github.comments = [...(github.comments ?? []), JSON.parse(String(init?.body)).body];
+    return Response.json({ id: 1 }, { status: 201 });
+  }
+  if (path.endsWith("/issues/8")) {
+    return Response.json({ state: "open", title: "Connect the database", body: "", labels: [] });
+  }
   if (/\/issues\/[12](\/|$)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
     if (method === "PATCH") github.body = JSON.parse(String(init?.body)).body;
@@ -391,10 +402,17 @@ const answer: typeof fetch = async (address, init) => {
   const pull = {
     number: 12,
     url: `${web}/pull/12`,
-    state: "OPEN",
+    state: github.merged ? "MERGED" : "OPEN",
     isCrossRepository: false,
     headRefOid: "abc",
-    comments: { nodes: [{ author: bot, body: github.proof ?? proofWith(github.checks) }] },
+    comments: {
+      nodes: [
+        { author: bot, body: github.proof ?? proofWith(github.checks) },
+        ...(github.comments ?? []).map((body) => ({
+          ...{ author: { login: "ann", __typename: "User" }, authorAssociation: "OWNER", body },
+        })),
+      ],
+    },
   };
   const repository = query.includes("issues(")
     ? { issues: { nodes: github.empty ? [] : issues } }
@@ -2611,6 +2629,70 @@ test("AC2 of #426 says on the story that its proof is for an earlier commit", as
   Object.assign(github, { running: false, proof: openProof("older") });
   await page.goto(`${url}#/w/o/shop/s/1`);
   await expect(page.getByRole("main")).toContainText("This proof is for an earlier commit.");
+});
+
+const OPEN_BODY = `## Acceptance criteria
+
+- AC1: Given a cart, when it is empty, then the page says so.
+- AC2: Given a sold painting, when a guest adds it, then the cart refuses it.
+- AC3: Given a cart, when a guest pays, then the order is saved.
+`;
+
+test("AC3 AC4 of #426 says what each open criterion is, and writes it to the agent", async ({
+  page,
+}) => {
+  withShop();
+  Object.assign(github, { running: false, proof: openProof("abc"), body: OPEN_BODY });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  await expect(page.getByLabel("What AC1 is")).toHaveCount(0);
+  await expect(page.getByLabel("What AC2 is")).toHaveValue("broken");
+  await expect(page.getByLabel("What AC3 is")).toHaveValue("untested");
+  await expect(page.getByRole("button", { name: "Make a story for later" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Write it to the agent" }).click();
+  await expect(page.getByLabel("What should change?")).toHaveValue(
+    /^Broken: AC2\. [\s\S]*\n\nNot tested: AC3\. Add only the test/,
+  );
+  expect(github.writes).toEqual([]);
+});
+
+test("AC5 AC6 of #426 makes stories for what is open after a merge, and says where it went", async ({
+  page,
+}) => {
+  withShop();
+  const proof = openProof("abc");
+  Object.assign(github, { running: false, merged: true, proof, body: OPEN_BODY });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const main = page.getByRole("main");
+  const make = page.getByRole("button", { name: "Make a story for later" });
+  await expect(page.getByRole("button", { name: "Write it to the agent" })).toHaveCount(0);
+  await page.getByLabel("What AC3 is").selectOption("Waits for another task");
+  await expect(make).toBeDisabled();
+  await page.getByLabel("The issue that AC3 waits for").fill("#8");
+  await make.click();
+  const drafts = page.getByRole("list", { name: "New stories" }).getByRole("listitem");
+  await expect(drafts).toHaveCount(2);
+  await expect(drafts.first()).toContainText("then the cart refuses it.");
+  await expect(drafts.last()).toContainText("## Blocked by - #8", { useInnerText: false });
+  expect(github.planned).toEqual([]);
+  await page.getByRole("button", { name: "Create 2 stories" }).click();
+  await expect(page.getByRole("status")).toContainText("Created #20, #21.");
+  await expect(main.getByRole("link", { name: "Moved to #20" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Moved to #21" })).toBeVisible();
+  await expect(main).toContainText("1 of 3 criteria have a test that proves them, and 2 moved");
+  await expect(main).not.toContainText("What is still open");
+  // No label, so no run.
+  expect(github.writes).toEqual([]);
+});
+
+test("AC7 of #426 keeps an idea as an issue without criteria", async ({ page }) => {
+  withShop();
+  github.running = false;
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  await page.getByLabel("What can be better?").fill("Show a bigger picture");
+  await page.getByRole("button", { name: "Save the idea" }).click();
+  await expect(page.getByRole("status")).toContainText("Created #20.");
+  await expect(page.getByLabel("What can be better?")).toHaveValue("");
+  expect(github.planned).toMatchObject([{ title: "Idea: Show a bigger picture" }]);
 });
 
 test("AC2 of #143 shows the restrictions before the project is created", async ({ page }) => {

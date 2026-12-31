@@ -26,6 +26,8 @@ To update, run `forge update`. Your repos keep working as they are. The question
 - **ForgeDev can choose by itself.** With `choice: automatic` under `forgedev`, it takes the setup of a story that starts without you, inside the limits of `forge.yml`, and the proof says why. It is off by default: nothing has shown yet that it saves money, and the settings of the repo say what is missing to know.
 - **Easier to find on npm.** The package has keywords, and its description names the agents that Forge runs.
 
+- **Say what is still open, and what happens with it.** On the page of a story, each criterion without proof is "Broken", "Not tested" or "Waits for another task". Send the first two to the agent with the right task, or make a story of them for later, also after the merge. What waits is blocked by the issue that you name. An idea for later becomes an issue that no run can start before you refine it.
+
 ### Corrected
 
 - **No merge with an open criterion by mistake.** When a criterion failed or has no test, the merge button names it and asks once more. And the story says it when its proof is for an earlier commit than the newest one.
