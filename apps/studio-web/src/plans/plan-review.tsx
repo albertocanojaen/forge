@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { Runner } from "../../../../src/core/runner.js";
 import type {
   PlanResult,
   PlanReview,
@@ -6,13 +7,16 @@ import type {
   ReviewedStory,
 } from "../../../../src/github/plan.js";
 import type { RefineReview } from "../../../../src/github/refine.js";
-import { call, messageOf, refresh } from "../api.js";
+import type { Settings } from "../../../../src/github/setup.js";
+import { call, messageOf, refresh, useLoad } from "../api.js";
 import { cn } from "../cn.js";
 import { Button } from "../components/button.js";
+import { Select } from "../components/form.js";
 import { Code, Done, Fold, LINK, Out, Plain, Problem } from "../components/parts.js";
 import { DiffView } from "../files/diff-view.js";
 import { repoLink, storyLink } from "../links.js";
 import { useStories } from "../repo/state.js";
+import { AGENTS } from "../settings/agent-fields.js";
 
 export const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`);
 
@@ -87,6 +91,7 @@ type StoriesProps = {
 export function Stories(props: StoriesProps) {
   const { repo, path, text, review, stories, onMade, onBuild } = props;
   const [keys, setKeys] = useState(stories.filter(({ issue }) => !issue).map(({ key }) => key));
+  const [runners, setRunners] = useState<Record<string, Runner>>({});
   const [made, setMade] = useState(0);
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -95,7 +100,9 @@ export function Stories(props: StoriesProps) {
     setBusy(true);
     setProblem(undefined);
     try {
-      const { created, error } = await call<PlanResult>(`${path}/create`, "POST", { text, keys });
+      const { created, error } = await call<PlanResult>(`${path}/create`, "POST", {
+        ...{ text, keys, runners },
+      });
       onMade(created);
       setKeys((old) => (error ? old.filter((key) => !created.some((one) => one.key === key)) : []));
       setMade((old) => old + created.length);
@@ -113,9 +120,14 @@ export function Stories(props: StoriesProps) {
   return (
     <>
       {brief && <p className="type-body mb-4 max-w-[780px] whitespace-pre-line">{brief}</p>}
+      {stories.some(({ issue }) => !issue) && (
+        <p className="mb-3 text-quiet">
+          Choose who runs each story. You can still change it when you start one.
+        </p>
+      )}
       <ul className="border-t border-ink">
         {stories.map((story) => (
-          <li key={story.key} className="flex items-start gap-3 border-b border-line">
+          <li key={story.key} className="flex items-start gap-3 border-b border-line py-1.5">
             <input
               type="checkbox"
               className="mt-3.5"
@@ -125,6 +137,17 @@ export function Stories(props: StoriesProps) {
               onChange={({ target }) => choose(story.key, target.checked)}
             />
             <PlannedStory story={story} />
+            {!story.issue && (
+              <WhoRuns
+                repo={repo}
+                title={story.title}
+                value={runners[story.key]}
+                onChange={(runner) => {
+                  const { [story.key]: _, ...others } = runners;
+                  setRunners(runner ? { ...others, [story.key]: runner } : others);
+                }}
+              />
+            )}
           </li>
         ))}
       </ul>
@@ -159,6 +182,43 @@ export function Stories(props: StoriesProps) {
         </div>
       )}
     </>
+  );
+}
+
+type WhoProps = {
+  repo: string;
+  title: string;
+  /** Nothing for the default agent. */
+  value: Runner | undefined;
+  onChange: (runner: Runner | undefined) => void;
+};
+
+/** A label on the issue says it, and the backlog selects it. A person can still change it there. */
+function WhoRuns({ repo, title, value, onChange }: WhoProps) {
+  const { data } = useLoad<Settings>(`repos/${repo}/settings`);
+  const names: [Runner | "", string][] = [
+    ["", "Default agent"],
+    ["forgedev", "ForgeDev chooses"],
+    ...(data?.values.other_agents ?? []).map(({ runtime }): [Runner, string] => [
+      runtime,
+      AGENTS[runtime].name,
+    ]),
+  ];
+  return (
+    <Select
+      className="w-44 flex-none"
+      aria-label={`Who runs ${title}`}
+      value={value ?? ""}
+      onChange={({ target }) =>
+        onChange(names.find(([id]) => id === target.value)?.[0] || undefined)
+      }
+    >
+      {names.map(([id, name]) => (
+        <option key={id} value={id}>
+          {name}
+        </option>
+      ))}
+    </Select>
   );
 }
 

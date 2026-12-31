@@ -61,6 +61,8 @@ let github: {
   /** The names on GitHub. Without them there is only "main". */
   branches?: string[];
   waiting?: string;
+  /** The labels of that story. */
+  labels?: string[];
   /** With this, one more story waits for issue 29. */
   blockers?: { open?: string[]; closed?: string[] };
   writes: string[];
@@ -234,9 +236,9 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (/\/repos\/o\/shop\/issues(\?|$)/.test(path)) {
     if (method === "GET") return Response.json(github.planned);
-    const { title, body } = JSON.parse(String(init?.body));
+    const { title, body, labels } = JSON.parse(String(init?.body));
     const number = 20 + github.planned.length;
-    const issue = { number, title, body, html_url: `${web}/issues/${number}` };
+    const issue = { number, title, body, labels, html_url: `${web}/issues/${number}` };
     github.planned.push(issue);
     return Response.json(issue, { status: 201 });
   }
@@ -373,7 +375,11 @@ const answer: typeof fetch = async (address, init) => {
     after.body = "## Acceptance criteria\n\n- AC1: x\n\n## Blocked by\n\n- #29\n";
     const nodes = [
       ...(github.blockers ? [after] : []),
-      { ...WAITING, body: github.waiting ?? WAITING.body },
+      {
+        ...WAITING,
+        body: github.waiting ?? WAITING.body,
+        labels: { nodes: (github.labels ?? []).map((name) => ({ name })) },
+      },
       { ...WAITING, number: 4, title: "Only an idea", body: "Later" },
     ];
     return Response.json({
@@ -1588,6 +1594,34 @@ test("AC1 AC6 of #437 starts exactly the agent that ForgeDev chose", async ({ pa
   await expect(page.getByRole("status")).toContainText("1 run started");
 });
 
+test("AC3 AC4 of #438 selects in the backlog who a person wanted for a story", async ({ page }) => {
+  withShop();
+  github.running = false;
+  const forge = (others: string) =>
+    fakeRepo({ ...FORGE_FILES, "forge.yml": `agent: { max_usd: 2 }\nother_agents: [${others}]\n` });
+  const open = async (label: string, others: string) => {
+    github.labels = ["feature", `agent:${label}`];
+    shop = forge(others);
+    await page.goto(`${url}#/w/o/shop/backlog`);
+    await page.reload();
+    await page.getByLabel("Choose Show the price").check();
+    await page.getByRole("button", { name: "Read and start" }).click();
+  };
+  await open("forgedev", "");
+  await expect(page.getByLabel(/^ForgeDev chooses: /)).toBeChecked();
+  await expect(page.getByText("This can cost up to about $1.00")).toBeVisible();
+
+  await open("copilot", "{ runtime: copilot, max_credits: 200 }");
+  await expect(page.getByLabel(/^GitHub Copilot: /)).toBeChecked();
+  const byDefault = page.getByLabel(/^Claude Code: .*The default/);
+  await byDefault.check();
+  await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
+
+  await open("copilot", "");
+  await expect(byDefault).toBeChecked();
+  await expect(page.getByRole("note")).toContainText("The issue asks for GitHub Copilot");
+});
+
 test("AC4 of #253 says that a story is a trial, and lets a person take the usual setup", async ({
   page,
 }) => {
@@ -1955,6 +1989,7 @@ test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", 
   page,
 }) => {
   withShop();
+  files["forge.yml"] = "agent: { max_usd: 5 }\nother_agents: [{ runtime: codex }]\n";
   await page.goto(`${url}#/w/o/shop/plans`);
   const text = page.getByLabel("Text of forge-plan.yaml");
   const check = page.getByRole("button", { name: "Check the plan" });
@@ -1974,9 +2009,19 @@ test("AC2 to AC5 of #113 check a plan and create only the chosen issues, once", 
   expect(github.planned).toEqual([]);
 
   await page.getByLabel("Create Save the cart").uncheck();
+  // AC1 AC2 of #438
+  const who = page.getByLabel("Who runs Show the cart");
+  await expect(who.getByRole("option")).toHaveText([
+    ...["Default agent", "ForgeDev chooses", "Codex"],
+  ]);
+  await who.selectOption("Codex");
+  await page.getByLabel("Who runs Show the total").selectOption("ForgeDev chooses");
   await page.getByRole("button", { name: "Create 2 issues in o/shop" }).click();
   await expect(page.getByRole("status")).toContainText("2 issues created.");
-  expect(github.planned).toMatchObject([{ title: "Show the cart" }, { title: "Show the total" }]);
+  expect(github.planned).toMatchObject([
+    { title: "Show the cart", labels: ["agent:codex"] },
+    { title: "Show the total", labels: ["agent:forgedev"] },
+  ]);
   await expect(page.getByLabel("Create Show the cart")).toBeDisabled();
 
   await page.reload();

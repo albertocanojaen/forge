@@ -277,3 +277,26 @@ it("AC3 of #217 starts nothing when a repo of the group cannot be read", async (
   const group = { name: "Shop", repos: ["o/r", "o/gone"], budget: 100 };
   await expect(next({}, group)).rejects.toThrow("o/gone");
 });
+
+it("AC5 of #438 leaves a story to a person when the limit for a day cannot hold its agent", async () => {
+  const asks = (name: string) => issue(5, { labels: [{ name: `agent:${name}` }] });
+  const others = (...all: string[]) => `${CLAUDE}review: true\nother_agents: [${all.join(", ")}]\n`;
+  const cases: [string, string, string | undefined][] = [
+    ["forgedev", CLAUDE, undefined],
+    ["claude-code", CLAUDE, undefined],
+    ["copilot", others("{ runtime: copilot, max_credits: 400 }"), undefined],
+    ["copilot", others("{ runtime: copilot, max_credits: 401 }"), "can cost more"],
+    ["codex", others("{ runtime: codex }"), "has no limit in dollars"],
+    ["copilot", CLAUDE, "is not in forge.yml"],
+  ];
+  for (const [name, config, why] of cases) {
+    Object.assign(github, { config, issues: [asks(name)] });
+    const found = await next({ max_per_day: 20 });
+    expect([name, found.next?.number]).toEqual([name, why ? undefined : 5]);
+    if (why) expect(found.why).toContain(`#5 waits for you: it asks for "${name}"`);
+    if (why) expect(found.why).toContain(why);
+  }
+  // It does not hold up the others.
+  github.issues = [asks("codex"), issue(6)];
+  expect((await next({ max_per_day: 20 })).next?.number).toBe(6);
+});

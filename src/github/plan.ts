@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ExplainedError } from "../core/failure.js";
 import { issueBody, keyIn, type Plan, type PlanStory } from "../core/plan.js";
+import { type Runner, runnerLabel } from "../core/runner.js";
 import type { Api } from "./api.js";
 import { approvedSpec, readSpec, type SpecState } from "./spec.js";
 
@@ -14,6 +15,8 @@ type Made = Map<string, MadeIssue & { repo: string }>;
 type Options = {
   /** The issue that the stories are made from. */
   partOf?: number;
+  /** Who runs a story, by its key. Without one, it is the default agent. */
+  runners?: Record<string, Runner> | undefined;
 };
 /** Where the issue of a story goes. */
 type RepoOf = (story: PlanStory) => string;
@@ -102,10 +105,12 @@ export async function createStories(
   for (const story of chosen) {
     try {
       const repo = repoOf(story);
+      const runner = options.runners?.[story.key];
       const body = issueBody(story, linksFrom(made, repo), { ...options, specUrl: spec?.url });
       const answer = await api.post(`repos/${repo}/issues`, issueSchema, {
         title: story.title,
         body,
+        ...(runner && { labels: [runnerLabel(runner)] }),
         ...(await milestoneOf(repo)),
       });
       const issue = { number: answer.number, url: answer.html_url };

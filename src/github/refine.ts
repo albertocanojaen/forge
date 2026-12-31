@@ -3,6 +3,7 @@ import { ExplainedError } from "../core/failure.js";
 import { lineDiff } from "../core/init.js";
 import { keepMessages, messagesIn } from "../core/messages.js";
 import { blockersIn, issueBody, keyIn, MAX_REFINED, type Plan } from "../core/plan.js";
+import type { Runner } from "../core/runner.js";
 import { WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import { createStories, type PlanResult, type PlanReview, reviewPlan } from "./plan.js";
@@ -64,9 +65,10 @@ export async function createRefined(
   plan: Plan,
   keys: string[],
   number: number,
+  runners?: Record<string, Runner>,
 ): Promise<PlanResult> {
   checked(plan, await readIssue(api, repo, number));
-  return createStories(api, repo, plan, keys, { partOf: number });
+  return createStories(api, repo, plan, keys, { partOf: number, runners });
 }
 
 /** Writes the one story over the old text, but only over the text that the person saw. */

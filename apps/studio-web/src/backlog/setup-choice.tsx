@@ -38,7 +38,10 @@ export type Start = {
   trial?: true;
   limit: RunLimit | undefined;
 };
-type Story = Partial<{ suggestions: BacklogIssue["suggestions"]; repoSetup: RepoSetup }> & {
+type Story = {
+  suggestions?: BacklogIssue["suggestions"];
+  runner?: BacklogIssue["runner"];
+  repoSetup?: RepoSetup;
   limit: RunLimit | undefined;
 };
 
@@ -51,11 +54,17 @@ const otherOf = ({ repoSetup }: Story, { from, runtime }: Pick) =>
   from === "other" ? repoSetup?.others.find(({ agent }) => agent.runtime === runtime) : undefined;
 
 /** Without an agent that `forge.yml` does not allow any more, so that the page shows what starts. */
-const knownPick = (story: Story, pick: Pick = {}): Pick => {
-  if (pick.from !== "other" || otherOf(story, pick)) return pick;
-  const { from: _, runtime: __, ...rest } = pick;
-  return rest;
-};
+function knownPick(story: Story, pick: Pick = {}): Pick {
+  const { from, runtime: _, ...rest } = pick;
+  if (from && (from !== "other" || otherOf(story, pick))) return pick;
+  // What the issue says counts until a person picks something here.
+  const { runner, repoSetup } = story;
+  if (!runner) return rest;
+  if (runner === "forgedev") return { ...rest, from: "forgedev" };
+  if (runner === repoSetup?.file.agent.runtime) return { ...rest, from: "file" };
+  const wanted: Pick = { ...rest, from: "other", runtime: runner };
+  return otherOf(story, wanted) ? wanted : rest;
+}
 
 /** What starts, and what it can cost. */
 export function startOf(story: Story, picked?: Pick): Start {
@@ -137,6 +146,11 @@ export function SetupChoice(props: {
   const isDefault = from !== "other" && from !== "forgedev";
   const mine = startOf(story, isDefault ? pick : { ...pick, from: "file" });
   const nameOf = (agent: ChosenSetup["agent"]) => `${AGENTS[agent.runtime].name}: ${say(agent)}`;
+  const { runner } = story;
+  const isGone =
+    runner !== undefined &&
+    runner !== "forgedev" &&
+    [file.agent, ...others.map(({ agent }) => agent)].every(({ runtime }) => runtime !== runner);
   // A sensitive story gets the same answer for each kind.
   const asks = suggestions.kind === "unknown" && suggestions.byKind.unknown?.level === "file" && (
     <Field
@@ -163,10 +177,16 @@ export function SetupChoice(props: {
     <div className="mt-4 grid gap-4">
       <fieldset className="grid gap-2">
         <legend className="mb-1.5 font-semibold">Who runs it</legend>
+        {isGone && (
+          <p role="note">
+            The issue asks for {AGENTS[runner].name}, which is not on in this repo any more. So the
+            default agent is chosen.
+          </p>
+        )}
         <Card
           title={nameOf((mine.setup ?? file).agent)}
           about={`The default. ${cost(mine.limit)}`}
-          {...agentRadio(isDefault, usual)}
+          {...agentRadio(isDefault, { ...usual, from: trial ? "trial" : "file" })}
         />
         {others.map(({ agent, limit }) => (
           <Card

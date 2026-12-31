@@ -3,13 +3,15 @@ import { type Autopilot, dayBefore, failedTwice, spentIn } from "../core/autopil
 import { CREDITS_PER_USD } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
 import { CAN_WRITE, READY_LABEL } from "../core/gate.js";
+import { runnerIn } from "../core/runner.js";
 import { TRACKED_LABEL } from "../core/stories.js";
 import { type Api, NoAccessError } from "./api.js";
 import { openBlockers } from "./blockers.js";
 import { readBudget, type SpentHere } from "./budget.js";
 import { readRunsAfter, withCosts } from "./paid-runs.js";
-import { digestOf, type Group, judge, readLimit } from "./starter.js";
+import { digestOf, type Group, judge, readRun } from "./starter.js";
 import { readStories } from "./stories.js";
+import { limitOf, whyNotAlone } from "./suggest.js";
 
 /** A story that a run can start on, with the text that was judged. */
 export type NextStory = { number: number; title: string; digest: string };
@@ -60,12 +62,13 @@ export async function decide(
     "Two runs failed one after the other. Look at them, correct the stories, and start it again.";
   if (stopped) return no(FAILED, { stopped });
 
-  const [limit, stories, runs, pulls] = await Promise.all([
-    readLimit(api, repo),
+  const [{ config }, stories, runs, pulls] = await Promise.all([
+    readRun(api, repo),
     readStories(api, repo),
     readRunsAfter(api, repo, Math.min(dayBefore(now), Date.parse(since))),
     api.get(`repos/${repo}/pulls?state=open&per_page=${PAGE}`, pullsSchema),
   ]);
+  const limit = limitOf(config);
   if ("steps" in limit || "tokens" in limit) {
     return no(
       `${"steps" in limit ? "OpenCode" : "Codex"} has no limit in dollars, so Forge cannot keep to your limit for a day. Start its stories by hand, or choose another agent in the Settings.`,
@@ -128,11 +131,16 @@ export async function decide(
     );
   }
 
+  const byHand: string[] = [];
   const ready = trusted.filter(({ number, title, body, labels }) => {
     const names = labels.map(({ name }) => name);
     if ([READY_LABEL, BLOCKED_LABEL, TRACKED_LABEL].some((one) => names.includes(one)))
       return false;
-    return !branches.includes(`forge/issue-${number}`) && !judge(title, body ?? "").problem;
+    if (branches.includes(`forge/issue-${number}`) || judge(title, body ?? "").problem)
+      return false;
+    const why = whyNotAlone(runnerIn(names), config);
+    if (why) byHand.push(`#${number} waits for you: ${why}.`);
+    return !why;
   });
   const open = await openBlockers(
     api,
@@ -147,7 +155,7 @@ export async function decide(
   return wait(
     ready.length > 0
       ? `Every story that is left in ${goal} waits for another one (${ready.length}).`
-      : `No story in ${goal} is ready to start.`,
+      : [`No story in ${goal} is ready to start.`, ...byHand.slice(0, 3)].join(" "),
   );
 }
 
