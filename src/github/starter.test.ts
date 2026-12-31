@@ -21,9 +21,11 @@ function setUp(
     here = 0,
     staging = undefined as string | undefined,
     past = [] as object[],
+    secrets = undefined as string[] | undefined,
   } = {},
 ) {
-  const repo = fakeRepo(files);
+  const names = secrets?.map((name) => ({ name }));
+  const repo = fakeRepo(files, { "actions/secrets": names ? { secrets: names } : 403 });
   const calls: string[] = [];
   const comments: string[] = [];
   const reads: string[] = [];
@@ -477,4 +479,50 @@ it("AC5 of #252 writes the setup of forge.yml down when a person takes it, so th
   // Without a person, the gate chooses, and needs no comment for it.
   await starter.start([{ ...second, alone: true }], () => group);
   expect(comments).toHaveLength(1);
+});
+
+it("AC5 AC6 of #437 starts what ForgeDev chose, and only an agent whose key is there", async () => {
+  const files = {
+    ...TAKES,
+    "forge.yml": "agent: { runtime: codex }\nother_agents: [{ max_usd: 3 }]\n",
+  };
+  // The default agent has a finished story, and the other one has none.
+  const past = Array.from({ length: 1 }, (_, i) => {
+    const record: RunRecord = {
+      ...{ run: i + 1, attempt: 1, round: 1, job: "implement", status: "ok", ms: null },
+      used: { runtime: "codex", model: "gpt-6-luna", effort: null, tokens: null },
+      // As CI writes it when nobody knows the cost, which is so for Codex.
+      ...{ usd: 0, whole: false, proven: 1, criteria: 1 },
+    };
+    const costs = [{ run: i + 1, attempt: 1, usd: 0, whole: false }];
+    const body = `x\n\n${writeRecords([record])}\n\n${writeCosts(costs)}`;
+    const author = { __typename: "Bot", login: "github-actions" };
+    return {
+      ...{ number: 100 + i, title: `Old ${i}`, url: `https://github.com/o/r/issues/${100 + i}` },
+      ...{ state: "CLOSED", createdAt: "2026-01-01T00:00:00Z" },
+      labels: { nodes: [{ name: "forge:ready" }, { name: "feature" }] },
+      comments: { totalCount: 1, nodes: [{ author, body }] },
+      timelineItems: { nodes: [] },
+    };
+  });
+  for (const [secrets, runtime] of [
+    [undefined, "codex"],
+    [["OPENAI_API_KEY"], "codex"],
+    [["ANTHROPIC_API_KEY"], "claude-code"],
+  ] as const) {
+    const input = { files, past, ...(secrets && { secrets: [...secrets] }) };
+    const issues = { 1: small() };
+    const { starter, group, start, comments } = setUp(issues, input);
+    const [one] = (await start(1)).requests;
+    const [repo] = (await starter.backlog(group)).repos;
+    const setup = repo?.issues[0]?.suggestions?.byKind.feature?.setup;
+    if (!one || !setup) throw new Error("There is no suggestion.");
+    expect(setup.agent.runtime).toBe(runtime);
+    expect(await starter.start([{ ...one, setup }], () => group)).toEqual([
+      { repo: "o/r", number: 1 },
+    ]);
+    if (runtime === "codex") continue;
+    expect(comments[0]).toContain("ForgeDev suggested it, and a person accepted it.");
+    expect(comments[0]).toContain('"by":"forgedev"');
+  }
 });

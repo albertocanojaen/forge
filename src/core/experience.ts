@@ -70,10 +70,16 @@ export type Comparison =
       better: boolean;
       /** The most criteria of a story that the cheaper one solved. */
       size: number;
+      /** What a story of the first one cost. */
+      usd: number;
       numbers: string;
     };
 
-export function compare(cheapTries: Try[], currentTries: Try[]): Comparison {
+export function compare(
+  cheapTries: Try[],
+  currentTries: Try[],
+  [first, second] = ["the cheaper setup", "the one of forge.yml"],
+): Comparison {
   const [cheap, current] = [sum(cheapTries), sum(currentTries)];
   if (cheap.count < ENOUGH_TO_LEARN || current.count < ENOUGH_TO_LEARN) {
     return { enough: false, cheap: cheap.count, current: current.count };
@@ -85,7 +91,8 @@ export function compare(cheapTries: Try[], currentTries: Try[]): Comparison {
     better:
       cheap.solved / cheap.count >= current.solved / current.count && cheap.mean < current.mean,
     size: cheap.size,
-    numbers: `the cheaper setup solved ${say(cheap)}, and the one of forge.yml ${say(current)}`,
+    usd: cheap.mean,
+    numbers: `${first} solved ${say(cheap)}, and ${second} ${say(current)}`,
   };
 }
 

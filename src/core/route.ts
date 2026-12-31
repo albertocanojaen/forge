@@ -130,6 +130,12 @@ export const isSafe = (story: RoutedStory, settings: Settings): boolean =>
   !HARD[story.kind] &&
   !whyCareful(story, settings);
 
+/** "careful" also when nothing says the kind. Only a small story is a good one to learn from. */
+export function sizeOf(story: RoutedStory, settings: Settings): "careful" | "small" | "large" {
+  if (story.kind === "unknown" || whyCareful(story, settings)) return "careful";
+  return judgeSize(story).small ? "small" : "large";
+}
+
 /** The cheapest setup for a safe story, while too few stories of its kind had it. */
 export function tryCheaper(
   story: RoutedStory,

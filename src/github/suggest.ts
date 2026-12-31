@@ -1,4 +1,6 @@
 import { AGENT_GUIDE, type AgentGuide, MODELS_CHECKED } from "../core/agent-guide.js";
+import { AGENT_SECRETS } from "../core/agent-run.js";
+import { chooseAgent } from "../core/choose-agent.js";
 import type { Config, Runtime, StartSetup } from "../core/config.js";
 import { type Try, triesOf } from "../core/experience.js";
 import type { PastStory } from "../core/history.js";
@@ -8,7 +10,7 @@ import { withSetupOf } from "../core/start-setup.js";
 import { type TrialInput, trialOf } from "../core/trial.js";
 import type { WorkItem } from "../core/work-item.js";
 import type { Api } from "./api.js";
-import type { ForgeSource } from "./checks.js";
+import { type ForgeSource, readSecretNames } from "./checks.js";
 import { readHistory } from "./history.js";
 import { readText } from "./repo-files.js";
 
@@ -23,6 +25,14 @@ export type Suggestion = Choice & {
 };
 /** For the kind of a story. When nothing says the kind, there is one for each, and a person picks. */
 export type Suggestions = { kind: Kind; byKind: Partial<Record<Kind, Suggestion>> };
+
+/** The other agents whose key is on GitHub. Without an answer there are none. */
+export async function readyAgents(api: Api, repo: string, config: Config): Promise<Runtime[]> {
+  const { other_agents: others = [] } = config;
+  if (others.length === 0) return [];
+  const names = await readSecretNames(api, repo).catch((): string[] => []);
+  return others.flatMap(({ runtime }) => (names.includes(AGENT_SECRETS[runtime]) ? [runtime] : []));
+}
 
 /** What a person can choose from in a repo. */
 export type RepoSetup = {
@@ -54,6 +64,8 @@ export function suggest(
   tries: Try[],
   /** Without it, no story is a trial. */
   now?: Pick<TrialInput, "past" | "budget">,
+  /** The other agents that ForgeDev may take. */
+  ready: Runtime[] = [],
 ): Suggestions {
   const withLimit = (choice: Choice) => ({
     ...choice,
@@ -61,8 +73,9 @@ export function suggest(
   });
   const one = (each: Kind): Suggestion => {
     const routed = { ...story, kind: each };
-    const choice = chooseSetup(routed, config, tries);
-    const trial = now && trialOf({ ...now, story: routed, config, tries, usual: choice.setup });
+    const choice = chooseAgent(routed, config, tries, ready);
+    const usual = chooseSetup(routed, config, tries).setup;
+    const trial = now && trialOf({ ...now, story: routed, config, tries, usual });
     return { ...withLimit(choice), ...(trial && { trial: withLimit(trial) }) };
   };
   const kinds: Kind[] = kind === "unknown" ? [kind, ...KINDS] : [kind];
