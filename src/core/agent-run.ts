@@ -99,6 +99,12 @@ ${
     : `- After the tests, Forge runs these commands of the project too, and each must go well with your changes and your tests: ${asData(app.checks)}
 `
 }${
+  // Only where a job after the agent does it.
+  packages && app.format
+    ? `- After you, Forge formats the files that you changed with ${asData(app.format)}. So do not spend time on spaces, line breaks or the order of imports.
+`
+    : ""
+}${
   restrictions.length === 0
     ? ""
     : `- These restrictions of the project always hold. Forge throws your work away when it breaks one. If a criterion cannot be met without that, leave it out and say so in your answer:

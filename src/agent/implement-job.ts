@@ -127,6 +127,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   let run: Omit<AgentRun, "durationMs">;
   let patch: Buffer | undefined;
   let started = false;
+  let formats = false;
   try {
     const snapshot = takeSnapshot(checkout, join(temp, "base.git"), workItem.baseSha);
     if (snapshot.diff().length > 0) {
@@ -150,6 +151,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     mkdirSync(home);
 
     started = true;
+    formats = packages !== false && config.app.format !== undefined;
     run = readAgentExit(
       await runAgent({
         checkout,
@@ -206,7 +208,8 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   if (result.status === "ok" && patch) {
     writeFileSync(patchFile, patch);
     const headers = patch.toString("latin1").matchAll(/^diff --git a\/.+ b\/(.+)$/gm);
-    if ([...headers].some(([, path = ""]) => isPackageFile(path))) {
+    // The job `packages` runs only when this file is there.
+    if (formats || [...headers].some(([, path = ""]) => isPackageFile(path))) {
       writeFileSync(packagesFile, '{ "changed": true }\n');
     }
   }

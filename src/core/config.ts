@@ -131,6 +131,8 @@ const fileSchema = z.strictObject({
       test: text.default("pnpm test"),
       /** Commands that must go well too, such as a build. They run after the tests. */
       checks: z.array(text.max(MAX_CHECK_COMMAND)).max(MAX_CHECKS).default([]),
+      /** Formats the files that the agent changed, so that no model is paid for that. */
+      format: text.max(MAX_CHECK_COMMAND).optional(),
       junit: z.union([junitPath, z.array(junitPath).min(1)]).default("reports/junit.xml"),
       screenshots: text.default("evidence/"),
     })

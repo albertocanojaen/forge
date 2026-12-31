@@ -174,3 +174,24 @@ it("AC1 AC2 of #289 names the lint, type check and build that the repo has", () 
   expect(none.file("forge.yml")).not.toContain("checks");
   expect(none.text).not.toContain("Try these once");
 });
+
+it("AC4 of #424 takes the formatter of the project, and names the line for an old forge.yml", () => {
+  const scripts = { format: "biome check --write" };
+  const fresh = plan({ ...vitest, scripts }, ["pnpm-lock.yaml"]);
+  expect(fresh.app.format).toBe("pnpm run format");
+  expect(fresh.text).not.toContain("Add this line");
+  const looks = plan({ ...vitest, scripts: { format: "prettier --check ." } }, ["pnpm-lock.yaml"]);
+  expect(looks.app.format).toBeUndefined();
+
+  const old = (config: string) =>
+    planInit({
+      facts: {
+        packageJson: JSON.stringify({ ...vitest, scripts }),
+        rootFiles: ["pnpm-lock.yaml"],
+        config,
+      },
+      ...{ commit, story: "story" },
+    }).todo.join("\n");
+  expect(old("app: { test: pnpm test }\n")).toContain('"format: pnpm run format"');
+  expect(old("app: { format: pnpm run format }\n")).not.toContain("Add this line");
+});

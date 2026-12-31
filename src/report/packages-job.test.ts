@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { packagesJob } from "./packages-job.js";
 
 let root: string;
@@ -47,6 +47,11 @@ async function update(script: string, environment = {}) {
   );
   writeFileSync(at("work/changes.patch"), git("diff"));
   git("checkout", "--quiet", ".");
+  return run(script, environment);
+}
+
+/** Runs the job on the patch in "work", with `script` as pnpm. */
+async function run(script: string, environment = {}) {
   writeFileSync(at("bin/pnpm"), `#!/bin/bash\n${script}\n`);
   chmodSync(at("bin/pnpm"), 0o755);
   const asked: string[] = [];
@@ -88,6 +93,63 @@ it("AC4 of #361 leaves the patch of the agent as it is when the lockfile cannot 
   const { code, patch, log } = await update("exit 1");
   expect({ code, patch }).toEqual({ code: 0, patch: undefined });
   expect(log).toContain("The lockfile was not updated");
+});
+
+describe("app.format", () => {
+  const PNPM = `case "$1 $2" in
+  "install --frozen-lockfile") echo installed > installed ;;
+  "run format") [ -f installed ] || exit 1
+    for f in src/*.ts; do echo sorted > "$f"; done
+    rm src/link.ts; ln -s /etc/hostname src/link.ts ;;
+  *) exit 1 ;;
+esac`;
+  /** The agent changes one file, and adds two. The formatter changes every file. */
+  const format = async (script = PNPM, config = "app: { format: pnpm run format }\n") => {
+    mkdirSync(at("checkout/src"));
+    writeFileSync(at("checkout/forge.yml"), config);
+    for (const name of ["a", "other"]) writeFileSync(at(`checkout/src/${name}.ts`), "old\n");
+    git("add", "--all");
+    git("commit", "--quiet", "--message", "code");
+    const item = JSON.parse(readFileSync(at("work-item.json"), "utf8"));
+    const baseSha = git("rev-parse", "HEAD").trim();
+    writeFileSync(at("work-item.json"), JSON.stringify({ ...item, baseSha }));
+    for (const name of ["a", "new", "link"]) {
+      writeFileSync(at(`checkout/src/${name}.ts`), "mixed\n");
+    }
+    git("add", "--all", "--intent-to-add");
+    writeFileSync(at("work/changes.patch"), git("diff"));
+    git("reset", "--quiet", "--hard");
+    git("clean", "--quiet", "--force");
+    return run(script);
+  };
+
+  it("AC1 of #424 formats only the files that the agent changed, and follows no link", async () => {
+    const { code, patch = "", log } = await format();
+    expect(code).toBe(0);
+    expect(log).toContain("have the format of the project");
+    expect(patch.match(/^diff --git a\/(\S+)/gm)).toEqual(
+      ["a", "link", "new"].map((name) => `diff --git a/src/${name}.ts`),
+    );
+    expect(patch.match(/^\+(sorted|mixed)$/gm)).toEqual(["+sorted", "+mixed", "+sorted"]);
+    expect(patch).not.toContain("120000");
+  });
+
+  it("AC1 of #424 takes what the formatter wrote, also when it ends with an error", async () => {
+    const { patch, log } = await format(`${PNPM}\n[ "$1" = install ]`);
+    expect(patch?.match(/^\+(sorted|mixed)$/gm)).toEqual(["+sorted", "+mixed", "+sorted"]);
+    expect(log).toContain("not everything is right yet");
+  });
+
+  it("AC2 of #424 leaves the work of the agent as it was when the install fails", async () => {
+    const { code, patch, log } = await format("exit 3");
+    expect({ code, patch }).toEqual({ code: 0, patch: undefined });
+    expect(log).toContain('The files were not formatted: "pnpm install --frozen-lockfile"');
+  });
+
+  it("AC5 of #424 runs nothing without a command", async () => {
+    const { code, patch } = await format(PNPM, "version: 1\n");
+    expect({ code, patch }).toEqual({ code: 0, patch: undefined });
+  });
 });
 
 it.each(["ANTHROPIC_API_KEY", "GITHUB_TOKEN"])("AC2 of #361 stops when %s is set", async (name) => {

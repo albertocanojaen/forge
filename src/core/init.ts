@@ -150,6 +150,11 @@ export function planInit(options: {
       ? `${manager.name} run ${name}`
       : [];
   });
+  // One that only looks changes nothing.
+  const format =
+    project.scripts.format?.trim() && !/ (--check|-c|--watch|-w)(?!\S)/.test(project.scripts.format)
+      ? `${manager.name} run format`
+      : undefined;
   const config = {
     version: 1,
     ...(baseBranch && { base_branch: baseBranch }),
@@ -157,6 +162,7 @@ export function planInit(options: {
       install: manager.install + tests.install,
       test: tests.command,
       ...(checks.length > 0 && { checks }),
+      ...(format && { format }),
       junit: tests.junit ?? JUNIT,
     },
   };
@@ -195,6 +201,11 @@ export function planInit(options: {
       ...(checks.length > 0 && !hasCommands
         ? [
             `Try these once: ${checks.join(", ")}. Forge runs them after the tests of each story. Remove those from app.checks in forge.yml that fail now or need a secret, or the agent is paid to solve that.`,
+          ]
+        : []),
+      ...(format && hasCommands && !parseConfig(settings).app.format
+        ? [
+            `Add this line under "app" in forge.yml, so that Forge formats what the agent changed and no model is paid for that: "format: ${format}". Do it in the same pull request as the workflow, because an older Forge stops at this line.`,
           ]
         : []),
       ...STEPS,
