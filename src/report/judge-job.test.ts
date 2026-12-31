@@ -72,3 +72,20 @@ it("AC1 AC2 of #232 passes the message on, and cleans it again because the file 
   });
   expect(judge().output).toBe("again=false\n");
 });
+
+it("AC1 AC3 of #415 starts a round with Copilot only when it has the credits that it needs", () => {
+  const spent = (costUsd: number) => {
+    const used = { runtime: "copilot", model: "auto", effort: null, tokens: null };
+    save("work", "run.json", { status: "ok", summary: "x", costUsd, durationMs: 1, used });
+  };
+  spent(0.7);
+  expect(judge({ FORGE_BUDGET: "1" }).round.left).toBeCloseTo(0.3);
+  spent(0.71);
+  expect(judge({ FORGE_BUDGET: "1" }).output).toBe("again=false\n");
+  // The review can have two tries, and each one needs as much as the agent.
+  save("review", "review.json", { result: { problem: "bad_answer" }, costUsd: 0.1 });
+  spent(0.7);
+  expect(judge({ FORGE_BUDGET: "2", FORGE_REVIEW: "success" }).round.left).toBeCloseTo(1.2);
+  spent(0.71);
+  expect(judge({ FORGE_BUDGET: "2", FORGE_REVIEW: "success" }).output).toBe("again=false\n");
+});

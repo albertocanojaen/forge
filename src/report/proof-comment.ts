@@ -75,6 +75,10 @@ export type Proof = (InCi | OnThisComputer) & {
     /** What the last round did not solve. Untrusted text. */
     open: string[];
   };
+  /** What ForgeDev decided by itself, and why. */
+  decision?: string | undefined;
+  /** The model and effort of the first round, when it was a trial of a cheaper setup. */
+  trial?: { model: string; effort?: string | undefined } | undefined;
   /** When a round with the stronger setup did not start, because too little money was left. */
   short?: boolean;
 };
@@ -89,6 +93,9 @@ const LIMITS: Limit[] = [
   { names: 1, characters: 80, rows: 300, records: MAX_RECORDS },
   { names: 0, characters: 20, rows: 250, records: 10 },
 ];
+
+/** Before the list of the commands of `app.checks`. `readProof` finds them by it. */
+export const OPEN_CHECKS = "**Checks that did not go well.**";
 
 const STATUS = { proven: "✅ proven", failed: "❌ failed", no_proof: "⚠️ no proof" };
 
@@ -142,6 +149,9 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutScreenshots(proof, limit),
     aboutReview(proof.review),
     (proof.local || !proof.verifyOnly) && aboutRun(proof.run),
+    proof.decision &&
+      `**Setup without a person:** ${proof.decision} \`forgedev.choice\` in \`forge.yml\` allows it.`,
+    proof.trial && aboutTrial(proof.trial),
     aboutRounds(proof.rounds, limit),
     proof.short &&
       "**No stronger round:** something is still open, but less money was left than this round cost, so the stronger setup in `later_rounds` did not start. A person has to look now. To give it more, raise `agent.max_usd` in `forge.yml` or make the story smaller, and run again.",
@@ -258,7 +268,7 @@ function aboutChecks(proof: Proof, limit: Limit): string | undefined {
     return `<li>${plain(command, limit.characters)}: ${what}</li>`;
   });
   return [
-    `**Checks that did not go well.** The criteria above are only about the tests, so solve this before you merge. ${logOf(proof).replace("the", "The")} says more.`,
+    `${OPEN_CHECKS} The criteria above are only about the tests, so solve this before you merge. ${logOf(proof).replace("the", "The")} says more.`,
     ["<ul>", ...items, "</ul>"].join("\n"),
   ].join("\n\n");
 }
@@ -321,6 +331,9 @@ function aboutReview(review: Proof["review"]): string | undefined {
       : "A second agent read the changes, the tests and the screenshots, and not what the first one said. It can be wrong too.";
   return `**Review:** ${about} **Estimated cost:** ${costText(costOf(review))}.`;
 }
+
+const aboutTrial = ({ model, effort }: NonNullable<Proof["trial"]>) =>
+  `**This was a trial.** The first round had a cheaper setup than usual, ${plain(model, 100)}${effort ? ` with ${effort} effort` : ""}, so that ForgeDev learns when it is good enough. Later rounds have the usual one. \`forgedev.trials\` in \`forge.yml\` allows it.`;
 
 function aboutRounds(rounds: Proof["rounds"], limit: Limit): string | undefined {
   if (!rounds) return undefined;

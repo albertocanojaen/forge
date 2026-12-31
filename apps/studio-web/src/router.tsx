@@ -7,6 +7,7 @@ import {
   Outlet,
   useLocation,
   useParams,
+  useSearch,
 } from "@tanstack/react-router";
 import type { ComponentProps } from "react";
 import { AppSidebar } from "./app-sidebar.js";
@@ -18,6 +19,7 @@ import { Loading, Page, PageHeader } from "./components/parts.js";
 import { Shell } from "./components/shell.js";
 import { ConfigTabs } from "./config/config-tabs.js";
 import { KeysPage } from "./config/keys-page.js";
+import { LocalPage } from "./config/local-page.js";
 import { RemovePage } from "./config/remove-page.js";
 import { FilePage } from "./files/file-page.js";
 import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
@@ -37,6 +39,7 @@ import { TemplatePage } from "./new/template-page.js";
 import { TemplatesPage } from "./new/templates-page.js";
 import { PlansPage } from "./plans/plans-page.js";
 import { PullsPage } from "./pulls/pulls-page.js";
+import { LocalRunPage } from "./repo/local-run-page.js";
 import { StoriesPage } from "./repo/stories-page.js";
 import { StoryPage } from "./repo/story-page.js";
 import { SettingsPage } from "./settings/settings-page.js";
@@ -45,12 +48,14 @@ const root = createRootRoute({
   component: function Root() {
     const path = useLocation({ select: ({ pathname }) => pathname });
     const { owner, name, _splat: file } = useParams({ strict: false });
+    const branch = useBranch();
     const { data } = useRepos();
     const groups = useGroups().data;
     // Every repo belongs to a workspace, so nothing else comes before that.
     const isFirst = groups && (groups.workspaces.length === 0 || groups.free.length > 0);
     const repo = owner && name ? `${owner}/${name}` : undefined;
-    const files = repo && has(data?.repos ?? [], repo) ? { repo, current: file } : undefined;
+    const files =
+      repo && has(data?.repos ?? [], repo) ? { repo, current: file, branch } : undefined;
     return (
       <Shell
         sidebar={<AppSidebar path={path} repo={repo} />}
@@ -86,6 +91,12 @@ const repoRoute = createRoute({
     );
   },
 });
+
+/** Of the open file. The address is from outside, so it can have anything there. */
+function useBranch(): string | undefined {
+  const { branch }: { branch?: unknown } = useSearch({ strict: false });
+  return typeof branch === "string" && branch ? branch : undefined;
+}
 
 function useRepo() {
   const { owner, name } = useParams({ from: "/w/$owner/$name" });
@@ -231,16 +242,23 @@ const routeTree = root.addChildren([
     partScreen("s/$part", ({ repo, part }) => (
       <StoryPage key={part} repo={repo} number={Number(part)} />
     )),
+    partScreen("here/$part", ({ repo, part }) => (
+      <LocalRunPage key={part} repo={repo} run={Number(part)} />
+    )),
     screen("backlog", BacklogPage),
     screen("pulls", PullsPage),
     screen("insights", InsightsPage),
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
-    partScreen("files/$", ({ repo, part }) => <FilePage key={part} repo={repo} path={part} />),
+    partScreen("files/$", function File({ repo, part }) {
+      const branch = useBranch();
+      return <FilePage key={`${branch} ${part}`} repo={repo} path={part} branch={branch} />;
+    }),
     configScreen("config", HealthPage),
     configScreen("config/agent", SettingsPage),
     configScreen("config/harness", HarnessPage),
     configScreen("config/keys", KeysPage),
+    configScreen("config/local", LocalPage),
     configScreen("config/remove", RemovePage),
   ]),
 ]);

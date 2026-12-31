@@ -130,6 +130,43 @@ it("AC2 opens a PR with the new settings, and shows the change in it", async () 
   expect(writes[3]?.body.body).toContain("````diff\n-  max_usd: 2\n+  max_usd: 4\n");
 });
 
+it("AC6 of #252 turns the choice on with a PR, and only for a Forge that knows the line", async () => {
+  const uses = `    uses: x/forge/.github/workflows/forge.yml@${own.commit}\n`;
+  const files = { [INIT_PATHS.config]: "agent: { max_usd: 2 }\n", [INIT_PATHS.workflow]: uses };
+  const forgedev = { choice: "automatic", trials: false } as const;
+  const old = repo(files);
+  const { base, values } = await readSettings(old.api, "o/r");
+  expect(values.forgedev).toEqual({ choice: "me", trials: false });
+  await expect(
+    openSettings(old.api, "o/r", { base, values: { ...values, forgedev } }),
+  ).rejects.toThrow("does not know these settings");
+  expect(old.writes).toEqual([]);
+
+  const { api, writes } = repo({ ...files, "src/core/trial.ts": "" });
+  await openSettings(api, "o/r", { base, values: { ...values, forgedev } });
+  const [file] = (writes[0]?.body.tree ?? []) as { content: string }[];
+  expect(parseConfig(file?.content).forgedev).toEqual(forgedev);
+  expect(file?.content).not.toContain("trials");
+});
+
+it("AC2 AC6 of #404 adds other agents with a PR, and only for a Forge that knows them", async () => {
+  const uses = `    uses: x/forge/.github/workflows/forge.yml@${own.commit}\n`;
+  const files = { [INIT_PATHS.config]: "agent: { max_usd: 2 }\n", [INIT_PATHS.workflow]: uses };
+  const other_agents = [parseConfig("agent: { runtime: codex }").agent];
+  const old = repo(files);
+  const { base, values } = await readSettings(old.api, "o/r");
+  expect(values.other_agents).toEqual([]);
+  await expect(
+    openSettings(old.api, "o/r", { base, values: { ...values, other_agents } }),
+  ).rejects.toThrow("does not know other agents, so every run would stop. Update the commit");
+  expect(old.writes).toEqual([]);
+
+  const { api, writes } = repo({ ...files, "src/core/other-agents.ts": "" });
+  await openSettings(api, "o/r", { base, values: { ...values, other_agents } });
+  const [file] = (writes[0]?.body.tree ?? []) as { content: string }[];
+  expect(parseConfig(file?.content).other_agents).toEqual(other_agents);
+});
+
 const staging = "5".repeat(40);
 const inStaging = (text: string) => ({
   "git/ref/heads/staging": { object: { sha: staging } },

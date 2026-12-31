@@ -25,6 +25,8 @@ export type AutopilotRun = {
   attempts: number;
   ended: boolean;
   good: boolean;
+  /** The agent wrote no code, because it has questions about the story. */
+  asked?: boolean;
   /** Of the attempts that said it, in dollars. */
   costs: RunCost[];
 };
@@ -45,10 +47,16 @@ export function spentIn(runs: AutopilotRun[], limit: number, now: number): numbe
     .reduce((sum, cost) => sum + (cost?.whole ? cost.usd : Math.max(limit, cost?.usd ?? 0)), 0);
 }
 
-/** If two runs one after the other failed since a person started it. */
+/**
+ * If two runs one after the other failed since a person started it. One with questions says nothing
+ * about that, because its story waits and the next one can be clear.
+ */
 export function failedTwice(runs: AutopilotRun[], since: string): boolean {
   const ended = runs
-    .filter(({ ended, startedAt }) => ended && Date.parse(startedAt) >= Date.parse(since))
+    .filter(
+      ({ ended, asked, startedAt }) =>
+        ended && !asked && Date.parse(startedAt) >= Date.parse(since),
+    )
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   return ended.some(({ good }, i) => !good && ended[i - 1]?.good === false);
 }

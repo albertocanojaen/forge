@@ -64,6 +64,11 @@ fs.appendFileSync("examples/demo-app/cart.ts", "// changed\\n");
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false,
   total_cost_usd: 0.12, result: "Done." }));`;
 
+const ASKS = AGENT.replace(
+  '"Done."',
+  JSON.stringify('{"questions":[{"about":["AC1"],"question":"With tax?"}]}'),
+);
+
 /** The command with a person who answers, a fake GitHub, and a script of Node as Claude Code. */
 async function forge(args: string[], change: Partial<LocalOptions> = {}, script = AGENT) {
   const program = join(root, "claude");
@@ -152,6 +157,22 @@ describe.skipIf(!canRun)("in a real worker", () => {
     expect(own()).toEqual(before);
   }, 30_000);
 
+  it("AC1 AC2 of #411 an allowed Claude Code works here when the default agent cannot", async () => {
+    writeFileSync(
+      join(clone, "forge.yml"),
+      "agent: { runtime: copilot }\nother_agents: [{ model: claude-haiku-5-5, max_usd: 0.4 }]\n",
+    );
+    git("commit", "--quiet", "--message", "agents", "forge.yml");
+    baseSha = git("rev-parse", "HEAD");
+    const { code, text } = await forge(["preview", "o/r", "9"]);
+    expect(code).toBe(0);
+    expect(text).toContain("Agent:     claude-code, claude-haiku-5-5");
+    expect(text).toContain("Limit:     $0.4, 30 minutes");
+    expect(text).toContain("Changes: 1 file");
+    const [attempt = ""] = attempts();
+    expect(state(attempt).runtime).toBe("claude-code");
+  }, 30_000);
+
   it("AC2 AC3 of #227 an interrupted run leaves no worker and no patch that counts", async () => {
     const before = own();
     const stop = new AbortController();
@@ -185,6 +206,11 @@ describe.skipIf(!canRun)("in a real worker", () => {
     for (const [script, reason] of [
       ['console.error("boom"); process.exit(1);', /The agent stopped with an error/],
       [bad, /These paths cannot be changed by a run/],
+      // AC7 of #400
+      [
+        ASKS,
+        /because it has questions[\s\S]+1\. AC1: With tax\?[\s\S]+Correct the criteria in the text/,
+      ],
     ] as const) {
       const { code, text } = await forge(["preview", "o/r", "9"], {}, script);
       expect(code).toBe(1);

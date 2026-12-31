@@ -30,3 +30,25 @@ it("AC1 of #361 lets the agent add a package and say why, but not where nothing 
   expect(local).toContain("You cannot add packages.");
   expect(local).not.toContain("latest");
 });
+
+it("AC1 to AC3 of #422 asks a run that goes on only for the small change", () => {
+  const first = buildPrompt(task, parseConfig(""));
+  expect(first).toContain("tests that the repo has already do not count");
+  expect(first).not.toContain("smallest change");
+  // After a message of a person, and in a later round.
+  for (const findings of [[], ["This command failed: pnpm lint"]]) {
+    const later = buildPrompt(task, parseConfig(""), findings);
+    expect(later).toContain("The tests of your earlier work count, so do not write them again.");
+    expect(later).not.toContain("do not count");
+    expect(later).toContain("Take the smallest change that solves it");
+    expect(later).toContain("add no feature, test, package or refactoring that nobody asked for");
+  }
+});
+
+it("AC1 AC5 of #424 tells the agent that Forge formats its files, only when it does", () => {
+  const config = parseConfig("app: { format: pnpm run format }\n");
+  expect(buildPrompt(task, config)).toContain('formats the files that you changed with "pnpm run');
+  // Nothing formats them on the computer of a person.
+  expect(buildPrompt(task, config, undefined, false)).not.toContain("formats the files");
+  expect(buildPrompt(task, parseConfig(""))).not.toContain("formats the files");
+});

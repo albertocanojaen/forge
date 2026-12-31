@@ -1,9 +1,9 @@
 import { Dialog } from "radix-ui";
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { RepoTree } from "../../../../src/github/files.js";
+import type { RepoBranches, RepoTree } from "../../../../src/github/files.js";
 import { useLoad } from "../api.js";
 import { IconButton } from "../components/button.js";
-import { Input } from "../components/form.js";
+import { Input, Select } from "../components/form.js";
 import { Icon } from "../components/icon.js";
 import { layers } from "../components/layers.js";
 import { Loading, Problem } from "../components/parts.js";
@@ -11,13 +11,36 @@ import { fileLink } from "../links.js";
 import { remember, remembered } from "../remember.js";
 import { type Node, parentsOf, treeOf } from "./tree.js";
 
-type Props = { repo: string; current: string | undefined };
+type Props = {
+  repo: string;
+  current: string | undefined;
+  /** Of the open file. Without it, the default one. */
+  branch: string | undefined;
+};
+type TreeProps = Omit<Props, "branch"> & ReturnType<typeof useBranch>;
+
+/** The branch of the open file. It stays when a person goes on to a screen without a file. */
+function useBranch({ repo, current, branch }: Props) {
+  const [chosen, setChosen] = useState(branch);
+  useEffect(() => {
+    if (current) setChosen(branch);
+  }, [current, branch]);
+  return {
+    branch: chosen,
+    choose(next: string | undefined) {
+      setChosen(next);
+      if (current) location.hash = fileLink(repo, current, next);
+    },
+  };
+}
 
 const RAIL = "flex w-12 flex-none flex-col items-center border-l border-line pt-2.5 max-md:hidden";
 
 /** The files of the branch where the work happens, next to every screen of the repo. */
-export function FilesPanel({ repo, current }: Props) {
+export function FilesPanel(props: Props) {
+  const { repo, current } = props;
   const wide = useWide();
+  const branch = useBranch(props);
   const [open, setOpen] = useState(remembered("files") !== "closed");
   const show = (next: boolean) => {
     setOpen(next);
@@ -26,7 +49,7 @@ export function FilesPanel({ repo, current }: Props) {
   if (!wide) {
     return (
       <div className={RAIL}>
-        <FilesDrawer repo={repo} current={current} />
+        <FilesDrawer {...props} />
       </div>
     );
   }
@@ -39,7 +62,7 @@ export function FilesPanel({ repo, current }: Props) {
   }
   return (
     <aside aria-label="Files" className="w-[320px] flex-none border-l border-line">
-      <Tree repo={repo} current={current}>
+      <Tree repo={repo} current={current} {...branch}>
         <IconButton icon="right" label="Close the files" onClick={() => show(false)} />
       </Tree>
     </aside>
@@ -47,7 +70,9 @@ export function FilesPanel({ repo, current }: Props) {
 }
 
 /** Where there is no room next to the screen, the files come over it. */
-export function FilesDrawer({ repo, current }: Props) {
+export function FilesDrawer(props: Props) {
+  const { repo, current } = props;
+  const branch = useBranch(props);
   const [open, setOpen] = useState(false);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -64,7 +89,7 @@ export function FilesDrawer({ repo, current }: Props) {
           }}
         >
           <Dialog.Title className="sr-only">Files</Dialog.Title>
-          <Tree repo={repo} current={current}>
+          <Tree repo={repo} current={current} {...branch}>
             <Dialog.Close asChild>
               <IconButton icon="close" label="Close the files" />
             </Dialog.Close>
@@ -90,9 +115,10 @@ const MOST = 200;
 const ROW =
   "flex min-h-8 w-full items-center gap-1.5 px-2 text-left hover:underline aria-[current=page]:bg-selected aria-[current=page]:font-semibold";
 
-function Tree({ repo, current, children }: Props & { children: ReactNode }) {
+function Tree({ repo, current, branch, choose, children }: TreeProps & { children: ReactNode }) {
+  const list = useLoad<RepoBranches>(`repos/${repo}/branches`, () => 60);
   const { data, error, loading, reload } = useLoad<RepoTree>(
-    `repos/${repo}/files`,
+    `repos/${repo}/files${branch ? `?branch=${encodeURIComponent(branch)}` : ""}`,
     // What stopped it, such as a missing login, is often solved outside this page.
     (found) => (found ? 1_800 : 10),
   );
@@ -112,7 +138,11 @@ function Tree({ repo, current, children }: Props & { children: ReactNode }) {
   const found = data?.files.filter((path) => path.toLowerCase().includes(wanted)) ?? [];
   const page = (path: string) => (path === current ? "page" : undefined);
 
-  const list = (nodes: Node[], label?: string) => (
+  const [main, ...others] = list.data?.branches ?? [];
+  // The chosen one stays in the list when it is gone, so that the page shows what a person chose.
+  const isGone = branch && list.data && !list.data.branches.includes(branch);
+
+  const folder = (nodes: Node[], label?: string) => (
     <ul aria-label={label} className={label ? undefined : "ml-4 border-l border-line pl-1"}>
       {nodes.map(({ name, path, inside }) => (
         <li key={path}>
@@ -127,10 +157,14 @@ function Tree({ repo, current, children }: Props & { children: ReactNode }) {
                 <Icon name={open.has(path) ? "down" : "right"} size={14} />
                 {name}
               </button>
-              {open.has(path) && list(inside)}
+              {open.has(path) && folder(inside)}
             </>
           ) : (
-            <a href={fileLink(repo, path)} aria-current={page(path)} className={`${ROW} pl-7`}>
+            <a
+              href={fileLink(repo, path, branch)}
+              aria-current={page(path)}
+              className={`${ROW} pl-7`}
+            >
               <span className="min-w-0 wrap-anywhere">{name}</span>
             </a>
           )}
@@ -143,8 +177,32 @@ function Tree({ repo, current, children }: Props & { children: ReactNode }) {
     <div className="flex h-full flex-col">
       <div className="flex h-14 flex-none items-center gap-1 border-b border-line pr-2 pl-5">
         <h2 className="font-[650]">Files</h2>
-        <span className="ml-1 flex-1 truncate text-quiet">{data?.branch}</span>
-        <IconButton icon="again" label="Load the files again" disabled={loading} onClick={reload} />
+        <Select
+          aria-label="Branch"
+          title={branch ?? main}
+          className="ml-1 h-9 min-w-0 flex-1 truncate"
+          value={branch ?? ""}
+          onChange={({ target }) => choose(target.value || undefined)}
+        >
+          <option value="">{main ?? data?.branch ?? "Default branch"}</option>
+          {branch && (isGone || !list.data) && (
+            <option value={branch}>{isGone ? `${branch} (gone)` : branch}</option>
+          )}
+          {others.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </Select>
+        <IconButton
+          icon="again"
+          label="Load the files again"
+          disabled={loading || list.loading}
+          onClick={() => {
+            reload();
+            list.reload();
+          }}
+        />
         {children}
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
@@ -159,6 +217,10 @@ function Tree({ repo, current, children }: Props & { children: ReactNode }) {
           />
         )}
         {error && <Problem text={error} retry={reload} />}
+        {list.error && list.error !== error && <Problem text={list.error} retry={list.reload} />}
+        {list.data?.cut && (
+          <p className="text-quiet">This repo has more branches than the list shows.</p>
+        )}
         {!data && !error && (
           <Loading shape="text" count={12}>
             Reading the files
@@ -166,12 +228,12 @@ function Tree({ repo, current, children }: Props & { children: ReactNode }) {
         )}
         {data?.files.length === 0 && <p className="text-quiet">This repo has no files yet.</p>}
         {!wanted ? (
-          list(tree, "All files")
+          folder(tree, "All files")
         ) : (
           <ul aria-label="Found files">
             {found.slice(0, MOST).map((path) => (
               <li key={path}>
-                <a href={fileLink(repo, path)} aria-current={page(path)} className={ROW}>
+                <a href={fileLink(repo, path, branch)} aria-current={page(path)} className={ROW}>
                   <span className="min-w-0 wrap-anywhere">
                     {path.slice(path.lastIndexOf("/") + 1)}{" "}
                     <span className="text-quiet">

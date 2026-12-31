@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { readCosts } from "../core/cost.js";
 import { failureComment } from "../core/failure.js";
 import { type Proof, proofComment } from "./proof-comment.js";
-import { readFailure, readProof, readRunUrl } from "./read-comments.js";
+import { hasQuestions, readFailure, readProof, readRunUrl } from "./read-comments.js";
 
 const runUrl = "https://github.com/o/r/actions/runs/77/attempts/2";
 const test = (name: string, status: "passed" | "failed", ...criteria: string[]) => ({
@@ -36,6 +36,7 @@ const proof = (change: Partial<Proof> = {}): Proof => ({
 it("AC2 reads back the proof that Forge wrote, with every character", () => {
   const body = proofComment(proof());
   expect(readProof(body)).toEqual({
+    commit: "abc",
     criteria: [
       {
         id: "AC1",
@@ -85,6 +86,23 @@ it("AC2 reads why a run stopped", () => {
   expect(readRunUrl(comment("x"))).toBe("https://github.com/o/r/actions/runs/77");
 });
 
+it("AC1 AC4 of #400 brings the questions of the agent from the comment to the page", () => {
+  const reason = "1. AC1, AC3: Which **currency**?\n   a) Euro\n   b) Dollar";
+  const comment = failureComment({
+    job: "implement",
+    cancelled: false,
+    asked: true,
+    reason,
+    runUrl,
+  });
+  expect(comment).toContain("Correct these criteria on the page of the story");
+  expect(comment).toContain("A run does not read comments.");
+  expect(hasQuestions(comment)).toBe(true);
+  expect(readFailure(comment)).toBe(reason);
+  // Somebody can quote it.
+  expect(hasQuestions(`> ${comment}`)).toBe(false);
+});
+
 it("AC2 takes nothing from other comments", () => {
   expect(readProof("hello")).toBeUndefined();
   expect(readFailure("I saw **Forge stopped in the job `gate`.**\n")).toBeUndefined();
@@ -108,4 +126,18 @@ it("reads the words of the agent, which cannot change what Forge says", () => {
   expect(readProof(body)).toEqual({ ...readProof(proofComment(proof({ costs }))), answer });
   expect(readRunUrl(body)).toBe("https://github.com/o/r/actions/runs/77");
   expect(readCosts(body)).toEqual(costs);
+});
+
+it("AC1 AC3 of #414 reads the commands that did not go well, and none when all did", () => {
+  const report = { passed: 1, failed: 0, skipped: 0, tests: [] };
+  const checks = [
+    { command: "pnpm lint && <b>", status: "failed" as const },
+    { command: "pnpm build", status: "passed" as const },
+    { command: "pnpm e2e", status: "unfinished" as const },
+  ];
+  const packages = [{ name: "left-pad", version: "1.3.0", folder: "" }];
+  const read = (list: typeof checks) =>
+    readProof(proofComment(proof({ results: { report, checks: list, packages } })));
+  expect(read(checks)?.openChecks).toEqual(["pnpm lint && <b>", "pnpm e2e"]);
+  expect(read(checks.slice(1, 2))).not.toHaveProperty("openChecks");
 });

@@ -1,9 +1,16 @@
+import { isDeepStrictEqual } from "node:util";
 import { type Document, parseDocument } from "yaml";
 import { type Config, parseConfig } from "./config.js";
 import type { ModelAdvice } from "./model-advice.js";
 
 /** The settings that the local page can change. */
-export type EditableConfig = Pick<Config, "agent" | "app">;
+export type EditableConfig = Pick<Config, "agent" | "app"> & {
+  forgedev?: ForgeDevConfig | undefined;
+  /** Without it, those of the file stay. */
+  other_agents?: Config["other_agents"];
+};
+export type ForgeDevConfig = NonNullable<Config["forgedev"]>;
+export const NO_FORGEDEV: ForgeDevConfig = { choice: "me", trials: false };
 
 /**
  * Puts the values in the text of `forge.yml`. Comments, other keys and values that are the same
@@ -28,6 +35,22 @@ export function editConfig(source: string | undefined, values: EditableConfig): 
         changed = true;
       }
     }
+  }
+  const forgedev = { ...NO_FORGEDEV, ...old.forgedev };
+  for (const [key, value] of Object.entries(values.forgedev ?? forgedev)) {
+    if (forgedev[key as keyof ForgeDevConfig] === value) continue;
+    document.setIn(["forgedev", key], value);
+    changed = true;
+  }
+  const others = old.other_agents ?? [];
+  // One that is the default now is not another one any more.
+  const next = (values.other_agents ?? others).filter(
+    ({ runtime }) => runtime !== values.agent.runtime,
+  );
+  if (!isDeepStrictEqual(next, others)) {
+    if (next.length > 0) document.set("other_agents", next);
+    else document.delete("other_agents");
+    changed = true;
   }
   // The model and effort of the reviewer were for the agent of before.
   if (values.agent.runtime !== old.agent.runtime && typeof old.review === "object") {

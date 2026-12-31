@@ -1,9 +1,11 @@
+import { type Execution, type ExecutionState, stateOf as executionState } from "./execution.js";
+
 /** What the page shows for each job of `.github/workflows/forge.yml`, in the order of the work. */
 const JOBS = {
   build: "Prepare Forge",
   gate: "Check the story",
   implement: "Write the code",
-  packages: "Update the packages",
+  packages: "Prepare the changes",
   publish: "Update the pull request",
   verify: "Run the tests",
   review: "Review the work",
@@ -76,4 +78,59 @@ function stateOf({ status, conclusion }: RunJob): StepState {
   if (status !== "completed") return "waiting";
   if (conclusion === "success") return "done";
   return conclusion === "cancelled" ? "cancelled" : "failed";
+}
+
+const STAGES: Partial<Record<ExecutionState, string>> = {
+  ...{ queued: "Wait for the service", implementing: JOBS.implement, verifying: JOBS.verify },
+  ...{ reviewing: JOBS.review, publishing: "Open the pull request" },
+};
+const ENDS: Partial<Record<ExecutionState, StepState>> = {
+  ...{ interrupted: "failed", failed: "failed", cancelled: "cancelled" },
+};
+
+/** The same for a run of this computer, from what its record says. `run` is the time of its start. */
+export function localSteps(
+  execution: Pick<Execution, "run" | "events">,
+  input: {
+    now: number;
+    /** `forge.yml` asks for a second agent. */
+    isReviewed: boolean;
+    /** The process that worked on it is gone. */
+    isLeft: boolean;
+  },
+): RunStep[] {
+  const { now, isReviewed, isLeft } = input;
+  const events = [
+    { to: "queued" as ExecutionState, at: new Date(execution.run).toISOString() },
+    ...execution.events,
+  ];
+  let round = 0;
+  const steps = events.flatMap(({ to, at }, i): RunStep[] => {
+    const name = STAGES[to];
+    if (!name) return [];
+    if (to === "implementing") round++;
+    const next = events[i + 1];
+    // Tests that could not run leave the patch as it was.
+    const isBack = to === "verifying" && next?.to === "candidate";
+    const state = next ? (isBack ? "failed" : (ENDS[next.to] ?? "done")) : undefined;
+    const seconds = Math.round(((next ? Date.parse(next.at) : now) - Date.parse(at)) / 1000);
+    return [
+      {
+        ...{ id: `${to}${i}`, name, round: Math.max(1, round) },
+        state: state ?? (isLeft ? "failed" : "running"),
+        seconds: Math.max(0, seconds),
+      },
+    ];
+  });
+  const state = executionState(execution);
+  const comes = (to: "implementing" | "verifying" | "reviewing"): RunStep => ({
+    ...{ id: to, name: STAGES[to] ?? "", round: Math.max(1, round), state: "waiting" },
+  });
+  if (isLeft) return steps;
+  if (state === "queued") steps.push(comes("implementing"));
+  if (state === "queued" || state === "implementing") steps.push(comes("verifying"));
+  if (isReviewed && ["queued", "implementing", "verifying"].includes(state)) {
+    steps.push(comes("reviewing"));
+  }
+  return steps;
 }

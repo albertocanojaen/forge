@@ -31,7 +31,7 @@ export type Try = {
 export function triesOf(stories: PastStory[]): Try[] {
   return stories
     .flatMap(({ state, kind, records, costs }): Try[] => {
-      const work = records.filter(({ job }) => job === "implement");
+      const work = records.filter(({ job, status }) => job === "implement" && status !== "asked");
       const [first] = work;
       if (!first?.used || first.status === null || first.criteria === null) return [];
       if (state !== "merged" && state !== "closed") return [];

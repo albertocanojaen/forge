@@ -1,6 +1,7 @@
 import { beforeEach, expect, it } from "vitest";
 import type { Autopilot } from "../core/autopilot.js";
 import { writeCosts } from "../core/cost.js";
+import { type RunRecord, writeRecords } from "../core/run-record.js";
 import { PROOF_MARKER } from "../report/proof-comment.js";
 import { createApi } from "./api.js";
 import { decide } from "./autopilot.js";
@@ -39,7 +40,7 @@ let github: {
   runs: object[];
   pulls: object[];
   /** Stories with a label, with the run and the cost in their proof. */
-  labelled: { number: number; run?: number; usd?: number; whole?: boolean }[];
+  labelled: { number: number; run?: number; usd?: number; whole?: boolean; asked?: boolean }[];
   config: string;
   answers: Record<string, unknown>;
   closed: string[];
@@ -87,8 +88,12 @@ function next(change: Partial<Autopilot> = {}, group: Partial<Group> = {}) {
       ...{ createdAt: "2026-01-01T00:00:00Z", comments: { nodes: [], totalCount: 0 } },
       ...{ labels: { nodes: [{ name: "forge:ready" }] }, timelineItems: { nodes: [] } },
     }));
-    const pulls = github.labelled.map(({ number, run = 0, usd = 0, whole = true }) => {
-      const body = `x\n\n${writeCosts([{ run, attempt: 1, usd, whole }])}\n\n${PROOF_MARKER}`;
+    const pulls = github.labelled.map(({ number, run = 0, usd = 0, whole = true, asked }) => {
+      const record: RunRecord = {
+        ...{ run, attempt: 1, round: 1, job: "implement", used: null, usd, whole, ms: null },
+        ...{ status: asked ? "asked" : "failed", proven: null, criteria: 1 },
+      };
+      const body = `x\n\n${writeRecords([record])}\n\n${writeCosts([{ run, attempt: 1, usd, whole }])}\n\n${PROOF_MARKER}`;
       const author = { login: "github-actions", __typename: "Bot" };
       const pull = {
         ...{ number: number + 50, url: `${web}/pull/${number + 50}`, state: "OPEN" },
@@ -215,6 +220,25 @@ it("AC3 of #73 stops after two failed runs in a row", async () => {
   github.runs = [run(2, 2, failed), run(1, 1, failed)];
   const since = "2026-03-02T03:00:00Z";
   expect((await next({ since, max_per_day: 99 })).next?.number).toBe(5);
+});
+
+it("AC9 of #400 goes on with the next story after runs that only asked, inside the money of the day", async () => {
+  github.issues = [issue(5)];
+  const failed = { conclusion: "failure" };
+  github.runs = [run(2, 2, failed), run(1, 1, failed)];
+  const asked = { usd: 1, asked: true };
+  github.labelled = [
+    { number: 2, run: 2, ...asked },
+    { number: 1, run: 1, ...asked },
+  ];
+  expect((await next()).next?.number).toBe(5);
+  expect((await next({ max_per_day: 5 })).why).toContain("count as $2.00");
+  // The question was in an attempt before the newest one, which failed.
+  github.runs = [
+    run(2, 2, { ...failed, run_attempt: 2 }),
+    run(1, 1, { ...failed, run_attempt: 2 }),
+  ];
+  expect(await next({ max_per_day: 99 })).toMatchObject({ stopped: true });
 });
 
 it("AC5 of #73 skips a story of a person without write access until its text is approved", async () => {

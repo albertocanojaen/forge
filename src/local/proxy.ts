@@ -61,6 +61,8 @@ export type ModelProxy = {
   socket: string;
   /** What else the worker asked for, without what comes after the host. */
   denied: string[];
+  /** How many bytes came from the services. */
+  received(): number;
   close(): void;
 };
 
@@ -83,6 +85,7 @@ export async function startProxy(options: ProxyOptions): Promise<ModelProxy> {
   const socket = join(folder, "model.sock");
   const open = new Set<Socket>();
   const denied: string[] = [];
+  let received = 0;
   const keep = (one: Socket) => {
     open.add(one);
     one.on("close", () => open.delete(one));
@@ -120,6 +123,9 @@ export async function startProxy(options: ProxyOptions): Promise<ModelProxy> {
     const service = connect({ host, port: endpoint.port });
     keep(service);
     service.on("error", () => client.destroy());
+    service.on("data", (chunk) => {
+      received += chunk.length;
+    });
     service.on("connect", () => {
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       service.write(head);
@@ -145,7 +151,7 @@ export async function startProxy(options: ProxyOptions): Promise<ModelProxy> {
     close();
     throw noWay();
   }
-  return { socket, denied, close };
+  return { socket, denied, received: () => received, close };
 }
 
 const noWay = () =>

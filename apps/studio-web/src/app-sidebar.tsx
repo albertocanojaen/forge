@@ -4,7 +4,7 @@ import { ThemeMenu } from "./components/theme-menu.js";
 import { hasHarnessUpdate, useChecks } from "./health/checks.js";
 import { ADD_REPO, BACKGROUND, groupLink, NEW_GROUP, repoLink } from "./links.js";
 import { has, useGroups, useRepos } from "./lists.js";
-import { isWorking, needsYou, STATES, useStories } from "./repo/state.js";
+import { isWorking, needsYou, useStories, wordOf } from "./repo/state.js";
 import { useVersion } from "./version.js";
 
 type Props = {
@@ -141,9 +141,7 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
         .map((story) => ({
           title: story.title,
           href: link(`s/${story.number}`),
-          state: needsYou(story)
-            ? `Needs you: ${STATES[story.state].toLowerCase()}`
-            : STATES[story.state],
+          state: needsYou(story) ? `Needs you: ${wordOf(story).toLowerCase()}` : wordOf(story),
           needsYou: needsYou(story),
           running: story.state === "running",
         }))}

@@ -79,6 +79,18 @@ export type Entry = z.infer<typeof entrySchema>;
 export const remainingOf = ({ budget: { limit, spent, whole } }: Pick<Entry, "budget">) =>
   whole ? Math.max(0, limit - spent) : undefined;
 
+/** The words for records in a format that comes after this one. */
+const NEWER =
+  "A newer version of Forge wrote records of local runs here, and this one cannot read them. Nothing starts or goes on here, and the records stay as they are. Run `forge update`.";
+const versionOf = z.object({ version: z.number() });
+function isOfNewer(value: unknown): boolean {
+  const inside = z.object({ execution: versionOf }).safeParse(value).data?.execution;
+  return [versionOf.safeParse(value).data, inside].some((one) => one && one.version > 1);
+}
+
+/** If something can still happen in this run. */
+export const unfinished = ({ execution }: Pick<Entry, "execution">) => !isOver(execution);
+
 export class StaleLease extends ExplainedError {
   constructor(run: number) {
     super(
@@ -97,7 +109,7 @@ export type Lease = {
   /** False when another process took over. */
   isMine(): boolean;
   /** Starts the run from its beginning, with the money of before still spent. Only for a person. */
-  again(): Execution;
+  again(change?: Partial<Pick<Entry["request"], "by" | "clone">>): Execution;
   /** Leaves the run to the next process that takes it. The story stays reserved. */
   handOver(): void;
   /** Writes down why a run waits, without another state. */
@@ -201,15 +213,23 @@ export function openJournal(input: {
   };
   const runFolder = (run: number) => join(runs, String(run));
   const quarantined: string[] = [];
+  /** The files that a newer Forge wrote. This one cannot read them, and leaves them as they are. */
+  const newer = new Set<string>();
 
   /** The newest file of a folder. A damaged one goes away, and never counts as something else. */
   function newest<T>(folder: string, schema: z.ZodType<T>): { number: number; value?: T } {
     const number = numbersIn(folder)[0] ?? 0;
     if (number === 0) return { number };
     const file = join(folder, `${number}.json`);
+    let found: unknown;
     try {
-      return { number, value: schema.parse(JSON.parse(readFileSync(file, "utf8"))) };
+      found = JSON.parse(readFileSync(file, "utf8"));
+      return { number, value: schema.parse(found) };
     } catch {
+      if (isOfNewer(found)) {
+        newer.add(file);
+        return { number };
+      }
       const kept = join(damaged, `${now()}-${randomUUID()}.json`);
       try {
         renameSync(file, kept);
@@ -223,6 +243,7 @@ export function openJournal(input: {
   const claimOf = (one: Pick<Claim, "repository" | "issue">) => {
     const folder = storyFolder(one);
     const { number, value } = newest(folder, claimSchema);
+    if (newer.size > 0) throw new ExplainedError(NEWER);
     if (number > 0 && !value) {
       // The number is used up, because an old process can still have it.
       tryWrite(folder, number + 1, { version: 1, ...pick(one), run: 1, released: true });
@@ -262,11 +283,12 @@ export function openJournal(input: {
       entry: () => entry,
       get: () => entry.execution,
       isMine,
-      again() {
+      again(change) {
         const { reason: _old, ...rest } = entry;
+        const request = { ...rest.request, ...change };
         const { attempt } = entry.execution;
         const execution = { ...entry.execution, attempt: attempt + 1, round: 1, events: [] };
-        write({ ...rest, execution });
+        write({ ...rest, request, execution });
         return execution;
       },
       note: (reason) => write({ ...entry, reason }),
@@ -329,16 +351,28 @@ export function openJournal(input: {
     }
   }
 
+  const all = (): Entry[] =>
+    readdirSync(runs)
+      .map(Number)
+      .filter((run) => Number.isSafeInteger(run) && run > 0)
+      .sort((a, b) => b - a)
+      .flatMap((run) => read(run) ?? []);
+  /** Why nothing may start or go on here, when a newer Forge worked here before. */
+  function paused(): string | undefined {
+    all();
+    return newer.size > 0 ? NEWER : undefined;
+  }
+  function requireKnown(): void {
+    const why = paused();
+    if (why) throw new ExplainedError(why);
+  }
+
   return {
     quarantined,
     read,
+    paused,
     /** All runs, the newest first. */
-    runs: (): Entry[] =>
-      readdirSync(runs)
-        .map(Number)
-        .filter((run) => Number.isSafeInteger(run) && run > 0)
-        .sort((a, b) => b - a)
-        .flatMap((run) => read(run) ?? []),
+    runs: all,
     isAlive: (entry: Entry) => isAlive(entry.owner),
     /** Starts a run of a story, or gives the number of the one that has the story already. */
     claim(story: {
@@ -348,6 +382,7 @@ export function openJournal(input: {
       request: Entry["request"];
       limit: number;
     }): Claimed {
+      requireKnown();
       const { repository, runtime, workItem, request, limit } = story;
       const key = { repository, issue: workItem.issue };
       for (;;) {
@@ -371,6 +406,7 @@ export function openJournal(input: {
      * `force` it takes the run from a process that is alive, whose results are then too late.
      */
     resume(run: number, { force = false } = {}): Lease {
+      requireKnown();
       const entry = read(run);
       if (!entry) throw noRun(run);
       const { repository, issue } = entry.execution;

@@ -6,10 +6,13 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { createConnections } from "../agent/connections.js";
 import { createTerminals } from "../agent/terminal.js";
+import { ExplainedError } from "../core/failure.js";
 import { countCalls } from "../core/sessions.js";
 import type { ServiceVersion, Updater } from "../core/version.js";
 import { createService } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
+import type { LocalDesk } from "../local/desk.js";
+import type { UnattendedHere } from "../local/unattended.js";
 import { createApp } from "./app.js";
 import type { Asker } from "./ask.js";
 import { ghToken } from "./login.js";
@@ -20,6 +23,12 @@ import type { TemplateMaker } from "./template-maker.js";
 /** Every use of it fails, which is right for tests that create no project. */
 const noMaker = {} as TemplateMaker;
 const noAsker = {} as Asker;
+const noUnattended = {} as UnattendedHere;
+const noLocal = {
+  spent: () => ({ usd: 0, whole: true }),
+  working: () => 0,
+  room: () => 3,
+} as unknown as LocalDesk;
 const noProjects = {} as Projects;
 let folder: string;
 let file: string;
@@ -60,8 +69,9 @@ type Fakes = {
   body?: unknown;
   token?: () => Promise<string>;
   github?: typeof fetch;
+  local?: LocalDesk;
 };
-const open = ({ token, github }: Fakes = {}) =>
+const open = ({ token, github, local = noLocal }: Fakes = {}) =>
   createApp({
     sessions: async (repo) => {
       opened.push(repo);
@@ -78,6 +88,8 @@ const open = ({ token, github }: Fakes = {}) =>
     projects: noProjects,
     maker: noMaker,
     asker: noAsker,
+    local,
+    unattended: noUnattended,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: (line) => logged.push(line),
@@ -309,6 +321,8 @@ it("AC4 of #114 starts no program for a request from elsewhere", async () => {
     projects: noProjects,
     maker: noMaker,
     asker: noAsker,
+    local: noLocal,
+    unattended: noUnattended,
     connections: createConnections({ environment: {} }),
     environment: {},
     log: () => {},
@@ -447,4 +461,95 @@ it("AC3 of #339 takes back a removal exactly, once, and keeps what changed after
     const again = await call("undo", "POST", { app, body: { id: gone.undo } });
     expect(again.body.error).toContain("too late");
   }
+});
+
+it("AC3 of #256 changes no permission for a request from elsewhere, or without a yes", async () => {
+  const changes: unknown[] = [];
+  const local = {
+    ...noLocal,
+    look: async () => ({ checks: [], service: false }),
+    allow: (...input: unknown[]) => void changes.push(input),
+    forbid: async (repo: string) => {
+      changes.push(repo);
+      return [];
+    },
+    runs: () => [],
+  } as LocalDesk;
+  const app = open({ local });
+  const send = async (method: string, body?: object, headers = {}, token = "T") => {
+    const init = { method, headers: { host: "127.0.0.1:1", ...headers } };
+    const url = `http://127.0.0.1:1/${token}/api/repos/o/r/local`;
+    return (await app.request(url, { ...init, ...(body && { body: JSON.stringify(body) }) }))
+      .status;
+  };
+  const yes = { max_usd: 3, confirmed: true };
+  expect(await send("PUT", yes, { origin: "https://evil.example" })).toBe(403);
+  expect(await send("DELETE", undefined, { origin: "null" })).toBe(403);
+  expect(await send("PUT", yes, {}, "X")).toBe(403);
+  expect(await send("PUT", { max_usd: 3 })).toBe(502);
+  expect(await send("PUT", { max_usd: -1, confirmed: true })).toBe(502);
+  expect(changes).toEqual([]);
+  expect(await send("PUT", yes)).toBe(200);
+  expect(await send("DELETE")).toBe(200);
+  expect(changes).toEqual([["o/r", 3], "o/r"]);
+  expect((await call("repos/o/r/local/runs", "GET", { app })).body).toEqual({ runs: [] });
+});
+
+it("AC3 of #256 pays again and publishes only with what the person saw", async () => {
+  const asked: unknown[] = [];
+  const note =
+    (name: string) =>
+    async (...input: unknown[]) => {
+      asked.push([name, ...input]);
+      return {};
+    };
+  const names = ["plan", "cancel", "retry", "publish"];
+  const local = {
+    ...noLocal,
+    ...Object.fromEntries(names.map((name) => [name, note(name)])),
+  } as unknown as LocalDesk;
+  const app = open({ local });
+  const post = async (path: string, body: object = {}) =>
+    (await call(`repos/o/r/local/${path}`, "POST", { app, body })).status;
+  const seen = "a".repeat(64);
+  expect(await post("runs/5/retry")).toBe(502);
+  expect(await post("runs/5/publish", { normal: true })).toBe(502);
+  expect(await post("runs/..%2F5/cancel")).not.toBe(200);
+  expect(asked).toEqual([]);
+  expect(await post("stories/9/check")).toBe(200);
+  expect(await post("runs/5/cancel")).toBe(200);
+  expect(await post("runs/5/retry", { confirmed: true })).toBe(200);
+  expect(await post("runs/5/publish", { patch: seen })).toBe(200);
+  expect(asked).toEqual([
+    ["plan", "o/r", 9],
+    ["cancel", "o/r", 5],
+    ["retry", "o/r", 5],
+    ["publish", "o/r", 5, { patch: seen }],
+  ]);
+});
+
+it("AC3 of #257 one request starts a story here, and says why another did not", async () => {
+  const asked: unknown[] = [];
+  const local = {
+    ...noLocal,
+    start: async (...input: unknown[]) => {
+      asked.push(input);
+      if (input[1] === 4) throw new ExplainedError("The service of Forge does not run.");
+      return { run: 5 };
+    },
+  } as LocalDesk;
+  const [text, here] = ["a".repeat(64), "b".repeat(64)];
+  const stories = [3, 4].map((number) => ({ repo: "o/r", number, digest: text, here }));
+  const app = open({ local });
+  const { body } = await call("start", "POST", { app, body: { stories } });
+  expect(body).toEqual({
+    results: [
+      { repo: "o/r", number: 3 },
+      { repo: "o/r", number: 4, error: "The service of Forge does not run." },
+    ],
+  });
+  expect(asked).toEqual([
+    ["o/r", 3, { text, plan: here }],
+    ["o/r", 4, { text, plan: here }],
+  ]);
 });

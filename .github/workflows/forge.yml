@@ -236,7 +236,7 @@ jobs:
     needs: [build, gate, implement]
     if: needs.implement.outputs.packages
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
@@ -548,7 +548,7 @@ jobs:
     needs: [build, gate, implement2]
     if: ${{ !cancelled() && needs.implement2.result == 'success' && needs.implement2.outputs.packages }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
@@ -647,7 +647,7 @@ jobs:
     needs: [build, gate, implement3]
     if: ${{ !cancelled() && needs.implement3.result == 'success' && needs.implement3.outputs.packages }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:

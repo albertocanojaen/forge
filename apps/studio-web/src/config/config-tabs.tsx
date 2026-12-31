@@ -7,6 +7,7 @@ const TABS = [
   ["config/agent", "Agent"],
   ["config/harness", "Harness"],
   ["config/keys", "Keys"],
+  ["config/local", "Where it runs"],
   ["config/remove", "Remove"],
 ] as const;
 

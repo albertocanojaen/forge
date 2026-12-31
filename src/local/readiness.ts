@@ -3,7 +3,7 @@ import { existsSync, statfsSync } from "node:fs";
 import { dirname } from "node:path";
 import { type Config, parseConfig } from "../core/config.js";
 import { type Environment, fingerprintOf } from "../core/environment.js";
-import { type Grant, type Policy, resolveMode } from "../core/execution-policy.js";
+import { configHere, type Grant, type Policy, resolveMode } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import type { Run } from "../daemon/run.js";
 import { createGit } from "../github/git.js";
@@ -123,7 +123,7 @@ export function checkRepo(input: {
   let config: Config;
   try {
     const { git, baseSha } = commitIn(clone, "HEAD");
-    config = parseConfig(createGit(git, "", "").text(baseSha, "forge.yml"));
+    ({ config } = configHere(parseConfig(createGit(git, "", "").text(baseSha, "forge.yml"))));
   } catch {
     // The toolchain needs the same file, and says what is wrong with it.
     return [toolchain];

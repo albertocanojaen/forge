@@ -1,12 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { AGENT_GUIDE, type AgentGuide, MODELS_CHECKED } from "../core/agent-guide.js";
 import { type Config, parseConfig, RUNTIMES } from "../core/config.js";
-import { type EditableConfig, editConfig, editModel } from "../core/edit-config.js";
+import { type EditableConfig, editConfig, editModel, NO_FORGEDEV } from "../core/edit-config.js";
 import { ExplainedError } from "../core/failure.js";
 import { INIT_PATHS, lineDiff, planInit, RESTRICTIONS_WORKFLOW } from "../core/init.js";
 import { type ModelAdvice, setupOf } from "../core/model-advice.js";
 import { findPackages, type PackageFacts, type PackageReader } from "../core/packages.js";
 import { type Api, NoAccessError } from "./api.js";
+import { forgeSource } from "./checks.js";
 import {
   type Base,
   defaultBranch,
@@ -15,6 +17,7 @@ import {
   readBase,
   readText,
 } from "./repo-files.js";
+import { knowsForgeDev, knowsOtherAgents } from "./suggest.js";
 
 /** What this installed Forge writes in a repo. */
 export type Package = { commit: string; story: string };
@@ -209,11 +212,11 @@ export async function readConfig(api: Api, repo: string) {
 
 export async function readSettings(api: Api, repo: string): Promise<Settings> {
   const { base, source, config } = await readConfig(api, repo);
-  const { agent, app } = config;
+  const { agent, app, forgedev = NO_FORGEDEV, other_agents = [] } = config;
   return {
     base,
     exists: source !== undefined,
-    values: { agent, app },
+    values: { agent, app, forgedev, other_agents },
     ...agentChoices(),
   };
 }
@@ -243,6 +246,25 @@ export async function openSettings(
   { base, values }: { base: Base; values: EditableConfig },
 ) {
   const source = await readText(api, repo, base.sha, INIT_PATHS.config);
+  const { forgedev, other_agents = [] } = values;
+  const old = parseConfig(source);
+  const isNew = {
+    forgedev: forgedev && !old.forgedev && !isDeepStrictEqual(forgedev, NO_FORGEDEV),
+    others: other_agents.length > 0 && !old.other_agents,
+  };
+  if (isNew.forgedev || isNew.others) {
+    // An older Forge stops every run at a line that it does not know.
+    const forge = await forgeSource(api, repo, (await readBase(api, repo)).branch);
+    const refuse = (what: string) => {
+      throw new ExplainedError(
+        `The workflow of this repo uses a Forge that does not know ${what}, so every run would stop. Update the commit in its workflow first.`,
+      );
+    };
+    if (isNew.forgedev && !(forge && (await knowsForgeDev(api, forge)))) {
+      refuse("these settings of ForgeDev");
+    }
+    if (isNew.others && !(forge && (await knowsOtherAgents(api, forge)))) refuse("other agents");
+  }
   return openConfig(api, repo, base, source, editConfig(source, values));
 }
 

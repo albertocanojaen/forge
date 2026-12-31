@@ -7,6 +7,7 @@ import {
   startSetupSchema,
 } from "./config.js";
 import { codeBlock } from "./failure.js";
+import { allowedAgent } from "./other-agents.js";
 
 type Agent = Config["agent"];
 
@@ -27,8 +28,13 @@ const SKEW_MS = 60_000;
 /** The comment that a person writes, through `forge ui`, right before the label. */
 export function writeStartSetup(setup: StartSetup): string {
   const { by, agent, later_rounds } = startSetupSchema.parse(setup);
-  const who =
-    by === "forgedev" ? "ForgeDev suggested it, and a person accepted it." : "A person chose it.";
+  const who = {
+    forgedev: "ForgeDev suggested it, and a person accepted it.",
+    person: "A person chose it.",
+    trial: "It is a trial of a cheaper setup, so that ForgeDev learns from it.",
+    automatic: undefined,
+  }[by];
+  if (!who) throw new StartSetupError("Only the gate chooses by itself, and it writes no comment.");
   const shown = stringify({ agent, ...(later_rounds && { later_rounds }) }, { lineWidth: 0 });
   // Without ">" no value can end the comment that nobody sees.
   const data = JSON.stringify({ agent, later_rounds, by }).replaceAll(">", "\\u003e");
@@ -74,10 +80,12 @@ export class StartSetupError extends Error {
 
 /** Why this setup cannot be used with the `forge.yml` of the base, or `undefined` when it can. */
 export function setupProblem({ agent, later_rounds }: StartSetup, file: Config) {
-  if (agent.runtime !== file.agent.runtime) {
-    return `It names the agent "${agent.runtime}", and \`forge.yml\` has "${file.agent.runtime}".`;
+  const allowed = allowedAgent(file, agent.runtime);
+  if (!allowed) {
+    const names = [file.agent, ...(file.other_agents ?? [])].map(({ runtime }) => `"${runtime}"`);
+    return `It names the agent "${agent.runtime}", and \`forge.yml\` has ${names.join(", ")}.`;
   }
-  const limits = numbersOf(file.agent);
+  const limits = numbersOf(allowed);
   for (const [key, value] of numbersOf(agent)) {
     const limit = limits.get(key);
     if (limit === undefined || value > limit) {
@@ -92,13 +100,26 @@ export function setupProblem({ agent, later_rounds }: StartSetup, file: Config) 
   return undefined;
 }
 
-/** The settings of a run with this setup. */
-export const withSetupOf = (file: Config, setup: StartSetup | undefined): Config =>
-  setup ? { ...file, agent: setup.agent, later_rounds: setup.later_rounds } : file;
+const isOther = (file: Config, { agent }: StartSetup) => agent.runtime !== file.agent.runtime;
 
-/** The reviewer stays the one of `forge.yml`, but with the limits of this run. */
-export const reviewerFor = (file: Config, setup: StartSetup | undefined): Agent =>
-  setup ? withLimits(reviewerOf(file), setup.agent, (_, limit) => limit) : reviewerOf(file);
+/** The settings of a run with this setup. */
+export function withSetupOf(file: Config, setup: StartSetup | undefined): Config {
+  if (!setup) return file;
+  const { agent, later_rounds } = setup;
+  // The model and effort of the reviewer are for the agent of the file.
+  const review = isOther(file, setup) ? file.review !== false : file.review;
+  return { ...file, agent, later_rounds, review };
+}
+
+/**
+ * The reviewer stays the one of `forge.yml`, but with the limits of this run. With another agent it
+ * is that one, because the job has only its program and key.
+ */
+export function reviewerFor(file: Config, setup: StartSetup | undefined): Agent {
+  if (!setup) return reviewerOf(file);
+  if (isOther(file, setup)) return setup.agent;
+  return withLimits(reviewerOf(file), setup.agent, (_, limit) => limit);
+}
 
 const numbersOf = (agent: Agent) =>
   new Map(

@@ -144,6 +144,7 @@ export async function reportJob(options: ReportOptions): Promise<number> {
       .find(([, result]) => result !== "success") ?? [];
   const runUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
   let reason = job && readReason(folder, job, environment);
+  const asked = job === "implement" && reason !== undefined && hasAsked(folder);
   const rounds = roundsOf(env, folder);
   // The newest one whose work is on the pull request. An older proof would be about another commit.
   const last = rounds.findLast(({ commit, number }) => commit && number > 1) ?? rounds[0];
@@ -177,6 +178,7 @@ export async function reportJob(options: ReportOptions): Promise<number> {
             runUrl,
             cost,
             records,
+            asked,
           }),
         ),
         github.addLabel(issue, BLOCKED_LABEL),
@@ -252,6 +254,8 @@ async function postProof(
       },
     }),
     review,
+    decision: workItem.decision,
+    ...(workItem.setup?.by === "trial" && { trial: workItem.setup.agent }),
     short: environment.FORGE_SHORT === "true",
     costs: mergeCosts([...earlier.flatMap(readCosts), cost]),
     records: mergeRecords([...earlier.flatMap(readRecords), ...records]),
@@ -327,6 +331,8 @@ function readReason(folder: string, job: string, environment: NodeJS.ProcessEnv)
     if (job !== "implement") return cleanReason(failureSchema.parse(read(FAILURE_FILE)).reason);
     const { status, summary } = agentRunSchema.parse(read("run.json"));
     if (status === "ok") return undefined;
+    // All questions must fit, because a person answers them together.
+    if (status === "asked") return cleanReason(summary, environment, 8_000);
     const text = cleanReason(summary, environment);
     if (status !== "no_changes") return text;
     return text ? `The agent changed nothing. It said:\n\n${text}` : "The agent changed nothing.";
@@ -334,3 +340,6 @@ function readReason(folder: string, job: string, environment: NodeJS.ProcessEnv)
     return undefined;
   }
 }
+
+const hasAsked = (folder: string) =>
+  readUntrustedJson(folder, "run.json", MAX_RESULTS_BYTES, agentRunSchema)?.status === "asked";

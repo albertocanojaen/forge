@@ -4,7 +4,10 @@ import { ExplainedError } from "../core/failure.js";
 import { VERIFY_WORKFLOW } from "../core/init.js";
 import { readLocalNote } from "../core/local-note.js";
 import { type Branches, BUTTONS, type Route, routeOf } from "../core/merges.js";
+import { openOf, proofFor } from "../core/stories.js";
+import { readProof } from "../report/read-comments.js";
 import type { Api } from "./api.js";
+import { COMMENTS, movedIn, ofForge } from "./stories.js";
 import { isFor, readVerifications, type VerificationState } from "./verifications.js";
 
 export type MergeChecks = "passed" | "failed" | "running" | "none";
@@ -25,6 +28,10 @@ export type OpenPull = {
    * a repo with the workflow that verifies it.
    */
   verification?: VerificationState | "missing";
+  /** The criteria of its proof that failed or have no test. */
+  open?: ReturnType<typeof openOf>;
+  /** That proof is for an earlier commit. */
+  oldProof?: boolean | undefined;
 };
 export type Merges = {
   branches: Branches;
@@ -43,7 +50,7 @@ const QUERY = `query ($owner: String!, $name: String!) {
     pullRequests(states: OPEN, first: ${NEWEST}, orderBy: { field: UPDATED_AT, direction: DESC }) {
       nodes {
         id number title url isDraft baseRefName headRefName headRefOid isCrossRepository mergeable body
-        comments(last: 100) { nodes { body } }
+        comments(last: 100) { ${COMMENTS} }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
     }
@@ -61,7 +68,17 @@ const pullSchema = z.object({
   isCrossRepository: z.boolean(),
   mergeable: z.string(),
   body: z.string().default(""),
-  comments: z.object({ nodes: z.array(z.object({ body: z.string() })) }).default({ nodes: [] }),
+  comments: z
+    .object({
+      nodes: z.array(
+        z.object({
+          body: z.string(),
+          authorAssociation: z.string().optional(),
+          author: z.object({ login: z.string(), __typename: z.string() }).nullable().default(null),
+        }),
+      ),
+    })
+    .default({ nodes: [] }),
   commits: z.object({
     nodes: z.array(
       z.object({
@@ -126,6 +143,9 @@ async function read(api: Api, repo: string) {
   const pulls = nodes.map((one): OpenPull & { id: string } => {
     const state = one.commits.nodes[0]?.commit.statusCheckRollup?.state;
     const { baseRefName: base, headRefName: head } = one;
+    const [found] = ofForge(one.comments).flatMap((body) => readProof(body) ?? []);
+    const proof = found && proofFor(found, one.headRefOid);
+    const open = proof && openOf(proof, movedIn(one.comments));
     return {
       ...{ id: one.id, number: one.number, title: one.title, url: one.url, base, head },
       draft: one.isDraft,
@@ -137,6 +157,7 @@ async function read(api: Api, repo: string) {
           verification:
             runs.find((run) => isFor(run, one.number, one.headRefOid))?.state ?? "missing",
         }),
+      ...(open?.length && { open, oldProof: proof?.old }),
       route: routeOf({ base, head, fromFork: one.isCrossRepository }, branches),
     };
   });
@@ -192,7 +213,13 @@ const readySchema = z.object({ errors: z.array(z.unknown()).max(0).optional() })
 export async function mergePull(
   api: Api,
   repo: string,
-  seen: { number: number; sha: string; unchecked?: boolean | undefined },
+  seen: {
+    number: number;
+    sha: string;
+    unchecked?: boolean | undefined;
+    /** The criteria without proof that the person said yes to. */
+    open?: string[] | undefined;
+  },
 ): Promise<string> {
   const pull = (await read(api, repo)).pulls.find(({ number }) => number === seen.number);
   if (!pull) throw new ExplainedError(`#${seen.number} is not open any more. Reload the page.`);
@@ -207,6 +234,13 @@ export async function mergePull(
       `No check has run for #${pull.number}. Start them on GitHub, or choose to merge without checks.`,
     );
   }
+  const unseen = (pull.open ?? []).filter(({ id }) => !seen.open?.includes(id));
+  if (unseen.length > 0) {
+    const ids = unseen.map(({ id }) => id).join(", ");
+    throw new ExplainedError(
+      `No test proves ${ids} of #${pull.number}. Look at the criteria, and merge it only when you say yes to that.`,
+    );
+  }
   if (pull.draft) await api.query(READY, { id: pull.id }, readySchema);
   await api.put(`repos/${repo}/pulls/${pull.number}/merge`, mergedSchema, {
     merge_method: route.method,
@@ -217,6 +251,41 @@ export async function mergePull(
     await api.remove(`repos/${repo}/git/refs/heads/${pull.head}`).catch(() => {});
   }
   return `#${pull.number} is merged into ${pull.base} ("${BUTTONS[route.method]}").`;
+}
+
+const DRAFT = `mutation ($id: ID!) {
+  convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } }
+}`;
+const changedSchema = z.object({
+  data: z
+    .record(
+      z.string(),
+      z.object({ pullRequest: z.object({ isDraft: z.boolean() }).nullable() }).nullable(),
+    )
+    .nullish(),
+});
+
+/** Marks an open pull request as ready for review, or turns it back into a draft. */
+export async function setDraft(
+  api: Api,
+  repo: string,
+  { number, draft }: { number: number; draft: boolean },
+): Promise<string> {
+  const pull = (await read(api, repo)).pulls.find((one) => one.number === number);
+  if (!pull) throw new ExplainedError(`#${number} is not open any more. Reload the page.`);
+  if (pull.draft !== draft) {
+    // GitHub answers with 200 and an error in the text when it refuses this.
+    const { data } = await api.query(draft ? DRAFT : READY, { id: pull.id }, changedSchema);
+    const [changed] = Object.values(data ?? {});
+    if (changed?.pullRequest?.isDraft !== draft) {
+      throw new ExplainedError(
+        draft
+          ? `#${number} is no draft, because GitHub refused it. A private repo on GitHub Free has no drafts, and your login must be able to write in ${repo}.`
+          : `#${number} is still a draft, because GitHub refused the change. Your login must be able to write in ${repo}.`,
+      );
+    }
+  }
+  return `#${number} is ${draft ? "a draft" : "ready for review"} now.`;
 }
 
 /** Opens the pull request that brings the work to production. */

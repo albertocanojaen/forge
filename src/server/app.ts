@@ -9,7 +9,9 @@ import { ASK_AGENTS, type AskAgent } from "../core/ask.js";
 import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import type { Budget } from "../core/budget.js";
 import { ConfigError, EFFORTS, RUNTIMES, startSetupSchema } from "../core/config.js";
+import { grantSchema } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
+import { OPEN_KINDS } from "../core/follow-up.js";
 import { choiceSchema } from "../core/harness.js";
 import { KINDS } from "../core/kind.js";
 import { MAX_MESSAGE } from "../core/messages.js";
@@ -24,22 +26,24 @@ import {
 import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
 import type { Updater } from "../core/version.js";
-import type { Service } from "../daemon/service.js";
+import type { Service, ServiceState } from "../daemon/service.js";
 import { type Api, TooManyError } from "../github/api.js";
 import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
-import { explainFailure } from "../github/failed-checks.js";
-import { contentOf, readFile, readTree } from "../github/files.js";
+import { explainCommands, explainFailure } from "../github/failed-checks.js";
+import { contentOf, readBranches, readFile, readTree } from "../github/files.js";
+import { createFollowUps, createIdea, draftFollowUps } from "../github/follow-up.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { readInsights } from "../github/insights.js";
 import { readKeys } from "../github/keys.js";
-import { blockerOf, mergePull, openRelease, readMerges } from "../github/merges.js";
+import { blockerOf, mergePull, openRelease, readMerges, setDraft } from "../github/merges.js";
 import { readModelAdvice } from "../github/model-advice.js";
 import { fixCheck } from "../github/more-checks.js";
 import { createStories, type Progress, readProgress, reviewPlan } from "../github/plan.js";
 import { createRefined, readIssue, replaceIssue, reviewRefined } from "../github/refine.js";
+import { readChoice } from "../github/replay.js";
 import { readChanged, readChat, readSteps, writeMessage } from "../github/session.js";
 import {
   agentChoices,
@@ -51,8 +55,10 @@ import {
   readSetup,
 } from "../github/setup.js";
 import { openSpec } from "../github/spec.js";
-import { createStarter, type Group } from "../github/starter.js";
+import { createStarter, type Group, type StartResult } from "../github/starter.js";
 import { createStoryReader } from "../github/stories.js";
+import type { LocalDesk } from "../local/desk.js";
+import type { UnattendedHere } from "../local/unattended.js";
 import type { Asker } from "./ask.js";
 import type { Projects } from "./new-project.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
@@ -83,6 +89,10 @@ export type AppOptions = {
   maker: TemplateMaker;
   /** Starts an agent on a whole workspace. */
   asker: Asker;
+  /** The stories that run on this computer. */
+  local: LocalDesk;
+  /** The stories that start here by themselves. */
+  unattended: UnattendedHere;
   /** Reads the sessions of Claude Code on this computer, only for a repo where that is on. */
   sessions: (repo: string, since: number) => Promise<SessionNumbers & { skipped: number }>;
   /** The variables of this computer. The page gets only if one is there. */
@@ -107,37 +117,39 @@ const setupSchema = z.strictObject({
   work: z.string().optional(),
 });
 // Only the types. The rules are those of `forge.yml`, whose messages say what is wrong.
+const chosenAgent = z.discriminatedUnion("runtime", [
+  z.strictObject({
+    runtime: z.literal("claude-code"),
+    model: z.string(),
+    effort: z.enum(EFFORTS).optional(),
+    max_turns: z.number(),
+    max_usd: z.number(),
+    timeout_minutes: z.number(),
+  }),
+  z.strictObject({
+    runtime: z.literal("copilot"),
+    model: z.string(),
+    max_credits: z.number(),
+    timeout_minutes: z.number(),
+  }),
+  z.strictObject({
+    runtime: z.literal("opencode"),
+    model: z.string(),
+    max_steps: z.number(),
+    timeout_minutes: z.number(),
+  }),
+  z.strictObject({
+    runtime: z.literal("codex"),
+    model: z.string(),
+    max_tokens: z.number(),
+    timeout_minutes: z.number(),
+  }),
+]);
 const settingsSchema = z.strictObject({
   base: baseSchema,
   values: z.strictObject({
-    agent: z.discriminatedUnion("runtime", [
-      z.strictObject({
-        runtime: z.literal("claude-code"),
-        model: z.string(),
-        effort: z.enum(EFFORTS).optional(),
-        max_turns: z.number(),
-        max_usd: z.number(),
-        timeout_minutes: z.number(),
-      }),
-      z.strictObject({
-        runtime: z.literal("copilot"),
-        model: z.string(),
-        max_credits: z.number(),
-        timeout_minutes: z.number(),
-      }),
-      z.strictObject({
-        runtime: z.literal("opencode"),
-        model: z.string(),
-        max_steps: z.number(),
-        timeout_minutes: z.number(),
-      }),
-      z.strictObject({
-        runtime: z.literal("codex"),
-        model: z.string(),
-        max_tokens: z.number(),
-        timeout_minutes: z.number(),
-      }),
-    ]),
+    agent: chosenAgent,
+    other_agents: z.array(chosenAgent).optional(),
     app: z.strictObject({
       install: z.string(),
       test: z.string(),
@@ -145,6 +157,9 @@ const settingsSchema = z.strictObject({
       screenshots: z.string(),
       checks: z.array(z.string()),
     }),
+    forgedev: z
+      .strictObject({ choice: z.enum(["me", "automatic"]), trials: z.boolean() })
+      .optional(),
   }),
 });
 
@@ -164,12 +179,30 @@ const wishSchema = z.strictObject({
 const harnessSchema = wishSchema.extend({ replace: z.array(z.string()) });
 
 /** `unchecked` when the person said yes to a merge without checks. */
-const mergeSchema = z.strictObject({ sha: z.string(), unchecked: z.boolean().optional() });
+const mergeSchema = z.strictObject({
+  sha: z.string(),
+  unchecked: z.boolean().optional(),
+  open: z.array(z.string()).optional(),
+});
 const fixSchema = z.strictObject({ id: z.enum(["labels", "actions", "junit"]) });
+/** Only after the person read what a local run means. */
+const aloneSchema = autopilotSchema
+  .pick({ max_per_day: true })
+  .extend({ confirmed: z.literal(true) });
+const allowSchema = z.strictObject({
+  max_usd: grantSchema.shape.max_usd,
+  confirmed: z.literal(true),
+});
 const nameSchema = z.strictObject({ name: z.string() });
 const saveSchema = z.strictObject({ workspace: workspaceSchema, was: z.string().optional() });
 
 export type ListedPlan = PlanEntry & { progress?: Progress | undefined };
+/** The service, and how many stories may run on this computer at once. */
+export type Background = ServiceState & {
+  log: string;
+  /** `room` is how many fit in its memory and processors. */
+  workers: { now: number; room: number };
+};
 export type AutopilotState = Partial<Decision> & {
   settings?: Autopilot | undefined;
   /** The open milestones to choose from. */
@@ -197,16 +230,47 @@ const startSchema = z.strictObject({
         digest,
         setup: startSetupSchema.omit({ by: true }).optional(),
         kind: z.enum(KINDS).optional(),
+        /** The page said that `setup` is a trial. */
+        trial: z.boolean().optional(),
+        /** For this computer: what the person saw of the run. */
+        here: digest.optional(),
       }),
     )
     .min(1)
     .max(20),
 });
 
+/** The first try may have cost its whole limit, so a person has to say yes to another one. */
+const paySchema = z.strictObject({ confirmed: z.literal(true) });
+const sendSchema = z.strictObject({ patch: digest, normal: z.boolean().optional() });
+
+const followUpSchema = z.strictObject({
+  choices: z
+    .array(
+      z.strictObject({
+        id: z.string().regex(/^AC[1-9]\d*$/),
+        kind: z.enum(OPEN_KINDS),
+        after: z.int().positive().optional(),
+      }),
+    )
+    .min(1),
+  /** Without it, the page only shows the text. */
+  create: z.boolean(),
+});
+const ideaSchema = z.strictObject({ text: z.string().trim().min(1).max(5_000) });
 const messageSchema = z.strictObject({
   text: z.string().trim().max(MAX_MESSAGE, `Use at most ${MAX_MESSAGE} characters.`),
+  /** Other words for some criteria, by their id. */
+  criteria: z
+    .record(
+      z.string().regex(/^AC[1-9]\d*$/),
+      z.string().trim().min(1, "Write each criterion.").max(5_000),
+    )
+    .default({}),
   digest,
   start: z.boolean(),
+  /** Another agent than the default one, for the next run. */
+  setup: startSetupSchema.omit({ by: true }).optional(),
 });
 
 const autopilotChoice = autopilotSchema.pick({
@@ -295,12 +359,14 @@ export function createApp({
   projects,
   maker,
   asker,
+  local,
+  unattended,
   sessions,
   environment,
   log,
 }: AppOptions) {
   const app = new Hono();
-  const starter = createStarter({ api });
+  const starter = createStarter({ api, here: local.working, spent: local.spent });
   const stories = createStoryReader(api);
 
   const refuse = (c: Context, why: string) =>
@@ -439,7 +505,7 @@ export function createApp({
   );
 
   const budgetOf = async (group: Group) =>
-    ({ budget: await readBudget(api, group, Date.now()) }) satisfies GroupBudget;
+    ({ budget: await readBudget(api, group, Date.now(), local.spent) }) satisfies GroupBudget;
   app.get("/:token/api/budget", async (c) => c.json(await budgetOf(spaceOf(c))));
   app.get("/:token/api/repos/:owner/:name/budget", async (c) =>
     c.json(await budgetOf(repos.groupOf(repoOf(c)))),
@@ -470,7 +536,21 @@ export function createApp({
   });
   app.post("/:token/api/start", async (c) => {
     const { stories } = await bodyOf(c, startSchema);
-    return c.json({ results: await starter.start(stories, repos.groupOf) });
+    const results: StartResult[] = [];
+    for (const { repo, number, digest, here } of stories) {
+      if (!here) continue;
+      try {
+        await local.start(repo, number, { text: digest, plan: here });
+        results.push({ repo, number });
+      } catch (error) {
+        // The others can still start.
+        if (!(error instanceof ExplainedError)) throw error;
+        results.push({ repo, number, error: error.message });
+      }
+    }
+    const inCi = stories.filter(({ here }) => !here);
+    if (inCi.length > 0) results.push(...(await starter.start(inCi, repos.groupOf)));
+    return c.json({ results });
   });
   app.post("/:token/api/repos/:owner/:name/stories/:number/stop", async (c) => {
     const number = z.coerce.number().int().positive().safeParse(c.req.param("number"));
@@ -496,21 +576,55 @@ export function createApp({
     c.json({ text: await explainFailure(api, repoOf(c), idIn(c, "pull")) }),
   );
 
+  /** The same for the commands of the project that failed in a run of Forge. */
+  app.get("/:token/api/repos/:owner/:name/runs/:run/failure", async (c) =>
+    c.json({ text: await explainCommands(api, repoOf(c), idIn(c, "run")) }),
+  );
+
   const chatPath = "/:token/api/repos/:owner/:name/stories/:number/messages";
   app.get(chatPath, async (c) => c.json(await readChat(api, repoOf(c), idIn(c, "number"))));
-  /** Without a text, it only starts the next run. */
+  /** Without a text or a criterion, it only starts the next run. */
   app.post(chatPath, async (c) => {
     const [repo, number] = [repoOf(c), idIn(c, "number")];
-    const { text, digest: seen, start } = await bodyOf(c, messageSchema);
-    const digest = text ? await writeMessage(api, repo, number, { text, digest: seen }) : seen;
+    const { text, criteria, digest: seen, start, setup } = await bodyOf(c, messageSchema);
+    const isNew = text || Object.keys(criteria).length > 0;
+    const digest = isNew
+      ? await writeMessage(api, repo, number, { text, criteria, digest: seen })
+      : seen;
     if (!start) return c.json({});
-    const [result] = await starter.start([{ repo, number, digest }], repos.groupOf);
+    const [result] = await starter.start([{ repo, number, digest, setup }], repos.groupOf);
     return c.json({ error: result?.error });
+  });
+
+  /** What a person decides about the criteria that no test proves. */
+  const storyPath = "/:token/api/repos/:owner/:name/stories/:number";
+  const storyIn = async (c: Context) => {
+    const number = idIn(c, "number");
+    const story = (await stories.read(repoOf(c))).find((one) => one.number === number);
+    if (story) return story;
+    throw new ExplainedError(`#${number} is not one of the newest stories. Do this on GitHub.`);
+  };
+  app.post(`${storyPath}/follow-ups`, async (c) => {
+    const { choices, create } = await bodyOf(c, followUpSchema);
+    const story = await storyIn(c);
+    if (!create) return c.json({ drafts: await draftFollowUps(api, repoOf(c), story, choices) });
+    return c.json({ made: await createFollowUps(api, repoOf(c), story, choices) });
+  });
+  app.post(`${storyPath}/ideas`, async (c) => {
+    const { text } = await bodyOf(c, ideaSchema);
+    return c.json(await createIdea(api, repoOf(c), await storyIn(c), text));
   });
 
   app.get("/:token/api/daemon", async (c) => {
     const state = await service.state();
-    return c.json({ ...state, log: state.installed ? await service.log(200) : "" });
+    const log = state.installed ? await service.log(200) : "";
+    const workers = { now: repos.workers(), room: local.room() };
+    return c.json({ ...state, log, workers } satisfies Background);
+  });
+  app.put("/:token/api/daemon/workers", async (c) => {
+    const { workers } = await bodyOf(c, z.strictObject({ workers: z.int().min(1).max(16) }));
+    repos.setWorkers(workers);
+    return c.json({});
   });
   app.post("/:token/api/daemon/restart", async (c) => {
     updater.requireQuiet();
@@ -569,10 +683,14 @@ export function createApp({
   app.post(`${repoPath}/setup`, async (c) =>
     c.json(await openSetup(api, repoOf(c), own, await bodyOf(c, setupSchema))),
   );
-  app.get(`${repoPath}/files`, async (c) => c.json(await readTree(api, repoOf(c))));
-  app.get(`${repoPath}/file`, async (c) =>
-    c.json(await readFile(api, repoOf(c), c.req.query("path") ?? "")),
+  app.get(`${repoPath}/branches`, async (c) => c.json(await readBranches(api, repoOf(c))));
+  app.get(`${repoPath}/files`, async (c) =>
+    c.json(await readTree(api, repoOf(c), c.req.query("branch") || undefined)),
   );
+  app.get(`${repoPath}/file`, async (c) => {
+    const { path = "", branch } = c.req.query();
+    return c.json(await readFile(api, repoOf(c), path, branch || undefined));
+  });
   app.get(`${repoPath}/merges`, async (c) => {
     const { pulls, ...rest } = await readMerges(api, repoOf(c));
     return c.json({ ...rest, pulls: pulls.map((one) => ({ ...one, blocker: blockerOf(one) })) });
@@ -583,11 +701,16 @@ export function createApp({
     const seen = await bodyOf(c, mergeSchema);
     return c.json({ text: await mergePull(api, repoOf(c), { number: number.data, ...seen }) });
   });
+  app.post(`${repoPath}/merges/:number/draft`, async (c) => {
+    const { draft } = await bodyOf(c, z.strictObject({ draft: z.boolean() }));
+    return c.json({ text: await setDraft(api, repoOf(c), { number: idIn(c, "number"), draft }) });
+  });
   app.post(`${repoPath}/release`, async (c) => {
     const { number } = await openRelease(api, repoOf(c));
     return c.json({ text: `The release is open as #${number}.` });
   });
   app.get(`${repoPath}/settings`, async (c) => c.json(await readSettings(api, repoOf(c))));
+  app.get(`${repoPath}/choice`, async (c) => c.json(await readChoice(api, repoOf(c), Date.now())));
   app.post(`${repoPath}/settings`, async (c) =>
     c.json(await openSettings(api, repoOf(c), await bodyOf(c, settingsSchema))),
   );
@@ -606,7 +729,8 @@ export function createApp({
     };
     if (!settings) return c.json(known satisfies AutopilotState);
     try {
-      const decision = await decide(api, settings, Date.now(), repos.groupOf(repo));
+      const group = repos.groupOf(repo);
+      const decision = await decide(api, settings, Date.now(), group, local.spent);
       return c.json({ ...known, ...decision } satisfies AutopilotState);
     } catch (error) {
       if (!(error instanceof ExplainedError || error instanceof ConfigError)) throw error;
@@ -615,6 +739,11 @@ export function createApp({
   });
   app.put(`${repoPath}/autopilot`, async (c) => {
     const repo = repoOf(c);
+    if (repos.unattended().some((one) => isSame(one.repo, repo))) {
+      throw new ExplainedError(
+        'Its stories start by themselves on this computer. Switch that off under "Where it runs" first, so that no story runs twice.',
+      );
+    }
     repos.groupOf(repo);
     const choice = await bodyOf(c, autopilotChoice);
     const since = new Date().toISOString();
@@ -643,6 +772,52 @@ export function createApp({
     });
     return c.json({});
   });
+  const localPath = `${repoPath}/local`;
+  app.get(localPath, async (c) => c.json(await local.look(repoOf(c))));
+  app.put(localPath, async (c) => {
+    const { max_usd } = await bodyOf(c, allowSchema);
+    local.allow(repoOf(c), max_usd);
+    return c.json({});
+  });
+  app.delete(localPath, async (c) => c.json({ stopped: await local.forbid(repoOf(c)) }));
+  const alone = `${localPath}/unattended`;
+  app.get(alone, async (c) => c.json(await unattended.state(repoOf(c))));
+  app.put(alone, async (c) => {
+    const { max_per_day } = await bodyOf(c, aloneSchema);
+    unattended.allow(repoOf(c), max_per_day);
+    return c.json({});
+  });
+  app.delete(alone, (c) => {
+    unattended.forbid(repoOf(c));
+    return c.json({});
+  });
+  app.post(`${alone}/stories`, async (c) => {
+    const { number, digest } = await bodyOf(c, approveSchema);
+    await unattended.approve(repoOf(c), number, digest);
+    return c.json({});
+  });
+  app.delete(`${alone}/stories/:number`, (c) => {
+    unattended.disapprove(repoOf(c), idIn(c, "number"));
+    return c.json({});
+  });
+  app.get(`${localPath}/runs`, (c) => c.json({ runs: local.runs(repoOf(c)) }));
+  app.get(`${localPath}/runs/:run`, (c) => c.json(local.detail(repoOf(c), idIn(c, "run"))));
+  /** The story as it would start now. Forge gets the commit for that, and starts nothing. */
+  app.post(`${localPath}/stories/:number/check`, async (c) =>
+    c.json(await local.plan(repoOf(c), idIn(c, "number"))),
+  );
+  app.post(`${localPath}/runs/:run/cancel`, async (c) => {
+    await local.cancel(repoOf(c), idIn(c, "run"));
+    return c.json({});
+  });
+  app.post(`${localPath}/runs/:run/retry`, async (c) => {
+    await bodyOf(c, paySchema);
+    await local.retry(repoOf(c), idIn(c, "run"));
+    return c.json({});
+  });
+  app.post(`${localPath}/runs/:run/publish`, async (c) =>
+    c.json(await local.publish(repoOf(c), idIn(c, "run"), await bodyOf(c, sendSchema))),
+  );
   app.get(`${repoPath}/harness`, async (c) => {
     const from = c.req.query("from");
     const source = from === undefined ? undefined : repoName.safeParse(from);

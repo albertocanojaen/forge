@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ServerType } from "@hono/node-server";
@@ -17,6 +25,11 @@ import { createService, unitText } from "../daemon/service.js";
 import { createApi } from "../github/api.js";
 import { fakeBlockers } from "../github/blockers.fake.js";
 import { fakeRepo } from "../github/repo.fake.js";
+import type { AdmissionGitHub } from "../local/admission.js";
+import type { LocalPlan } from "../local/desk.js";
+import { openJournal } from "../local/journal.js";
+import { createProject } from "../local/local.fake.js";
+import type { Check } from "../local/readiness.js";
 import { proofComment } from "../report/proof-comment.js";
 import { startUi } from "./ui.js";
 
@@ -42,6 +55,12 @@ let github: {
   spent?: { at: string; usd: number };
   /** The stories that Insights counts, by the days that it asks for. */
   past?: (days: number) => ReturnType<typeof pastStory>[];
+  /** The text of the story that has no run yet. */
+  /** The last run of the story that stopped. */
+  last?: RunRecord;
+  /** The names on GitHub. Without them there is only "main". */
+  branches?: string[];
+  waiting?: string;
   /** With this, one more story waits for issue 29. */
   blockers?: { open?: string[]; closed?: string[] };
   writes: string[];
@@ -53,6 +72,19 @@ let github: {
   body?: string;
   /** The check of pull request 12 failed. */
   failing?: boolean;
+  checks?: { command: string; status: "passed" | "failed" }[];
+  /** Another proof for the pull requests of Forge. */
+  proof?: string;
+  /** The ids of the pull requests that are drafts. With it, pull request 12 is in the list. */
+  drafts?: string[];
+  /** GitHub Free has none for private repos. */
+  noDrafts?: boolean;
+  /** Pull request 12 is merged. */
+  merged?: boolean;
+  /** What a person wrote on pull request 12. */
+  comments?: string[];
+  /** What the agent asks about story 2, which stopped. */
+  asks?: string;
   /** The new text of issue 3. */
   patched?: { title: string; body: string };
 };
@@ -64,11 +96,22 @@ let strangers: object[];
 /** What the repo has. A person can merge something while the page is open. */
 let files: Record<string, string>;
 let active: boolean;
+/** What this computer has for local runs. */
+let computer: Check[];
+/** What went to the service of this computer. */
+let startedHere: { repo: string; issue: number; plan: string }[];
+let published: { patch: string; normal?: boolean | undefined }[];
 let folder: string;
 let server: ServerType | undefined;
 let terminals: Terminals;
 let url: string;
 
+const HERE: LocalPlan = {
+  ...{ issue: 3, title: "Show the price", criteria: ["AC1"], base: "develop", sha: "c".repeat(40) },
+  agent: { runtime: "claude-code", model: "claude-sonnet-5-6" },
+  ...{ limit: 4, minutes: 30, commands: ["npm ci", "npm test"], tools: "Node 24.0.0, npm 11.0.0" },
+  ...{ isReviewed: true, digest: "d".repeat(64) },
+};
 const issue = (number: number, title: string, blocked = false) => ({
   number,
   title,
@@ -84,8 +127,13 @@ const issue = (number: number, title: string, blocked = false) => ({
             body: failureComment({
               job: "implement",
               cancelled: false,
-              reason: "The agent reached its limit of 60 turns.",
+              reason: github.asks ?? "The agent reached its limit of 60 turns.",
+              asked: github.asks !== undefined,
               runUrl: `${web}/actions/runs/70/attempts/1`,
+              ...(github.last && {
+                records: [github.last],
+                cost: { run: github.last.run, attempt: 1, usd: 0, whole: false },
+              }),
             }),
           },
         ]
@@ -112,17 +160,38 @@ const pastStory = (number: number, model: string, usd: number, rounds = 1, merge
   };
 };
 const passed = { name: "AC1 x", status: "passed" as const, criteria: ["AC1"] };
-const proof = proofComment({
-  answer: "I used the name <b>cart</b>.",
-  criteria: [{ id: "AC1", text: "Given a cart, when it is empty, then the page says so." }],
-  results: { report: { passed: 1, failed: 0, skipped: 0, tests: [passed] } },
-  screenshots: { saved: ["AC1-cart.png"], skipped: [], complete: true },
-  run: { costUsd: 0.42, durationMs: 90_000 },
-  commit: "abc",
-  runUrl: `${web}/actions/runs/71/attempts/1`,
-  resultsUrl: undefined,
-  screenshotsUrl: undefined,
-});
+const proofWith = (checks?: { command: string; status: "passed" | "failed" }[]) =>
+  proofComment({
+    answer: "I used the name <b>cart</b>.",
+    criteria: [{ id: "AC1", text: "Given a cart, when it is empty, then the page says so." }],
+    results: { report: { passed: 1, failed: 0, skipped: 0, tests: [passed] }, checks },
+    screenshots: { saved: ["AC1-cart.png"], skipped: [], complete: true },
+    run: { costUsd: 0.42, durationMs: 90_000 },
+    commit: "abc",
+    runUrl: `${web}/actions/runs/71/attempts/1`,
+    resultsUrl: undefined,
+    screenshotsUrl: undefined,
+  });
+
+/** One criterion is proven, one failed and one has no test. */
+const openProof = (commit: string) =>
+  proofComment({
+    criteria: [
+      { id: "AC1", text: "Given a cart, when it is empty, then the page says so." },
+      { id: "AC2", text: "Given a sold painting, when a guest adds it, then the cart refuses it." },
+      { id: "AC3", text: "Given a cart, when a guest pays, then the order is saved." },
+    ],
+    results: {
+      report: {
+        ...{ passed: 1, failed: 1, skipped: 0 },
+        tests: [passed, { name: "AC2 sold", status: "failed", criteria: ["AC2"] }],
+      },
+    },
+    screenshots: { saved: [], skipped: [], complete: true },
+    run: { costUsd: 0.42, durationMs: 90_000 },
+    ...{ commit, runUrl: `${web}/actions/runs/71/attempts/1` },
+    ...{ resultsUrl: undefined, screenshotsUrl: undefined },
+  });
 
 const answer: typeof fetch = async (address, init) => {
   if (harness && `${address} ${init?.body ?? ""}`.includes("forge-harness"))
@@ -132,6 +201,13 @@ const answer: typeof fetch = async (address, init) => {
   }
   const path = String(address);
   const { method = "GET" } = init ?? {};
+  if (path.endsWith("/issues/12/comments")) {
+    github.comments = [...(github.comments ?? []), JSON.parse(String(init?.body)).body];
+    return Response.json({ id: 1 }, { status: 201 });
+  }
+  if (path.endsWith("/issues/8")) {
+    return Response.json({ state: "open", title: "Connect the database", body: "", labels: [] });
+  }
   if (/\/issues\/[12](\/|$)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
     if (method === "PATCH") github.body = JSON.parse(String(init?.body)).body;
@@ -141,7 +217,12 @@ const answer: typeof fetch = async (address, init) => {
   if (/\/(issues\/3|runs\/71\/cancel)/.test(path)) {
     if (method !== "GET") github.writes.push(`${method} ${path.split("/repos/")[1]}`);
     if (method === "PATCH") Object.assign(github, { patched: JSON.parse(String(init?.body)) });
-    return Response.json({ state: "open", title: WAITING.title, body: WAITING.body, labels: [] });
+    return Response.json({
+      state: "open",
+      title: WAITING.title,
+      body: github.waiting ?? WAITING.body,
+      labels: [],
+    });
   }
   if (path.includes("/issues?milestone=")) return Response.json(strangers);
   if (path.includes("/collaborators/")) {
@@ -191,7 +272,7 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (/\/runs\/7[01]\/jobs\?/.test(path)) {
     const job = (name: string, status = "completed", conclusion: string | null = "success") => ({
-      ...{ name: `forge / ${name}`, status, conclusion },
+      ...{ id: name === "verify" ? 78 : 1, name: `forge / ${name}`, status, conclusion },
       html_url: `${web}/actions/runs/71/job/${name.length}`,
       started_at: "2026-01-03T00:00:00Z",
       completed_at: status === "completed" ? "2026-01-03T00:01:05Z" : null,
@@ -209,6 +290,13 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (path.endsWith("/actions/jobs/77/logs")) {
     return new Response(null, { status: 302, headers: { location: "https://store.example/log" } });
+  }
+  if (path.endsWith("/actions/jobs/78/logs")) {
+    return new Response(null, { status: 302, headers: { location: "https://store.example/lint" } });
+  }
+  if (path === "https://store.example/lint") {
+    const said = "Running: pnpm lint\n::stop-commands::***\n× Sort these imports.\n\n::***::\n";
+    return new Response(`${said}Check "pnpm lint": failed.\n`);
   }
   if (path === "https://store.example/log") {
     return new Response("##[group]Run test\n##[endgroup]\n✖ <b>no table</b>\n##[error]exit code 1");
@@ -234,20 +322,37 @@ const answer: typeof fetch = async (address, init) => {
   }
   if (!path.endsWith("/graphql")) return shop.send(address, init);
   const { query, variables } = JSON.parse(String(init?.body));
+  const [, change] = /^mutation[^{]*\{\s*(\w+PullRequest\w*)/.exec(query) ?? [];
+  if (change) {
+    if (github.noDrafts) return Response.json({ data: { [change]: null }, errors: [{}] });
+    const isDraft = change === "convertPullRequestToDraft";
+    const others = (github.drafts ?? []).filter((id) => id !== variables.id);
+    github.drafts = isDraft ? [...others, variables.id] : others;
+    return Response.json({ data: { [change]: { pullRequest: { isDraft } } } });
+  }
   if (query.includes("issueOrPullRequest")) {
     return Response.json(fakeBlockers(variables, github.blockers ?? {}));
   }
+  if (query.includes("refPrefix")) {
+    const refs = {
+      nodes: (github.branches ?? ["main"]).map((name) => ({ name })),
+      pageInfo: { hasNextPage: false, endCursor: null },
+    };
+    return Response.json({ data: { repository: { defaultBranchRef: { name: "main" }, refs } } });
+  }
   if (query.includes("expression: $p0")) return shop.send(address, init);
-  if (query.includes("headRefOid")) {
+  if (query.includes("statusCheckRollup")) {
+    const proof = github.proof && { author: bot, body: github.proof };
     const pull = (number: number, title: string, head: string, base: string, state?: string) => ({
-      ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}`, isDraft: false },
+      ...{ id: `P${number}`, number, title, url: `${web}/pull/${number}` },
+      isDraft: github.drafts?.includes(`P${number}`) ?? false,
       ...{ headRefName: head, baseRefName: base, headRefOid: "abc", isCrossRepository: false },
       mergeable: "MERGEABLE",
-      ...{ body: "", comments: { nodes: [] } },
+      ...{ body: "", comments: { nodes: proof && head.startsWith("forge/") ? [proof] : [] } },
       commits: { nodes: [{ commit: { statusCheckRollup: state ? { state } : null } }] },
     });
     const nodes = [
-      ...(github.failing
+      ...(github.failing || github.drafts
         ? [pull(12, "Say when the cart is empty", "forge/issue-1", "develop", "FAILURE")]
         : []),
       pull(31, "Show the price", "forge/issue-3", "develop", "SUCCESS"),
@@ -268,7 +373,7 @@ const answer: typeof fetch = async (address, init) => {
     after.body = "## Acceptance criteria\n\n- AC1: x\n\n## Blocked by\n\n- #29\n";
     const nodes = [
       ...(github.blockers ? [after] : []),
-      WAITING,
+      { ...WAITING, body: github.waiting ?? WAITING.body },
       { ...WAITING, number: 4, title: "Only an idea", body: "Later" },
     ];
     return Response.json({
@@ -310,9 +415,17 @@ const answer: typeof fetch = async (address, init) => {
   const pull = {
     number: 12,
     url: `${web}/pull/12`,
-    state: "OPEN",
+    state: github.merged ? "MERGED" : "OPEN",
     isCrossRepository: false,
-    comments: { nodes: [{ author: bot, body: proof }] },
+    headRefOid: "abc",
+    comments: {
+      nodes: [
+        { author: bot, body: github.proof ?? proofWith(github.checks) },
+        ...(github.comments ?? []).map((body) => ({
+          ...{ author: { login: "ann", __typename: "User" }, authorAssociation: "OWNER", body },
+        })),
+      ],
+    },
   };
   const repository = query.includes("issues(")
     ? { issues: { nodes: github.empty ? [] : issues } }
@@ -345,6 +458,12 @@ test.beforeEach(async () => {
   version = { own, installed: own, service };
   github = { login: true, running: true, writes: [], planned: [], project: false, sha: "" };
   active = true;
+  startedHere = [];
+  published = [];
+  computer = [
+    { id: "isolation", found: "a worker can run here" },
+    { id: "key", found: "there is one" },
+  ];
   strangers = [];
   files = {
     "package.json": '{ "scripts": { "test": "vitest run" } }',
@@ -393,6 +512,24 @@ test.beforeEach(async () => {
         }
       },
     },
+    // Never the runs of this computer.
+    local: { data: join(folder, "data"), check: async () => computer },
+    desk: {
+      room: () => 3,
+      plan: async (_repo, issue) => ({ ...HERE, issue }),
+      start: async (repo, issue, seen) => {
+        startedHere.push({ repo, issue, plan: seen.plan });
+        return { run: 5 };
+      },
+      retry: async () => {
+        throw new ExplainedError("The issue changed. End this run, and start the story again.");
+      },
+      publish: async (_repo, _run, seen) => {
+        published.push(seen);
+        return seen.normal ? { pull: 40 } : { normal: true };
+      },
+    },
+    unattended: { version: "1.0.0", github: async () => admission, token: async () => "t" },
     args: [],
     environment: { DOCS_KEY: "a-secret-value" },
     log: () => {},
@@ -622,6 +759,27 @@ test("AC2 AC3 shows a run that ends, with its proof and links, without a reload"
   );
 });
 
+test("AC1 AC3 of #416 lets the time of the step that runs go on without the server", async ({
+  page,
+}) => {
+  withShop();
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const steps = page.getByRole("list", { name: "Steps on GitHub" }).getByRole("listitem");
+  const secondsOf = async () => {
+    const [, minutes, seconds] = /(\d+) min (\d+) s/.exec(await steps.nth(2).innerText()) ?? [];
+    return Number(minutes) * 60 + Number(seconds);
+  };
+  await expect(steps.nth(2)).toContainText("Running");
+  // From here on no answer comes.
+  await page.route("**/steps", () => {});
+  const before = await secondsOf();
+  await page.clock.runFor(3_000);
+  await expect.poll(secondsOf).toBeGreaterThanOrEqual(before + 3);
+  expect(await secondsOf()).toBeLessThan(before + 60);
+  await expect(steps.nth(1)).toContainText("1 min 5 sDone");
+});
+
 test("AC2 of #341 shows the steps on GitHub while they run, and what changed at the end", async ({
   page,
 }) => {
@@ -705,6 +863,53 @@ test("AC2 says why a run stopped, and shows a title as text", async ({ page }) =
   await expect(page.getByRole("main").locator("img")).toHaveCount(0);
   // Also nothing that the content security policy stopped.
   expect(problems).toEqual([]);
+});
+
+test("AC4 AC5 of #400 shows the questions, corrects the criterion and starts again", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  github.running = false;
+  github.body =
+    "I want a cart.\n\n## Criteria\n\n- AC1: The cart is kept for a day.\n- AC2: It has a <b>total</b>.\n- AC3: The cart is empty on each visit.\n";
+  github.asks = "1. AC1, AC3: Is the cart kept?\n   a) Yes, for a day\n   b) No";
+  await page.clock.install();
+  await page.goto(`${url}`);
+  const row = storyRow(page, TITLE);
+  await expect(row).toContainText("Has questions: 1. AC1, AC3: Is the cart kept?");
+  await row.getByRole("link", { name: "Open Show" }).click();
+  await expect(page.locator("pre")).toContainText("a) Yes, for a day");
+
+  // Only the criteria of the question.
+  const third = page.getByLabel("Criterion AC3");
+  await expect(page.getByLabel("Criterion AC1")).toHaveValue("The cart is kept for a day.");
+  await expect(third).toHaveValue("The cart is empty on each visit.");
+  await expect(page.getByLabel("Criterion AC2")).toHaveCount(0);
+  const send = page.getByRole("button", { name: "Send and start a new run" });
+  await third.fill(" ");
+  await expect(send).toBeDisabled();
+  await third.fill("The cart is empty after a day.");
+  await expect(
+    page.getByText("The issue says now: The cart is empty on each visit."),
+  ).toBeVisible();
+
+  // Somebody else changed the issue in the meantime, and the page reads it again by itself.
+  github.body = github.body.replace("on each visit", "at midnight");
+  await page.clock.runFor(16_000);
+  await expect(page.getByText("The issue says now: The cart is empty at midnight.")).toBeVisible();
+  await send.click();
+  await expect(page.getByRole("alert")).toContainText("changed after you opened it");
+  expect(github.writes).toEqual([]);
+
+  await page.getByLabel("Anything else?").fill("A day has 24 hours.");
+  await send.click();
+  await expect(page.getByRole("status")).toContainText("A new run has started");
+  expect(github.writes).toEqual(["PATCH o/shop/issues/2", "POST o/shop/issues/2/labels"]);
+  expect(github.body).toContain(
+    "- AC2: It has a <b>total</b>.\n- AC3: The cart is empty after a day.\n",
+  );
+  expect(github.body).toContain("> A day has 24 hours.");
 });
 
 test("AC1 of #110 shows nothing that a browser extension puts next to the page", async ({
@@ -976,6 +1181,116 @@ test("AC1 AC5 of #365 gives a workspace its model, and opens a pull request in a
   await expect(main.getByText("The same as the workspace")).toBeVisible();
 });
 
+test("AC1 AC2 of #404 allows Codex next to the default agent, and takes both to the repo", async ({
+  page,
+}) => {
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
+  shop = fakeRepo({
+    "forge.yml": "agent: { max_usd: 5 }\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+    "src/core/other-agents.ts": "x",
+  });
+  await page.goto(url);
+  await page.getByLabel("Name", { exact: true }).fill("Atelier");
+  await page.getByLabel("Codex", { exact: true }).check();
+  await page.getByText("Model and limits of Codex").click();
+  await page.getByLabel("Tokens, without those from the cache", { exact: true }).fill("200000");
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  const main = page.getByRole("main");
+  await expect(main.getByText("none changes to Codex (")).toContainText("max_tokens 200000");
+  await expect(main).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
+  await main.getByRole("button", { name: "Open a pull request in o/shop" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["other_agents:", "runtime: codex"]) expect(text).toContain(part);
+
+  // Later the two change places.
+  await page.goto(`${url}#/g/Atelier/edit`);
+  await page.getByLabel("Program").selectOption("Codex");
+  await expect(page.getByLabel("Claude Code", { exact: true })).toBeChecked();
+  await expect(
+    page.getByLabel("Tokens, without those from the cache", { exact: true }),
+  ).toHaveValue("200000");
+});
+
+test("AC3 of #404 starts a story with another agent, and says what it can cost", async ({
+  page,
+}) => {
+  withShop();
+  github.running = false;
+  const files = {
+    "forge.yml": "agent: { max_usd: 2 }\nother_agents: [{ runtime: codex, max_tokens: 200000 }]\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+    "src/core/start-setup.ts": "x",
+  };
+  shop = fakeRepo(files, { "actions/secrets": { secrets: [] } });
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: "Read and start" }).click();
+  await expect(page.getByLabel(/ForgeDev suggests/)).toBeChecked();
+  await page.getByLabel(/^Codex: /).check();
+  // AC3 of #410
+  await expect(page.getByRole("main")).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
+  await expect(page.getByText(/This can cost up to about .*200.?000/)).toBeVisible();
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  expect(github.writes).toEqual(
+    ["comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`),
+  );
+});
+
+test("AC1 AC2 AC3 AC5 of #410 goes on with the agent of the last run, or another one", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo(
+    {
+      "forge.yml":
+        "agent: { max_usd: 2 }\nother_agents: [{ runtime: codex, max_tokens: 200000 }]\n",
+      ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+      "src/core/start-setup.ts": "x",
+    },
+    { "actions/secrets": { secrets: [{ name: "ANTHROPIC_API_KEY" }] } },
+  );
+  github.running = false;
+  github.last = {
+    ...{ run: 70, attempt: 1, round: 1, job: "implement", status: "failed", by: "person" },
+    ...{ usd: null, whole: false, ms: 1, proven: 0, criteria: 1 },
+    used: { runtime: "codex", model: "gpt-6.2-sol", effort: null, tokens: null },
+  };
+  await page.goto(`${url}#/w/o/shop/s/2`);
+  const agent = page.getByLabel("Agent of the next run");
+  await expect(agent).toHaveValue("codex");
+  await expect(page.getByText(/It uses up to about 200.000 tokens/)).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
+  await agent.selectOption("Claude Code (default)");
+  await expect(page.getByText("It uses up to about $2.00.")).toBeVisible();
+  await expect(main).not.toContainText("gh secret set");
+  await agent.selectOption("Codex");
+  await page.getByRole("button", { name: "Start a new run" }).click();
+  await expect(page.getByRole("status")).toContainText("A new run has started");
+  expect(github.writes.filter((one) => one.startsWith("POST"))).toEqual(
+    ["comments", "labels"].map((what) => `POST o/shop/issues/2/${what}`),
+  );
+});
+
+test("AC4 of #410 opens the closed part of the form that has a wrong value", async ({ page }) => {
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
+  await page.goto(url);
+  await page.getByLabel("Name", { exact: true }).fill("Atelier");
+  await page.getByLabel("Codex", { exact: true }).check();
+  const part = page.getByText("Model and limits of Codex");
+  await part.click();
+  const tokens = page.getByLabel("Tokens, without those from the cache", { exact: true });
+  await tokens.fill("");
+  await part.click();
+  await expect(tokens).toBeHidden();
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  await expect(tokens).toBeVisible();
+  await expect(tokens).toBeFocused();
+});
+
 test("shows which story runs, also when the computer wants less movement", async ({ page }) => {
   withShop();
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -988,9 +1303,13 @@ test("shows which story runs, also when the computer wants less movement", async
   await expect(storyRow(page, TITLE).locator("svg.animate-spin")).toHaveCount(0);
   const repo = sidebar.getByTitle("An agent is working");
   const story = sidebar.getByRole("link", { name: "Say when the cart is empty" });
-  for (const place of [row, repo, story]) await isMoving(place, "pulse");
+  // AC2 of #416: it still turns, but slowly.
+  for (const place of [row, repo, story]) {
+    await isMoving(place, "spin");
+    await expect(place.locator("svg.animate-spin")).toHaveCSS("animation-duration", "3s");
+  }
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  for (const place of [row, repo, story]) await isMoving(place, "spin");
+  await expect(row.locator("svg.animate-spin")).toHaveCSS("animation-duration", "1s");
 });
 
 test("says how to give GitHub the Copilot token before a repo changes to Copilot", async ({
@@ -1181,6 +1500,35 @@ test("AC1 AC2 of #243 shows what ForgeDev suggests, and lets a person change it"
   expect(github.writes).toEqual(writes);
 });
 
+test("AC4 of #253 says that a story is a trial, and lets a person take the usual setup", async ({
+  page,
+}) => {
+  withShop();
+  github.running = false;
+  github.past = () => [];
+  shop = fakeRepo({
+    ...FORGE_FILES,
+    "forge.yml": "agent: { max_usd: 2 }\nforgedev: { trials: true }\n",
+  });
+  const criteria = [1, 2, 3, 4, 5].map((n) => `- AC${n}: It shows.`).join("\n");
+  github.waiting = `## Acceptance criteria\n\n${criteria}`;
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: "Read and start" }).click();
+  await page.getByLabel("What kind of work is it?").selectOption("Something new");
+  const trial = page.getByLabel(/^Trial of a cheaper setup: Claude Haiku 5.5, medium effort/);
+  await expect(trial).toBeChecked();
+  await expect(page.getByText("This can cost up to about $1.00")).toBeVisible();
+  const usual = page.getByLabel(/ForgeDev suggests Claude Sonnet 5.6/);
+  await usual.check();
+  await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
+  await trial.check();
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  const writes = ["labels", "comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`);
+  expect(github.writes).toEqual(writes);
+});
+
 test("AC4 keeps what it had and says it when Forge stops", async ({ page }) => {
   withShop();
   await page.clock.install();
@@ -1245,6 +1593,23 @@ test("AC2 of #70 checks the settings and opens a pull request", async ({ page })
   const text = JSON.stringify(shop.writes[0]?.body.tree);
   for (const part of ["max_usd: 3.5", "model: claude-opus-5-6", "a.xml", "b.xml"])
     expect(text).toContain(part);
+});
+
+test("AC6 of #252 says that there is no verdict yet, and turns the choice on with a pull request", async ({
+  page,
+}) => {
+  withShop();
+  github.past = () => [];
+  shop = fakeRepo({ ...FORGE_FILES, "src/core/trial.ts": "x" });
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await expect(page.getByLabel(/^I choose/)).toBeChecked();
+  await expect(page.getByText("No verdict yet.")).toBeVisible();
+  await page.getByRole("radio", { name: /^Automatic ForgeDev chooses/ }).check();
+  await page.getByLabel(/Try a cheaper setup on at most 1 of 10/).check();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["choice: automatic", "trials: true"]) expect(text).toContain(part);
 });
 
 test("starts from a preset, and moves a slider from there", async ({ page }) => {
@@ -1397,8 +1762,7 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   withShop();
   await page.goto(`${url}#/background`);
   await expect(page.getByText("forge daemon install")).toBeVisible();
-  const unit = unitText({ node: "/node", cli: "/cli.js", environment: {} });
-  writeFileSync(join(folder, "forge.service"), unit);
+  installService();
   await page.reload();
   await expect(page.getByRole("main").getByRole("status")).toHaveText("Runningsince today");
   await expect(page.getByRole("main").locator("pre")).toHaveText("o/shop #1 <b>is running</b>");
@@ -1406,6 +1770,22 @@ test("AC4 of #71 shows the state and the log of the service, and starts and stop
   await expect(page.getByRole("main").getByRole("status")).toContainText("Stopped");
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("main").getByRole("status")).toContainText("Running");
+});
+
+test("AC1 AC4 of #261 one story runs here at a time, until a person allows more", async ({
+  page,
+}) => {
+  withShop();
+  installService();
+  await page.goto(`${url}#/background`);
+  const choice = page.getByLabel("Runs at once");
+  await expect(choice).toHaveValue("1");
+  await expect(choice.locator("option")).toHaveText(["1", "2", "3"]);
+  await choice.selectOption("2");
+  await expect(page.getByText("2 stories can run here.")).toBeVisible();
+  await page.reload();
+  await expect(choice).toHaveValue("2");
+  expect(readFileSync(join(folder, "config.yaml"), "utf8")).toContain("workers: 2");
 });
 
 test("AC1 AC2 AC3 of #332 updates Forge after a second click, and says what still runs the old one", async ({
@@ -1630,6 +2010,59 @@ while read -r name; do cat "${folder}/$name.yaml" > forge-plan.yaml; done
   }
 });
 
+test("AC1 to AC3 of #417 refine a story that stopped, and start it again from its page", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  const said =
+    "**Message of 2026-01-02.** It counts more than the text above it.\n\n> Make it blue.";
+  github.body = `A cart\n\n${said}\n\n## Acceptance criteria\n\n- AC1: Given a cart, then x.\n`;
+  github.running = false;
+  const one = PLAN.split("\n  - key: total")[0] ?? "";
+  writeFileSync(join(folder, "one.yaml"), one.split("\n  - key: ").slice(0, 2).join("\n  - key: "));
+  writeFileSync(
+    join(folder, "codex"),
+    `#!/bin/bash\nread -r name; cat "${folder}/one.yaml" > forge-plan.yaml; sleep 60\n`,
+    { mode: 0o755 },
+  );
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${url}#/w/o/shop/s/2`);
+  const field = page.getByLabel("What should change?");
+  await field.fill("x");
+  await expect(page.getByRole("button", { name: "Refine" })).toHaveCount(0);
+  await field.fill("");
+  await page.getByRole("button", { name: "Refine" }).click();
+  await page.locator(".xterm").click();
+  await page.keyboard.type("go\n");
+  await page.getByRole("button", { name: "Review the plan" }).click();
+  await page.getByRole("button", { name: "Replace the text of #2" }).click();
+  await page.getByRole("link", { name: "Open the story to start a new run" }).click();
+  await expect(page.getByRole("list", { name: "Messages to the agent" })).toContainText(
+    "Make it blue.",
+  );
+  expect(github.body).toContain("The story was refined after it");
+  await page.getByRole("button", { name: "Start a new run" }).click();
+  await expect(page.getByText("A new run has started")).toBeVisible();
+  expect(github.writes).toEqual(["PATCH o/shop/issues/2", "POST o/shop/issues/2/labels"]);
+});
+
+test("AC1 AC4 of #417 says if a new run goes on from the code of the pull request", async ({
+  page,
+}) => {
+  withShop();
+  Object.assign(github, {
+    running: false,
+    checks: [{ command: "pnpm lint", status: "failed" as const }],
+  });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  await expect(page.getByRole("button", { name: "Refine" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start a new run" })).toBeEnabled();
+  await expect(page.getByText("A new run builds the story again in the same")).toBeVisible();
+  await page.getByLabel("What should change?").fill("Sort the imports.");
+  await expect(page.getByText("A new run goes on from the last code")).toBeVisible();
+});
+
 test("AC1 to AC3 of #72 create stories only from a spec that a person merged", async ({ page }) => {
   withShop();
   const spec = `spec:
@@ -1842,7 +2275,7 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   withFiles();
   await page.goto(`${url}#/w/o/shop`);
   const files = page.getByRole("complementary", { name: "Files" });
-  await expect(files.getByText("main", { exact: true })).toBeVisible();
+  await expect(files.getByLabel("Branch").locator("option:checked")).toHaveText("main");
   await expect(files.getByRole("list", { name: "All files" }).getByRole("listitem")).toHaveText([
     "src",
     "data.bin",
@@ -1897,6 +2330,51 @@ test("AC1 AC2 AC3 AC4 of #135 finds a file on the right and reads it", async ({ 
   await expect(files).toHaveCount(0);
   await page.getByRole("button", { name: "Open the files" }).click();
   await expect(files).toBeVisible();
+});
+
+test("AC1 AC2 AC3 AC4 of #405 reads another branch, and keeps the list of branches right", async ({
+  page,
+}) => {
+  const encoded = (text: string) => ({
+    ...{ type: "file", encoding: "base64" },
+    content: Buffer.from(text).toString("base64"),
+  });
+  shop = fakeRepo(
+    { "a.txt": "from main\n" },
+    { "contents/a.txt?ref=refs%2Fheads%2Fstaging": encoded("from staging\n") },
+  );
+  withShop();
+  github.branches = ["main", "staging"];
+  await page.clock.install();
+  await page.goto(`${url}#/w/o/shop/files/a.txt`);
+  const files = page.getByRole("complementary", { name: "Files" });
+  const branch = files.getByLabel("Branch");
+  await expect(branch.getByRole("option")).toHaveText(["main", "staging"]);
+  const source = page.getByRole("region", { name: "a.txt" });
+  await expect(source).toContainText("from main");
+
+  await branch.selectOption("staging");
+  await expect(source).toContainText("from staging");
+  await page.reload();
+  await expect(source).toContainText("from staging");
+  await expect(branch).toHaveValue("staging");
+  await expect(page.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute(
+    "href",
+    "https://github.com/o/shop/blob/staging/a.txt",
+  );
+  // It stays on a screen without a file, and a file from there is of the same branch.
+  await page.getByRole("link", { name: "Backlog" }).click();
+  await expect(branch).toHaveValue("staging");
+  await files.getByRole("link", { name: "a.txt" }).click();
+  await expect(source).toContainText("from staging");
+
+  github.branches = ["main", "new", "123"];
+  await page.clock.fastForward(61_000);
+  await expect(branch.getByRole("option")).toHaveText(["main", "staging (gone)", "new", "123"]);
+  await branch.selectOption("123");
+  await expect(files.getByRole("alert")).toContainText("The branch 123 is not in o/shop any more");
+  await branch.selectOption("main");
+  await expect(source).toContainText("from main");
 });
 
 test("AC5 of #135 refuses a path outside the repo", async ({ page }) => {
@@ -2114,8 +2592,8 @@ test("AC5 of #144 offers the one right way to merge, and only after the checks",
     row("Release develop to main").getByRole("button", { name: "Create a merge commit" }),
   ).toBeEnabled();
   await expect(row("Skip staging")).toContainText("Send this to develop.");
-  await expect(row("Skip staging").getByRole("button")).toHaveCount(0);
-  await expect(row("Break the build").getByRole("button")).toHaveCount(0);
+  await expect(row("Skip staging").getByRole("button", { name: /merge/i })).toHaveCount(0);
+  await expect(row("Break the build").getByRole("button", { name: /merge/i })).toHaveCount(0);
   await expect(
     row("Break the build").getByRole("link", { name: "See the checks" }),
   ).toHaveAttribute("href", /\/pull\/34\/checks$/);
@@ -2141,6 +2619,125 @@ test("merges without checks after a second question, and refreshes the list", as
   github.writes.push("o/shop/pulls/31/merge");
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByRole("main")).not.toContainText("Show the price");
+});
+
+test("AC1 AC2 of #426 names what is not proven, and merges only after a second click", async ({
+  page,
+}) => {
+  withShop();
+  github.proof = openProof("older");
+  await page.goto(`${url}#/w/o/shop/pulls`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show the price" });
+  await row.getByRole("button", { name: "Merge with open criteria" }).click();
+  await expect(row).toContainText("Not every criterion is proven: AC2 (failed), AC3 (no test).");
+  await expect(row).toContainText("That proof is for an earlier commit.");
+  expect(github.writes).toEqual([]);
+  await row.getByRole("button", { name: "Squash and merge" }).click();
+  await expect(page.getByRole("status")).toContainText("#31 is merged into develop");
+  expect(github.writes).toEqual(['o/shop/pulls/31/merge {"merge_method":"squash","sha":"abc"}']);
+});
+
+test("AC2 of #426 says on the story that its proof is for an earlier commit", async ({ page }) => {
+  withShop();
+  Object.assign(github, { running: false, proof: openProof("older") });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  await expect(page.getByRole("main")).toContainText("This proof is for an earlier commit.");
+});
+
+test("AC1 AC2 of #429 turns a pull request into a draft and back, on both pages", async ({
+  page,
+}) => {
+  withShop();
+  Object.assign(github, { running: false, drafts: ["P12"] });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const column = page.getByRole("complementary", { name: "Decision" });
+  await expect(column.getByRole("link", { name: "#12, draft" })).toBeVisible();
+  await column.getByRole("button", { name: "Mark as ready for review" }).click();
+  await expect(page.getByRole("status")).toContainText("#12 is ready for review now.");
+  await expect(column.getByRole("button", { name: "Turn into a draft" })).toBeVisible();
+  expect(github.drafts).toEqual([]);
+
+  await page.goto(`${url}#/w/o/shop/pulls`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show the price" });
+  await expect(row).not.toContainText("draft.");
+  await row.getByRole("button", { name: "Turn into a draft" }).click();
+  await expect(row).toContainText(", draft");
+  await expect(row.getByRole("button", { name: "Mark as ready for review" })).toBeVisible();
+  expect(github.drafts).toEqual(["P31"]);
+});
+
+test("AC3 of #429 says why nothing changed", async ({ page }) => {
+  withShop();
+  github.noDrafts = true;
+  await page.goto(`${url}#/w/o/shop/pulls`);
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show the price" });
+  await row.getByRole("button", { name: "Turn into a draft" }).click();
+  await expect(page.getByRole("alert")).toContainText("GitHub Free has no drafts");
+  await expect(row.getByRole("button", { name: "Turn into a draft" })).toBeEnabled();
+});
+
+const OPEN_BODY = `## Acceptance criteria
+
+- AC1: Given a cart, when it is empty, then the page says so.
+- AC2: Given a sold painting, when a guest adds it, then the cart refuses it.
+- AC3: Given a cart, when a guest pays, then the order is saved.
+`;
+
+test("AC3 AC4 of #426 says what each open criterion is, and writes it to the agent", async ({
+  page,
+}) => {
+  withShop();
+  Object.assign(github, { running: false, proof: openProof("abc"), body: OPEN_BODY });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  await expect(page.getByLabel("What AC1 is")).toHaveCount(0);
+  await expect(page.getByLabel("What AC2 is")).toHaveValue("broken");
+  await expect(page.getByLabel("What AC3 is")).toHaveValue("untested");
+  await expect(page.getByRole("button", { name: "Make a story for later" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Write it to the agent" }).click();
+  await expect(page.getByLabel("What should change?")).toHaveValue(
+    /^Broken: AC2\. [\s\S]*\n\nNot tested: AC3\. Add only the test/,
+  );
+  expect(github.writes).toEqual([]);
+});
+
+test("AC5 AC6 of #426 makes stories for what is open after a merge, and says where it went", async ({
+  page,
+}) => {
+  withShop();
+  const proof = openProof("abc");
+  Object.assign(github, { running: false, merged: true, proof, body: OPEN_BODY });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const main = page.getByRole("main");
+  const make = page.getByRole("button", { name: "Make a story for later" });
+  await expect(page.getByRole("button", { name: "Write it to the agent" })).toHaveCount(0);
+  await page.getByLabel("What AC3 is").selectOption("Waits for another task");
+  await expect(make).toBeDisabled();
+  await page.getByLabel("The issue that AC3 waits for").fill("#8");
+  await make.click();
+  const drafts = page.getByRole("list", { name: "New stories" }).getByRole("listitem");
+  await expect(drafts).toHaveCount(2);
+  await expect(drafts.first()).toContainText("then the cart refuses it.");
+  await expect(drafts.last()).toContainText("## Blocked by - #8", { useInnerText: false });
+  expect(github.planned).toEqual([]);
+  await page.getByRole("button", { name: "Create 2 stories" }).click();
+  await expect(page.getByRole("status")).toContainText("Created #20, #21.");
+  await expect(main.getByRole("link", { name: "Moved to #20" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Moved to #21" })).toBeVisible();
+  await expect(main).toContainText("1 of 3 criteria have a test that proves them, and 2 moved");
+  await expect(main).not.toContainText("What is still open");
+  // No label, so no run.
+  expect(github.writes).toEqual([]);
+});
+
+test("AC7 of #426 keeps an idea as an issue without criteria", async ({ page }) => {
+  withShop();
+  github.running = false;
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  await page.getByLabel("What can be better?").fill("Show a bigger picture");
+  await page.getByRole("button", { name: "Save the idea" }).click();
+  await expect(page.getByRole("status")).toContainText("Created #20.");
+  await expect(page.getByLabel("What can be better?")).toHaveValue("");
+  expect(github.planned).toMatchObject([{ title: "Idea: Show a bigger picture" }]);
 });
 
 test("AC2 of #143 shows the restrictions before the project is created", async ({ page }) => {
@@ -2568,6 +3165,33 @@ test("AC1 AC2 of #217 shows the budget of the month, and warns before a start", 
   );
 });
 
+test("AC1 AC2 of #414 shows a command that failed, and puts what it said in the message", async ({
+  page,
+}) => {
+  withShop();
+  files[".github/workflows/forge.yml"] = "    uses: x/forge/.github/workflows/forge.yml@abc\n";
+  const checks = [
+    { command: "pnpm lint", status: "failed" as const },
+    { command: "pnpm build", status: "passed" as const },
+  ];
+  Object.assign(github, { running: false, checks });
+  await page.goto(`${url}#/w/o/shop/s/1`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("Checks failed");
+  await expect(main).toContainText("proves it, but something else failed.");
+  await expect(main).not.toContainText("Ready to review");
+  const part = main.locator("section", { hasText: "Commands that did not go well" });
+  await expect(part).toContainText("pnpm lint");
+  await expect(part).not.toContainText("pnpm build");
+  await part.getByRole("button", { name: "Correct it with the agent" }).click();
+  await expect(page.getByLabel("What should change?")).toHaveValue(
+    /"pnpm lint" said:\n\n× Sort these imports\./,
+  );
+  expect(github.writes).toEqual([]);
+  await page.getByRole("button", { name: "Send and start a new run" }).click();
+  await expect(page.getByText("A new run has started")).toBeVisible();
+});
+
 test("puts a failed check in the message to the agent, and says when a message is too long", async ({
   page,
 }) => {
@@ -2613,4 +3237,334 @@ test("AC1 AC2 AC4 of #364 shows a run that ended without a click, and at once af
   github.running = true;
   await page.evaluate("window.dispatchEvent(new Event('visibilitychange'))");
   await expect(main.getByText("Running").first()).toBeVisible({ timeout: 2_500 });
+});
+
+const installService = () =>
+  writeFileSync(
+    join(folder, "forge.service"),
+    unitText({ node: "/node", cli: "/cli.js", environment: {} }),
+  );
+const FORGE_FILES = {
+  "forge.yml": "agent: { max_usd: 2 }\n",
+  ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+  "src/core/start-setup.ts": "x",
+};
+
+test("AC1 AC4 of #257 stories run in CI until a person allows this computer", async ({ page }) => {
+  withShop();
+  shop = fakeRepo(FORGE_FILES);
+  installService();
+  active = false;
+  await page.goto(`${url}#/w/o/shop/config`);
+  await page.getByRole("link", { name: "Where it runs" }).click();
+  await expect(page.getByText("Nothing of this repo runs here.")).toBeVisible();
+  await expect(page.getByText("GitHub Actions runs the story")).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main.getByRole("listitem").filter({ hasText: "Service is missing" })).toContainText(
+    "It does not run",
+  );
+  await main.getByRole("link", { name: "Start it on the page Background" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByText("Running", { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(main.getByText("it runs, and does the work")).toBeVisible();
+
+  const limit = page.getByLabel("Most for one run, in dollars");
+  await expect(limit).toHaveValue("2");
+  const allow = page.getByRole("button", { name: "Allow this computer" });
+  await expect(allow).toBeDisabled();
+  await page.getByLabel("I read this, and allow it for o/shop").check();
+  expect(readFileSync(join(folder, "config.yaml"), "utf8")).not.toContain("max_usd");
+  await allow.click();
+  await expect(page.getByText("At most $2 for one run, since")).toBeVisible();
+  expect(readFileSync(join(folder, "config.yaml"), "utf8")).toContain("max_usd: 2");
+
+  await page.getByRole("button", { name: "Run only in CI" }).click();
+  await expect(page.getByText("Nothing of this repo runs here.")).toBeVisible();
+  expect(readFileSync(join(folder, "config.yaml"), "utf8")).not.toContain("max_usd");
+  expect(github.writes).toEqual([]);
+});
+
+test("AC2 of #257 says why an agent cannot run here, and changes no agent", async ({ page }) => {
+  withShop();
+  shop = fakeRepo({
+    ...FORGE_FILES,
+    "forge.yml": "agent: { runtime: copilot, model: auto, max_credits: 500 }\n",
+  });
+  await page.goto(`${url}#/w/o/shop/config/local`);
+  await expect(page.getByText('chooses the agent "copilot"')).toBeVisible();
+  await page.getByLabel(/^I read this/).check();
+  await expect(page.getByRole("button", { name: "Allow this computer" })).toBeDisabled();
+  expect(github.writes).toEqual([]);
+});
+
+test("AC2 AC3 of #257 shows all of a run on this computer, and sends one request", async ({
+  page,
+}) => {
+  withShop();
+  github.running = false;
+  shop = fakeRepo(FORGE_FILES);
+  installService();
+  const open = async () => {
+    await page.goto(`${url}#/w/o/shop/backlog`);
+    await page.reload();
+    await page.getByLabel("Choose Show the price").check();
+    await page.getByRole("button", { name: "Read and start" }).click();
+    await expect(page.getByText("This can cost up to about")).toBeVisible();
+  };
+  await open();
+  await expect(page.getByLabel(/^On this computer/)).toHaveCount(0);
+
+  await page.request.put(`${url}api/repos/o/shop/local`, {
+    data: { max_usd: 4, confirmed: true },
+  });
+  computer = [{ id: "key", problem: "The service needs a key. Write it to the file." }];
+  await open();
+  await expect(page.getByLabel(/^In CI/)).toBeChecked();
+  await page.getByLabel(/^On this computer/).check();
+  await expect(page.getByText("The service needs a key. Write it to the file.")).toBeVisible();
+  const go = page.getByRole("button", { name: "Start 1 run" });
+  await expect(go).toBeDisabled();
+  computer = [{ id: "key", found: "there is one" }];
+  await page.getByRole("button", { name: "Look again" }).click();
+
+  const main = page.getByRole("main");
+  await expect(main.getByText("develop at ccccccc")).toBeVisible();
+  await expect(main.getByText("Claude Code with claude-sonnet-5-6")).toBeVisible();
+  await expect(main.getByText("$4.00 for all rounds and reviews together")).toBeVisible();
+  await expect(main.getByText("npm test", { exact: true })).toBeVisible();
+  await expect(main.getByText("A second agent judges each criterion.")).toBeVisible();
+  await expect(page.getByLabel(/ForgeDev suggests/)).toHaveCount(0);
+  await expect(main.getByText("This can cost up to about $4.00")).toBeVisible();
+  const requests: string[] = [];
+  page.on("request", (one) => {
+    if (one.method() !== "GET") requests.push(one.url().split("/api/")[1] ?? "");
+  });
+  await go.click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  expect(requests).toEqual(["start"]);
+  expect(startedHere).toEqual([{ repo: "o/shop", issue: 3, plan: HERE.digest }]);
+  expect(github.writes).toEqual([]);
+});
+
+/** What GitHub says when a story may start here by itself. */
+const admission: AdmissionGitHub = {
+  me: async () => {
+    throw new ExplainedError("GitHub does not answer.");
+  },
+  issue: async () => ({ open: true, title: WAITING.title, body: WAITING.body }),
+  defaultBranch: async () => "main",
+  permissionOf: async () => "write",
+  readFile: async () => "",
+  branchTip: async () => undefined,
+  openPullRequests: async () => [],
+  openBlockers: async () => [],
+  commentsBefore: async () => [],
+};
+
+test("AC2 AC4 of #262 a person approves the exact text of a story that starts here by itself", async ({
+  page,
+}) => {
+  withShop();
+  shop = fakeRepo(FORGE_FILES);
+  github.running = false;
+  const config = () => readFileSync(join(folder, "config.yaml"), "utf8");
+  await page.request.put(`${url}api/repos/o/shop/local`, {
+    data: { max_usd: 4, confirmed: true },
+  });
+  await page.goto(`${url}#/w/o/shop/config/local`);
+  const main = page.getByRole("main");
+  await expect(main.getByText("No drill showed yet")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Set up" })).toHaveCount(0);
+
+  const ids = ["isolation", "stale-proof", "duplicate-publication", "recovery"];
+  const drills = ids.map((id) => ({ id }));
+  const at = new Date().toISOString();
+  mkdirSync(join(folder, "data"), { recursive: true });
+  writeFileSync(join(folder, "data/drills.json"), JSON.stringify({ version: "1.0.0", at, drills }));
+  await page.reload();
+  await main.getByRole("button", { name: "Set up" }).click();
+  await main.getByLabel("Most for 24 hours, in dollars").fill("3");
+  await expect(main.getByText("It never publishes a patch")).toBeVisible();
+  expect(config()).not.toContain("max_per_day");
+  await main.getByRole("button", { name: "Switch on" }).click();
+  await expect(main.getByText("At most $3 for 24 hours.")).toBeVisible();
+
+  await main.getByText(WAITING.title).click();
+  await expect(main.getByText("<!-- hidden -->")).toBeVisible();
+  await main.getByRole("button", { name: "Approve this text" }).click();
+  await expect(main.getByText("Approved", { exact: true })).toBeVisible();
+  await expect(main.getByText("#3 waits. GitHub does not answer.")).toBeVisible();
+  expect(config()).toMatch(/number: 3\n\s+digest: [0-9a-f]{64}/);
+  await main.getByRole("button", { name: "Take the approval back" }).click();
+  await expect(main.getByText("Approved", { exact: true })).toHaveCount(0);
+  await main.getByRole("button", { name: "Switch off" }).click();
+  await expect(main.getByText("Off. You start each story.")).toBeVisible();
+  expect(config()).not.toContain("max_per_day");
+  expect(github.writes).toEqual([]);
+});
+
+/** The runs on this computer of a project with one story. */
+function withLocalRuns() {
+  writeFileSync(
+    join(folder, "config.yaml"),
+    "repos: [o/r]\nworkspaces: [{ name: My work, repos: [o/r] }]\n",
+  );
+  const project = createProject({ "forge.yml": "agent: { max_usd: 0.5 }\n" });
+  symlinkSync(project.data, join(folder, "data"));
+  return { project, journal: () => openJournal({ data: project.data }) };
+}
+
+test("AC3 of #261 the list of stories says why a local run does not start yet", async ({
+  page,
+}) => {
+  const { project } = withLocalRuns();
+  const lease = project.claimed();
+  lease.note("The budget of Shop for this month is spent.");
+  lease.handOver();
+  await page.goto(`${url}#/w/o/r`);
+  await expect(page.getByText("Waits for the service")).toBeVisible();
+  await expect(page.getByText("The budget of Shop for this month is spent.")).toBeVisible();
+});
+
+test("AC1 of #258 shows a local run with its stages and evidence, also after a reload", async ({
+  page,
+}) => {
+  const { project, journal } = withLocalRuns();
+  const one = project.verified({ "src/cart.ts": "<b>cart</b>\n" });
+  const id = one.execution.run;
+  await page.goto(`${url}#/w/o/r`);
+  const here = page
+    .getByRole("region")
+    .or(page.locator("section"))
+    .filter({
+      has: page.getByRole("heading", { name: "On this computer" }),
+    });
+  await expect(here.first()).toContainText("Ready to read");
+  await page.getByRole("link", { name: "Open the local run of Add a cart" }).click();
+  const main = page.getByRole("main");
+  const seen = async () => {
+    await expect(main.getByText("prove 1 of 1 criteria")).toBeVisible();
+    await expect(main.getByRole("table", { name: "Criteria" })).toContainText("AC1 It works.");
+    await expect(main.getByText("From this computer, not from CI.")).toBeVisible();
+    await expect(main.getByText("All 3 steps are done")).toBeVisible();
+    const patch = one.loaded.candidate.patch.sha256.slice(0, 12);
+    await expect(main.getByText(patch).first()).toBeVisible();
+  };
+  await seen();
+  await main.getByText("src/cart.ts").click();
+  await expect(main.getByLabel("Changes in src/cart.ts")).toContainText("<b>cart</b>");
+  await page.reload();
+  await seen();
+  // The page of the story leads to it, because GitHub does not know this story.
+  await page.goto(`${url}#/w/o/r/s/9`);
+  await seen();
+
+  const lease = journal().resume(id);
+  lease.enter("publishing");
+  const ci = "https://github.com/o/r/actions/runs/70";
+  lease.publish({ commit: "c".repeat(40), pull: 40, verification: { run: 70, url: ci } });
+  lease.enter("published");
+  lease.release();
+  await page.reload();
+  await expect(main.getByRole("link", { name: "Open the tests in CI" })).toHaveAttribute(
+    "href",
+    ci,
+  );
+  await expect(main.getByRole("link", { name: "Pull request #40" })).toBeVisible();
+  await expect(main.getByText("All 4 steps are done")).toBeVisible();
+  await expect(main.getByRole("button", { name: "End this run" })).toHaveCount(0);
+  await expect(main.getByText("I read the patch")).toHaveCount(0);
+  project.remove();
+});
+
+test("AC5 of #417 leads from a local run that failed to a refined story and a new start", async ({
+  page,
+}) => {
+  const { project } = withLocalRuns();
+  const { lease } = project.previewed({ "a.txt": "a" });
+  lease.enter("verifying");
+  lease.enter("failed", "The tests could not run.");
+  lease.release();
+  await page.goto(`${url}#/w/o/r/here/${lease.run}`);
+  const main = page.getByRole("main");
+  await expect(main.getByText("The tests could not run.")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Refine" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Start it from the backlog" })).toHaveAttribute(
+    "href",
+    "#/w/o/r/backlog",
+  );
+  project.remove();
+});
+
+test("AC2 of #258 offers only what is possible, for the keyboard too", async ({ page }) => {
+  const { project, journal } = withLocalRuns();
+  const { lease } = project.previewed({ "a.txt": "a" });
+  lease.enter("verifying");
+  lease.enter("verified");
+  lease.enter("implementing");
+  lease.enter("interrupted", "Forge stopped while the agent worked.");
+  lease.handOver();
+  await page.goto(`${url}#/w/o/r/here/${lease.run}`);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("status")).toContainText("Interrupted");
+  await expect(main.getByText("Forge stopped while the agent worked.")).toBeVisible();
+  await expect(main.getByText("I read the patch")).toHaveCount(0);
+
+  await main.getByRole("button", { name: "Start it again" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(main.getByRole("button", { name: "Not now" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(main.getByRole("button", { name: "Pay up to $5 more" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(main.getByRole("alert")).toContainText("End this run, and start the story again.");
+
+  await main.getByRole("button", { name: "End this run" }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  // The first answer changes nothing.
+  expect(journal().state(lease.run)).toBe("interrupted");
+  await expect(main.getByRole("button", { name: "End this run" })).toBeVisible();
+  await main.getByRole("button", { name: "End this run" }).click();
+  await main.getByRole("button", { name: "End it" }).click();
+  await expect(main.getByRole("status")).toContainText("Ended");
+  expect(journal().state(lease.run)).toBe("cancelled");
+  await expect(main.getByRole("button", { name: /End this run|Start it again/ })).toHaveCount(0);
+  project.remove();
+});
+
+test("AC3 of #258 publishes only the patch that the person said they read", async ({ page }) => {
+  const { project } = withLocalRuns();
+  const one = project.verified({ "a.txt": "a" });
+  const { sha256 } = one.loaded.candidate.patch;
+  let shown = "f".repeat(64);
+  await page.clock.install();
+  await page.route("**/local/runs/*", async (route) => {
+    const response = await route.fetch();
+    const answer = await response.json();
+    await route.fulfill({ json: { ...answer, patch: { ...answer.patch, sha256: shown } } });
+  });
+  await page.goto(`${url}#/w/o/r/here/${one.execution.run}`);
+  const main = page.getByRole("main");
+  const go = main.getByRole("button", { name: "Open a draft pull request" });
+  await expect(go).toBeDisabled();
+  await main.getByLabel("I read the patch ffffffffffff").check();
+  await expect(go).toBeEnabled();
+  // The files have another patch now.
+  shown = sha256;
+  await page.clock.runFor(16_000);
+  const read = main.getByLabel(`I read the patch ${sha256.slice(0, 12)}`);
+  await expect(read).not.toBeChecked();
+  await expect(go).toBeDisabled();
+  await read.check();
+  await go.click();
+  const normal = main.getByRole("button", { name: "Open a normal pull request" });
+  await normal.click();
+  await expect(page.getByText("Pull request #40 is there.")).toBeVisible();
+  expect(published).toEqual([
+    { patch: sha256, normal: false },
+    { patch: sha256, normal: true },
+  ]);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  project.remove();
 });

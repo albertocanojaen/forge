@@ -19,8 +19,17 @@ import {
   readAgentExit,
 } from "../core/agent-run.js";
 import { type Config, laterAgentOf, parseConfig, type Runtime } from "../core/config.js";
+import { CREDITS_PER_USD } from "../core/cost.js";
 import { isPackageFile } from "../core/new-packages.js";
-import { BEFORE, ROUND_FILE, type Round, roundSchema, shareOf } from "../core/rounds.js";
+import { readQuestions } from "../core/questions.js";
+import {
+  BEFORE,
+  FEWEST_CREDITS,
+  ROUND_FILE,
+  type Round,
+  roundSchema,
+  shareOf,
+} from "../core/rounds.js";
 import { withSetupOf } from "../core/start-setup.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
@@ -118,13 +127,17 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   let run: Omit<AgentRun, "durationMs">;
   let patch: Buffer | undefined;
   let started = false;
+  let formats = false;
   try {
     const snapshot = takeSnapshot(checkout, join(temp, "base.git"), workItem.baseSha);
     if (snapshot.diff().length > 0) {
       throw new Error("The checkout is not a clean copy of the base commit. Check it out again.");
     }
-    const config = withSetupOf(parseConfig(snapshot.readFile("forge.yml")), workItem.setup);
+    const file = parseConfig(snapshot.readFile("forge.yml"));
     const round = env.data.ROUND ? readRound(folder) : undefined;
+    // A trial is only about the first round, so what it left open gets the usual setup.
+    const isUsual = round && workItem.setup?.by === "trial";
+    const config = isUsual ? file : withSetupOf(file, workItem.setup);
     const limits = limitsOf(round ? { ...config, agent: laterAgentOf(config) } : config, round);
     // From `gate` in the first round, when a person sent a message about the earlier work.
     const patchBefore = join(folder, BEFORE, "changes.patch");
@@ -138,6 +151,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
     mkdirSync(home);
 
     started = true;
+    formats = packages !== false && config.app.format !== undefined;
     run = readAgentExit(
       await runAgent({
         checkout,
@@ -156,7 +170,14 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
       }),
       limits,
     );
-    if (run.status === "ok") {
+    // Later there is work already, and what is open then is about that.
+    const questions =
+      run.status === "ok" && config.questions && !goesOn
+        ? readQuestions(run.summary, workItem.criteria)
+        : undefined;
+    if (questions) {
+      run = { ...run, status: "asked", summary: questions };
+    } else if (run.status === "ok") {
       try {
         patch = snapshot.diff();
         if (patch.length === 0 || patch.equals(before)) run.status = "no_changes";
@@ -187,7 +208,8 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   if (result.status === "ok" && patch) {
     writeFileSync(patchFile, patch);
     const headers = patch.toString("latin1").matchAll(/^diff --git a\/.+ b\/(.+)$/gm);
-    if ([...headers].some(([, path = ""]) => isPackageFile(path))) {
+    // The job `packages` runs only when this file is there.
+    if (formats || [...headers].some(([, path = ""]) => isPackageFile(path))) {
       writeFileSync(packagesFile, '{ "changed": true }\n');
     }
   }
@@ -201,13 +223,20 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
 export const readRound = (folder: string): Round =>
   roundSchema.parse(JSON.parse(readFileSync(join(folder, BEFORE, ROUND_FILE), "utf8")));
 
-/** What is left for a later round. Only an agent with a limit in dollars gets one. */
+/** What is left for a later round. Only an agent whose limit is money gets one. */
 export function limitsOf({ agent, review }: Config, round: Round | undefined): Config["agent"] {
   if (!round) return agent;
-  if (agent.runtime !== "claude-code") {
+  const share = shareOf(round.left, review !== false);
+  if (agent.runtime === "claude-code") return { ...agent, max_usd: Math.min(agent.max_usd, share) };
+  if (agent.runtime !== "copilot") {
     throw new Error(`The agent "${agent.runtime}" has no limit in dollars, so it gets one round.`);
   }
-  return { ...agent, max_usd: Math.min(agent.max_usd, shareOf(round.left, review !== false)) };
+  // Without the small part, 0.3 dollars could be 29 credits.
+  const credits = Math.floor(share * CREDITS_PER_USD + 0.1);
+  if (credits < FEWEST_CREDITS) {
+    throw new Error(`Only ${credits} AI credits are left, and Copilot needs ${FEWEST_CREDITS}.`);
+  }
+  return { ...agent, max_credits: Math.min(agent.max_credits, credits) };
 }
 
 /** Which attempt of the workflow run this is, or `undefined` outside GitHub Actions. */

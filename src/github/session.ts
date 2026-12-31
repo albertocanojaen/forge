@@ -1,11 +1,13 @@
 import { z } from "zod";
+import type { Config } from "../core/config.js";
 import { ExplainedError } from "../core/failure.js";
 import { addMessage, MAX_MESSAGE, type Message, messagesIn } from "../core/messages.js";
 import { type RunStep, stepsOf } from "../core/run-steps.js";
-import { WorkItemError } from "../core/work-item.js";
+import { correctCriteria, type WorkItem, WorkItemError } from "../core/work-item.js";
 import type { Api } from "./api.js";
 import { readIssue } from "./refine.js";
-import { digestOf, type RunLimit, readLimit } from "./starter.js";
+import { digestOf, judge, type RunLimit, readRun } from "./starter.js";
+import { limitOf, repoSetup } from "./suggest.js";
 
 const jobsSchema = z.object({
   jobs: z.array(
@@ -67,31 +69,47 @@ export async function readChanged(api: Api, repo: string, pull: number): Promise
 
 export type Chat = {
   messages: Message[];
+  /** Empty when a run could not read them. */
+  criteria: WorkItem["criteria"];
   /** Names the text of the story that a person saw. */
   digest: string;
   /** How many characters a message can have. */
   most: number;
-  /** What one more run may cost. */
-  limit?: RunLimit | undefined;
+  /** Who can do one more run, and what it may cost. The default agent is first. */
+  agents: { agent: Config["agent"]; limit: RunLimit }[];
 };
 
 /** What people wrote to the agent of an open story. */
 export async function readChat(api: Api, repo: string, number: number): Promise<Chat> {
-  const [{ title, body }, limit] = await Promise.all([
+  const [{ title, body }, agents] = await Promise.all([
     readIssue(api, repo, number),
-    // A start says what is wrong.
-    readLimit(api, repo).catch(() => undefined),
+    readRun(api, repo).then(
+      ({ config }) => [
+        { agent: config.agent, limit: limitOf(config) },
+        ...repoSetup(config, true).others,
+      ],
+      // A start says what is wrong.
+      () => [],
+    ),
   ]);
   const digest = digestOf(title, body);
-  return { messages: messagesIn(body), digest, most: MAX_MESSAGE, limit };
+  const { criteria } = judge(title, body);
+  return { messages: messagesIn(body), criteria, digest, most: MAX_MESSAGE, agents };
 }
 
-/** Adds a message to the story, and gives the digest of the new text. The next run reads it. */
+/**
+ * Corrects criteria of the story, adds a message to it, or both. Gives the digest of the new text,
+ * which the next run reads.
+ */
 export async function writeMessage(
   api: Api,
   repo: string,
   number: number,
-  { text, digest }: { text: string; digest: string },
+  {
+    text,
+    criteria = {},
+    digest,
+  }: { text: string; criteria?: Record<string, string>; digest: string },
   now = new Date(),
 ): Promise<string> {
   const old = await readIssue(api, repo, number);
@@ -100,13 +118,15 @@ export async function writeMessage(
       "The story changed after you opened it, so nothing was sent. Read it again and send your message once more.",
     );
   }
-  let body: string;
+  const { title } = old;
+  let { body } = old;
   try {
-    body = addMessage(old, text, now);
+    if (Object.keys(criteria).length > 0) body = correctCriteria(old, criteria);
+    if (text) body = addMessage({ title, body }, text, now);
   } catch (error) {
     if (error instanceof WorkItemError) throw new ExplainedError(error.message);
     throw error;
   }
   await api.patch(`repos/${repo}/issues/${number}`, z.unknown(), { body });
-  return digestOf(old.title, body);
+  return digestOf(title, body);
 }

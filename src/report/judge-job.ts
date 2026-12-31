@@ -2,10 +2,17 @@ import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { agentRunSchema } from "../core/agent-run.js";
-import { costOf } from "../core/cost.js";
+import { CREDITS_PER_USD, costOf } from "../core/cost.js";
 import { cleanMessage } from "../core/failure.js";
 import { REVIEW_FILE, reviewSchema } from "../core/review.js";
-import { BEFORE, findingsOf, nextRound, ROUND_FILE, roundSchema } from "../core/rounds.js";
+import {
+  BEFORE,
+  FEWEST_CREDITS,
+  findingsOf,
+  nextRound,
+  ROUND_FILE,
+  roundSchema,
+} from "../core/rounds.js";
 import { MAX_RESULTS_BYTES, RESULTS_FILE, testResultsSchema } from "../core/test-report.js";
 import { readUntrustedFile } from "./untrusted-file.js";
 
@@ -53,13 +60,18 @@ export function judgeJob({ environment, folder, log }: JudgeOptions): number {
   const run = read(join("work", "run.json"), agentRunSchema);
   const results = read(join("verify", RESULTS_FILE), testResultsSchema);
   const review = read(join("review", REVIEW_FILE), reviewSchema);
+  const reviewed = FORGE_REVIEW !== "skipped";
   const left = ROUND ? read(join(BEFORE, ROUND_FILE), roundSchema)?.left : budget;
   const judged = nextRound({
     budget,
     left: left ?? 0,
-    costs: [costOf(run), ...(FORGE_REVIEW === "skipped" ? [] : [costOf(review)])],
+    costs: [costOf(run), ...(reviewed ? [costOf(review)] : [])],
     findings: findingsOf(results, review, cleanMessage),
     stronger: FORGE_STRONGER === "true",
+    // Half is for the review, and that half is for two tries. Each one needs the fewest credits.
+    ...(run?.used?.runtime === "copilot" && {
+      least: (FEWEST_CREDITS / CREDITS_PER_USD) * (reviewed ? 4 : 1),
+    }),
   });
   // Without the file of the round before, nobody knows what is left.
   const short = judged === "too_little" && left !== undefined;

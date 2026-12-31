@@ -6,7 +6,7 @@ import { Problem } from "../components/parts.js";
 import { planLink } from "../links.js";
 import { startOn } from "../plans/asked.js";
 
-/** Opens a plan for one issue, and starts the agent of the person on it. */
+/** For a row with buttons. Opens a plan for one issue, and starts the agent of the person on it. */
 export function Refine({ repo, number }: { repo: string; number: number }) {
   const [agents, setAgents] = useState<AgentChoice[]>();
   const [problem, setProblem] = useState<string>();

@@ -110,8 +110,11 @@ const setupSchema = z.strictObject({
 export const startSetupSchema = z.strictObject({
   agent: agentSchema,
   later_rounds: setupSchema.optional(),
-  /** "person" when it is not exactly what ForgeDev suggested. */
-  by: z.enum(["forgedev", "person"]),
+  /**
+   * "person" when it is not exactly what ForgeDev suggested, "trial" when ForgeDev learns from it, and
+   * "automatic" when the gate chose it, because `forge.yml` says so.
+   */
+  by: z.enum(["forgedev", "person", "trial", "automatic"]),
 });
 export type StartSetup = z.infer<typeof startSetupSchema>;
 
@@ -120,12 +123,16 @@ const fileSchema = z.strictObject({
   /** Counts only in the `forge.yml` of the default branch. The gate is the only one that reads it. */
   base_branch: branchName.optional(),
   agent: agentSchema.prefault({}),
+  /** Other agents that a person can choose for a story, each with its own limits. */
+  other_agents: z.array(agentSchema).optional(),
   app: z
     .strictObject({
       install: text.default("pnpm install --frozen-lockfile"),
       test: text.default("pnpm test"),
       /** Commands that must go well too, such as a build. They run after the tests. */
       checks: z.array(text.max(MAX_CHECK_COMMAND)).max(MAX_CHECKS).default([]),
+      /** Formats the files that the agent changed, so that no model is paid for that. */
+      format: text.max(MAX_CHECK_COMMAND).optional(),
       junit: z.union([junitPath, z.array(junitPath).min(1)]).default("reports/junit.xml"),
       screenshots: text.default("evidence/"),
     })
@@ -146,6 +153,17 @@ const fileSchema = z.strictObject({
     .default(false),
   /** A stronger model or effort for the rounds after the first one, which start only when needed. */
   later_rounds: setupSchema.optional(),
+  /** What ForgeDev may do without a question. It is all off without this part. */
+  forgedev: z
+    .strictObject({
+      /** "me": a person takes the setup of each story. "automatic": without a choice, ForgeDev does. */
+      choice: z.enum(["me", "automatic"]).default("me"),
+      /** At most 1 of 10 safe stories starts with a cheaper setup, so that ForgeDev learns. */
+      trials: z.boolean().default(false),
+    })
+    .optional(),
+  /** The agent may stop before it writes code and ask about criteria that are not clear. */
+  questions: z.boolean().default(true),
   /** What always holds in this project. A change that breaks one is not published. */
   restrictions: restrictionsSchema.default([]),
 });
@@ -156,9 +174,15 @@ const withSetup = (agent: Agent, setup: z.infer<typeof setupSchema> | boolean | 
 
 /** Each setup must be right for the agent, because it runs with the same program and key. */
 const configSchema = fileSchema.superRefine((config, context) => {
-  const { agent, later_rounds: later } = config;
+  const { agent, later_rounds: later, other_agents: others = [] } = config;
   const add = (path: PropertyKey[], message: string) =>
     context.addIssue({ code: "custom", path, message });
+  const names = [agent, ...others].map(({ runtime }) => runtime);
+  others.forEach(({ runtime }, i) => {
+    if (names.indexOf(runtime) <= i) {
+      add(["other_agents"], `"${runtime}" is there twice. Name each agent once, also "agent"`);
+    }
+  });
   for (const key of ["review", "later_rounds"] as const) {
     if (key === "later_rounds" && agent.runtime !== "claude-code") continue;
     for (const issue of withSetup(agent, config[key]).error?.issues ?? []) {
@@ -167,10 +191,7 @@ const configSchema = fileSchema.superRefine((config, context) => {
     }
   }
   if (later && agent.runtime !== "claude-code") {
-    add(
-      ["later_rounds"],
-      'only for "runtime: claude-code", because the other agents get one round. Remove it',
-    );
+    add(["later_rounds"], 'only for "runtime: claude-code". Remove it');
   } else if (later && !later.model && !later.effort) {
     add(["later_rounds"], 'give it "model", "effort" or both');
   }
@@ -226,6 +247,7 @@ export function parseConfig(source: string | undefined): Config {
   const effort = runtime === "claude-code" ? { effort: "medium" } : {};
   const example = {
     ...configSchema.parse({ agent: { runtime, ...effort } }),
+    other_agents: [runtime === "codex" ? { runtime: "claude-code" } : { runtime: "codex" }],
     guardrails: { protected_paths: ["infra/**"] },
     review: runtime !== "claude-code" || { model: "claude-haiku-5-5", effort: "medium" },
     ...(runtime === "claude-code" && {

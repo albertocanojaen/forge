@@ -2,6 +2,42 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
+## 0.2.0
+
+Stories can run on your own computer, from the page as well as from the terminal, with the same proof as in CI. And ForgeDev can now choose the model of a story by itself, when you allow it.
+
+To update, run `forge update`. Your repos keep working as they are. The questions of the agent, other agents, more rounds with Copilot, "Automatic" and the trials of ForgeDev need the new workflow: run `forge init` again in that repo and merge its files. Do that before you add a new line to `forge.yml`, because an older Forge stops at a line that it does not know.
+
+### New
+
+- **Run stories on this computer from the page.** Allow a repo under "Configuration", "Where it runs", and choose "On this computer" when you start a story. Until then, everything runs in CI as before. It needs WSL2 or Linux and Claude Code.
+- **A page for each local run.** It shows the steps, the patch, each criterion with its test, and the cost. There you stop it, start it again, or open the pull request, and only after you say that you read exactly that patch. It says what this computer proved and what CI did.
+- **Rehearse it without money.** `forge local drill` takes a small project through a whole run in some seconds, and tries what must never happen, such as an old proof for a new patch or a second pull request.
+- **More than one story at a time here.** The page "Background" says how many fit in the memory and the processors, and you choose. The default is still one. Runs here and in CI share the budget and "runs at once" of their workspace.
+- **Stories that start here by themselves.** Off until you switch it on for a repo, and only after the drills went well. It starts only a story whose exact text you approved, stays below your limit for 24 hours, and stops after two failed runs in a row. It never publishes.
+- **The second local run of a repo downloads nothing.** Forge keeps the packages of the base commit for npm and pnpm, at most 5 GB. No agent can write there.
+- **The agent asks before it builds something unclear.** When two criteria contradict each other, or one can mean two things, it writes no code and puts its questions on the story. There you correct the criteria and start again. A clear story costs nothing more, and `questions: false` in `forge.yml` switches it off. When stories start by themselves, one with questions waits and the next one starts. The agent that plans looks for the same before it writes a plan.
+- **Choose the agent of each story.** A workspace has a default agent and others that you allow, such as Codex next to GitHub Copilot, each with its own model and limits. When you start a story, take the default or one of the others. Later runs of that story stay with it until you choose another one, and the page names a missing key before you start. You can change this at any time. Codex has not had a paid run yet, so try it with a small story first. With another default agent, allow Claude Code to run stories on your computer too.
+- **Read the files of any branch.** The list at the top right of the files has all branches of the repo and stays up to date. A new or deleted branch is there after a minute, or right away when you load the files again.
+- **Copilot corrects its own work.** When a test, the lint or the type check fails, it works on the story up to two more times, as Claude Code does. All rounds together stay below the same `max_credits` as before. And each round now reads the errors of a failed command from the first one on, and not only its last lines.
+- **Refine a story that stopped, and start it again.** The page of a story that stopped or is not all proven has "Refine" next to the start. Your messages stay in the refined story, the new text counts more, and the plan leads you back to the story. A run on your computer that failed has the same.
+- **The format costs no tokens.** With `format: pnpm run format` under `app` in `forge.yml`, Forge runs your formatter on the files that the agent changed, before the pull request and the tests. `forge init` finds the command for a new repo. It needs the new workflow.
+- **ForgeDev can try a cheaper setup.** With `forgedev: { trials: true }`, at most 1 of 10 safe stories starts with it, so that ForgeDev learns when it is good enough. The backlog and the proof say it, and a next round has your usual setup.
+- **ForgeDev can choose by itself.** With `choice: automatic` under `forgedev`, it takes the setup of a story that starts without you, inside the limits of `forge.yml`, and the proof says why. It is off by default: nothing has shown yet that it saves money, and the settings of the repo say what is missing to know.
+- **Easier to find on npm.** The package has keywords, and its description names the agents that Forge runs.
+
+- **Say what is still open, and what happens with it.** On the page of a story, each criterion without proof is "Broken", "Not tested" or "Waits for another task". Send the first two to the agent with the right task, or make a story of them for later, also after the merge. What waits is blocked by the issue that you name. An idea for later becomes an issue that no run can start before you refine it.
+- **Drafts without GitHub.** "Mark as ready for review" and "Turn into a draft" are next to each pull request and on the page of its story.
+
+### Corrected
+
+- **No merge with an open criterion by mistake.** When a criterion failed or has no test, the merge button names it and asks once more. And the story says it when its proof is for an earlier commit than the newest one.
+- **A failed lint or type check shows on the story.** Before, a story with all criteria proven was "Ready to review" also when a command of `app.checks` failed. Now it says "Checks failed", names the commands, and "Correct it with the agent" puts what they said in your message.
+- **A run that works looks like it.** The time of the step goes on each second, and not only when GitHub answers. And the small icon also turns when your computer has its animations off, only slowly. Before, it stood still there.
+- **A small correction stays small.** When a run goes on from its earlier work, the agent no longer writes new tests for every criterion, and gets the task to change only what was asked. Before, a correction could cost much more than the story itself.
+- **Start a stopped story again without a message.** After you correct a key, the button on the page of the story works right away.
+- **A Copilot token that GitHub refuses.** The run says that the agent did no work, which token it needs and how to save it, and not only that something failed.
+
 ## 0.1.0
 
 The first stable version. Forge turns a GitHub issue into a reviewed pull request, with proof for each criterion. New since beta 7: you work in workspaces and can ask an agent about all of their code, the agent can add the packages that it needs, and stories that you build yourself count too.

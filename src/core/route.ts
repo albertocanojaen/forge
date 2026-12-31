@@ -96,19 +96,7 @@ export function chooseSetup(story: RoutedStory, settings: Settings, tries: Try[]
   const cheap = withLimits(economy, agent, Math.min);
   const cheapTries = triesWith(tries, story.kind, cheap);
   if (keepsFailing(cheapTries)) return file(failing);
-  const start = (reason: string): Choice => {
-    // Only Claude Code gets more than one round.
-    if (agent.runtime !== "claude-code") {
-      return { level: "economy", setup: { agent: cheap }, reason: `${reason} So it starts cheap.` };
-    }
-    const later = laterAgentOf(settings);
-    const effort = "effort" in later ? later.effort : undefined;
-    return {
-      level: "economy",
-      setup: { agent: cheap, later_rounds: { model: later.model, ...(effort && { effort }) } },
-      reason: `${reason} So it starts cheap, and a stronger setup solves what is left.`,
-    };
-  };
+  const start = (reason: string) => startCheap(cheap, settings, reason);
   const learned = compare(cheapTries, current);
   // Small stories say nothing about a larger one.
   if (learned.enough && learned.better && story.criteria.length <= learned.size) {
@@ -119,6 +107,51 @@ export function chooseSetup(story: RoutedStory, settings: Settings, tries: Try[]
   if (learned.enough) return choice;
   const note = `Fixed rules decided, because a comparison needs ${ENOUGH_TO_LEARN} finished stories of this kind for each setup, and there are ${learned.cheap} and ${learned.current}.`;
   return { ...choice, reason: `${choice.reason} ${note}` };
+}
+
+function startCheap(cheap: Config["agent"], settings: Settings, reason: string): Choice {
+  // Only Claude Code can have a stronger setup for the later rounds.
+  if (cheap.runtime !== "claude-code") {
+    return { level: "economy", setup: { agent: cheap }, reason: `${reason} So it starts cheap.` };
+  }
+  const later = laterAgentOf(settings);
+  const effort = "effort" in later ? later.effort : undefined;
+  return {
+    level: "economy",
+    setup: { agent: cheap, later_rounds: { model: later.model, ...(effort && { effort }) } },
+    reason: `${reason} So it starts cheap, and a stronger setup solves what is left.`,
+  };
+}
+
+/** If a story may be a trial at all: a mistake in it is easy to see, and later rounds can solve it. */
+export const isSafe = (story: RoutedStory, settings: Settings): boolean =>
+  settings.agent.runtime === "claude-code" &&
+  story.kind !== "unknown" &&
+  !HARD[story.kind] &&
+  !whyCareful(story, settings);
+
+/** The cheapest setup for a safe story, while too few stories of its kind had it. */
+export function tryCheaper(
+  story: RoutedStory,
+  settings: Settings,
+  tries: Try[],
+): Choice | undefined {
+  const { agent } = settings;
+  const { models, presets } = AGENT_GUIDE[agent.runtime];
+  const [economy] = presets.map(({ values }) => values);
+  if (!economy || !isSafe(story, settings)) return undefined;
+  if (!models.some(({ id }) => id === agent.model) || agent.model === economy.model) {
+    return undefined;
+  }
+  const cheap = withLimits(economy, agent, Math.min);
+  const before = triesWith(tries, story.kind, cheap);
+  const known = before.filter(({ usd }) => usd !== null).length;
+  if (known >= ENOUGH_TO_LEARN || keepsFailing(before)) return undefined;
+  return startCheap(
+    cheap,
+    settings,
+    `This is a trial: ${known} finished stories of this kind had the cheaper setup, and ForgeDev needs ${ENOUGH_TO_LEARN} to learn from them.`,
+  );
 }
 
 /** If the text says that a story is small and clear, and why. */

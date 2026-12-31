@@ -11,12 +11,36 @@ const NOISE = /^##\[(?:group|endgroup)\]|^\s+at .*(?::\d+|[<(].*[)>])|^\s*\w+: u
 /** "fail 0" in a sum is no trouble, so the words count only as tools write them for a failure. */
 const TROUBLE = /[✖✗❌]|^\s*×|\bFAIL(?:ED)?\b|\bnot ok\b|(?:^|\s)\w*[Ee]rror\b[:[ ]/;
 
+const linesOf = (log: string) => log.split(/\r\n?|\n/).map((line) => line.replace(TIME, ""));
+
+/** What each command of `app.checks` printed that did not go well, from the log of `verify`. */
+export function openCommands(log: string): { command: string; said: string }[] {
+  const lines = linesOf(log);
+  const names = lines.flatMap((line) => {
+    const [, name] = /^Check (".*"): (?:failed|unfinished)\.$/.exec(line) ?? [];
+    try {
+      return name ? [String(JSON.parse(name))] : [];
+    } catch {
+      return [];
+    }
+  });
+  return [...new Set(names)].map((command) => {
+    // The last one, because a command runs again after a crash of Node.
+    const start = lines.lastIndexOf(`Running: ${command}`);
+    // Forge puts a line with "::" and a random text before and after what a command prints.
+    const rest = start === -1 ? [] : lines.slice(start + 2);
+    const end = rest.findIndex((line) => /^::(?:\*{3}|[0-9a-f-]{36})::$/.test(line));
+    return { command, said: excerptOf(rest.slice(0, end === -1 ? undefined : end).join("\n")) };
+  });
+}
+const FILE = /\w\.\w+(?::\d+.*)?$/;
+
 /**
  * What the step that failed printed, from the log of a job of GitHub Actions. Untrusted text: code
  * of the agent can print anything.
  */
 export function excerptOf(log: string): string {
-  const lines = log.split(/\r\n?|\n/).map((line) => line.replace(TIME, ""));
+  const lines = linesOf(log);
   const last = lines.findLastIndex((line) => line.startsWith("##[error]"));
   const end = last === -1 ? lines.length : last;
   const start = lines.slice(0, end).findLastIndex((line) => line.startsWith("##[group]Run "));
@@ -39,13 +63,19 @@ const visible = (text: string) =>
     .replace(/<(?=[a-z!?/])/gi, "< ")
     .replace(/^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)\[/gm, "$1\\[");
 
+/** What a command of the project said, for the agent that corrects it. */
+export const cleanCommand = (output: string, environment: NodeJS.ProcessEnv = {}): string =>
+  shorten(cleanLog(output, environment).replace(/\n\s*(?=\n)/g, ""));
+
 function shorten(text: string): string {
   if (text.length <= MAX_EXCERPT) return text;
   const lines = text.split("\n");
-  const first = Math.max(
+  const trouble = Math.max(
     lines.findIndex((line) => TROUBLE.test(line)),
     0,
   );
+  // Some tools name the file in the line before.
+  const first = FILE.test(lines[trouble - 1] ?? "") ? trouble - 1 : trouble;
   const from = lines.slice(first).join("\n");
   if (from.length <= MAX_EXCERPT) return `…\n${from}`;
   const room = MAX_EXCERPT - END - 10;

@@ -48,13 +48,13 @@ There is one exception to "in CI": on the local page, a person can talk to their
 
 ## Flow
 
-One workflow with seven jobs, one of them only for new packages, and an eighth that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
+One workflow with seven jobs, one of them only for new packages and the format, and an eighth that a repo can turn on. Each job is one CLI command, and passes a JSON file or a patch to the next one as a workflow artifact.
 
 | Job | Does | Token permissions | Secrets |
 | --- | --- | --- | --- |
 | `gate` | Checks who added the label, reads the issue, fixes the base commit, checks the open PRs of the issue and what it waits for, writes `work-item.json`, and the earlier work as a patch when a person sent a message about it | Read contents and pull requests, write issues | The project token, only in its last step |
 | `implement` | Runs the agent on a clean checkout, writes `changes.patch` and `run.json` | Read contents | Only the key of the chosen agent |
-| `packages` | Only when the agent changed which packages the repo uses. Puts in the newest versions and updates the lockfile, writes a new `changes.patch`. It can run code of the repo. When it fails, the patch of the agent goes on and `verify` says why the install fails | Read contents | None |
+| `packages` | Only when the agent changed which packages the repo uses, or with `app.format`. Puts in the newest versions, updates the lockfile and formats the files of the agent, writes a new `changes.patch`. It can run code of the repo. When it fails, the patch of the agent goes on and `verify` says why the install fails | Read contents | None |
 | `publish` | Checks the patch, pushes `forge/issue-N`, opens a draft PR | Write contents and pull requests | None |
 | `verify` | Installs, runs the tests, takes screenshots | Read contents | None |
 | `review` | Only when `review` is on. A second agent judges each criterion from the changes, the tests and the screenshots, writes `review.json` | Read contents | Only the key of the chosen agent |
@@ -96,11 +96,12 @@ type WorkItem = {
   readFirst: string;                           // "" when the issue has no such section
   outOfScope: string;                          // "" when the issue has no such section
   baseSha: string;                             // the commit that every job works from
-  setup?: { agent; later_rounds?; by: "forgedev" | "person" };  // chosen for this run, never from the issue
+  setup?: { agent; later_rounds?; by: "forgedev" | "person" | "trial" | "automatic" };  // chosen for this run, never from the issue
+  decision?: string;                           // what ForgeDev chose by itself and why, for the proof
 };
 
 type AgentRun = {
-  status: "ok" | "no_changes" | "limit_reached" | "failed";
+  status: "ok" | "no_changes" | "limit_reached" | "failed" | "asked";
   summary: string;
   costUsd: number | null;                      // an estimate reported by the agent; null when it reports none
   durationMs: number;
@@ -164,6 +165,17 @@ type CriterionResult = {
 
 The proof ends with the last words of the agent, for people. Nobody checked them, and the reviewer never gets them.
 
+### Questions before the code
+
+A test can prove a criterion that says the wrong thing. So the agent compares the criteria with each other, with the story and with the code before it changes a file.
+
+- It stops when two of them cannot both be true, or when one can be read in two ways that a person would notice and nothing in the issue or the repo decides it. It asks at most 5 questions, with the ids of the criteria and possible answers. For all else it makes the simplest choice and names it.
+- It is the same run and not another agent, so a clear story costs nothing more. A run with questions costs what the agent used until then, and has no patch and no pull request.
+- The issue gets the questions and the label `forge:blocked`. On the page of the story, a person corrects the criteria that they are about, adds a message, and starts again. The criteria must be right themselves, because the tests and the reviewer only look at them.
+- It asks only when there is no earlier work: not in a later round, and not after a message about an open pull request.
+- In `forge:runs` such a run has the status `asked`. It does not count for or against the setup, in ForgeDev and in the rounds of Insights.
+- With `questions: false` the agent never stops for this. Forge cannot see if the agent missed a contradiction, so read the criteria yourself too.
+
 ### The review
 
 With `review: true` in `forge.yml`, a second run of the same agent says for each criterion if it accepts it, and why.
@@ -177,10 +189,10 @@ With `review: true` in `forge.yml`, a second run of the same agent says for each
 
 When tests fail or the reviewer does not accept a criterion, the agent works on the story again, up to two more times.
 
-- It starts from its own earlier changes, and gets the story and only what is still open: the tests that failed with the first 1,000 characters of what they said, and what the reviewer did not accept.
-- All rounds share one budget: `max_usd`, or twice that with a review. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
+- It starts from its own earlier changes, and gets the story and only what is still open: the tests that failed with the first 1,000 characters of what they said, up to 6,000 characters of each command that failed, and what the reviewer did not accept.
+- All rounds share one budget: `max_usd` or `max_credits`, or twice that with a review. The first round has the same limits as a run without more rounds, so a story cannot cost more than before.
 - With `later_rounds: { model: claude-opus-5-6, effort: high }` the first round can be a cheap one, and only what it did not solve goes to the stronger model. The reviewer stays the same. Such a round starts only when at least as much money is left as the round before it cost. Otherwise the proof says so.
-- There is no further round when the cost of one is not known completely, when less than a tenth of the budget is left, or when there are no test results. Only Claude Code has a limit in dollars, so the other agents get one round.
+- There is no further round when the cost of one is not known completely, when less than a tenth of the budget is left, or when there are no test results. Copilot needs at least 30 credits for a round, or 120 with a review, which can have two tries. The limits of OpenCode and Codex are not money, so they get one round.
 - The jobs of a later round are `implement2`, `publish2` and so on, with the same steps, permissions and keys. When one stops before it pushes, the proof is about the round before it and says so.
 - After the last round the proof lists what is still open, and a person decides.
 
@@ -200,16 +212,24 @@ app:
   install: pnpm install --frozen-lockfile
   test: pnpm test
   checks: []                      # commands that must go well too, such as [pnpm lint, pnpm build]
+  # format: pnpm run format       # formats what the agent changed, without the agent
   junit: reports/junit.xml
   screenshots: evidence/          # tests save files here; empty is allowed
 guardrails:
   protected_paths: []             # added to the built-in list
+questions: true                   # the agent may stop before it writes code and ask about unclear criteria
 review: false                     # true, or a model and effort: a second agent judges each criterion; costs money too
 # later_rounds: { model: …, effort: … }   # a stronger setup for the rounds after the first one
+# other_agents: [{ runtime: codex }]      # what a person can choose for a story instead of `agent`
+# forgedev:
+#   choice: me        # or automatic: ForgeDev takes the setup when no person did
+#   trials: false     # true: at most 1 of 10 safe stories starts cheaper, so that ForgeDev learns
 restrictions: []                  # what always holds; see "Restrictions"
 ```
 
 `agent.effort` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. It changes the cost more than most settings. Without it, Claude Code uses what it has for the model. The other agents do not have it.
+
+`other_agents` lists agents that a person can choose for one story on the page, each with the settings that it would have under `agent`. Each one is there once, and needs its own secret. A story without a choice starts with `agent`. The gate starts nothing with an agent that is not in the file, or above the limits there. The review then has the agent of that run, because the job gets only one key. ForgeDev uses only `agent`. A run on this computer uses `agent` when it can run there, and otherwise Claude Code when it is in the list; the page and `forge local` show it before the start.
 
 To use GitHub Copilot, set the runtime. It has its own limits, and the ones of Claude Code are an error:
 
@@ -280,7 +300,9 @@ Someone who can push to the base branch but not to the default one cannot change
 
 ### Protected paths
 
-`app.checks` has up to 10 commands that must go well too, such as the lint, type check and build of your CI. They run after the tests, in what is left of the 30 minutes of the tests. When one fails, the next round gets the end of its output, and the proof names it. The status of a criterion stays about its tests. Name only commands that go well without the change and need no secret: Forge does not know if one failed before, and the agent would be paid to solve it.
+`app.format` is the command that formats the project, such as `biome check --write`. In CI, Forge installs the project and runs it after the agent, before the pull request and the tests, so no model is paid for that. It takes only the files that the agent changed. Many formatters end with an error when something is left that they cannot correct, so what they wrote still counts. When the install fails, or the command does not end in 2 minutes, the work of the agent goes on as it was. It takes a minute or two of GitHub Actions for each round. A local run does not do this yet.
+
+`app.checks` has up to 10 commands that must go well too, such as the lint, type check and build of your CI. They run after the tests, in what is left of the 30 minutes of the tests. When one fails, the next round gets its output from the first error on, and the proof names it. The status of a criterion stays about its tests. Name only commands that go well without the change and need no secret: Forge does not know if one failed before, and the agent would be paid to solve it.
 
 When each package of a repo writes its own JUnit file, `junit` can be a list or a pattern, such as `"{apps,packages}/*/junit.xml"`. All files count as one report, and if one of them cannot be used, nothing is proven. Listing the path of each file is the safest: a missing one that is on the list is always noticed, so add each new package to it. With a `*`, Forge cannot notice a missing file while the test command succeeds, or a folder that is missing before the tests start. When the command fails, nothing is proven unless every folder found for the `*` has its file, and a pattern that finds no folder proves nothing either. Use one test command in each package, or a file for each command: a second one writes over the file of the first and can hide a failure. A `*` in the file name proves nothing after a failure. A `*` stands for one name, but not for a hidden one or `node_modules`. Give the tests a full run without a cache, because old files are removed first.
 
@@ -299,6 +321,10 @@ The built-in protected paths cannot be turned off: `.github/**`, `AGENTS.md`, `C
 
 Before a story starts, the backlog shows the setup that ForgeDev suggests, with one reason and the largest cost, next to the one of `forge.yml`. ForgeDev uses fixed rules and no model. After 10 finished stories of a kind with the cheaper setup and 10 with the one of `forge.yml`, in the last 90 days and in the repos of the group, it compares them: the cheaper one wins when it solved as many in the first round for less. When the last 3 with the cheaper setup all needed another round, it goes back. A sensitive story never gets the cheapest model. `forge replay OWNER/REPO` replays the finished stories without a run. It uses only what was known when each one started, and counts a cost only where the choice is what really ran. When nothing says what kind of work the story is, the page asks and puts a label on the issue. A person can take the suggestion, the setup of `forge.yml`, or another model with the same limits. This needs a workflow with a Forge that can read the choice.
 
+With `forgedev: { trials: true }` in the `forge.yml` of the base branch, ForgeDev also tries the cheaper setup on stories that would not get it, because it learns nothing without results. At most 1 of 10 safe stories in a row is a trial. Work on payments, access, migrations, protected paths, performance and refactorings is never one, and there are none when less than a fifth of the budget of the month is left. The backlog says it before the start, and a person can take the usual setup. Stories that start by themselves can be one too, but not those that start with a label on GitHub. The proof says it, and later rounds have the usual setup.
+
+With `forgedev: { choice: automatic }` in the `forge.yml` of the base branch, the gate takes the setup that ForgeDev suggests for a story that starts without a choice, also with a label on GitHub. It uses the finished stories of that repo, and never goes above the limits of the file. The proof says what it chose and why. The choice of a person wins, and when GitHub does not answer, the run has the setup of `forge.yml` and the proof says that. It is off by default, and nothing has shown yet that it saves money: the settings show the verdict of `forge replay`, or how many stories are missing for one. A story that runs on this computer has the setup of `forge.yml` or the one of a person.
+
 Insights gives advice on the models of `forge.yml`, and each card can open a pull request that changes only that setting. A setup is cheaper when 10 finished stories of a kind started with it and 10 with the one of `forge.yml` in the last 90 days, it solved as many in the first round, and a merged story cost less. When it is worse for another kind, there is no card. A model is not used when no run named it in the last 30 days, at least 5 finished stories started with another one, and `forge.yml` did not change in that time. A model is old when Forge knows a higher version of the same name. The list of models has the day on which a person checked it, `MODELS_CHECKED` in `src/core/agent-guide.ts`. After 60 days, Insights says so. A model that is not in the list still counts with its real cost, and gets no advice.
 
 `forge export OWNER/REPO` writes the same numbers to `forge-numbers.json`: a version, the period, the repos, and for each story its kind, its outcome, its costs and the records of its runs. It has no title or number of a story. When Forge cannot read one of the repos, it writes no file. `forge export --read FILE` checks a file strictly and shows its numbers.
@@ -310,7 +336,7 @@ In the backlog of a repo, a person chooses a sprint, the most for 24 hours and t
 - It takes the open issues of the milestone in the order of their numbers. It skips one with a label of Forge, with an open PR of Forge, without criteria, or with something open under "Blocked by".
 - Nothing starts while a run is going on in the repo, or while the workspace has no free run.
 - Money: the runs that began in the last 24 hours, and the full limit of the next one, must fit in the limit. Each attempt of a run counts with its exact cost, also when it failed; see "What a run costs". One whose whole cost is unknown, or that has not ended, counts with its full limit from `forge.yml`. With a review that limit is twice as high. With OpenCode nothing starts by itself, because it has no limit in dollars.
-- Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again.
+- Two failed or stopped runs in a row, also of stories that a person started, end it until a person starts it again. A run that ended with questions of the agent does not count: its story waits, and the next one starts.
 - A story of somebody without write access waits until a person with write access has read and approved it on the page. The approval is for that text: after a change, it waits again.
 - The page says why nothing starts, and the log of the service too. It never merges.
 

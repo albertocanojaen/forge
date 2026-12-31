@@ -333,3 +333,13 @@ it("AC2 of #243 keeps the reviewer of forge.yml, with the limits that a person c
   expect(seen[0]?.limits).toMatchObject({ model: "claude-opus-5-6", max_usd: 0.5 });
   expect(seen[0]?.limits).not.toHaveProperty("effort");
 });
+
+it("AC5 of #404 reviews with the agent and key of the run", async () => {
+  const file = "agent: { runtime: copilot }\nother_agents: [{ max_usd: 4 }]\n";
+  setUp({ "cart.ts": "new\n" }, `${file}review: { model: gpt-x }\n`);
+  const { agent } = parseConfig("agent: { max_usd: 4 }");
+  const item = JSON.parse(readFileSync(at("work-item.json"), "utf8"));
+  put("work-item.json", { ...item, setup: { agent, by: "person" } });
+  const { seen } = await review([claude(verdicts())]);
+  expect(seen[0]?.limits).toMatchObject({ model: "claude-sonnet-5-6", max_usd: 2 });
+});
