@@ -110,3 +110,26 @@ it("AC5 of #288 changes only the checks", () => {
   expect(added.join("\n")).toMatch(/^ {2}checks:\s+(- |\[)"?npm run build"?\]?$/);
   expect(parseConfig(text).app.checks).toEqual(["npm run build"]);
 });
+
+it("AC1 AC2 of #404 adds other agents, and gives the default to one of them", () => {
+  const { agent, app } = valuesOf(SOURCE);
+  const codex = parseConfig("agent: { runtime: codex }").agent;
+  const text = editConfig(SOURCE, { agent, app, other_agents: [codex] });
+  expect(text.startsWith(SOURCE.trimEnd())).toBe(true);
+  expect(parseConfig(text).other_agents).toEqual([codex]);
+  // Who does not name them changes nothing.
+  expect(editConfig(text, { agent, app })).toBe(text);
+
+  expect(parseConfig(editConfig(text, { agent: codex, app }))).toMatchObject({ agent: codex });
+  expect(editConfig(text, { agent: codex, app })).not.toContain("other_agents");
+  const swapped = parseConfig(editConfig(text, { agent: codex, app, other_agents: [agent] }));
+  expect(swapped).toMatchObject({ agent: codex, other_agents: [agent] });
+  expect(editConfig(text, { agent, app, other_agents: [] })).not.toContain("other_agents");
+});
+
+it.each([
+  "other_agents: [{ runtime: claude-code }]",
+  "other_agents: [{ runtime: codex }, { runtime: codex }]",
+])("AC1 of #404 refuses an agent that is there twice: %s", (source) => {
+  expect(() => parseConfig(source)).toThrow("is there twice");
+});

@@ -60,7 +60,7 @@ type FormProps = { repo: string; settings: Settings; onDiscard: () => void };
 function Form({ repo, settings, onDiscard }: FormProps) {
   const { base, values } = settings;
   const { app } = values;
-  const agent = useAgent(settings.agents, values.agent);
+  const agent = useAgent(settings.agents, values.agent, values.other_agents);
   const [commands, setCommands] = useState({
     install: app.install,
     test: app.test,
@@ -79,6 +79,7 @@ function Form({ repo, settings, onDiscard }: FormProps) {
   const one = files.length === 1 && !Array.isArray(app.junit) ? files[0] : undefined;
   const next = {
     agent: agent.value,
+    other_agents: agent.others,
     app: { ...commands, junit: one ?? files, checks: linesOf(checks) },
     forgedev,
   };

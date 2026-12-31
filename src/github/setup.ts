@@ -17,7 +17,7 @@ import {
   readBase,
   readText,
 } from "./repo-files.js";
-import { knowsForgeDev } from "./suggest.js";
+import { knowsForgeDev, knowsOtherAgents } from "./suggest.js";
 
 /** What this installed Forge writes in a repo. */
 export type Package = { commit: string; story: string };
@@ -212,11 +212,11 @@ export async function readConfig(api: Api, repo: string) {
 
 export async function readSettings(api: Api, repo: string): Promise<Settings> {
   const { base, source, config } = await readConfig(api, repo);
-  const { agent, app, forgedev = NO_FORGEDEV } = config;
+  const { agent, app, forgedev = NO_FORGEDEV, other_agents = [] } = config;
   return {
     base,
     exists: source !== undefined,
-    values: { agent, app, forgedev },
+    values: { agent, app, forgedev, other_agents },
     ...agentChoices(),
   };
 }
@@ -246,16 +246,24 @@ export async function openSettings(
   { base, values }: { base: Base; values: EditableConfig },
 ) {
   const source = await readText(api, repo, base.sha, INIT_PATHS.config);
-  const { forgedev } = values;
-  const before = parseConfig(source).forgedev;
-  if (forgedev && !isDeepStrictEqual(forgedev, before ?? NO_FORGEDEV) && !before) {
+  const { forgedev, other_agents = [] } = values;
+  const old = parseConfig(source);
+  const isNew = {
+    forgedev: forgedev && !old.forgedev && !isDeepStrictEqual(forgedev, NO_FORGEDEV),
+    others: other_agents.length > 0 && !old.other_agents,
+  };
+  if (isNew.forgedev || isNew.others) {
     // An older Forge stops every run at a line that it does not know.
     const forge = await forgeSource(api, repo, (await readBase(api, repo)).branch);
-    if (!forge || !(await knowsForgeDev(api, forge))) {
+    const refuse = (what: string) => {
       throw new ExplainedError(
-        "The workflow of this repo uses a Forge that does not know these settings of ForgeDev, so every run would stop. Update the commit in its workflow first.",
+        `The workflow of this repo uses a Forge that does not know ${what}, so every run would stop. Update the commit in its workflow first.`,
       );
+    };
+    if (isNew.forgedev && !(forge && (await knowsForgeDev(api, forge)))) {
+      refuse("these settings of ForgeDev");
     }
+    if (isNew.others && !(forge && (await knowsOtherAgents(api, forge)))) refuse("other agents");
   }
   return openConfig(api, repo, base, source, editConfig(source, values));
 }

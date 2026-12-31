@@ -29,6 +29,8 @@ export const workspaceSchema = z.object({
   budget: z.number().positive().max(1_000_000).optional(),
   /** What its runs should use. Only `forge.yml` counts, so a pull request takes it to each repo. */
   agent: agentSchema.optional(),
+  /** Others that a person can choose for a story. Without it, those of each repo stay. */
+  other_agents: z.array(agentSchema).optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 

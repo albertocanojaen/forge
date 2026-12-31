@@ -1081,6 +1081,61 @@ test("AC1 AC5 of #365 gives a workspace its model, and opens a pull request in a
   await expect(main.getByText("The same as the workspace")).toBeVisible();
 });
 
+test("AC1 AC2 of #404 allows Codex next to the default agent, and takes both to the repo", async ({
+  page,
+}) => {
+  writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
+  shop = fakeRepo({
+    "forge.yml": "agent: { max_usd: 5 }\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+    "src/core/other-agents.ts": "x",
+  });
+  await page.goto(url);
+  await page.getByLabel("Name", { exact: true }).fill("Atelier");
+  await page.getByLabel("Codex", { exact: true }).check();
+  await page.getByText("Model and limits of Codex").click();
+  await page.getByLabel("Tokens, without those from the cache", { exact: true }).fill("200000");
+  await page.getByRole("button", { name: "Save workspace" }).click();
+  const main = page.getByRole("main");
+  await expect(main.getByText("none changes to Codex (")).toContainText("max_tokens 200000");
+  await expect(main).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
+  await main.getByRole("button", { name: "Open a pull request in o/shop" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  for (const part of ["other_agents:", "runtime: codex"]) expect(text).toContain(part);
+
+  // Later the two change places.
+  await page.goto(`${url}#/g/Atelier/edit`);
+  await page.getByLabel("Program").selectOption("Codex");
+  await expect(page.getByLabel("Claude Code", { exact: true })).toBeChecked();
+  await expect(
+    page.getByLabel("Tokens, without those from the cache", { exact: true }),
+  ).toHaveValue("200000");
+});
+
+test("AC3 of #404 starts a story with another agent, and says what it can cost", async ({
+  page,
+}) => {
+  withShop();
+  github.running = false;
+  shop = fakeRepo({
+    "forge.yml": "agent: { max_usd: 2 }\nother_agents: [{ runtime: codex, max_tokens: 200000 }]\n",
+    ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+    "src/core/start-setup.ts": "x",
+  });
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByLabel("Choose Show the price").check();
+  await page.getByRole("button", { name: "Read and start" }).click();
+  await expect(page.getByLabel(/ForgeDev suggests/)).toBeChecked();
+  await page.getByLabel(/^Codex: /).check();
+  await expect(page.getByText(/This can cost up to about .*200.?000/)).toBeVisible();
+  await page.getByRole("button", { name: "Start 1 run" }).click();
+  await expect(page.getByRole("status")).toContainText("1 run started");
+  expect(github.writes).toEqual(
+    ["comments", "labels"].map((what) => `POST o/shop/issues/3/${what}`),
+  );
+});
+
 test("shows which story runs, also when the computer wants less movement", async ({ page }) => {
   withShop();
   await page.emulateMedia({ reducedMotion: "reduce" });

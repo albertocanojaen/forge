@@ -120,9 +120,9 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
       realpathSync(base),
     );
     const config = parseConfig(snapshot.readFile("forge.yml"));
-    const { agent } = config;
+    const reviewer = reviewerFor(config, workItem.setup);
     const round = env.data.ROUND ? readRound(folder) : undefined;
-    const modelKey = keyFor(agent.runtime, environment);
+    const modelKey = keyFor(reviewer.runtime, environment);
     const diff = snapshot.diff({ binary: false });
     if (diff.length > MAX_DIFF_BYTES) return save({ problem: "too_large" });
     // Not a checkout, so the reviewer finds no instructions and settings of the repo either.
@@ -131,7 +131,7 @@ export async function reviewJob(options: ReviewOptions): Promise<number> {
 
     const instructionsFile = join(temp, "rules.md");
     writeFileSync(instructionsFile, REVIEW_RULES);
-    const most = limitsOf({ ...config, agent: reviewerFor(config, workItem.setup) }, round);
+    const most = limitsOf({ ...config, agent: reviewer }, round);
     const limits = halfOf(
       "max_usd" in most ? { ...most, max_usd: Math.min(most.max_usd, mostUsd) } : most,
     );

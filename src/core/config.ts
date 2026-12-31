@@ -123,6 +123,8 @@ const fileSchema = z.strictObject({
   /** Counts only in the `forge.yml` of the default branch. The gate is the only one that reads it. */
   base_branch: branchName.optional(),
   agent: agentSchema.prefault({}),
+  /** Other agents that a person can choose for a story, each with its own limits. */
+  other_agents: z.array(agentSchema).optional(),
   app: z
     .strictObject({
       install: text.default("pnpm install --frozen-lockfile"),
@@ -170,9 +172,15 @@ const withSetup = (agent: Agent, setup: z.infer<typeof setupSchema> | boolean | 
 
 /** Each setup must be right for the agent, because it runs with the same program and key. */
 const configSchema = fileSchema.superRefine((config, context) => {
-  const { agent, later_rounds: later } = config;
+  const { agent, later_rounds: later, other_agents: others = [] } = config;
   const add = (path: PropertyKey[], message: string) =>
     context.addIssue({ code: "custom", path, message });
+  const names = [agent, ...others].map(({ runtime }) => runtime);
+  others.forEach(({ runtime }, i) => {
+    if (names.indexOf(runtime) <= i) {
+      add(["other_agents"], `"${runtime}" is there twice. Name each agent once, also "agent"`);
+    }
+  });
   for (const key of ["review", "later_rounds"] as const) {
     if (key === "later_rounds" && agent.runtime !== "claude-code") continue;
     for (const issue of withSetup(agent, config[key]).error?.issues ?? []) {
@@ -240,6 +248,7 @@ export function parseConfig(source: string | undefined): Config {
   const effort = runtime === "claude-code" ? { effort: "medium" } : {};
   const example = {
     ...configSchema.parse({ agent: { runtime, ...effort } }),
+    other_agents: [runtime === "codex" ? { runtime: "claude-code" } : { runtime: "codex" }],
     guardrails: { protected_paths: ["infra/**"] },
     review: runtime !== "claude-code" || { model: "claude-haiku-5-5", effort: "medium" },
     ...(runtime === "claude-code" && {
