@@ -2917,6 +2917,7 @@ test("AC1 of #233 keeps the level that a person chose in a terminal", async ({ p
   files[".forge/harness.yml"] =
     "source: o/shop\nenvironments: [claude-code]\nlevel: economy\nbundles: { build: { mcps: [] } }\n";
   await page.goto(`${url}#/w/o/shop/config/harness`);
+  await page.getByText("Parts", { exact: true }).click();
   await page.getByRole("checkbox", { name: /^Review/ }).check();
   await page.getByRole("button", { name: "Show the files" }).click();
   await page.getByRole("button", { name: "Open a pull request" }).click();
@@ -2939,6 +2940,7 @@ test("AC1 AC2 of #234 explains each level, and shows which agent gets which mode
 
   await levels.getByText("Which agent gets which model").click();
   await expect(levels).toContainText("Nothing that you chose has an agent of its own");
+  await page.getByText("Parts", { exact: true }).click();
   await page.getByRole("checkbox", { name: /^Review/ }).check();
   const cells = levels.getByRole("row", { name: "reader" }).getByRole("cell");
   await expect(cells).toHaveText(["Claude Code", "middle", "medium"]);
@@ -2966,6 +2968,83 @@ test("AC1 of #234 says when a repo has no level yet", async ({ page }) => {
   await expect(page.getByText("This repo has no level yet")).toBeVisible();
 });
 
+test("AC1 AC2 AC3 AC6 of #434 chooses a team of agents, and keeps the rules for packages", async ({
+  page,
+}) => {
+  withShop();
+  files["package.json"] = '{ "dependencies": { "next": "16" } }';
+  const steps = ["fix", "verify"];
+  Object.assign(files, fakeCatalog({ levels: true, packages: ["next"], steps }));
+  // Here "build" is the rule for a package, so it is not in the list of the parts.
+  shop = fakeRepo(files);
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  const team = page.getByRole("group", { name: "Template" });
+  // The catalog has no security, so those with it are not there.
+  await expect(team.getByRole("radio")).toHaveCount(2);
+  const small = team.getByRole("radio", { name: /^Build and review .* 1 agent: reader$/ });
+  const large = team.getByRole("radio", { name: /3 agents: reader, fix, verify$/ });
+  await expect(small).not.toBeChecked();
+  await large.check();
+  await team.getByText("Parts", { exact: true }).click();
+  await expect(team.getByRole("checkbox", { checked: true })).toHaveCount(3);
+  await expect(team).toContainText("3 chosen");
+  await small.check();
+  await expect(team.getByRole("checkbox", { checked: true })).toHaveCount(1);
+
+  const rules = page.getByRole("group", { name: "For the packages of this repo" });
+  await expect(rules.getByRole("checkbox")).toBeChecked();
+  await expect(team).not.toContainText("This is your own choice");
+  await team.getByRole("checkbox", { name: /^verify/ }).check();
+  await expect(team).toContainText("This is your own choice");
+  await expect(team.getByRole("radio", { checked: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Show the files" }).click();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const tree = shop.writes.find(({ path }) => path === "git/trees")?.body.tree;
+  const choice = (tree as { path: string; content: string }[]).find(
+    ({ path }) => path === ".forge/harness.yml",
+  );
+  for (const id of ["review", "build", "verify"]) expect(choice?.content).toContain(`${id}:`);
+  expect(choice?.content).not.toContain("fix:");
+});
+
+test("AC4 AC5 of #434 saves a choice as a template, and knows it in a repo that has it", async ({
+  page,
+}) => {
+  withShop();
+  Object.assign(files, fakeCatalog({ levels: true, steps: ["fix"] }));
+  files[".forge/harness.yml"] =
+    "environments: [claude-code]\nlevel: economy\nbundles: { review: { mcps: [docs] }, fix: { mcps: [] } }\n";
+  shop = fakeRepo(files);
+  await page.goto(`${url}#/w/o/shop/config/harness`);
+  const team = page.getByRole("group", { name: "Template" });
+  await expect(team).toContainText("This is your own choice");
+  await team.getByText("Parts", { exact: true }).click();
+  const name = team.getByLabel("Save these parts as a template");
+  await name.fill("build and review");
+  await team.getByRole("button", { name: "Save" }).click();
+  await expect(team.getByRole("alert")).toContainText("Forge has a template with this name");
+  await name.fill("Careful fixes");
+  await team.getByRole("button", { name: "Save" }).click();
+  const mine = team.getByRole("radio", { name: /^Careful fixes .* 2 agents: reader, fix$/ });
+  await expect(mine).toBeChecked();
+
+  // The same template in a repo without a harness.
+  delete files[".forge/harness.yml"];
+  shop = fakeRepo(files);
+  await page.reload();
+  await expect(mine).not.toBeChecked();
+  await mine.check();
+  await expect(page.getByRole("radio", { name: /^Economy/ })).toBeChecked();
+  await team.getByText("Parts", { exact: true }).click();
+  await expect(team.getByRole("checkbox", { name: "With docs" })).toBeChecked();
+  await team.getByRole("button", { name: "Remove the template Careful fixes" }).click();
+  await expect(mine).toHaveCount(0);
+  await expect(team).toContainText("This is your own choice");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(mine).toBeChecked();
+});
+
 test("AC2 of #346 shows the bundles for the packages of the repo first, and chooses none", async ({
   page,
 }) => {
@@ -2978,7 +3057,8 @@ test("AC2 of #346 shows the bundles for the packages of the repo first, and choo
   await expect(own.getByRole("listitem")).toHaveCount(1);
   await expect(own.getByRole("listitem")).toContainText("Build a story. Found next");
   await expect(own.getByRole("checkbox")).not.toBeChecked();
-  await expect(page.getByRole("group", { name: "Others" })).toContainText("Review a change");
+  await page.getByText("Parts", { exact: true }).click();
+  await expect(page.getByRole("group", { name: "Template" })).toContainText("Review a change");
 });
 
 test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and opens a pull request", async ({
@@ -2993,6 +3073,7 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   await expect(page.getByRole("button", { name: "Show the files" })).toBeDisabled();
   // AC3 of #234: this catalog has no levels.
   await expect(page.getByText("What the agents may cost")).toHaveCount(0);
+  await page.getByText("Parts", { exact: true }).click();
   await page.getByRole("checkbox", { name: "Review Review a change" }).check();
   await page.getByRole("checkbox", { name: "With docs" }).check();
   await page.getByRole("button", { name: "Show the files" }).click();
@@ -3020,6 +3101,7 @@ test("AC1 AC2 AC3 AC4 AC5 of the harness: chooses bundles, reads the files and o
   });
   await page.reload();
   await expect(page.getByText("Version 2.0.0 is there. This repo has 1.0.0.")).toBeVisible();
+  await page.getByText("Parts", { exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "Review Review a change" })).toBeChecked();
 
   // The checklist says it too, for those who do not open this tab.

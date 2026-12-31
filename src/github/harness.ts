@@ -24,6 +24,12 @@ import {
   todoOf,
   writeHarness,
 } from "../core/harness.js";
+import {
+  type HarnessTemplate,
+  type OwnTemplate,
+  ownTemplates,
+  readyTemplates,
+} from "../core/harness-templates.js";
 import { fitOf, type PackageFit, usedPackages } from "../core/packages.js";
 import { type Api, NoAccessError } from "./api.js";
 import { type Base, listFolder, openPull, readBase, readText, readTexts } from "./repo-files.js";
@@ -86,9 +92,13 @@ export type HarnessState = {
     "id" | "step" | "description" | "conflicts" | "mcps"
   > & {
     agents: Partial<Record<Environment, AgentSetup[]>>;
+    /** It is for some packages, and not for a step of the work. */
+    stack: boolean;
     /** The package of this repo that it is for, and the folder that names it. */
     fits?: PackageFit | undefined;
   })[];
+  /** What a person can choose in one click. */
+  templates: HarnessTemplate[];
 };
 
 const isFolder = (source: string) => /^\.{0,2}\//.test(source);
@@ -116,7 +126,13 @@ async function readUsed(api: Api, repo: string, sha: string): Promise<Map<string
 }
 
 /** What a repo has of the harness, and what it can have. */
-export async function readHarness(api: Api, repo: string, from?: string): Promise<HarnessState> {
+export async function readHarness(
+  api: Api,
+  repo: string,
+  from?: string,
+  /** The templates that a person saved on this computer. */
+  saved: OwnTemplate[] = [],
+): Promise<HarnessState> {
   const { base } = await readSettings(api, repo);
   const [{ choice, lock }, root, github, code, used] = await Promise.all([
     readInstalled(api, repo, base),
@@ -150,11 +166,13 @@ export async function readHarness(api: Api, repo: string, from?: string): Promis
     bundles: index.bundles.map(({ packages, environments, ...bundle }) => ({
       ...{ id: bundle.id, step: bundle.step, description: bundle.description },
       ...{ conflicts: bundle.conflicts, mcps: bundle.mcps },
+      stack: packages.length > 0,
       fits: fitOf(packages, used),
       agents: Object.fromEntries(
         Object.entries(environments).map(([name, { agents }]) => [name, agents]),
       ),
     })),
+    templates: [...readyTemplates(index), ...ownTemplates(index, source, saved)],
   };
 }
 

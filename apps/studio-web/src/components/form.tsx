@@ -40,7 +40,7 @@ export const Choice = ({ children, ...rest }: ComponentProps<"input">) => (
   </label>
 );
 
-type CardProps = ComponentProps<"input"> & { title: string; about: string };
+type CardProps = Omit<ComponentProps<"input">, "about"> & { title: string; about: ReactNode };
 
 /** One of a few radio buttons next to each other, each with a line that explains it. */
 export const Card = ({ title, about, ...rest }: CardProps) => (

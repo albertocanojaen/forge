@@ -13,6 +13,7 @@ import { grantSchema } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { OPEN_KINDS } from "../core/follow-up.js";
 import { choiceSchema } from "../core/harness.js";
+import { isReadyName, newTemplateSchema } from "../core/harness-templates.js";
 import { KINDS } from "../core/kind.js";
 import { MAX_MESSAGE } from "../core/messages.js";
 import { MODEL_PARTS } from "../core/model-advice.js";
@@ -824,7 +825,23 @@ export function createApp({
     if (source && !source.success) {
       throw new ExplainedError('A catalog is a repo, such as "owner/name". Correct it.');
     }
-    return c.json(await readHarness(api, repoOf(c), source?.data));
+    return c.json(await readHarness(api, repoOf(c), source?.data, repos.harnessTemplates()));
+  });
+  app.put("/:token/api/harness-templates", async (c) => {
+    // Only a repo, because the page must not read a folder of this computer.
+    const schema = newTemplateSchema.extend({ source: repoName });
+    const template = await bodyOf(c, schema);
+    if (isReadyName(template.name)) {
+      throw new ExplainedError("Forge has a template with this name. Choose another one.");
+    }
+    repos.saveHarnessTemplate(template);
+    return c.json({});
+  });
+  app.delete("/:token/api/harness-templates", async (c) => {
+    const { name } = await bodyOf(c, nameSchema);
+    const before = repos.before();
+    repos.dropHarnessTemplate(name);
+    return c.json({ undo: undoable(() => before.harnessTemplate(name)) });
   });
   app.post(`${repoPath}/harness/check`, async (c) =>
     c.json(await previewHarness(api, repoOf(c), await bodyOf(c, wishSchema))),

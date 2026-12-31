@@ -8,6 +8,7 @@ What changed for people who use Forge, the newest first. The release takes its n
 
 - Each agent has a tab of its own in the setup of a repo and of a workspace, with its model and limits. You turn on the ones that you want, and one is the default.
 - When you start a story, you choose between the default agent and the others that are on. Another model for that story and the advice of ForgeDev are in a closed part below.
+- The harness starts from a template, which is a team of agents with their skills. You can change its parts, and save your own choice under a name for your other repos.
 - The page Keys has a tab for GitHub, for this computer and for Notion, and each one says when a key is missing.
 
 ### Changed
