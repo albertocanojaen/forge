@@ -22,6 +22,10 @@ To update, run `forge update`. Your repos keep working as they are. The question
 - **ForgeDev can choose by itself.** With `choice: automatic` under `forgedev`, it takes the setup of a story that starts without you, inside the limits of `forge.yml`, and the proof says why. It is off by default: nothing has shown yet that it saves money, and the settings of the repo say what is missing to know.
 - **Easier to find on npm.** The package has keywords, and its description names the agents that Forge runs.
 
+### Corrected
+
+- **A Copilot token that GitHub refuses.** The run says that the agent did no work, which token it needs and how to save it, and not only that something failed.
+
 ## 0.1.0
 
 The first stable version. Forge turns a GitHub issue into a reviewed pull request, with proof for each criterion. New since beta 7: you work in workspaces and can ask an agent about all of their code, the agent can add the packages that it needs, and stories that you build yourself count too.

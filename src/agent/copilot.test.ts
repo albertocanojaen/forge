@@ -292,3 +292,23 @@ it("AC2 refuses instructions that Copilot would cut off", async () => {
   expect(run.summary).toContain("AGENTS.md is too long for Copilot");
   expect(seen).toBeNull();
 });
+
+it("AC1 AC2 of #406 says how to replace a token that GitHub refuses, and only then", async () => {
+  const says = (text: string) => `console.error(${JSON.stringify(text)}); process.exitCode = 1;`;
+  const refused = await implement(
+    says("Warning: Skipped servers.\nError: Authentication failed (Request ID: 1:2)\n\nExpired."),
+  );
+  expect(refused.run.status).toBe("failed");
+  for (const part of [
+    "GitHub refused the token in the secret COPILOT_GITHUB_TOKEN, so the agent did no work",
+    '"Copilot Requests"',
+    "gh secret set COPILOT_GITHUB_TOKEN",
+    "Error: Authentication failed (Request ID: 1:2)",
+  ]) {
+    expect(refused.run.summary).toContain(part);
+  }
+  rmSync(root, { recursive: true });
+  mkdirSync(root);
+  const other = await implement(says("Error: unknown model"));
+  expect(other.run.summary).toContain("Check the token in COPILOT_GITHUB_TOKEN and the model name");
+});
