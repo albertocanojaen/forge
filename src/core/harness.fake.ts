@@ -13,6 +13,8 @@ export function fakeCatalog({
   levels = false,
   /** Those that the bundle "build" is for. */
   packages = [] as string[],
+  /** More bundles, each with an agent of the same name. */
+  steps = [] as string[],
 } = {}) {
   const files: Record<string, string> = {};
   const save = (all: Files) =>
@@ -78,6 +80,12 @@ export function fakeCatalog({
         ...(packages.length > 0 && { packages }),
         environments: { "claude-code": { ...claude([]), optional: [] }, opencode },
       },
+      ...steps.map((id) => ({
+        ...{ id, step: id, description: `About ${id}`, conflicts: [], mcps: [] },
+        environments: {
+          "claude-code": { ...claude([]), optional: [], agents: [{ id, levels: {} }] },
+        },
+      })),
     ],
   };
   files["built/index.yml"] = stringify(index);

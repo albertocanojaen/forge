@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Choice, Environment, HarnessChange, Level } from "../../../../src/core/harness.js";
+import type { HarnessTemplate } from "../../../../src/core/harness-templates.js";
 import type { HarnessPreview, HarnessState } from "../../../../src/github/harness.js";
-import { call, messageOf, useLoad } from "../api.js";
+import { call, messageOf, refresh, useLoad } from "../api.js";
 import { Button } from "../components/button.js";
 import { Card, Field, Group, Input, Choice as Tick } from "../components/form.js";
 import {
@@ -16,6 +17,7 @@ import {
   Text,
 } from "../components/parts.js";
 import { PullDone, useSend } from "../components/pull.js";
+import { notify, notifyUndo, type Undoable } from "../components/toasts.js";
 import { NewText } from "../files/new-text.js";
 
 const PROGRAMS: Record<Environment, string> = {
@@ -46,7 +48,15 @@ export function HarnessPage({ repo }: { repo: string }) {
           Reading the catalog
         </Loading>
       )}
-      {data && <Bundles key={`${data.base.sha} ${data.commit}`} repo={repo} state={data} />}
+      {data && (
+        <Bundles
+          key={`${data.base.sha} ${data.commit}`}
+          repo={repo}
+          state={data}
+          path={`repos/${repo}/harness${query}`}
+          onSaved={reload}
+        />
+      )}
       {(data || error) && (
         <Catalog key={data?.source} source={data?.source ?? from ?? ""} onChoose={setFrom} />
       )}
@@ -85,8 +95,16 @@ function Catalog({ source, onChoose }: { source: string; onChoose: (source: stri
 const toggled = <T,>(all: T[], one: T, on: boolean) =>
   on ? [...all, one] : all.filter((other) => other !== one);
 
-function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
-  const { base, bundles, commit, found, installed, levels, source, version } = state;
+type BundlesProps = {
+  repo: string;
+  state: HarnessState;
+  /** Where the state is from, to read it again. */
+  path: string;
+  onSaved: () => void;
+};
+
+function Bundles({ repo, state, path, onSaved }: BundlesProps) {
+  const { base, bundles, commit, found, installed, levels, source, version, templates } = state;
   const [programs, setPrograms] = useState<Environment[]>(
     installed?.choice.environments ?? (found.length > 0 ? found : ["claude-code"]),
   );
@@ -120,6 +138,8 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
   };
   const fitting = bundles.filter(({ fits }) => fits);
   const others = bundles.filter(({ fits }) => !fits);
+  const parts = others.filter(({ id }) => names.includes(id));
+  const current = templates.find((one) => isChosen(one, chosen, bundles));
   const listOf = (some: HarnessState["bundles"]) => (
     <ul className="border-t border-ink">
       {some.map(({ id, step, description, conflicts, mcps, fits }) => {
@@ -207,13 +227,44 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
           ))}
         </div>
       </Group>
+      {templates.length > 0 ? (
+        <Group title="Template">
+          <Templates
+            {...{ templates, bundles, chosen, path }}
+            onChoose={(one) => {
+              change(withTemplate(one, chosen, bundles));
+              if (one.level) setLevel(one.level);
+            }}
+          />
+          <Fold
+            title={
+              <>
+                <span>Parts</span>
+                <span className="text-quiet">
+                  {parts.length === 0 ? "none chosen" : `${parts.length} chosen`}
+                </span>
+              </>
+            }
+            className="border-y border-line"
+          >
+            {listOf(others)}
+            {names.length > 0 && !current && (
+              <SaveTemplate
+                template={{ source, bundles: chosen, ...(levels.length > 0 && { level }) }}
+                onSaved={onSaved}
+              />
+            )}
+          </Fold>
+        </Group>
+      ) : (
+        <Group title="Parts">{listOf(others)}</Group>
+      )}
       {fitting.length > 0 && (
         <Group title="For the packages of this repo">
           <p className="mb-3 text-quiet">Nothing is added before you choose it.</p>
           {listOf(fitting)}
         </Group>
       )}
-      <Group title={fitting.length > 0 ? "Others" : "Steps of the work"}>{listOf(others)}</Group>
       {levels.length > 0 && (
         <Group title="What the agents may cost">
           <div className="grid grid-cols-3 gap-4 @max-md:grid-cols-1">
@@ -261,6 +312,149 @@ function Bundles({ repo, state }: { repo: string; state: HarnessState }) {
         </div>
       )}
     </div>
+  );
+}
+
+type Chosen = Choice["bundles"];
+type Bundle = HarnessState["bundles"][number];
+
+/** Its parts in place of those for other steps. The rules for packages stay, and the servers too. */
+function withTemplate({ bundles: parts }: HarnessTemplate, chosen: Chosen, all: Bundle[]): Chosen {
+  const stay = all.filter(({ id, stack }) => stack && Object.hasOwn(chosen, id));
+  const servers = (id: string) => [
+    ...new Set([...(chosen[id]?.mcps ?? []), ...(parts[id]?.mcps ?? [])]),
+  ];
+  const ids = [...stay.map(({ id }) => id), ...Object.keys(parts)];
+  return Object.fromEntries(ids.map((id) => [id, { mcps: servers(id) }]));
+}
+
+/** If a choice has the same steps, and at least its rules for packages. */
+const isChosen = ({ bundles: parts }: HarnessTemplate, chosen: Chosen, all: Bundle[]) =>
+  all.every(({ id, stack }) =>
+    Object.hasOwn(parts, id) ? Object.hasOwn(chosen, id) : stack || !Object.hasOwn(chosen, id),
+  );
+
+const agentsIn = ({ bundles: parts }: HarnessTemplate, all: Bundle[]): string[] => {
+  const found = all.filter(({ id }) => Object.hasOwn(parts, id));
+  const agents = found.flatMap((one) => Object.values(one.agents).flat());
+  return [...new Set(agents.map(({ id }) => id))];
+};
+
+type TemplatesProps = {
+  templates: HarnessTemplate[];
+  bundles: Bundle[];
+  chosen: Chosen;
+  path: string;
+  onChoose: (template: HarnessTemplate) => void;
+};
+
+function Templates({ templates, bundles, chosen, path, onChoose }: TemplatesProps) {
+  const [problem, setProblem] = useState<string>();
+  // One that a person saved can have the same steps as one of Forge, and more rules.
+  const fitting = templates.filter((one) => isChosen(one, chosen, bundles));
+  const [last, setLast] = useState<string>();
+  const current = fitting.find(({ name }) => name === last) ?? fitting.at(-1);
+  const drop = async (name: string) => {
+    setProblem(undefined);
+    try {
+      const undo = await call<Undoable>("harness-templates", "DELETE", { name });
+      await refresh(path);
+      notifyUndo(`The template ${name} is removed. No repo changed.`, undo, [path]);
+    } catch (error) {
+      setProblem(messageOf(error));
+    }
+  };
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4 @max-md:grid-cols-1">
+        {templates.map((one) => {
+          const agents = agentsIn(one, bundles);
+          return (
+            <div key={one.name} className="grid content-start gap-1">
+              <Card
+                name="template"
+                title={one.name}
+                about={
+                  <>
+                    {one.about}
+                    {agents.length > 0 && (
+                      <span className="mt-2 block text-ink">
+                        {agents.length === 1 ? "1 agent" : `${agents.length} agents`}:{" "}
+                        {agents.join(", ")}
+                      </span>
+                    )}
+                  </>
+                }
+                checked={one === current}
+                onChange={() => {
+                  setLast(one.name);
+                  onChoose(one);
+                }}
+              />
+              {one.own && (
+                <button
+                  type="button"
+                  className="justify-self-start text-quiet underline underline-offset-3 hover:text-ink"
+                  onClick={() => drop(one.name)}
+                >
+                  Remove <span className="sr-only">the template {one.name}</span>
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {problem && <Problem text={problem} />}
+      {!current && Object.keys(chosen).length > 0 && (
+        <p>This is your own choice. Open the parts to save it as a template.</p>
+      )}
+    </>
+  );
+}
+
+type SaveProps = {
+  template: { source: string; bundles: Chosen; level?: Level };
+  onSaved: () => void;
+};
+
+/** For the other repos of a person. It stays on this computer. */
+function SaveTemplate({ template, onSaved }: SaveProps) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  return (
+    <form
+      className="mt-4 grid gap-2"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        setProblem(undefined);
+        try {
+          await call("harness-templates", "PUT", { ...template, name: name.trim() });
+          notify(`The template ${name.trim()} is saved. You can choose it in every repo.`);
+          onSaved();
+        } catch (error) {
+          setProblem(messageOf(error));
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Save these parts as a template" className="w-80 max-w-full">
+          <Input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Its name"
+            maxLength={60}
+            required
+          />
+        </Field>
+        <Button type="submit" className="h-11" busy={busy} disabled={busy}>
+          {busy ? "Saving" : "Save"}
+        </Button>
+      </div>
+      {problem && <Problem text={problem} />}
+    </form>
   );
 }
 

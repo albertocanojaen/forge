@@ -157,3 +157,18 @@ it("AC2 of #346 says which package of the repo a bundle is for, and installs not
   const wrong = await readHarness(make({ "package.json": "{" }, catalog).api, "o/r");
   expect(wrong.bundles.some(({ fits }) => fits)).toBe(false);
 });
+
+it("AC4 AC6 of #434 offers only templates whose parts are in this catalog", async () => {
+  const mine = (name: string, id: string, source = "o/r") => ({
+    ...{ name, source, bundles: { [id]: { mcps: [] } } },
+  });
+  const saved = [mine("Mine", "review"), mine("Gone", "old"), mine("Other", "review", "o/other")];
+  const names = async (steps: string[]) => {
+    const { api } = make({}, fakeCatalog({ steps }));
+    return (await readHarness(api, "o/r", "o/r", saved)).templates.map(({ name }) => name);
+  };
+  expect(await names([])).toEqual(["Build and review", "Mine"]);
+  expect(await names(["fix", "verify"])).toEqual([
+    ...["Build and review", "Build, fix and prove", "Mine"],
+  ]);
+});

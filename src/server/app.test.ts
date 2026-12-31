@@ -553,3 +553,26 @@ it("AC3 of #257 one request starts a story here, and says why another did not", 
     ["o/r", 4, { text, plan: here }],
   ]);
 });
+
+it("AC4 of #434 saves a template under one name, and takes back that it is removed", async () => {
+  const app = open();
+  const one = { name: "Mine", source: "o/catalog", bundles: { fix: { mcps: [] } } };
+  const put = (body: object) => call("harness-templates", "PUT", { app, body });
+  const saved = () => parse(readFileSync(file, "utf8")).harness_templates;
+  expect((await put(one)).status).toBe(200);
+  expect((await put({ ...one, name: " mine ", level: "economy" })).status).toBe(200);
+  const now = [{ ...one, name: "mine", level: "economy" }];
+  expect(saved()).toEqual(now);
+  const refused = [
+    { name: "" },
+    { name: "Build and review" },
+    { source: "../here" },
+    { bundles: {} },
+  ];
+  for (const wrong of refused) expect((await put({ ...one, ...wrong })).status).toBe(502);
+  expect(saved()).toEqual(now);
+  const { body } = await call("harness-templates", "DELETE", { app, body: { name: "mine" } });
+  expect(saved()).toEqual([]);
+  await call("undo", "POST", { app, body: { id: body.undo } });
+  expect(saved()).toEqual(now);
+});

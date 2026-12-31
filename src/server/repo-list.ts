@@ -7,13 +7,14 @@ import { type Autopilot, autopilotSchema } from "../core/autopilot.js";
 import { agentSchema } from "../core/config.js";
 import { type Grant, grantSchema } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
+import { type OwnTemplate, ownTemplateSchema } from "../core/harness-templates.js";
 import { type Unattended, unattendedSchema } from "../core/unattended.js";
 import type { Group } from "../github/starter.js";
 
 export const repoName = z
   .string()
   .max(200)
-  .regex(/^[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/);
+  .regex(/^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/);
 
 /** Without "/" and "#", because the name is a part of the address of the page. */
 const workspaceName = z
@@ -52,6 +53,8 @@ const schema = z.looseObject({
   templates: z
     .array(z.object({ repo: repoName, sha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/) }))
     .optional(),
+  /** The teams of agents that a person saved, for the harness of any repo. */
+  harness_templates: z.array(ownTemplateSchema).optional(),
 });
 type Settings = z.infer<typeof schema>;
 
@@ -196,6 +199,18 @@ export function createRepoList(file: string) {
           ...(sha ? [{ repo, sha }] : []),
         ],
       })),
+    harnessTemplates: () => read().harness_templates ?? [],
+    /** Another one with the same name goes away. */
+    saveHarnessTemplate: (one: OwnTemplate) =>
+      change(({ harness_templates: all = [] }) => ({
+        harness_templates: [...all.filter(({ name }) => !isSame(name, one.name)), one].sort(
+          (a, b) => a.name.localeCompare(b.name),
+        ),
+      })),
+    dropHarnessTemplate: (name: string) =>
+      change(({ harness_templates: all = [] }) => ({
+        harness_templates: all.filter((one) => !isSame(one.name, name)),
+      })),
     workspaces: () => read().workspaces ?? [],
     /** The repos without a workspace, such as those from an older Forge. */
     free() {
@@ -263,6 +278,12 @@ export function createRepoList(file: string) {
             if (autopilot.some((one) => isSame(one.repo, repo))) return {};
             const gone = (old.autopilot ?? []).filter((one) => isSame(one.repo, repo));
             return { autopilot: [...autopilot, ...gone] };
+          }),
+        harnessTemplate: (name: string) =>
+          change(({ harness_templates: all = [] }) => {
+            const gone = old.harness_templates?.find((one) => isSame(one.name, name));
+            if (!gone || all.some((one) => isSame(one.name, name))) return {};
+            return { harness_templates: [...all, gone] };
           }),
         workspace: (name: string) =>
           change(({ repos, workspaces = [] }) => {
