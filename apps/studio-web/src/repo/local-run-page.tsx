@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import type { LocalDetail, Published } from "../../../../src/local/desk.js";
 import { call, messageOf, useLoad } from "../api.js";
+import { Refine } from "../backlog/refine.js";
 import { Button } from "../components/button.js";
 import { Choice } from "../components/form.js";
 import { Spinner } from "../components/icon.js";
@@ -62,6 +63,20 @@ export function LocalRunPage({ repo, run }: { repo: string; run: number }) {
         {reason && (
           <Section title="What happened">
             <Plain>{reason}</Plain>
+          </Section>
+        )}
+        {(data.state === "failed" || data.state === "cancelled") && (
+          <Section title="Start it again">
+            <p className="mb-3">
+              Refine the story with your agent first, or start it as it is. In the backlog you
+              choose again where it runs.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="main">
+                <a href={repoLink(repo, "backlog")}>Start it from the backlog</a>
+              </Button>
+              <Refine repo={repo} number={issue} />
+            </div>
           </Section>
         )}
         {isWorking && list}

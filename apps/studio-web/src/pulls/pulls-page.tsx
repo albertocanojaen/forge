@@ -1,5 +1,5 @@
 import { Button } from "../components/button.js";
-import { Icon } from "../components/icon.js";
+import { Icon, TURNS } from "../components/icon.js";
 import { Code, Empty, Loading, Out, Page, PageHeader, Problem } from "../components/parts.js";
 import { ago } from "../health/headline.js";
 import { repoLink } from "../links.js";
@@ -31,7 +31,7 @@ export function PullsPage({ repo }: { repo: string }) {
           <>
             <span className="self-center text-quiet">Read {ago(at, new Date())}</span>
             <Button onClick={reload}>
-              <Icon name="again" size={16} className={loading ? "motion-safe:animate-spin" : ""} />
+              <Icon name="again" size={16} className={loading ? TURNS : ""} />
               Refresh
             </Button>
           </>

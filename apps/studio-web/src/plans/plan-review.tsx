@@ -11,7 +11,8 @@ import { cn } from "../cn.js";
 import { Button } from "../components/button.js";
 import { Code, Done, Fold, LINK, Out, Plain, Problem } from "../components/parts.js";
 import { DiffView } from "../files/diff-view.js";
-import { repoLink } from "../links.js";
+import { repoLink, storyLink } from "../links.js";
+import { useStories } from "../repo/state.js";
 
 export const issues = (count: number) => (count === 1 ? "1 issue" : `${count} issues`);
 
@@ -27,6 +28,8 @@ type ReplaceProps = { repo: string; path: string; text: string; old: OldText };
 /** The issue is small enough, so its text gets better and no other issue is made. */
 export function Replace({ repo, path, text, old }: ReplaceProps) {
   const { number, title, diff, digest } = old;
+  // A run worked on it before, so its page has the messages, the code and the start of the next one.
+  const isStory = useStories(repo, false).data?.stories.some((one) => one.number === number);
   const [state, setState] = useState<"open" | "busy" | "done">("open");
   const [problem, setProblem] = useState<string>();
   const replace = async () => {
@@ -49,7 +52,14 @@ export function Replace({ repo, path, text, old }: ReplaceProps) {
       {problem && <Problem text={problem} />}
       {state === "done" ? (
         <Done>
-          #{number} has the new text. <SeeBacklog repo={repo} />
+          #{number} has the new text.{" "}
+          {isStory ? (
+            <a href={storyLink(repo, number)} className={LINK}>
+              Open the story to start a new run
+            </a>
+          ) : (
+            <SeeBacklog repo={repo} />
+          )}
         </Done>
       ) : (
         <Button variant="main" className="mt-4" busy={state === "busy"} onClick={replace}>

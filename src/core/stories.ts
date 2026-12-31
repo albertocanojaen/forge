@@ -13,9 +13,9 @@ export type StoryState =
   | "running"
   /** The run ended without a pull request that can be judged. */
   | "stopped"
-  /** There is a pull request, but not every criterion is proven. */
+  /** There is a pull request, but not every criterion is proven, or something else failed. */
   | "check"
-  /** Every criterion is proven, so a person can review it. */
+  /** Every criterion is proven and nothing else failed, so a person can review it. */
   | "review"
   | "merged"
   | "closed";
@@ -30,6 +30,8 @@ export type StoryProof = {
   /** The same for the AI review, when there was one. */
   reviewCost?: string | undefined;
   duration: string;
+  /** The commands of `app.checks` that did not go well. The tests say nothing about them. */
+  openChecks?: string[] | undefined;
   /** What the agent said at the end. Nobody checked it. */
   answer?: string | undefined;
 };
@@ -80,6 +82,7 @@ export function storyState(facts: {
   // A test without the id of a criterion can fail too.
   const proven =
     proof?.tests.startsWith("0 failed,") &&
+    !proof.openChecks?.length &&
     proof.criteria.length > 0 &&
     proof.criteria.every(({ status }) => status === "proven");
   return proven ? "review" : "check";

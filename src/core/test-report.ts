@@ -268,12 +268,15 @@ export const MAX_CHECKS = 10;
 /** In characters. */
 export const MAX_CHECK_COMMAND = 500;
 
+/** A linter can name many files, so this is longer than for a test. With the marks of what is cut. */
+const MAX_CHECK_MESSAGE = 6_010;
+
 const checkSchema = z.strictObject({
   command: z.string().min(1).max(MAX_CHECK_COMMAND),
   /** "unfinished" says nothing about the code: there was too little time, or Node itself crashed. */
   status: z.enum(["passed", "failed", "unfinished"]),
-  /** The end of the output of one that failed. Untrusted text. */
-  message: z.string().min(1).max(MAX_TEST_MESSAGE).optional(),
+  /** What one that failed printed, from the first trouble on. Untrusted text. */
+  message: z.string().min(1).max(MAX_CHECK_MESSAGE).optional(),
 });
 export type Check = z.infer<typeof checkSchema>;
 

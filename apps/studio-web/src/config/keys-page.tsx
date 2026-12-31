@@ -83,9 +83,10 @@ export const SecretHelp = ({ repo, name }: HelpProps) => (
     {name === "COPILOT_GITHUB_TOKEN" ? (
       <p className="text-quiet">
         The runs use the credits of your own Copilot plan.{" "}
-        <Out href={TOKENS}>Create a fine-grained token</Out> with your account as the owner, and
-        give it only the account permission "Copilot Requests". A classic token does not work. The
-        command asks for the value, and only GitHub gets it.
+        <Out href={TOKENS}>Create a fine-grained token</Out> with your account as the owner. Leave
+        the repository access on "Public repositories", also for a private repo, because GitHub
+        shows the permission only there. Give it only the account permission "Copilot Requests". A
+        classic token does not work. The command asks for the value, and only GitHub gets it.
       </p>
     ) : (
       <p className="text-quiet">

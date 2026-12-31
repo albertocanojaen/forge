@@ -305,7 +305,7 @@ describe("the later rounds", () => {
     ["later_rounds: { max_usd: 9 }", "later_rounds.max_usd: unknown key"],
     [
       "agent: { runtime: codex }\nlater_rounds: { model: big }",
-      'later_rounds: only for "runtime: claude-code", because the other agents get one round',
+      'later_rounds: only for "runtime: claude-code"',
     ],
   ])("say what is wrong with %j", (source, problem) => {
     expect(() => parseConfig(source)).toThrow(problem);

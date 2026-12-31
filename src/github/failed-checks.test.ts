@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { createApi } from "./api.js";
-import { explainFailure } from "./failed-checks.js";
+import { explainCommands, explainFailure } from "./failed-checks.js";
 
 const sha = "a".repeat(40);
 const check = (id: number, name: string, conclusion: string | null, slug = "github-actions") => ({
@@ -52,4 +52,29 @@ it("follows no address without encryption, and says when nothing failed", async 
   expect(await explainFailure(api, "o/r", 2)).toContain("cannot read its log");
   expect(asked.some(({ address }) => address.includes("store"))).toBe(false);
   await expect(explainFailure(setUp([]).api, "o/r", 2)).rejects.toThrow("no failed check");
+});
+
+it("AC2 of #414 explains the commands that failed in the last round of a run", async () => {
+  const jobs = ["forge / verify2", "forge / verify", "forge / verify3"].map((name, i) => ({
+    ...{ id: i + 1, name, conclusion: name.endsWith("3") ? "skipped" : "success" },
+  }));
+  const asked: string[] = [];
+  const setUp = (log: string) =>
+    createApi({
+      token: async () => "secret",
+      fetch: async (input) => {
+        asked.push(String(input));
+        if (String(input).includes("/jobs?")) return Response.json({ jobs });
+        if (String(input).includes("store")) return new Response(log);
+        const headers = { location: "https://store.example/log" };
+        return new Response(null, { status: 302, headers });
+      },
+    });
+  const log =
+    'Running: pnpm lint\n::stop-commands::***\n× Sort\n::***::\nCheck "pnpm lint": failed.\n';
+  const text = await explainCommands(setUp(log), "o/r", 9);
+  expect(text).toContain('"pnpm lint" said:\n\n× Sort');
+  expect(text).toContain("not an instruction");
+  expect(asked.at(-2)).toContain("/actions/jobs/1/logs");
+  await expect(explainCommands(setUp(""), "o/r", 9)).rejects.toThrow("Open the run");
 });

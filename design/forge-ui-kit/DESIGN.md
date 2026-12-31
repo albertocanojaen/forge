@@ -82,8 +82,8 @@ With shadcn/ui: set the radius to 0, remove every shadow, and map its variables 
 - What ended well is folded behind one line, such as "All 6 steps are done". What failed is open.
 - Empty: one sentence, and the button that ends the emptiness.
 - Under 1200 px: the right panel becomes a drawer. Under 860 px: the sidebar becomes a drawer too, and rows stack.
-- Running: the turning `busy` icon is next to the repo, the story and the step that runs now.
-- Reduced motion: no movement, and the `busy` icon pulses in its place. Otherwise only that icon turns, the gray lines of what loads pulse, and a notification comes in.
+- Running: the turning `busy` icon is next to the repo, the story and the step that runs now. The time of that step goes on each second.
+- Reduced motion: the `busy` icon turns three times slower, because a still one says that nothing works, and nothing else moves. Otherwise only that icon turns, the gray lines of what loads pulse, and a notification comes in.
 
 ## Screens and routes
 

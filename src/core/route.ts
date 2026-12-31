@@ -110,7 +110,7 @@ export function chooseSetup(story: RoutedStory, settings: Settings, tries: Try[]
 }
 
 function startCheap(cheap: Config["agent"], settings: Settings, reason: string): Choice {
-  // Only Claude Code gets more than one round.
+  // Only Claude Code can have a stronger setup for the later rounds.
   if (cheap.runtime !== "claude-code") {
     return { level: "economy", setup: { agent: cheap }, reason: `${reason} So it starts cheap.` };
   }

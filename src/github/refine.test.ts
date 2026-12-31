@@ -89,3 +89,17 @@ it("AC2 of #19 does nothing with a closed issue or a pull request", async () => 
     await expect(reviewRefined(api, "o/r", planOf("a"), 9)).rejects.toThrow("not an open issue");
   }
 });
+
+it("AC2 of #417 shows and keeps the messages of the old text", async () => {
+  const text =
+    "**Message of 2026-01-02.** It counts more than the text above it.\n\n> Make it blue.";
+  const body = `A cart\n\n${text}\n\n## Acceptance criteria\n\n- AC1: Given a cart, then x.\n`;
+  const { api, sent } = setUp({ body });
+  const plan = planOf("better");
+  const { replaces } = await reviewRefined(api, "o/r", plan, 9);
+  expect(replaces?.diff).toContain("\n > Make it blue.\n");
+  await replaceIssue(api, "o/r", plan, { number: 9, digest: replaces?.digest ?? "" });
+  expect(sent[0]?.[1].body).toMatch(
+    /I want a cart\.\n\n\*\*Message of 2026-01-02\.\*\* The story was refined after it.*\n\n> Make it blue\.\n\n## Acceptance/,
+  );
+});

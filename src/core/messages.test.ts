@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addMessage, messagesIn } from "./messages.js";
+import { addMessage, keepMessages, messagesIn } from "./messages.js";
 import { parseWorkItem } from "./work-item.js";
 
 const DAY = new Date("2026-01-02T10:00:00Z");
@@ -45,4 +45,22 @@ it.each([
   ["with a definition that GitHub hides", "[//]: # (hidden)"],
 ])("rejects a message that the agent would get %s", (_name, text) => {
   expect(() => add(CRITERIA, text)).toThrow();
+});
+
+it("AC2 of #417 keeps the messages in a refined text, which counts more", () => {
+  const old = add(add(`I want a cart.\n\n${CRITERIA}`, "Use a blue button."), "And\n\nlarger.");
+  const refined = { title: "Two", body: `## Story\n\nA basket.\n\n${CRITERIA}` };
+  const next = keepMessages(refined, messagesIn(old));
+  expect(messagesIn(next)).toEqual(messagesIn(old));
+  expect(next.match(/The story was refined after it/g)).toHaveLength(2);
+  expect(next).not.toContain("counts more than the text above");
+  expect(read(next)).toMatchObject({ criteria: read(refined.body).criteria });
+  expect(read(next).story).toContain("A basket.");
+  // A later message counts more than the refined text again, until somebody refines it once more.
+  const later = add(next, "Now red.");
+  expect(later).toMatch(/It counts more than the text above it\.\n\n> Now red\./);
+  expect(keepMessages(refined, messagesIn(later))).not.toContain("counts more than the text above");
+  expect(keepMessages(refined, [])).toBe(refined.body);
+  const long = { date: "2026-01-02", text: "x".repeat(65_000) };
+  expect(() => keepMessages(refined, [long])).toThrow("no room");
 });

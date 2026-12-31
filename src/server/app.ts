@@ -31,7 +31,7 @@ import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
-import { explainFailure } from "../github/failed-checks.js";
+import { explainCommands, explainFailure } from "../github/failed-checks.js";
 import { contentOf, readBranches, readFile, readTree } from "../github/files.js";
 import { openHarness, previewHarness, readHarness } from "../github/harness.js";
 import { readInsights } from "../github/insights.js";
@@ -554,6 +554,11 @@ export function createApp({
   /** Only reads. A person sees the text and sends it, because code of the agent wrote a part of it. */
   app.get("/:token/api/repos/:owner/:name/pulls/:pull/failure", async (c) =>
     c.json({ text: await explainFailure(api, repoOf(c), idIn(c, "pull")) }),
+  );
+
+  /** The same for the commands of the project that failed in a run of Forge. */
+  app.get("/:token/api/repos/:owner/:name/runs/:run/failure", async (c) =>
+    c.json({ text: await explainCommands(api, repoOf(c), idIn(c, "run")) }),
   );
 
   const chatPath = "/:token/api/repos/:owner/:name/stories/:number/messages";

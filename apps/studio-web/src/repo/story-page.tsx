@@ -6,6 +6,7 @@ import { call, messageOf } from "../api.js";
 import { Button } from "../components/button.js";
 import { Icon, Spinner } from "../components/icon.js";
 import {
+  Code,
   LINK,
   Loading,
   Out,
@@ -58,6 +59,7 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
   }
   const { title, state, pull, run, reason, proof, asks } = story;
   const working = isWorking(story);
+  const [, runId] = /\/actions\/runs\/(\d+)/.exec(run?.url ?? "") ?? [];
   const steps = run && <Workflow repo={repo} run={run.url} active={working} />;
   return (
     <div className="flex flex-1 @max-lg:flex-col">
@@ -93,6 +95,23 @@ export function StoryPage({ repo, number }: { repo: string; number: number }) {
             <Plain>{reason}</Plain>
           </Section>
         )}
+        {proof?.openChecks && !working && (
+          <Section title="Commands that did not go well">
+            <p className="mb-3">
+              The criteria are only about the tests. These commands of the project must go well too:
+            </p>
+            <ul className="grid gap-1.5">
+              {proof.openChecks.map((command) => (
+                <li key={command}>
+                  <Code>{command}</Code>
+                </li>
+              ))}
+            </ul>
+            {runId && state === "check" && (
+              <Correct path={`repos/${repo}/runs/${runId}/failure`} draft={draft} />
+            )}
+          </Section>
+        )}
         {proof && proof.criteria.length > 0 && <Criteria criteria={proof.criteria} />}
         {/* While it works, the steps are what a person came for. After that, the result is. */}
         {working && steps}
@@ -120,7 +139,9 @@ function introOf(story: Story): ReactNode {
   const { state, proof, reason } = story;
   if (proof) {
     const all = proof.criteria.length;
-    if (all > 0 && provenOf(story) === all) return "Every criterion has a test that proves it.";
+    if (all > 0 && provenOf(story) === all) {
+      return `Every criterion has a test that proves it${proof.openChecks ? ", but something else failed" : ""}.`;
+    }
     return `${provenOf(story)} of ${all} criteria have a test that proves them.`;
   }
   if (reason) return undefined;

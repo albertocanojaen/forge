@@ -46,7 +46,7 @@ Or do it by hand:
 2. In the settings of your repo, under Actions > General, turn on "Allow GitHub Actions to create and approve pull requests".
 3. There, under Secrets and variables > Actions, add the secret of your agent. The others can stay away.
    - Claude Code, the default: `ANTHROPIC_API_KEY`. Use a separate key with a low spending limit.
-   - GitHub Copilot: `COPILOT_GITHUB_TOKEN`, a fine-grained token of a person with a Copilot plan. Give it only the account permission "Copilot Requests", and put `agent: { runtime: copilot }` in [`forge.yml`](docs/MVP.md#configuration).
+   - GitHub Copilot: `COPILOT_GITHUB_TOKEN`, a fine-grained token of a person with a Copilot plan. Leave its repository access on "Public repositories", also for a private repo, because GitHub shows the permission only there. Give it only the account permission "Copilot Requests", and put `agent: { runtime: copilot }` in [`forge.yml`](docs/MVP.md#configuration).
    - OpenCode: `OPENCODE_API_KEY`, the key of the provider that you choose, and `agent: { runtime: opencode, model: provider/model }` in `forge.yml`.
    - Codex: `OPENAI_API_KEY`, and `agent: { runtime: codex }` in `forge.yml`. A ChatGPT plan does not work here.
 4. If you want Forge to move the card of the issue on a project board, add the secret `FORGE_PROJECT_TOKEN`: a classic token with the scope `project`, and `repo` for a private repo. The field "Status" needs the options "In Progress", "In Review" and "Blocked".

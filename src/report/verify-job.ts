@@ -10,6 +10,7 @@ import { watchForCrash } from "../core/crash.js";
 import { olderTests } from "../core/criteria.js";
 import { cleanEnd, cleanMessage } from "../core/failure.js";
 import { findManager } from "../core/init.js";
+import { cleanCommand } from "../core/job-log.js";
 import { isPackageFile, lockCommand, type NewPackage, newPackages } from "../core/new-packages.js";
 import type { PackageFacts } from "../core/packages.js";
 import { type Tools, toolsSchema } from "../core/run-record.js";
@@ -176,7 +177,7 @@ export async function verifyJob(options: VerifyOptions): Promise<number> {
       if (ok) return { command, status: "passed" };
       if (timedOut) break;
       if (crashed) continue;
-      const message = cleanEnd(output, environment);
+      const message = cleanCommand(output, environment);
       return { command, status: "failed", ...(message && { message }) };
     }
     return { command, status: "unfinished" };

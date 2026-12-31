@@ -18,6 +18,11 @@ it.each<[StoryState, string, Partial<Parameters<typeof storyState>[0]>]>([
   ["stopped", "the run failed without a label", { run: { ...run, good: false } }],
   ["review", "all is proven", { run, pull, proof: proof("proven") }],
   ["check", "a criterion failed", { run, pull, proof: proof("failed") }],
+  [
+    "check",
+    "AC1 of #414 a command of the project failed",
+    { run, pull, proof: { ...proof("proven"), openChecks: ["pnpm lint"] } },
+  ],
   ["check", "another test failed", { pull, proof: proof("proven", "1 failed, 1 passed") }],
   ["check", "there is no proof", { run, pull }],
   ["check", "the proof has no criteria", { pull, proof: { ...proof("proven"), criteria: [] } }],

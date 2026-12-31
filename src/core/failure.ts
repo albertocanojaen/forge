@@ -88,8 +88,9 @@ export function cleanEnd(source: string, environment: NodeJS.ProcessEnv = {}): s
   return text.length > MAX_TEST_MESSAGE ? `…${text.slice(1 - MAX_TEST_MESSAGE)}` : text;
 }
 
-/** A long output for a person to read. The caller cuts it. */
-export const cleanLog = (source: string): string => cleanOutput(source, {});
+/** A long output. The caller cuts it. */
+export const cleanLog = (source: string, environment: NodeJS.ProcessEnv = {}): string =>
+  cleanOutput(source, environment);
 
 function cleanOutput(source: string, environment: NodeJS.ProcessEnv): string {
   const plain = source.replace(/\p{Cc}\[[\d;]*m/gu, "");
