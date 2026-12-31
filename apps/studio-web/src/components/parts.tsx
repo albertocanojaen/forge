@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ComponentProps, type KeyboardEvent, type ReactNode, useState } from "react";
 import { cn } from "../cn.js";
 import { Button } from "./button.js";
 import { Icon, Spinner } from "./icon.js";
@@ -235,20 +235,92 @@ export function LateFold({
   );
 }
 
+const TABS = "flex gap-7 overflow-x-auto border-b border-line bg-bg";
+const TAB = "flex h-11 flex-none items-center gap-1.5 text-quiet hover:text-ink";
 type Tab = readonly [view: string, name: string];
 type TabsProps = { tabs: readonly Tab[]; view: string; link: (view: string) => string };
 
 export const Tabs = ({ tabs, view, link }: TabsProps) => (
-  <div className="sticky top-0 z-2 mt-6 flex gap-7 overflow-x-auto border-b border-line bg-bg">
+  <div className={cn("sticky top-0 z-2 mt-6", TABS)}>
     {tabs.map(([path, name]) => (
       <a
         key={path}
         href={link(path)}
         aria-current={path === view ? "page" : undefined}
-        className="flex h-11 flex-none items-center text-quiet hover:text-ink aria-[current=page]:font-[650] aria-[current=page]:text-ink aria-[current=page]:shadow-[inset_0_-3px_0_var(--ink)]"
+        className={cn(
+          TAB,
+          "aria-[current=page]:font-[650] aria-[current=page]:text-ink aria-[current=page]:shadow-[inset_0_-3px_0_var(--ink)]",
+        )}
       >
         {name}
       </a>
     ))}
   </div>
+);
+
+type Part<Id extends string> = {
+  id: Id;
+  name: string;
+  /** A word about its state, next to the name. */
+  note?: ReactNode;
+};
+type PartTabsProps<Id extends string> = {
+  label: string;
+  parts: readonly Part<Id>[];
+  shown: Id;
+  onShow: (id: Id) => void;
+};
+
+/** Tabs for the parts of one screen or form, which have no address of their own. */
+export function PartTabs<Id extends string>({ label, parts, shown, onShow }: PartTabsProps<Id>) {
+  const move = (event: KeyboardEvent) => {
+    const now = parts.findIndex(({ id }) => id === shown);
+    const last = parts.length - 1;
+    const steps: Record<string, number> = {
+      ...{ ArrowRight: now === last ? 0 : now + 1, ArrowLeft: now === 0 ? last : now - 1 },
+      ...{ Home: 0, End: last },
+    };
+    const next = parts[steps[event.key] ?? -1];
+    if (!next) return;
+    event.preventDefault();
+    onShow(next.id);
+    document.getElementById(`tab-${next.id}`)?.focus();
+  };
+  return (
+    <div role="tablist" aria-label={label} className={TABS} onKeyDown={move}>
+      {parts.map(({ id, name, note }) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          id={`tab-${id}`}
+          aria-controls={`part-${id}`}
+          aria-selected={id === shown}
+          // Only one of them is a stop of the Tab key, and the arrows go to the others.
+          tabIndex={id === shown ? 0 : -1}
+          onClick={() => onShow(id)}
+          className={cn(
+            TAB,
+            "-outline-offset-2 aria-selected:text-ink aria-selected:shadow-[inset_0_-3px_0_var(--ink)]",
+          )}
+        >
+          <span className={id === shown ? "font-[650]" : ""}>{name}</span>
+          {note && <span className="flex items-center gap-1 text-quiet">{note}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+type PartPanelProps = ComponentProps<"div"> & { id: string; shown: string };
+
+/** What belongs to a tab. A hidden one keeps what a person wrote. */
+export const PartPanel = ({ id, shown, ...rest }: PartPanelProps) => (
+  <div
+    role="tabpanel"
+    id={`part-${id}`}
+    aria-labelledby={`tab-${id}`}
+    hidden={id !== shown}
+    {...rest}
+  />
 );

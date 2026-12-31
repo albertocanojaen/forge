@@ -607,7 +607,7 @@ test("AC3 AC4 of #339 removes a repo in its own tab, and Undo brings back its gr
   const list = "repos: [o/shop]\nworkspaces:\n  - { name: Shops, repos: [o/shop], parallel: 3 }\n";
   writeFileSync(join(folder, "config.yaml"), list);
   await page.goto(`${url}#/w/o/shop/config/agent`);
-  await expect(page.getByRole("heading", { name: "Agent" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Agent", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove from list" })).toHaveCount(0);
   await page.getByRole("link", { name: "Remove", exact: true }).click();
   await page.getByRole("button", { name: "Remove from list" }).click();
@@ -706,7 +706,7 @@ test("AC5 of #339 keeps the sections on the screen", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto(`${url}#/w/o/shop/config/agent`);
   await page.getByRole("button", { name: "Nothing changed" }).scrollIntoViewIfNeeded();
-  await expect(page.getByRole("heading", { name: "Agent" })).not.toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Agent", exact: true })).not.toBeInViewport();
   await expect(page.getByRole("link", { name: "Harness", exact: true })).toBeInViewport();
 });
 
@@ -1013,7 +1013,9 @@ test("AC4 of #110 says what is missing first, and copies the command", async ({
   );
 });
 
-test("shows in one place which keys are there, and never a value", async ({ page }) => {
+test("AC1 AC2 of #433 has a tab for each place of the keys, and never shows a value", async ({
+  page,
+}) => {
   withShop();
   const variable = (name: string) => ({ a: `\${${name}}` });
   const servers = { github: variable("GITHUB_MCP_TOKEN"), docs: variable("DOCS_KEY") };
@@ -1023,9 +1025,20 @@ test("shows in one place which keys are there, and never a value", async ({ page
   const row = (name: string) =>
     page.getByRole("main").getByRole("listitem").filter({ hasText: name });
   await expect(row("ANTHROPIC_API_KEY")).toContainText("Missing");
+  await expect(row("GITHUB_MCP_TOKEN")).toHaveCount(0);
+  const tab = (name: string) => page.getByRole("tab", { name });
+  await expect(tab("GitHub")).toContainText("missing");
+  await expect(tab("This computer")).toContainText("missing");
+  await tab("GitHub").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tab("This computer")).toBeFocused();
+  await expect(tab("This computer")).toHaveAttribute("aria-selected", "true");
+  await expect(row("ANTHROPIC_API_KEY")).toHaveCount(0);
   await expect(row("GITHUB_MCP_TOKEN")).toContainText("Missing");
   await expect(row("GITHUB_MCP_TOKEN")).toContainText("MCP server: github");
   await expect(row("DOCS_KEY")).toContainText("Set");
+  await page.keyboard.press("End");
+  await expect(page.getByRole("tabpanel", { name: "Notion" })).toBeVisible();
   await expect(page.getByRole("main")).not.toContainText("a-secret-value");
   await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
   await expect(page.getByRole("link", { name: /^Configuration/ })).toHaveAttribute(
@@ -1048,6 +1061,7 @@ fi
 `;
   writeFileSync(join(folder, "codex"), script, { mode: 0o755 });
   await page.goto(`${url}#/w/o/shop/config/keys`);
+  await page.getByRole("tab", { name: "Notion" }).click();
   const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Codex" });
   await expect(row).toContainText("Needs a login");
   await expect(page.getByRole("main")).not.toContainText("Claude Code");
@@ -1192,8 +1206,8 @@ test("AC1 AC2 of #404 allows Codex next to the default agent, and takes both to 
   });
   await page.goto(url);
   await page.getByLabel("Name", { exact: true }).fill("Atelier");
-  await page.getByLabel("Codex", { exact: true }).check();
-  await page.getByText("Model and limits of Codex").click();
+  await page.getByRole("tab", { name: "Codex off" }).click();
+  await page.getByLabel("Use Codex for some stories").check();
   await page.getByLabel("Tokens, without those from the cache", { exact: true }).fill("200000");
   await page.getByRole("button", { name: "Save workspace" }).click();
   const main = page.getByRole("main");
@@ -1206,8 +1220,10 @@ test("AC1 AC2 of #404 allows Codex next to the default agent, and takes both to 
 
   // Later the two change places.
   await page.goto(`${url}#/g/Atelier/edit`);
-  await page.getByLabel("Program").selectOption("Codex");
-  await expect(page.getByLabel("Claude Code", { exact: true })).toBeChecked();
+  await page.getByRole("tab", { name: "Codex on" }).click();
+  await page.getByRole("button", { name: "Make it the default" }).click();
+  await expect(page.getByRole("tab", { name: "Codex default" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Claude Code on" })).toBeVisible();
   await expect(
     page.getByLabel("Tokens, without those from the cache", { exact: true }),
   ).toHaveValue("200000");
@@ -1227,8 +1243,10 @@ test("AC3 of #404 starts a story with another agent, and says what it can cost",
   await page.goto(`${url}#/w/o/shop/backlog`);
   await page.getByLabel("Choose Show the price").check();
   await page.getByRole("button", { name: "Read and start" }).click();
-  await expect(page.getByLabel(/ForgeDev suggests/)).toBeChecked();
+  // AC6 of #432
+  await expect(page.getByLabel(/^Claude Code: .*The default\. /)).toBeChecked();
   await page.getByLabel(/^Codex: /).check();
+  await expect(page.getByText("Model for this story")).toHaveCount(0);
   // AC3 of #410
   await expect(page.getByRole("main")).toContainText("gh secret set OPENAI_API_KEY --repo o/shop");
   await expect(page.getByText(/This can cost up to about .*200.?000/)).toBeVisible();
@@ -1275,20 +1293,52 @@ test("AC1 AC2 AC3 AC5 of #410 goes on with the agent of the last run, or another
   );
 });
 
-test("AC4 of #410 opens the closed part of the form that has a wrong value", async ({ page }) => {
+test("AC4 of #432 opens the tab that has a wrong value", async ({ page }) => {
   writeFileSync(join(folder, "config.yaml"), "repos: [o/shop]\n");
   await page.goto(url);
   await page.getByLabel("Name", { exact: true }).fill("Atelier");
-  await page.getByLabel("Codex", { exact: true }).check();
-  const part = page.getByText("Model and limits of Codex");
-  await part.click();
+  await page.getByRole("tab", { name: "Codex" }).click();
+  await page.getByLabel("Use Codex for some stories").check();
   const tokens = page.getByLabel("Tokens, without those from the cache", { exact: true });
   await tokens.fill("");
-  await part.click();
+  await page.getByRole("tab", { name: "Claude Code" }).click();
   await expect(tokens).toBeHidden();
   await page.getByRole("button", { name: "Save workspace" }).click();
   await expect(tokens).toBeVisible();
   await expect(tokens).toBeFocused();
+});
+
+test("AC1 AC2 AC3 AC5 of #432 sets up each agent in its own tab", async ({ page }) => {
+  withShop();
+  shop = fakeRepo(
+    {
+      "forge.yml": "agent: { max_usd: 5 }\n",
+      ".github/workflows/forge.yml": "    uses: x/forge/.github/workflows/forge.yml@abc\n",
+      "src/core/other-agents.ts": "x",
+    },
+    { "actions/secrets": { secrets: [{ name: "ANTHROPIC_API_KEY" }] } },
+  );
+  await page.goto(`${url}#/w/o/shop/config/agent`);
+  await expect(page.getByRole("tab")).toHaveText([
+    ...["Claude Codedefault", "GitHub Copilotoff", "OpenCodeoff", "Codexoff"],
+  ]);
+  const dollars = page.getByRole("spinbutton", { name: "US dollars" });
+  await dollars.fill("7");
+  await page.getByRole("tab", { name: "GitHub Copilot" }).click();
+  await expect(dollars).toBeHidden();
+  await expect(page.getByRole("button", { name: "Make it the default" })).toHaveCount(0);
+  await page.getByLabel("Use GitHub Copilot for some stories").check();
+  await expect(page.getByRole("main")).toContainText("gh secret set COPILOT_GITHUB_TOKEN");
+  await page.getByRole("spinbutton", { name: "AI credits" }).fill("200");
+  await page.getByRole("tab", { name: "Claude Code" }).click();
+  await expect(dollars).toHaveValue("7");
+  await page.getByRole("tab", { name: "GitHub Copilot" }).click();
+  await page.getByRole("button", { name: "Make it the default" }).click();
+  await expect(page.getByRole("tab", { name: "Claude Code on" })).toBeVisible();
+  await page.getByRole("button", { name: "Open a pull request" }).click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const text = JSON.stringify(shop.writes[0]?.body.tree);
+  expect(text).toMatch(/runtime: copilot.*max_credits: 200.*other_agents:.*max_usd: 7/);
 });
 
 test("shows which story runs, also when the computer wants less movement", async ({ page }) => {
@@ -1443,20 +1493,21 @@ test("starts a chosen story with the agent that forge.yml names now, not the one
   await page.goto(`${url}#/w/o/shop/backlog`);
   await page.getByLabel("Choose Show the price").check();
   await page.getByRole("button", { name: "Read and start" }).click();
+  await page.getByText("Model for this story").click();
   await page.getByLabel(/Another model/).check();
   await page.getByRole("combobox", { name: "Model" }).selectOption({ index: 1 });
 
   // A pull request with Copilot is merged while the page is open.
   files["forge.yml"] = "agent: { runtime: copilot, model: auto, max_credits: 500 }\n";
   await page.clock.fastForward(21_000);
-  await expect(page.getByLabel(/ForgeDev suggests/)).toBeChecked();
+  await expect(page.getByText(/^Agent GitHub Copilot: /)).toBeVisible();
   await expect(page.getByText(/up to about .*500/).first()).toBeVisible();
   await page.getByRole("button", { name: "Start 1 run" }).click();
   await expect(page.getByRole("status")).toContainText("1 run started");
   expect(github.writes).toEqual(["POST o/shop/issues/3/labels"]);
 });
 
-test("AC1 AC2 of #243 shows what ForgeDev suggests, and lets a person change it", async ({
+test("AC7 of #432 AC1 of #243 starts as the tab Agent says, and shows what ForgeDev suggests", async ({
   page,
 }) => {
   const files = {
@@ -1481,13 +1532,19 @@ test("AC1 AC2 of #243 shows what ForgeDev suggests, and lets a person change it"
 
   shop = fakeRepo({ ...files, "src/core/start-setup.ts": "x" });
   await open();
-  await expect(page.getByLabel(/ForgeDev suggests Claude Sonnet 5.6/)).toBeChecked();
+  await expect(page.getByText(/^Agent Claude Code: Claude Sonnet 5.6/)).toBeVisible();
+  const usual = page.getByLabel(/^As in the tab Agent: Claude Sonnet 5.6/);
+  await expect(usual).toBeHidden();
+  await page.getByText("Model for this story").click();
+  await expect(usual).toBeChecked();
   await page.getByLabel("What kind of work is it?").selectOption("Something new");
   const suggested = page.getByLabel(/ForgeDev suggests Claude Haiku 5.5, medium effort/);
-  await expect(suggested).toBeChecked();
+  await expect(suggested).not.toBeChecked();
+  await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
   await expect(page.getByText("The story is small and clear")).toContainText("Up to about $1.00.");
+  await suggested.check();
   await expect(page.getByText("This can cost up to about $1.00")).toBeVisible();
-  await page.getByLabel(/As in forge.yml: Claude Sonnet 5.6/).check();
+  await usual.check();
   await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
   await page.getByLabel(/Another model/).check();
   await page.getByRole("combobox", { name: /^Model/ }).selectOption("claude-opus-5-6");
@@ -1515,11 +1572,12 @@ test("AC4 of #253 says that a story is a trial, and lets a person take the usual
   await page.goto(`${url}#/w/o/shop/backlog`);
   await page.getByLabel("Choose Show the price").check();
   await page.getByRole("button", { name: "Read and start" }).click();
+  await page.getByText("Model for this story").click();
   await page.getByLabel("What kind of work is it?").selectOption("Something new");
   const trial = page.getByLabel(/^Trial of a cheaper setup: Claude Haiku 5.5, medium effort/);
   await expect(trial).toBeChecked();
   await expect(page.getByText("This can cost up to about $1.00")).toBeVisible();
-  const usual = page.getByLabel(/ForgeDev suggests Claude Sonnet 5.6/);
+  const usual = page.getByLabel(/^As in the tab Agent: Claude Sonnet 5.6/);
   await usual.check();
   await expect(page.getByText("This can cost up to about $2.00")).toBeVisible();
   await trial.check();
@@ -1664,7 +1722,7 @@ test("AC1 of #341 keeps the button on the screen while something changed", async
   await page.goto(`${url}#/w/o/shop/config/agent`);
   const dollars = page.getByRole("spinbutton", { name: "US dollars" });
   await dollars.fill("3");
-  await page.getByLabel("Program").scrollIntoViewIfNeeded();
+  await page.getByRole("tab", { name: "Claude Code" }).scrollIntoViewIfNeeded();
   const bar = page.getByRole("region", { name: "Your changes" });
   await expect(bar.getByRole("button", { name: "Open a pull request" })).toBeInViewport();
   await bar.getByRole("button", { name: "Discard" }).click();
@@ -1731,7 +1789,13 @@ test("AC1 AC2 AC3 of #229 changes model, effort and limits together, and only th
 test("changes the agent, with the limits that this agent has", async ({ page }) => {
   withShop();
   await page.goto(`${url}#/w/o/shop/config/agent`);
-  await page.getByLabel("Program").selectOption("GitHub Copilot");
+  await page.getByRole("tab", { name: "GitHub Copilot" }).click();
+  await page.getByLabel("Use GitHub Copilot for some stories").check();
+  await page.getByRole("button", { name: "Make it the default" }).click();
+  // Without the old one, a repo with an older Forge takes the change too.
+  await page.getByRole("tab", { name: "Claude Code" }).click();
+  await page.getByLabel("Use Claude Code for some stories").uncheck();
+  await page.getByRole("tab", { name: "GitHub Copilot" }).click();
   await expect(page.getByLabel("Model of GitHub Copilot")).toHaveValue("auto");
   await expect(page.getByLabel("US dollars")).toHaveCount(0);
   await page.getByRole("spinbutton", { name: "AI credits" }).fill("200");

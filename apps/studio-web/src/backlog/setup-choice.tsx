@@ -3,11 +3,13 @@ import type { BacklogIssue, RunLimit } from "../../../../src/github/starter.js";
 import type { ChosenSetup, RepoSetup, Suggestion } from "../../../../src/github/suggest.js";
 import { Card, Field, Select } from "../components/form.js";
 import { ModelsChecked } from "../components/models-checked.js";
+import { Fold, LINK } from "../components/parts.js";
 import { AgentKey } from "../config/agent-key.js";
+import { repoLink } from "../links.js";
 import { AGENTS } from "../settings/agent-fields.js";
 import { costOf } from "./cost.js";
 
-/** What a person picked for one story. Without anything, it is the trial or what ForgeDev suggests. */
+/** What a person picked for one story. Without anything, it is the trial or the default agent. */
 export type Pick = {
   kind?: Kind;
   from?: "trial" | "forgedev" | "file" | "own" | "other";
@@ -59,7 +61,7 @@ export function startOf(story: Story, picked?: Pick): Start {
   const pick = knownPick(story, picked);
   const { limit, repoSetup } = story;
   const suggestion = suggestionOf(story, pick);
-  const { kind, from = suggestion?.trial ? "trial" : "forgedev" } = pick;
+  const { kind, from = suggestion?.trial ? "trial" : "file" } = pick;
   if (!suggestion || !repoSetup || from === "file") return { kind, limit };
   if (from === "trial" && suggestion.trial) {
     const { setup, limit } = suggestion.trial;
@@ -105,7 +107,8 @@ export function SetupChoice(props: {
   };
   const cost = (one: RunLimit | undefined) => `Up to about ${costOf([one])}.`;
   const suggestion = suggestionOf(story, pick);
-  const runtime = (startOf(story, pick).setup ?? file).agent.runtime;
+  const now = startOf(story, pick).setup ?? file;
+  const { runtime } = now.agent;
   const key = <AgentKey key={runtime} repo={repo} runtime={runtime} isStart />;
   if (!suggestion) {
     return (
@@ -121,116 +124,167 @@ export function SetupChoice(props: {
   const later = suggestion.setup.later_rounds;
   const isFile = JSON.stringify(suggestion.setup) === JSON.stringify(file);
   const { trial } = suggestion;
-  const from = pick.from ?? (trial ? "trial" : "forgedev");
+  const from = pick.from ?? (trial ? "trial" : "file");
+  const isOther = from === "other";
   const radio = (value: NonNullable<Pick["from"]>) => ({
     ...{ name, value, checked: from === value },
     onChange: () => onPick({ ...pick, from: value }),
   });
   // A sensitive story gets the same answer for each kind.
   const asks = suggestions.kind === "unknown" && suggestions.byKind.unknown?.level === "file";
+  const mine = isOther ? file : now;
+  const nameOf = ({ runtime }: ChosenSetup["agent"]) => AGENTS[runtime].name;
+  const usual = `${nameOf(file.agent)}: ${say(mine.agent)}`;
   return (
     <div className="mt-4 grid gap-4">
-      {asks && (
-        <Field
-          label="What kind of work is it?"
-          hint="The issue gets a label for it."
-          className="max-w-[372px]"
-        >
-          <Select
-            value={pick.kind ?? "unknown"}
-            onChange={({ target }) => {
-              const kind = KINDS.find(([id]) => id === target.value)?.[0] ?? "unknown";
-              onPick({ ...pick, kind });
+      {others.length === 0 ? (
+        <p>
+          <span className="font-semibold">Agent</span> {usual}.{" "}
+          <a href={repoLink(repo, "config/agent")} className={LINK}>
+            Change the agents
+          </a>
+        </p>
+      ) : (
+        <fieldset className="grid gap-2">
+          <legend className="mb-1.5 font-semibold">Agent</legend>
+          <Card
+            title={usual}
+            about={`The default. ${cost(isOther ? limit : startOf(story, pick).limit)}`}
+            name={`${name} agent`}
+            checked={!isOther}
+            onChange={() => {
+              const { from: _, runtime: __, ...rest } = pick;
+              onPick(rest);
             }}
+          />
+          {others.map(({ agent, limit }) => (
+            <Card
+              key={agent.runtime}
+              title={`${nameOf(agent)}: ${say(agent)}`}
+              about={cost(limit)}
+              name={`${name} agent`}
+              checked={isOther && pick.runtime === agent.runtime}
+              onChange={() => onPick({ ...pick, from: "other", runtime: agent.runtime })}
+            />
+          ))}
+        </fieldset>
+      )}
+      {!isOther && (
+        <Fold
+          title={
+            <>
+              <span>Model for this story</span>
+              <span className="text-quiet">
+                {trial || !isFile ? "ForgeDev has advice" : "As in the tab Agent"}
+              </span>
+            </>
+          }
+          className="border-y border-line"
+          open={!!trial || !isFile}
+        >
+          <div className="grid gap-4 pt-2">
+            {asks && (
+              <Field
+                label="What kind of work is it?"
+                hint="ForgeDev can then give advice, and the issue gets a label."
+                className="max-w-[372px]"
+              >
+                <Select
+                  value={pick.kind ?? "unknown"}
+                  onChange={({ target }) => {
+                    const kind = KINDS.find(([id]) => id === target.value)?.[0] ?? "unknown";
+                    onPick({ ...pick, kind });
+                  }}
+                >
+                  {KINDS.map(([id, words]) => (
+                    <option key={id} value={id}>
+                      {words}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            <fieldset className="grid gap-2">
+              <legend className="mb-1.5 font-semibold">Model and effort</legend>
+              {trial && (
+                <Card
+                  title={`Trial of a cheaper setup: ${say(trial.setup.agent)}`}
+                  about={`${trial.reason} ${cost(trial.limit)} forge.yml allows trials for at most 1 of 10 safe stories. Take another one below if this story should start as usual.`}
+                  {...radio("trial")}
+                />
+              )}
+              <Card
+                title={`As in the tab Agent: ${say(file.agent)}`}
+                about={cost(limit)}
+                {...radio("file")}
+              />
+              {!isFile && (
+                <Card
+                  title={`ForgeDev suggests ${say(suggestion.setup.agent)}`}
+                  about={[
+                    suggestion.reason,
+                    ...(later ? [`Later rounds: ${say(later)}.`] : []),
+                    cost(suggestion.limit),
+                  ].join(" ")}
+                  {...radio("forgedev")}
+                />
+              )}
+              {models.length > 1 && (
+                <Card
+                  title="Another model"
+                  about={`With the same limits. ${cost(limit)}`}
+                  {...radio("own")}
+                />
+              )}
+              {isFile && <p className="text-quiet">ForgeDev: {suggestion.reason}</p>}
+            </fieldset>
+            {from === "own" && <OwnModel {...{ repoSetup, pick, onPick }} />}
+          </div>
+        </Fold>
+      )}
+      {key}
+    </div>
+  );
+}
+
+type OwnProps = { repoSetup: RepoSetup; pick: Pick; onPick: (pick: Pick) => void };
+
+function OwnModel({ repoSetup, pick, onPick }: OwnProps) {
+  const { file, models, efforts, modelsChecked } = repoSetup;
+  return (
+    <div className="grid max-w-[760px] grid-cols-2 gap-4 @max-md:grid-cols-1">
+      <Field label="Model">
+        <Select
+          value={pick.model ?? file.agent.model}
+          onChange={({ target }) => onPick({ ...pick, model: target.value })}
+        >
+          {models.every(({ id }) => id !== file.agent.model) && (
+            <option value={file.agent.model}>{file.agent.model}</option>
+          )}
+          {models.map(({ id, name, about }) => (
+            <option key={id} value={id}>
+              {name}. {about}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {efforts.length > 0 && (
+        <Field label="Effort">
+          <Select
+            value={pick.effort ?? effortOf(file)}
+            onChange={({ target }) => onPick({ ...pick, effort: target.value })}
           >
-            {KINDS.map(([id, words]) => (
+            {efforts.map(({ id, name, about }) => (
               <option key={id} value={id}>
-                {words}
+                {name}. {about}
               </option>
             ))}
           </Select>
         </Field>
       )}
-      <fieldset className="grid gap-2">
-        <legend className="mb-1.5 font-semibold">Setup of this run</legend>
-        {trial && (
-          <Card
-            title={`Trial of a cheaper setup: ${say(trial.setup.agent)}`}
-            about={`${trial.reason} ${cost(trial.limit)} forge.yml allows trials for at most 1 of 10 safe stories. Take another one below if this story should start as usual.`}
-            {...radio("trial")}
-          />
-        )}
-        <Card
-          title={`ForgeDev suggests ${say(suggestion.setup.agent)}`}
-          about={[
-            suggestion.reason,
-            ...(later && !isFile ? [`Later rounds: ${say(later)}.`] : []),
-            cost(suggestion.limit),
-          ].join(" ")}
-          {...radio("forgedev")}
-        />
-        {!isFile && (
-          <Card
-            title={`As in forge.yml: ${say(file.agent)}`}
-            about={cost(limit)}
-            {...radio("file")}
-          />
-        )}
-        {models.length > 1 && (
-          <Card
-            title="Another model"
-            about={`With the limits of forge.yml. ${cost(limit)}`}
-            {...radio("own")}
-          />
-        )}
-        {others.map(({ agent, limit }) => (
-          <Card
-            key={agent.runtime}
-            title={`${AGENTS[agent.runtime].name}: ${say(agent)}`}
-            about={`Another agent that forge.yml allows, with its own limits. ${cost(limit)}`}
-            {...{ name, value: agent.runtime }}
-            checked={from === "other" && pick.runtime === agent.runtime}
-            onChange={() => onPick({ ...pick, from: "other", runtime: agent.runtime })}
-          />
-        ))}
-      </fieldset>
-      {from === "own" && (
-        <div className="grid max-w-[760px] grid-cols-2 gap-4 @max-md:grid-cols-1">
-          <Field label="Model">
-            <Select
-              value={pick.model ?? file.agent.model}
-              onChange={({ target }) => onPick({ ...pick, model: target.value })}
-            >
-              {models.every(({ id }) => id !== file.agent.model) && (
-                <option value={file.agent.model}>{file.agent.model}</option>
-              )}
-              {models.map(({ id, name, about }) => (
-                <option key={id} value={id}>
-                  {name}. {about}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          {efforts.length > 0 && (
-            <Field label="Effort">
-              <Select
-                value={pick.effort ?? effortOf(file)}
-                onChange={({ target }) => onPick({ ...pick, effort: target.value })}
-              >
-                {efforts.map(({ id, name, about }) => (
-                  <option key={id} value={id}>
-                    {name}. {about}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
-          <div className="col-span-full">
-            <ModelsChecked date={repoSetup.modelsChecked} />
-          </div>
-        </div>
-      )}
-      {key}
+      <div className="col-span-full">
+        <ModelsChecked date={modelsChecked} />
+      </div>
     </div>
   );
 }

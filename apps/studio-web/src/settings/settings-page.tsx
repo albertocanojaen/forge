@@ -95,7 +95,7 @@ function Form({ repo, settings, onDiscard }: FormProps) {
   };
   return (
     <form className="mt-7 grid max-w-[760px] gap-8" onSubmit={submit}>
-      <AgentChoice choices={settings} agent={agent} />
+      <AgentChoice choices={settings} agent={agent} repo={repo} />
       <WhoChooses repo={repo} value={forgedev} onChange={setForgedev} />
       <Fold
         title={<span className="type-section">Advanced: commands and files</span>}

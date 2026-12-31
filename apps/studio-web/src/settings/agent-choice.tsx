@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { AgentChoices, Settings } from "../../../../src/github/setup.js";
-import { Choice, Field, Group, Select } from "../components/form.js";
-import { Fold } from "../components/parts.js";
+import { Button } from "../components/button.js";
+import { Choice } from "../components/form.js";
+import { PartPanel, PartTabs } from "../components/parts.js";
+import { AgentKey } from "../config/agent-key.js";
 import { AGENTS, AgentFields, textsOf } from "./agent-fields.js";
 
 export type Agent = Settings["values"]["agent"];
@@ -91,69 +94,86 @@ export function otherChanges(from: Values[], to: Values[]): Change[] {
   return old === now ? [] : [{ name: "Other agents", from: old, to: now }];
 }
 
-type Props = { choices: AgentChoices; agent: ReturnType<typeof useAgent> };
+type Props = {
+  choices: AgentChoices;
+  agent: ReturnType<typeof useAgent>;
+  /** Where the keys must be. A workspace has several repos, and says it on its own screen. */
+  repo?: string;
+};
 
-/** The program, its model, how much it thinks and its limits. Then the others that a story can take. */
-export function AgentChoice({ choices: { guide, modelsChecked }, agent }: Props) {
-  const fields = (runtime: Runtime) => (
-    <AgentFields
-      runtime={runtime}
-      guide={guide[runtime]}
-      modelsChecked={modelsChecked}
-      draft={agent.drafts[runtime] ?? {}}
-      onChange={(some) => agent.change(runtime, some)}
-    />
-  );
+/** A tab for each agent, with its own model and limits. One of them is the default. */
+export function AgentChoice({ choices: { guide, modelsChecked }, agent, repo }: Props) {
+  const [shown, setShown] = useState<Runtime>(agent.runtime);
+  const panels = useRef<HTMLDivElement>(null);
+  const isDefault = (name: Runtime) => name === agent.runtime;
+  const isOn = (name: Runtime) => isDefault(name) || agent.allowed.includes(name);
+  /** The browser can only show what is wrong in the open tab. The first problem decides which. */
+  const showProblem = (name: Runtime) => {
+    const open = panels.current?.querySelector("[role=tabpanel]:not([hidden])");
+    if (!open?.querySelector(":invalid")) flushSync(() => setShown(name));
+  };
   return (
-    <>
-      <Field
-        label="Program"
-        hint="The default. A story starts with it when you choose no other one."
-        className="max-w-[372px]"
-      >
-        <Select
-          value={agent.runtime}
-          onChange={(event) => agent.setRuntime(event.target.value as Runtime)}
-        >
-          {NAMES.map((key) => (
-            <option key={key} value={key}>
-              {AGENTS[key].name}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      {fields(agent.runtime)}
-      <Group title="Other agents">
-        <p className="text-quiet">
-          When you start a story, you can choose one of these instead. Each one needs its own key on
-          GitHub.
-        </p>
-        <div className="border-t border-line">
-          {NAMES.filter((name) => name !== agent.runtime).map((name) => (
-            <div key={name} className="border-b border-line py-1">
-              <Choice
-                type="checkbox"
-                checked={agent.allowed.includes(name)}
-                onChange={({ target }) => agent.allow(name, target.checked)}
-              >
-                {AGENTS[name].name}
-              </Choice>
-              {agent.allowed.includes(name) && (
-                <Fold
-                  title={`Model and limits of ${AGENTS[name].name}`}
-                  className="ml-6"
-                  // The browser can only show what is wrong when it is open.
-                  onInvalidCapture={({ currentTarget }) => {
-                    currentTarget.open = true;
-                  }}
+    <section aria-labelledby="agents">
+      <h2 id="agents" className="type-section">
+        Agents
+      </h2>
+      <p className="mt-1.5 mb-3 text-quiet">
+        A story starts with the default one. Turn on others, and you can choose one of them when you
+        start a story.
+      </p>
+      <PartTabs
+        label="Agents"
+        shown={shown}
+        onShow={setShown}
+        parts={NAMES.map((name) => ({
+          ...{ id: name, name: AGENTS[name].name },
+          note: isDefault(name) ? "default" : isOn(name) ? "on" : "off",
+        }))}
+      />
+      <div ref={panels}>
+        {NAMES.map((name) => (
+          <PartPanel
+            key={name}
+            id={name}
+            shown={shown}
+            className="grid gap-6 pt-5"
+            onInvalidCapture={() => showProblem(name)}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+              {isDefault(name) ? (
+                <p>{AGENTS[name].name} is the default agent.</p>
+              ) : (
+                <Choice
+                  type="checkbox"
+                  checked={isOn(name)}
+                  onChange={({ target }) => agent.allow(name, target.checked)}
                 >
-                  <div className="grid gap-6 pt-2">{fields(name)}</div>
-                </Fold>
+                  Use {AGENTS[name].name} for some stories
+                </Choice>
+              )}
+              {isOn(name) && !isDefault(name) && (
+                <Button onClick={() => agent.setRuntime(name)}>Make it the default</Button>
               )}
             </div>
-          ))}
-        </div>
-      </Group>
-    </>
+            {isOn(name) ? (
+              <>
+                {repo && <AgentKey repo={repo} runtime={name} isStart />}
+                <AgentFields
+                  runtime={name}
+                  guide={guide[name]}
+                  modelsChecked={modelsChecked}
+                  draft={agent.drafts[name] ?? {}}
+                  onChange={(some) => agent.change(name, some)}
+                />
+              </>
+            ) : (
+              <p className="text-quiet">
+                It is off. Turn it on to set its model and limits. It needs its own key on GitHub.
+              </p>
+            )}
+          </PartPanel>
+        ))}
+      </div>
+    </section>
   );
 }
