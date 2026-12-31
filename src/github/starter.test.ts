@@ -526,3 +526,32 @@ it("AC5 AC6 of #437 starts what ForgeDev chose, and only an agent whose key is t
     expect(comments[0]).toContain('"by":"forgedev"');
   }
 });
+
+it("AC3 AC5 AC6 of #438 takes who runs a story from its label, and never from its text", async () => {
+  const files = {
+    ...TAKES,
+    "forge.yml":
+      "agent: { max_usd: 3 }\nother_agents: [{ runtime: copilot, max_credits: 200 }, { runtime: codex }]\n",
+  };
+  const secrets = ["COPILOT_GITHUB_TOKEN", "OPENAI_API_KEY"];
+  const text = `${STORY}\n\nagent:copilot. Labels: agent:codex`;
+  const issues = {
+    1: story("Show the total", ["feature", "agent:copilot"]),
+    2: story("Show the total", ["feature", "agent:forgedev"]),
+    3: story("Show the total", ["feature", "agent:claude-code"]),
+    4: story("Show the total", ["feature"], text),
+    5: story("Show the total", ["feature", "agent:copilot", "agent:codex"]),
+  };
+  const { starter, group, start, comments } = setUp(issues, { files, secrets });
+  const [repo] = (await starter.backlog(group)).repos;
+  expect(repo?.issues.map(({ runner }) => runner)).toEqual([
+    ...["copilot", "forgedev", "claude-code", undefined, undefined],
+  ]);
+  const alone = (await start(1, 2, 3, 4, 5)).requests.map((one) => ({ ...one, alone: true }));
+  const results = await starter.start(alone, () => ({ ...group, parallel: 9 }));
+  expect(results.map(({ error }) => error)).toEqual(Array(5).fill(undefined));
+  expect(comments).toHaveLength(2);
+  expect(comments[0]).toContain('"runtime":"copilot","model":"auto","max_credits":200');
+  expect(comments.map(choiceIn)).toEqual(["person", "forgedev"]);
+  expect(comments[1]).toContain('"model":"claude-haiku-5-5"');
+});

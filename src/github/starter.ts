@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { chooseAgent } from "../core/choose-agent.js";
 import { type Config, ConfigError, parseConfig, type Runtime } from "../core/config.js";
 import type { Try } from "../core/experience.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
@@ -8,6 +9,7 @@ import { READY_LABEL } from "../core/gate.js";
 import { INIT_PATHS } from "../core/init.js";
 import { KIND_LABELS, type Kind, kindOf } from "../core/kind.js";
 import { chooseSetup } from "../core/route.js";
+import { type Runner, runnerIn } from "../core/runner.js";
 import { setupProblem, writeStartSetup } from "../core/start-setup.js";
 import { trialOf } from "../core/trial.js";
 import { parseWorkItem, type WorkItem, WorkItemError } from "../core/work-item.js";
@@ -19,6 +21,7 @@ import { readBase, readText } from "./repo-files.js";
 import { readStories } from "./stories.js";
 import {
   type ChosenSetup,
+  countedAgents,
   createExperience,
   createVersions,
   limitOf,
@@ -47,6 +50,8 @@ export type BacklogIssue = {
   waitsFor: string[];
   /** An earlier run stopped. */
   stopped: boolean;
+  /** Who a person wants for it. The page selects it, and a start says who it is. */
+  runner?: Runner | undefined;
   /** What ForgeDev would take. Missing when nothing can start here. */
   suggestions?: Suggestions | undefined;
 };
@@ -223,7 +228,10 @@ export function createStarter(input: {
             trials = undefined;
           }
           return [
-            { number, title, url, text: body, digest, stopped, waitsFor, suggestions, ...judged },
+            {
+              ...{ number, title, url, text: body, digest, stopped, waitsFor, suggestions },
+              ...{ runner: runnerIn(labels), ...judged },
+            },
           ];
         }),
       };
@@ -264,8 +272,9 @@ export function createStarter(input: {
     const tries = await experience.tries(group.repos);
     const isWanted = request.trial || (request.alone && (await takesChoice(forge)));
     const trials = isWanted ? await trialsNow(repo, config, group, true) : undefined;
-    const ready = request.setup ? await readyAgents(api, repo, config) : [];
-    const comment = commentFor(request, issue, config, { tries, trials, ready });
+    const runner = isWanted && request.alone ? runnerIn(namesIn(issue)) : undefined;
+    const ready = request.setup || runner ? await readyAgents(api, repo, config) : [];
+    const comment = commentFor(request, issue, config, { tries, trials, ready, runner });
     if (comment && !(await takesChoice(forge))) {
       throw new ExplainedError(
         "This repo uses a Forge that takes no setup from here. Update the commit in its workflow, or start with the setup of `forge.yml`.",
@@ -343,22 +352,40 @@ export const digestOf = (title: string, body: string) =>
 const workItemOf = (title: string, body: string) =>
   parseWorkItem({ issue: 1, title, body, baseSha: "0".repeat(40) });
 
-const kindIn = ({ title, labels }: z.infer<typeof issueSchema>) =>
-  kindOf({ title, labels: labels.map(({ name }) => name) });
+const namesIn = ({ labels }: z.infer<typeof issueSchema>) => labels.map(({ name }) => name);
+const kindIn = (issue: z.infer<typeof issueSchema>) =>
+  kindOf({ title: issue.title, labels: namesIn(issue) });
 
 /** What tells the gate the setup of a run, or `undefined` when it is the one of the file. */
 function commentFor(
   { setup, kind: said = "unknown", trial: isTrial, alone }: StartRequest,
   issue: z.infer<typeof issueSchema>,
   config: Config,
-  known: { tries: Try[]; trials: Parameters<typeof suggest>[4]; ready: Runtime[] },
+  known: {
+    tries: Try[];
+    trials: Parameters<typeof suggest>[4];
+    ready: Runtime[];
+    runner?: Runner | undefined;
+  },
 ): string | undefined {
-  const { tries, trials, ready } = known;
+  const { tries, trials, ready, runner } = known;
   const file = repoSetup(config, true).file;
   const item = workItemOf(issue.title, issue.body ?? "");
   const named = kindIn(issue);
   const kind = named === "unknown" ? said : named;
   const isAutomatic = config.forgedev?.choice === "automatic";
+  if (alone && !setup && runner) {
+    const others = countedAgents(config);
+    const agent = others.find(({ runtime }) => runtime === runner);
+    if (agent) return writeStartSetup({ agent, by: "person" });
+    const counted = ready.filter((one) => others.some(({ runtime }) => runtime === one));
+    const chosen = chooseAgent({ ...item, kind }, config, tries, counted).setup;
+    // Only what a person asked for, so the label of the default agent and an unknown one change nothing.
+    if (runner === "forgedev" && !isDeepStrictEqual(chosen, file)) {
+      return writeStartSetup({ ...chosen, by: "forgedev" });
+    }
+    return isAutomatic ? writeStartSetup({ ...file, by: "person" }) : undefined;
+  }
   if (alone && !setup) {
     const usual = isAutomatic ? chooseSetup({ ...item, kind }, config, tries).setup : file;
     const found = trials && trialOf({ ...trials, story: { ...item, kind }, config, tries, usual });
@@ -397,10 +424,6 @@ function explain(error: unknown): string {
   if (error instanceof ExplainedError || error instanceof ConfigError) return error.message;
   throw error;
 }
-
-/** The limit in the `forge.yml` that a run would use. Rejects when a run could not start. */
-export const readLimit = async (api: Api, repo: string): Promise<RunLimit> =>
-  limitOf((await readRun(api, repo)).config);
 
 /** The `forge.yml` and the Forge that a run would use. Rejects when a run could not start. */
 export async function readRun(

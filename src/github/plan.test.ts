@@ -108,3 +108,14 @@ it("AC4 of #145 puts the stories of a sprint in one milestone, and says how far 
   expect(milestones).toMatchObject([{ title: "Sprint 2", description: "People can pay." }]);
   expect(await readProgress(api, "o/r")).toEqual(new Map([["sprint 2", { done: 1, all: 3 }]]));
 });
+
+it("AC2 of #438 says on the issue who runs it, and nothing for the default agent", async () => {
+  const { api, sent } = setUp();
+  const runners = { b: "forgedev", c: "copilot" } as const;
+  await createStories(api, "o/r", plan, ["a", "b", "c"], { runners });
+  expect(sent.map(({ labels }) => labels)).toEqual([
+    undefined,
+    ["agent:forgedev"],
+    ["agent:copilot"],
+  ]);
+});

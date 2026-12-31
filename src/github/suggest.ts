@@ -2,10 +2,13 @@ import { AGENT_GUIDE, type AgentGuide, MODELS_CHECKED } from "../core/agent-guid
 import { AGENT_SECRETS } from "../core/agent-run.js";
 import { chooseAgent } from "../core/choose-agent.js";
 import type { Config, Runtime, StartSetup } from "../core/config.js";
+import { CREDITS_PER_USD } from "../core/cost.js";
 import { type Try, triesOf } from "../core/experience.js";
 import type { PastStory } from "../core/history.js";
 import { KINDS, type Kind } from "../core/kind.js";
+import { allowedAgent } from "../core/other-agents.js";
 import { type Choice, chooseSetup } from "../core/route.js";
+import type { Runner } from "../core/runner.js";
 import { withSetupOf } from "../core/start-setup.js";
 import { type TrialInput, trialOf } from "../core/trial.js";
 import type { WorkItem } from "../core/work-item.js";
@@ -96,6 +99,32 @@ export function limitOf({ agent, review }: Pick<Config, "agent" | "review">): Ru
     case "codex":
       return { tokens: agent.max_tokens + tries * half(agent.max_tokens) };
   }
+}
+
+/** What a run with it can cost at most in dollars, or `undefined` when nobody can say that. */
+function dollarsOf(config: Config, agent: Config["agent"]): number | undefined {
+  const own =
+    agent.runtime === config.agent.runtime ? undefined : ({ agent, by: "person" } as const);
+  const limit = limitOf(withSetupOf(config, own));
+  if ("usd" in limit) return limit.usd;
+  return "credits" in limit ? limit.credits / CREDITS_PER_USD : undefined;
+}
+
+/** The other agents for a run without a person: it never costs more than with the default one. */
+export function countedAgents(config: Config): Config["agent"][] {
+  const most = dollarsOf(config, config.agent);
+  return (config.other_agents ?? []).filter((agent) => {
+    const own = dollarsOf(config, agent);
+    return own !== undefined && most !== undefined && own <= most;
+  });
+}
+
+/** Why a story has to wait for a person, or `undefined` when it can start alone. */
+export function whyNotAlone(runner: Runner | undefined, config: Config): string | undefined {
+  if (!runner || runner === "forgedev" || runner === config.agent.runtime) return undefined;
+  if (!allowedAgent(config, runner)) return `it asks for "${runner}", which is not in forge.yml`;
+  if (countedAgents(config).some(({ runtime }) => runtime === runner)) return undefined;
+  return `it asks for "${runner}", which can cost more than the default agent or has no limit in dollars`;
 }
 
 /** If the Forge that a workflow names has a file. The first one is what reads a choice. */

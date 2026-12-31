@@ -24,6 +24,7 @@ import {
   startSchema as projectStart,
   refinePrompt,
 } from "../core/plan.js";
+import { RUNNERS } from "../core/runner.js";
 import type { SessionNumbers } from "../core/sessions.js";
 import type { Story } from "../core/stories.js";
 import type { Updater } from "../core/version.js";
@@ -282,7 +283,12 @@ const autopilotChoice = autopilotSchema.pick({
 const approveSchema = z.strictObject({ number: z.int().positive(), digest });
 const goalsSchema = z.array(z.object({ title: z.string() }));
 const planSchema = z.strictObject({ text: z.string() });
-const createSchema = z.strictObject({ text: z.string(), keys: z.array(z.string()).min(1) });
+const createSchema = z.strictObject({
+  text: z.string(),
+  keys: z.array(z.string()).min(1),
+  /** Who runs a story, by its key. */
+  runners: z.record(z.string(), z.enum(RUNNERS)).optional(),
+});
 const replaceSchema = z.strictObject({ text: z.string(), digest });
 
 const projectSchema = z.strictObject({
@@ -899,8 +905,8 @@ export function createApp({
   });
   app.post(`${repoPath}/plan/create`, async (c) => {
     // The text is checked again, so only what a plan can have reaches GitHub.
-    const { text, keys } = await bodyOf(c, createSchema);
-    return c.json(await createStories(api, repoOf(c), parsePlan(text), keys));
+    const { text, keys, runners } = await bodyOf(c, createSchema);
+    return c.json(await createStories(api, repoOf(c), parsePlan(text), keys, { runners }));
   });
 
   app.post(`${repoPath}/plan/spec`, async (c) => {
@@ -929,8 +935,8 @@ export function createApp({
     return c.json(await reviewRefined(api, repoOf(c), parsePlan(text), issueIn(c)));
   });
   app.post(`${refinePath}/create`, async (c) => {
-    const { text, keys } = await bodyOf(c, createSchema);
-    return c.json(await createRefined(api, repoOf(c), parsePlan(text), keys, issueIn(c)));
+    const { text, keys, runners } = await bodyOf(c, createSchema);
+    return c.json(await createRefined(api, repoOf(c), parsePlan(text), keys, issueIn(c), runners));
   });
   app.post(`${refinePath}/replace`, async (c) => {
     const { text, digest } = await bodyOf(c, replaceSchema);
