@@ -12,8 +12,11 @@ export const STATES: Record<StoryState, string> = {
 };
 
 /** What a person reads about a story in one or a few words. */
-export const wordOf = ({ state, asks }: Pick<Story, "state" | "asks">) =>
-  asks ? "Has questions" : STATES[state];
+export const wordOf = ({ state, asks, proof }: Pick<Story, "state" | "asks" | "proof">) => {
+  if (asks) return "Has questions";
+  const isProven = proof?.criteria.every(({ status }) => status === "proven");
+  return state === "check" && isProven && proof?.openChecks ? "Checks failed" : STATES[state];
+};
 
 export const needsYou = ({ state }: Pick<Story, "state">) =>
   state === "stopped" || state === "check" || state === "review";

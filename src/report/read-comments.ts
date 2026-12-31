@@ -1,7 +1,7 @@
 import type { CriterionResult } from "../core/criteria.js";
 import { ASKS } from "../core/failure.js";
 import type { StoryProof } from "../core/stories.js";
-import { ANSWER, PROOF_MARKER } from "./proof-comment.js";
+import { ANSWER, OPEN_CHECKS, PROOF_MARKER } from "./proof-comment.js";
 
 /** Reads back what `proofComment` wrote, or gives `undefined` when it is another comment. */
 export function readProof(comment: string): StoryProof | undefined {
@@ -36,9 +36,13 @@ export function readProof(comment: string): StoryProof | undefined {
   const [, duration = "unknown", cost = "unknown"] =
     /^\*\*Time of the agent:\*\* (.+?)\. \*\*Estimated cost:\*\* (.+)\.$/m.exec(body) ?? [];
   const reviewCost = /^\*\*Review:\*\* .* \*\*Estimated cost:\*\* (.+)\.$/m.exec(body)?.[1];
+  const [, checks = ""] = body.split(`\n${OPEN_CHECKS}`);
+  const [, list = ""] = /^[^\n]*\n\n<ul>\n([\s\S]*?)\n<\/ul>/.exec(checks) ?? [];
+  const openChecks = texts(list);
   return {
     ...{ criteria, tests: tests ?? "no test results", cost, duration },
     ...(reviewCost && { reviewCost }),
+    ...(openChecks.length > 0 && { openChecks }),
     ...(answer && { answer }),
   };
 }

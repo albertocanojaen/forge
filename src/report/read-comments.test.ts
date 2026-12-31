@@ -126,3 +126,17 @@ it("reads the words of the agent, which cannot change what Forge says", () => {
   expect(readRunUrl(body)).toBe("https://github.com/o/r/actions/runs/77");
   expect(readCosts(body)).toEqual(costs);
 });
+
+it("AC1 AC3 of #414 reads the commands that did not go well, and none when all did", () => {
+  const report = { passed: 1, failed: 0, skipped: 0, tests: [] };
+  const checks = [
+    { command: "pnpm lint && <b>", status: "failed" as const },
+    { command: "pnpm build", status: "passed" as const },
+    { command: "pnpm e2e", status: "unfinished" as const },
+  ];
+  const packages = [{ name: "left-pad", version: "1.3.0", folder: "" }];
+  const read = (list: typeof checks) =>
+    readProof(proofComment(proof({ results: { report, checks: list, packages } })));
+  expect(read(checks)?.openChecks).toEqual(["pnpm lint && <b>", "pnpm e2e"]);
+  expect(read(checks.slice(1, 2))).not.toHaveProperty("openChecks");
+});

@@ -94,6 +94,9 @@ const LIMITS: Limit[] = [
   { names: 0, characters: 20, rows: 250, records: 10 },
 ];
 
+/** Before the list of the commands of `app.checks`. `readProof` finds them by it. */
+export const OPEN_CHECKS = "**Checks that did not go well.**";
+
 const STATUS = { proven: "✅ proven", failed: "❌ failed", no_proof: "⚠️ no proof" };
 
 /** The comment on the pull request: one row per criterion, and what a person needs to judge it. */
@@ -265,7 +268,7 @@ function aboutChecks(proof: Proof, limit: Limit): string | undefined {
     return `<li>${plain(command, limit.characters)}: ${what}</li>`;
   });
   return [
-    `**Checks that did not go well.** The criteria above are only about the tests, so solve this before you merge. ${logOf(proof).replace("the", "The")} says more.`,
+    `${OPEN_CHECKS} The criteria above are only about the tests, so solve this before you merge. ${logOf(proof).replace("the", "The")} says more.`,
     ["<ul>", ...items, "</ul>"].join("\n"),
   ].join("\n\n");
 }
