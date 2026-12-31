@@ -218,6 +218,7 @@ app:
 guardrails:
   protected_paths: []             # added to the built-in list
 questions: true                   # the agent may stop before it writes code and ask about unclear criteria
+brief: false                      # true: the agent first gets a list of the files that fit the story
 review: false                     # true, or a model and effort: a second agent judges each criterion; costs money too
 # later_rounds: { model: …, effort: … }   # a stronger setup for the rounds after the first one
 # other_agents: [{ runtime: codex }]      # what a person can choose for a story instead of `agent`
@@ -229,7 +230,9 @@ restrictions: []                  # what always holds; see "Restrictions"
 
 `agent.effort` says how much Claude Code thinks: `low`, `medium`, `high`, `xhigh` or `max`. It changes the cost more than most settings. Without it, Claude Code uses what it has for the model. The other agents do not have it.
 
-`other_agents` lists agents that a person can choose for one story on the page, each with the settings that it would have under `agent`. Each one is there once, and needs its own secret. A story without a choice starts with `agent`. The gate starts nothing with an agent that is not in the file, or above the limits there. The review then has the agent of that run, because the job gets only one key. ForgeDev uses only `agent`. A run on this computer uses `agent` when it can run there, and otherwise Claude Code when it is in the list; the page and `forge local` show it before the start.
+With `brief: true`, Forge gives the agent a list of files before the first round, so that it searches less. Forge makes it without a model and runs no code of the repo: it compares the words of the story with the names and the text of each code file, and adds what a file exports, its test and what imports it. The files that the story names come first, and at most two examples of similar work come last. The list has up to 10 files and 6,000 characters, only from the base commit and never from a file such as `.env`. The prompt marks it as data. When Forge cannot make it, the run goes on without it, and the record of the run says so. On 48 finished stories of Forge itself, the list had a little under half of the files that a story really changed, and at least one of them in about 5 of 6 stories. It is off by default until a comparison shows that it saves money.
+
+`other_agents` lists agents that a person can choose for one story on the page, each with the settings that it would have under `agent`. Each one is there once, and needs its own secret. A story without a choice starts with `agent`. The gate starts nothing with an agent that is not in the file, or above the limits there. The review then has the agent of that run, because the job gets only one key. On the page, a person can also let ForgeDev choose one of them. A run on this computer uses `agent` when it can run there, and otherwise Claude Code when it is in the list; the page and `forge local` show it before the start.
 
 To use GitHub Copilot, set the runtime. It has its own limits, and the ones of Claude Code are an error:
 
