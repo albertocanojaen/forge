@@ -273,7 +273,7 @@ const answer: typeof fetch = async (address, init) => {
   if (query.includes("issueOrPullRequest")) {
     return Response.json(fakeBlockers(variables, github.blockers ?? {}));
   }
-  if (query.includes("refs/heads/")) {
+  if (query.includes("refPrefix")) {
     const refs = {
       nodes: (github.branches ?? ["main"]).map((name) => ({ name })),
       pageInfo: { hasNextPage: false, endCursor: null },
