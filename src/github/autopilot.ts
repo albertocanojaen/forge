@@ -73,7 +73,8 @@ export async function decide(
   }
   const inDollars = "usd" in limit;
   const costs = stories.flatMap((story) => story.costs);
-  const all = withCosts(runs, costs);
+  const records = stories.flatMap((story) => story.records);
+  const all = withCosts(runs, costs, records);
   if (failedTwice(all, since)) return no(FAILED, { stopped: true });
 
   // Before the limits, so that a person sees what waits for them in any case.

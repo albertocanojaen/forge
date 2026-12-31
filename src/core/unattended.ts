@@ -24,6 +24,8 @@ export type PaidRun = {
   budget: { limit: number; spent: number; whole: boolean };
   /** Its tests did not prove every criterion. */
   isUnproven: boolean;
+  /** The agent wrote no code, because it has questions about the story. */
+  asked?: boolean;
 };
 
 const lastOf = ({ run, events }: Execution) =>
@@ -48,8 +50,8 @@ export const spentToday = (runs: PaidRun[], now: number): number =>
 export function failedTwiceHere(runs: PaidRun[], since: string): boolean {
   const bad = runs
     .filter(({ execution }) => hasWorked(execution) && execution.run >= Date.parse(since))
-    // A person ended it, and that says nothing about the story.
-    .filter(({ execution }) => stateOf(execution) !== "cancelled")
+    // A person ended it, or its story waits for an answer. The next one can still go well.
+    .filter(({ execution, asked }) => !asked && stateOf(execution) !== "cancelled")
     .sort((a, b) => a.execution.run - b.execution.run)
     .map(({ execution, isUnproven }) =>
       ["verified", "published", "publishing", "reviewing"].includes(stateOf(execution))

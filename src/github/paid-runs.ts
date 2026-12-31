@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AutopilotRun } from "../core/autopilot.js";
 import type { RunCost } from "../core/cost.js";
 import { ExplainedError } from "../core/failure.js";
+import type { RunRecord } from "../core/run-record.js";
 import type { Api } from "./api.js";
 import { isForge, runSchema } from "./stories.js";
 
@@ -31,12 +32,22 @@ export async function readRunsAfter(api: Api, repo: string, after: number) {
   );
 }
 
-/** The runs with what their attempts said that they cost. */
-export const withCosts = (runs: Run[], costs: RunCost[]): AutopilotRun[] =>
+/** The runs with what their attempts said that they cost, and if the newest one asked something. */
+export const withCosts = (
+  runs: Run[],
+  costs: RunCost[],
+  records: RunRecord[] = [],
+): AutopilotRun[] =>
   runs.map((run) => ({
     startedAt: run.run_started_at,
     attempts: run.run_attempt,
     ended: run.status === "completed",
     good: run.conclusion === "success",
+    asked: records.some(
+      ({ run: id, attempt, status }) =>
+        status === "asked" &&
+        attempt === run.run_attempt &&
+        run.html_url.endsWith(`/actions/runs/${id}`),
+    ),
     costs: costs.filter((cost) => run.html_url.endsWith(`/actions/runs/${cost.run}`)),
   }));
