@@ -9,7 +9,7 @@ What changed for people who use Forge, the newest first. The release takes its n
 - Each agent has a tab of its own in the setup of a repo and of a workspace, with its model and limits. You turn on the ones that you want, and one is the default.
 - When you start a story, you choose the default agent, another one that is on, or "ForgeDev chooses". Another model for the default agent is in a closed part below.
 - ForgeDev can choose between your agents. It says which one, why and the largest cost before the start. Risky work stays with the default agent.
-- With `brief: true` in `forge.yml`, the agent first gets a short list of the files that fit its story, made without a model. It is off by default, because nothing has shown yet that it saves money. In a repo with a harness, the agent then also gets the rules and the skill of it that fit the story.
+- With `brief: true` in `forge.yml`, the agent first gets a short list of the files that fit its story, made without a model. It is off by default, because nothing has shown yet that it saves money. In a repo with a harness, the agent then also gets the rules and the skill of it that fit the story. `forge local compare` runs stories with and without it, to see if it saves money.
 - You can say who runs a story while you plan it. The issue gets a label, such as `agent:forgedev`, and the backlog selects it. Stories that start by themselves follow it too, when it cannot cost more than the default agent.
 - The harness starts from a template, which is a team of agents with their skills. You can change its parts, and save your own choice under a name for your other repos.
 - The page Keys has a tab for GitHub, for this computer and for Notion, and each one says when a key is missing.
