@@ -5,7 +5,7 @@ import { addCosts, type Cost, costText } from "../core/cost.js";
 import type { CriterionResult } from "../core/criteria.js";
 import type { Environment } from "../core/environment.js";
 import { type ExecutionState, stateOf } from "../core/execution.js";
-import { type Grant, grantFor, resolveMode } from "../core/execution-policy.js";
+import { configHere, type Grant, grantFor, resolveMode } from "../core/execution-policy.js";
 import { ExplainedError } from "../core/failure.js";
 import { localSteps, type RunStep } from "../core/run-steps.js";
 import { capacityOf } from "../core/turns.js";
@@ -281,9 +281,10 @@ export function createLocalDesk(options: DeskOptions) {
       if (base instanceof Error) {
         return { ...known, checks: [{ id: "runtime", problem: base.message }, ...computer] };
       }
-      const { agent, review } = base.config;
+      const { config } = configHere(base.config);
+      const { agent, review } = config;
       const isReviewed = review !== false;
-      const needs = "max_usd" in agent ? limitOf(base.config) : undefined;
+      const needs = "max_usd" in agent ? limitOf(config) : undefined;
       // Before a person allows it, they can see what else is in the way.
       const asIf: Grant = { repo, modes: ["local"], max_usd: needs ?? 1, since: "" };
       const policy = resolveMode({

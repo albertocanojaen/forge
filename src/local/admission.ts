@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type Config, parseConfig } from "../core/config.js";
-import { type Grant, resolveMode } from "../core/execution-policy.js";
+import { configHere, type Grant, resolveMode } from "../core/execution-policy.js";
 import { type GateGitHub, READY_LABEL, runGate } from "../core/gate.js";
 import type { WorkItem } from "../core/work-item.js";
 import type { Api } from "../github/api.js";
@@ -21,7 +21,7 @@ export type Admitted = {
   repo: string;
   workItem: WorkItem;
   baseBranch: string;
-  /** Of `forge.yml` in the base commit. */
+  /** Of `forge.yml` in the base commit, with the agent that works here. */
   config: Config;
   /** Of the whole issue. Another letter anywhere is another text. */
   textDigest: string;
@@ -65,7 +65,8 @@ export async function admitLocal(input: AdmissionInput): Promise<Admission> {
   });
   if (!result.allowed) return result;
   const { workItem, baseBranch } = result;
-  const config = parseConfig(await github.readFile("forge.yml", workItem.baseSha));
+  const file = parseConfig(await github.readFile("forge.yml", workItem.baseSha));
+  const { config, setup } = configHere(file);
   const policy = resolveMode({
     ...{ repo, wanted: "local", agent: config.agent, review: config.review !== false },
     ...{ grants, unavailable },
@@ -73,7 +74,13 @@ export async function admitLocal(input: AdmissionInput): Promise<Admission> {
   if (!policy.allowed) return refuse(checkText({ id: policy.check, problem: policy.reason }));
   return {
     allowed: true,
-    story: { repo, workItem, baseBranch, config, textDigest: digestOf(title, body) },
+    story: {
+      repo,
+      workItem: { ...workItem, ...(setup && { setup }) },
+      baseBranch,
+      config,
+      textDigest: digestOf(title, body),
+    },
   };
 }
 
