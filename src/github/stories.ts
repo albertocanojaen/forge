@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { mergeCosts, readCosts } from "../core/cost.js";
 import { BLOCKED_LABEL, ExplainedError } from "../core/failure.js";
+import { readMoved } from "../core/follow-up.js";
 import { READY_LABEL } from "../core/gate.js";
 import { kindOf } from "../core/kind.js";
 import { askedAbout } from "../core/questions.js";
@@ -19,7 +20,7 @@ import { type Api, TooManyError } from "./api.js";
 /** How many stories the page shows. */
 const NEWEST = 30;
 
-export const COMMENTS = "nodes { body author { login __typename } }";
+export const COMMENTS = "nodes { body authorAssociation author { login __typename } }";
 const PULL = "number url state isCrossRepository headRefOid";
 /** What makes an issue a story. */
 export const STORY_LABELS = [READY_LABEL, BLOCKED_LABEL, TRACKED_LABEL];
@@ -39,6 +40,7 @@ export const commentsSchema = z.object({
   nodes: z.array(
     z.object({
       body: z.string(),
+      authorAssociation: z.string().optional(),
       author: z.object({ login: z.string(), __typename: z.string() }).nullable(),
     }),
   ),
@@ -242,7 +244,8 @@ export function storyOf(issue: Issue, issues: Issue[], own: Pull[], runs: Run[])
   const proof = read && proofFor(read, from?.headRefOid);
   const failure = ofForge(issue.comments).findLast((body) => readFailure(body));
   const labels = issue.labels.nodes.map((label) => label.name);
-  const state = storyState({ open: issue.state === "OPEN", labels, run, pull, proof });
+  const moved = from ? movedIn(from.comments) : [];
+  const state = storyState({ open: issue.state === "OPEN", labels, run, pull, proof, moved });
   const stopped = state === "stopped" ? failure : undefined;
   const url = run?.url ?? readRunUrl(stopped ?? proofBody ?? failure ?? "");
   const comments = [issue.comments, ...own.map((one) => one.comments)].flatMap(ofForge);
@@ -259,6 +262,7 @@ export function storyOf(issue: Issue, issues: Issue[], own: Pull[], runs: Run[])
     state,
     pull,
     proof,
+    ...(moved.length > 0 && { moved }),
     costs,
     records,
     ...(outside && { outside }),
@@ -284,6 +288,13 @@ export const isForge = (run: z.infer<typeof runSchema>) =>
   run.conclusion !== "skipped" &&
   [run.path, ...(run.referenced_workflows ?? []).map(({ path }) => path)].some((path) =>
     /(^|\/)\.github\/workflows\/forge\.yml(@|$)/.test(path),
+  );
+
+const OWN = ["OWNER", "MEMBER", "COLLABORATOR"];
+/** Where criteria went. A person of the repo says it, and no stranger. */
+export const movedIn = ({ nodes }: Comments) =>
+  nodes.flatMap(({ author, authorAssociation = "", body }) =>
+    author?.__typename === "User" && OWN.includes(authorAssociation) ? readMoved(body) : [],
   );
 
 /** People can copy a comment of Forge, but not its author. */

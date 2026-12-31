@@ -7,7 +7,7 @@ import { type Branches, BUTTONS, type Route, routeOf } from "../core/merges.js";
 import { openOf, proofFor } from "../core/stories.js";
 import { readProof } from "../report/read-comments.js";
 import type { Api } from "./api.js";
-import { COMMENTS, ofForge } from "./stories.js";
+import { COMMENTS, movedIn, ofForge } from "./stories.js";
 import { isFor, readVerifications, type VerificationState } from "./verifications.js";
 
 export type MergeChecks = "passed" | "failed" | "running" | "none";
@@ -73,6 +73,7 @@ const pullSchema = z.object({
       nodes: z.array(
         z.object({
           body: z.string(),
+          authorAssociation: z.string().optional(),
           author: z.object({ login: z.string(), __typename: z.string() }).nullable().default(null),
         }),
       ),
@@ -144,7 +145,7 @@ async function read(api: Api, repo: string) {
     const { baseRefName: base, headRefName: head } = one;
     const [found] = ofForge(one.comments).flatMap((body) => readProof(body) ?? []);
     const proof = found && proofFor(found, one.headRefOid);
-    const open = proof && openOf(proof);
+    const open = proof && openOf(proof, movedIn(one.comments));
     return {
       ...{ id: one.id, number: one.number, title: one.title, url: one.url, base, head },
       draft: one.isDraft,
