@@ -34,6 +34,7 @@ import { canWrite, type Decision, decide } from "../github/autopilot.js";
 import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
+import { readDesign } from "../github/design.js";
 import { explainCommands, explainFailure } from "../github/failed-checks.js";
 import { contentOf, readBranches, readFile, readTree } from "../github/files.js";
 import { createFollowUps, createIdea, draftFollowUps } from "../github/follow-up.js";
@@ -690,6 +691,7 @@ export function createApp({
   app.post(`${repoPath}/setup`, async (c) =>
     c.json(await openSetup(api, repoOf(c), own, await bodyOf(c, setupSchema))),
   );
+  app.get(`${repoPath}/design`, async (c) => c.json(await readDesign(api, repoOf(c))));
   app.get(`${repoPath}/branches`, async (c) => c.json(await readBranches(api, repoOf(c))));
   app.get(`${repoPath}/files`, async (c) =>
     c.json(await readTree(api, repoOf(c), c.req.query("branch") || undefined)),
