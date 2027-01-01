@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { DesignState } from "../../../../src/github/design.js";
 import { useLoad } from "../api.js";
 import { Button } from "../components/button.js";
@@ -16,20 +17,31 @@ import {
   Text,
 } from "../components/parts.js";
 import { fileLink, repoLink } from "../links.js";
+import { EditDesign } from "./edit-design.js";
 import { Examples } from "./examples.js";
 
 /** How the app of a repo looks, which its agents follow. */
 export function DesignPage({ repo }: { repo: string }) {
   const { data, error, reload } = useLoad<DesignState>(`repos/${repo}/design`);
+  /** The kit that a person changes. It stays the same one while the file changes on GitHub. */
+  const [edited, setEdited] = useState<DesignState["kit"]>();
   return (
     <Page>
       <PageHeader
         title="Design"
         intro="The colors, type, spacing and corners of this app, and the rules for its screens."
-      />
+      >
+        {data?.kit && !edited && (
+          <Button onClick={() => setEdited(data.kit)}>Change the design</Button>
+        )}
+      </PageHeader>
       {error && <Problem text={error} retry={reload} />}
       {!data && !error && <Loading shape="text">Reading the design</Loading>}
-      {data && (data.kit ? <Kit repo={repo} state={data} kit={data.kit} /> : <Start repo={repo} />)}
+      {edited ? (
+        <EditDesign repo={repo} kit={edited} onClose={() => setEdited(undefined)} />
+      ) : (
+        data && (data.kit ? <Kit repo={repo} state={data} kit={data.kit} /> : <Start repo={repo} />)
+      )}
     </Page>
   );
 }
