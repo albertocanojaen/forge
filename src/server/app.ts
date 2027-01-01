@@ -35,6 +35,7 @@ import { readBudget } from "../github/budget.js";
 import { readChecks } from "../github/checks.js";
 import { readContext } from "../github/context.js";
 import { openDesign, readDesign } from "../github/design.js";
+import { readInfrastructure } from "../github/environments.js";
 import { explainCommands, explainFailure } from "../github/failed-checks.js";
 import { contentOf, readBranches, readFile, readTree } from "../github/files.js";
 import { createFollowUps, createIdea, draftFollowUps } from "../github/follow-up.js";
@@ -64,6 +65,7 @@ import type { LocalDesk } from "../local/desk.js";
 import type { UnattendedHere } from "../local/unattended.js";
 import type { Asker } from "./ask.js";
 import type { Projects } from "./new-project.js";
+import { createPulse } from "./pulse.js";
 import { type RepoList, repoName, workspaceSchema } from "./repo-list.js";
 import type { TemplateMaker } from "./template-maker.js";
 
@@ -92,6 +94,8 @@ export type AppOptions = {
   maker: TemplateMaker;
   /** Starts an agent on a whole workspace. */
   asker: Asker;
+  /** Asks an app if it is there. */
+  pulse?: ReturnType<typeof createPulse> | undefined;
   /** The stories that run on this computer. */
   local: LocalDesk;
   /** The stories that start here by themselves. */
@@ -372,6 +376,7 @@ export function createApp({
   projects,
   maker,
   asker,
+  pulse = createPulse(),
   local,
   unattended,
   sessions,
@@ -700,6 +705,15 @@ export function createApp({
   app.post(`${repoPath}/design`, async (c) =>
     c.json(await openDesign(api, repoOf(c), await bodyOf(c, designSchema))),
   );
+  app.get(`${repoPath}/infrastructure`, async (c) =>
+    c.json(await readInfrastructure(api, repoOf(c))),
+  );
+  // Apart, because an app that is slow or gone must not hold up the page.
+  app.get(`${repoPath}/infrastructure/:environment/pulse`, async (c) => {
+    const { environments } = await readInfrastructure(api, repoOf(c));
+    const found = environments.find(({ name }) => name === c.req.param("environment"));
+    return c.json(found?.address ? await pulse(found.address) : { state: "unknown" });
+  });
   app.get(`${repoPath}/branches`, async (c) => c.json(await readBranches(api, repoOf(c))));
   app.get(`${repoPath}/files`, async (c) =>
     c.json(await readTree(api, repoOf(c), c.req.query("branch") || undefined)),

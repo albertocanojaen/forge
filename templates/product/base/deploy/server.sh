@@ -198,10 +198,13 @@ environment() {
 }
 
 next_steps() {
-  local host
+  local host environment
   host="$(awk '{ print $3 }' <<<"${SSH_CONNECTION:-}")"
   host="${host:-ADDRESS_OF_THIS_SERVER}"
   say "Ready. On GitHub, in Settings > Environments, for: ${!domains[*]}"
+  for environment in "${!domains[@]}"; do
+    echo "APP_URL (variable, only for $environment): https://${domains[$environment]}"
+  done
   echo "DEPLOY_TARGET (variable): deploy@$host"
   echo "DEPLOY_KNOWN_HOSTS (variable): $host $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
   echo "DEPLOY_KEY (secret): the text of the private key, which is only on your computer"

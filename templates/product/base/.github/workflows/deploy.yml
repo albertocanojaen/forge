@@ -14,7 +14,10 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: ${{ inputs.environment }}
+    environment:
+      name: ${{ inputs.environment }}
+      # Such as https://staging.example.com. Forge shows it, and if the app answers there.
+      url: ${{ vars.APP_URL }}
     concurrency:
       group: deploy-${{ inputs.environment }}
     permissions:

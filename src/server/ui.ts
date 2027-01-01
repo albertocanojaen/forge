@@ -25,6 +25,7 @@ import { ghToken } from "./login.js";
 import { createProjects, type ProjectOptions } from "./new-project.js";
 import { openInBrowser } from "./open.js";
 import { createOwnTemplates, type OwnTemplatesOptions } from "./own-templates.js";
+import type { Pulse } from "./pulse.js";
 import { configFile, createRepoList, dataFolder } from "./repo-list.js";
 import { readSessions, repoOfFolder, sessionsFolder } from "./sessions.js";
 import { createTemplateMaker } from "./template-maker.js";
@@ -53,6 +54,8 @@ export type UiOptions = {
   own?: Package;
   service?: Service;
   updater?: Updater;
+  /** Only for tests, which ask no app. */
+  pulse?: (address: string) => Promise<Pulse>;
   terminals?: Terminals;
   connections?: Connections;
   /** Other ways to create projects, for tests. */
@@ -142,6 +145,7 @@ export async function startUi(options: UiOptions): Promise<ServerType | undefine
       projects,
       maker,
       asker,
+      pulse: options.pulse,
       local,
       unattended,
       service,

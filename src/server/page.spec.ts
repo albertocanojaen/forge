@@ -32,6 +32,7 @@ import { openJournal } from "../local/journal.js";
 import { createProject } from "../local/local.fake.js";
 import type { Check } from "../local/readiness.js";
 import { proofComment } from "../report/proof-comment.js";
+import type { Pulse } from "./pulse.js";
 import { startUi } from "./ui.js";
 
 const web = "https://github.com/o/shop";
@@ -82,6 +83,10 @@ let github: {
   drafts?: string[];
   /** GitHub Free has none for private repos. */
   noDrafts?: boolean;
+  /** What was deployed to each environment, the newest first. */
+  deployed?: Record<string, object[]>;
+  /** What an app says when Forge asks it. */
+  pulse?: Pulse;
   /** Pull request 12 is merged. */
   merged?: boolean;
   /** What a person wrote on pull request 12. */
@@ -333,6 +338,21 @@ const answer: typeof fetch = async (address, init) => {
     github.drafts = isDraft ? [...others, variables.id] : others;
     return Response.json({ data: { [change]: { pullRequest: { isDraft } } } });
   }
+  if (query.includes("environments(first")) {
+    const environments = { nodes: Object.keys(github.deployed ?? {}).map((name) => ({ name })) };
+    const branches = { defaultBranchRef: { name: "develop" }, main: { name: "main" } };
+    return Response.json({ data: { repository: { ...branches, config: null, environments } } });
+  }
+  if (query.includes("deployments(environments")) {
+    const { owner: _, name: __, ...wanted } = JSON.parse(String(init?.body)).variables;
+    const repository = Object.fromEntries(
+      Object.entries<string[]>(wanted).map(([key, [name = ""]]) => [
+        key,
+        { nodes: github.deployed?.[name] },
+      ]),
+    );
+    return Response.json({ data: { repository } });
+  }
   if (query.includes("issueOrPullRequest")) {
     return Response.json(fakeBlockers(variables, github.blockers ?? {}));
   }
@@ -492,6 +512,7 @@ test.beforeEach(async () => {
   terminals = createTerminals({ root: join(folder, "plans"), environment, graceMs: 300 });
   server = await startUi({
     terminals,
+    pulse: async () => github.pulse ?? { state: "unknown" },
     connections: createConnections({ environment: { ...environment, HOME: folder } }),
     templates: {
       root: join(folder, "templates"),
@@ -3907,4 +3928,64 @@ test("AC1 AC2 AC3 AC4 of #449 changes the design by eye, and saves it as a pull 
   ]);
   await page.getByRole("button", { name: "Back to the design" }).click();
   await expect(page.getByRole("button", { name: "Change the design" })).toBeVisible();
+});
+
+const deployment = (commit: string, state: string, job: number, environmentUrl?: string) => ({
+  ...{ commitOid: commit.repeat(40), createdAt: "2027-01-01T10:00:00Z" },
+  ...{ creator: { login: "ana" }, ref: { name: "main" } },
+  latestStatus: {
+    ...{ state, logUrl: `${web}/actions/runs/5/job/${job}` },
+    environmentUrl: environmentUrl ?? null,
+  },
+});
+
+test("AC1 AC2 AC3 AC4 of #451 shows what runs where, and what waits", async ({ page }) => {
+  withShop();
+  const step = (name: string, conclusion: string) => ({ name, conclusion });
+  shop = fakeRepo(files, {
+    "actions/jobs/1": { steps: [step("Run deploy <b>", "failure")] },
+    "actions/jobs/2": { steps: [step("Run missing=()", "success"), step("Run tar", "skipped")] },
+    "actions/jobs/3": { steps: [step("Run deploy", "success")] },
+    [`compare/${"c".repeat(40)}...develop`]: {
+      total_commits: 1,
+      commits: [{ commit: { message: "Show <i>the</i> total (#12)" } }],
+    },
+  });
+  github.pulse = { state: "silent", since: "2027-01-01T10:00:00Z", why: "It answered 502." };
+  github.deployed = {
+    production: [
+      deployment("b", "FAILURE", 1),
+      deployment("c", "SUCCESS", 3, "https://shop.example/"),
+    ],
+    staging: [deployment("a", "SUCCESS", 2)],
+  };
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByRole("navigation").getByRole("link", { name: "Infrastructure" }).click();
+  const rows = page.getByRole("main").getByRole("listitem");
+  const [staging, production] = [rows.nth(0), rows.nth(1)];
+  await expect(staging).toContainText("Nothing runs here yet");
+  await expect(staging).toContainText("went well but deployed nothing");
+  await expect(production).toContainText("ccccccc is live, from main. Deployed");
+  await expect(production).toContainText("by ana");
+  await expect(production).toContainText("bbbbbbb failed in the step Run deploy <b>.");
+  await expect(production.getByRole("link", { name: "Log" }).last()).toHaveAttribute(
+    "href",
+    `${web}/actions/runs/5/job/1`,
+  );
+  await expect(production).toContainText("does not work. It answered 502. Forge saw it first at");
+  await expect(production.getByRole("link", { name: "https://shop.example/" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Not in production yet" })).toBeVisible();
+  await expect(rows.nth(2)).toContainText("Show <i>the</i> total #12");
+  github.pulse = { state: "answers" };
+  await page.reload();
+  await expect(production).toContainText("https://shop.example/ answers.");
+});
+
+test("AC5 of #451 says how to start in a repo that deploys nothing", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#/w/o/shop/infrastructure`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("This repo has no environments on GitHub");
+  await expect(main).toContainText("docs/DEPLOY.md");
+  await expect(main.getByRole("list")).toHaveCount(0);
 });
