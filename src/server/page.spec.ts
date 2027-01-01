@@ -3847,3 +3847,64 @@ test("AC3 AC4 of #448 names a wrong value, and lets nothing of the repo into its
   await expect(page).not.toHaveTitle("evil");
   expect(asked.filter((one) => one.includes("evil"))).toEqual([]);
 });
+
+test("AC1 AC2 AC3 AC4 of #449 changes the design by eye, and saves it as a pull request", async ({
+  page,
+}) => {
+  withShop();
+  files["design/tokens.css"] = KIT_CSS;
+  shop = fakeRepo(files);
+  await page.goto(`${url}#/w/o/shop/design`);
+  await page.getByRole("button", { name: "Change the design" }).click();
+  const light = page.getByRole("region", { name: "Light" });
+  const dark = page.getByRole("region", { name: "Dark" });
+  const changes = page.getByRole("region", { name: "Your changes" });
+  const open = changes.getByRole("button", { name: "Open a pull request" });
+  await expect(open).toBeDisabled();
+
+  await page.getByLabel("Choose main, light").fill("#a33b12");
+  const save = light.getByRole("button", { name: "Save the order" });
+  await expect(save).toHaveCSS("background-color", "rgb(163, 59, 18)");
+  await page.getByLabel("Corners of buttons and fields, in px").fill("12");
+  await expect(save).toHaveCSS("border-radius", "12px");
+  await expect(changes).toContainText("--radius-control: 4px becomes 12px");
+  await expect(changes).toContainText("Nothing is saved yet");
+
+  // A color of the dark look shows that look.
+  const quiet = page.getByLabel("quiet, dark", { exact: true });
+  await quiet.fill("#55");
+  await expect(open).toBeDisabled();
+  await quiet.fill("#555555");
+  await expect(dark.getByText("Quiet text for")).toHaveCSS("color", "rgb(85, 85, 85)");
+  await expect(light).toBeHidden();
+  const tab = page.getByRole("tab", { name: "Light" });
+  expect((await tab.boundingBox())?.height).toBeGreaterThan(30);
+  await expect(changes).toContainText("quiet on background is hard to read in dark");
+  await quiet.fill("#a9a8a3");
+  await expect(changes).not.toContainText("hard to read");
+  await expect(changes.getByRole("list", { name: "New values" }).getByRole("listitem")).toHaveCount(
+    2,
+  );
+  expect(shop.writes).toEqual([]);
+
+  files["design/tokens.css"] = `${KIT_CSS}/* new */\n`;
+  await open.click();
+  await expect(changes.getByRole("alert")).toContainText("changed on GitHub");
+  expect(shop.writes).toEqual([]);
+
+  files["design/tokens.css"] = KIT_CSS;
+  await open.click();
+  await expect(page.getByRole("link", { name: "Pull request #9" })).toBeVisible();
+  const tree = shop.writes.find(({ path }) => path === "git/trees")?.body.tree;
+  expect(tree).toEqual([
+    expect.objectContaining({
+      path: "design/tokens.css",
+      content: KIT_CSS.replace("#1f5a45, #8fd3b6", "#a33b12, #8fd3b6").replace(
+        "--radius-control: 4px",
+        "--radius-control: 12px",
+      ),
+    }),
+  ]);
+  await page.getByRole("button", { name: "Back to the design" }).click();
+  await expect(page.getByRole("button", { name: "Change the design" })).toBeVisible();
+});
