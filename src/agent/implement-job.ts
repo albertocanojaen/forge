@@ -21,6 +21,8 @@ import {
 import { type Brief, buildBrief, isSource } from "../core/brief.js";
 import { type Config, laterAgentOf, parseConfig, type Runtime } from "../core/config.js";
 import { CREDITS_PER_USD } from "../core/cost.js";
+import { DESIGN_FILES, parseKit } from "../core/design-kit.js";
+import { type FixedValue, fixedValuesIn } from "../core/fixed-values.js";
 import { kindOf } from "../core/kind.js";
 import { isPackageFile } from "../core/new-packages.js";
 import { readQuestions } from "../core/questions.js";
@@ -33,6 +35,7 @@ import {
   shareOf,
 } from "../core/rounds.js";
 import { withSetupOf } from "../core/start-setup.js";
+import { designFor } from "../core/story-design.js";
 import { rulesFor, type StoryRules } from "../core/story-rules.js";
 import { type WorkItem, workItemSchema } from "../core/work-item.js";
 import { runClaude } from "./claude.js";
@@ -131,6 +134,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   let patch: Buffer | undefined;
   let started = false;
   let formats = false;
+  let fixed: FixedValue[] = [];
   let briefed: Pick<AgentRun, "brief" | "left_out"> = {};
   try {
     const snapshot = takeSnapshot(checkout, join(temp, "base.git"), workItem.baseSha);
@@ -174,7 +178,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
           config,
           round?.findings ?? (goesOn ? [] : undefined),
           packages,
-          help,
+          { ...help, design: designOf(workItem, snapshot) },
         ),
         limits,
         modelKey,
@@ -199,6 +203,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
             "The changes contain the model key, so they are not used. Replace the key.",
           );
         }
+        fixed = fixedIn(patch, snapshot);
       } catch (error) {
         run = { ...run, status: "failed", summary: messageOf(error) };
       }
@@ -215,6 +220,7 @@ export async function implementJob(options: ImplementOptions): Promise<number> {
   const result = agentRunSchema.parse({
     ...run,
     ...briefed,
+    ...(fixed.length > 0 && { fixed_values: fixed }),
     summary,
     attempt: attemptOf(environment),
     durationMs: Math.max(0, Math.round(now() - start)),
@@ -247,6 +253,25 @@ function briefOf(workItem: WorkItem, { readFile, readFiles }: Snapshot): Help {
     return { state: brief ? "used" : "empty", brief, ...rulesFor({ kind, brief, readFile }) };
   } catch {
     return { state: "failed" };
+  }
+}
+
+/** In every round, because each one can change a screen. Only a help too. */
+function designOf(workItem: WorkItem, { readFile }: Snapshot) {
+  try {
+    return designFor(workItem, readFile);
+  } catch {
+    return undefined;
+  }
+}
+
+/** For the proof. It compares with the design of the base commit, and never stops a run. */
+function fixedIn(patch: Buffer, { readFile }: Snapshot): FixedValue[] {
+  try {
+    const css = readFile(DESIGN_FILES.tokens);
+    return css === undefined ? [] : fixedValuesIn(patch.toString("utf8"), parseKit(css));
+  } catch {
+    return [];
   }
 }
 

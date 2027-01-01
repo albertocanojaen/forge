@@ -258,3 +258,12 @@ it("AC3 of #361 names each new package with its folder, and only when there are 
   );
   expect(comment()).not.toContain("New packages");
 });
+
+it("AC3 of #450 names the file and the value of a color that the design does not have", () => {
+  const run = { costUsd: 0.4, durationMs: 1_000 };
+  const fixed_values = [{ file: "src/<b>.css", value: "#abcdef" }];
+  expect(comment({ run: { ...run, fixed_values } })).toContain(
+    "<li><code>src/&lt;b&gt;.css</code>: <code>#abcdef</code></li>",
+  );
+  expect(comment({ run })).not.toContain("design of this app");
+});

@@ -2,8 +2,10 @@ import { z } from "zod";
 import type { Brief } from "./brief.js";
 import type { Config, Runtime } from "./config.js";
 import { CREDITS_PER_USD, type Spent, spentFields } from "./cost.js";
+import { fixedValues } from "./fixed-values.js";
 import { ASK_RULE } from "./questions.js";
 import { addTokens, briefState, leftOut, type Tokens, usedBy, usedSchema } from "./run-record.js";
+import type { StoryDesign } from "./story-design.js";
 import type { StoryRules } from "./story-rules.js";
 import type { WorkItem } from "./work-item.js";
 
@@ -20,6 +22,8 @@ export const agentRunSchema = z.strictObject({
   /** Missing when `forge.yml` does not ask for one, and in later rounds. */
   brief: briefState.optional(),
   left_out: leftOut.optional(),
+  /** What the changes write into a screen and the design of the app does not have. */
+  fixed_values: fixedValues.optional(),
 });
 
 export type AgentRun = z.infer<typeof agentRunSchema>;
@@ -68,7 +72,15 @@ export function buildPrompt(
   findings?: string[],
   /** If something updates the lockfile after the agent. */
   packages = true,
-  { brief, rules = [] }: { brief?: Brief | undefined; rules?: StoryRules["rules"] } = {},
+  {
+    brief,
+    rules = [],
+    design,
+  }: {
+    brief?: Brief | undefined;
+    rules?: StoryRules["rules"];
+    design?: StoryDesign | undefined;
+  } = {},
 ): string {
   const { title, story, criteria, readFirst, outOfScope } = workItem;
   // Without "<" the issue text cannot close the tag that marks it as data, and without "@" it
@@ -127,6 +139,16 @@ ${
 ${asData(rules)}
 </project-rules>
 `
+}${
+  design
+    ? `
+<project-design> is JSON with the design of this app. Follow it in every screen that you change. "values" are in "design/tokens.css": use their names, such as "var(--color-main)", and write no color, font, text size or corner of your own. When one is missing, use the nearest one and say so in your answer. "rules" are from "design/DESIGN.md"${design.cut ? ", and they are only its start, so read the file before you change a screen" : ""}.
+
+<project-design>
+${asData(design)}
+</project-design>
+`
+    : ""
 }${
   brief
     ? `

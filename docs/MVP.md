@@ -233,6 +233,8 @@ restrictions: []                  # what always holds; see "Restrictions"
 
 With `brief: true`, Forge gives the agent a list of files before the first round, so that it searches less. Forge makes it without a model and runs no code of the repo: it compares the words of the story with the names and the text of each code file, and adds what a file exports, its test and what imports it. The files that the story names come first, and at most two examples of similar work come last. The list has up to 10 files and 6,000 characters, only from the base commit and never from a file such as `.env`. The prompt marks it as data. When Forge cannot make it, the run goes on without it, and the record of the run says so. On 48 finished stories of Forge itself, the list had a little under half of the files that a story really changed, and at least one of them in about 5 of 6 stories. It is off by default until a comparison shows that it saves money.
 
+When the repo has `design/tokens.css`, a story with a screen also gets the names and values of it and the first 5,000 characters of `design/DESIGN.md`, always from the base commit. Forge knows such a story by its words, such as "page" or "button". In each run with a design, the proof names the colors and fonts in the changed screens that the design does not have. That fails nothing.
+
 `forge local compare FILE` runs stories with and without the list, in workers on this computer, and shows for both sides the proven criteria, the cost and the tokens. It first says the largest cost, and starts nothing without a yes. Run it in a clone of the repo. The two sides differ only in `brief`, and take turns. The file names the stories:
 
 ```yaml

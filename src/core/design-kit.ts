@@ -29,7 +29,7 @@ const HEX = "#[0-9a-fA-F]{6}";
 const ONE = new RegExp(`^${HEX}$`);
 const TWO = new RegExp(`^light-dark\\(\\s*(${HEX})\\s*,\\s*(${HEX})\\s*\\)$`);
 /** No parentheses, so there is no address in it that a browser would load. */
-const FONT = /^[A-Za-z0-9 ,'"_-]{1,200}$/;
+export const KIT_FONT = /^[A-Za-z0-9 ,'"_-]{1,200}$/;
 const SIZE = /^\d{1,3}(\.\d{1,4})?(rem|px)$/;
 
 /** Spaces take the place of a comment, so that everything else stays where it was. */
@@ -52,7 +52,7 @@ function formOf(
     return { isRight: (value) => readColor(value) !== undefined, example: COLOR };
   }
   if (FONTS.includes(name)) {
-    return { isRight: (value) => FONT.test(value), example: "`Inter, sans-serif`" };
+    return { isRight: (value) => KIT_FONT.test(value), example: "`Inter, sans-serif`" };
   }
   if (SIZES.includes(name)) {
     return { isRight: (value) => SIZE.test(value), example: "`1rem` or `16px`" };
