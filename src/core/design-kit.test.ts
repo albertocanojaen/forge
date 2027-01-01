@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { KIT_CSS } from "./design-kit.fake.js";
-import { parseKit } from "./design-kit.js";
+import { editKit, parseKit } from "./design-kit.js";
 
 describe("parseKit", () => {
   it("AC1 of #448 reads the file that the harness writes", () => {
@@ -53,5 +53,34 @@ describe("parseKit", () => {
       parseKit(part.repeat(20_000));
     }
     expect(performance.now() - start).toBeLessThan(2_000);
+  });
+});
+
+describe("editKit", () => {
+  it("AC3 of #449 changes only those values, and keeps comments and other lines", () => {
+    const css = KIT_CSS.replace("--spacing: 0.25rem;", "--spacing: /* small */ 0.25rem /* ! */;")
+      .replace(":root {", "/* --color-main: red; */\n:root {\n  --our-own: 3px;")
+      .concat(".note { color: var(--color-main); }\n");
+    const edited = editKit(css, { spacing: "5px", "color-main": "light-dark(#000000, #ffffff)" });
+    expect(edited).toBe(
+      css
+        .replace("light-dark(#1f5a45, #8fd3b6)", "light-dark(#000000, #ffffff)")
+        .replace("0.25rem", "5px"),
+    );
+  });
+
+  it("AC3 of #449 adds a value that was missing at the end", () => {
+    const css = KIT_CSS.replace(/ {2}--spacing.*\n/, "");
+    const edited = editKit(css, { spacing: "4px" });
+    expect(edited).toBe(`${css}\n:root {\n  --spacing: 4px;\n}\n`);
+    expect(parseKit(edited).problems).toEqual([]);
+  });
+
+  it.each([
+    [{ spacing: "4px; } body { display: none" }, "cannot save this value of `--spacing`"],
+    [{ "color-main": "red" }, "Write it as `light-dark("],
+    [{ "our-own": "4px" }, "does not know the value `--our-own`"],
+  ])("AC3 of #449 refuses %o", (changes, text) => {
+    expect(() => editKit(KIT_CSS, changes)).toThrow(text);
   });
 });
