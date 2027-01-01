@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as brief from "../core/brief.js";
 import { parseConfig, type StartSetup } from "../core/config.js";
+import { KIT_CSS } from "../core/design-kit.fake.js";
 import { implementJob, startAgent } from "./implement-job.js";
 
 const KEY = "sk-model-key";
@@ -63,6 +64,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setup = undefined;
+  title = issueData.title;
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -74,7 +76,8 @@ const issueData = {
   outOfScope: "no payments",
 };
 let setup: StartSetup | undefined;
-const workItem = () => JSON.stringify({ issue: 7, ...issueData, baseSha, setup });
+let title = issueData.title;
+const workItem = () => JSON.stringify({ issue: 7, ...issueData, title, baseSha, setup });
 
 /** Runs the job with a fake `claude` that executes `script` in the checkout. */
 async function implement(
@@ -620,4 +623,42 @@ it("AC3 AC4 AC6 of #441 gives the rules of the base commit, and names those that
   const without = await implement(report());
   expect(without.seen.prompt).not.toContain("project-rules");
   expect(without.run).not.toHaveProperty("left_out");
+});
+
+it("AC1 AC2 AC3 AC4 of #450 gives the design of the base commit to a story with a screen", async () => {
+  mkdirSync(inCheckout("design"));
+  writeFileSync(inCheckout("design/tokens.css"), KIT_CSS);
+  writeFileSync(inCheckout("design/DESIGN.md"), "- One main button.\n");
+  commit();
+  const without = await implement(report());
+  expect(without.seen.prompt).not.toContain("project-design");
+
+  title = "Show the total on the page";
+  const edit = (path: string, text: string) =>
+    `fs.writeFileSync(${JSON.stringify(path)}, ${JSON.stringify(text)});`;
+  const work = [
+    edit("cart.css", "p { color: #abcdef; }\n"),
+    edit("design/tokens.css", KIT_CSS.replace("#1f5a45", "#abcdef")),
+  ].join("");
+  git("checkout", "--quiet", ".");
+  const first = await implement(work + report());
+  const designIn = (prompt: string) =>
+    JSON.parse(/<project-design>\n(\{.*?)\n<\/project-design>/s.exec(prompt)?.[1] ?? "{}");
+  const design = {
+    values: expect.objectContaining({ "--color-main": "light-dark(#1f5a45, #8fd3b6)" }),
+    rules: "- One main button.",
+  };
+  expect(designIn(first.seen.prompt)).toEqual(design);
+  // The change is good, and the proof names the color.
+  expect(first).toMatchObject({ code: 0, hasPatch: true });
+  expect(first.run.fixed_values).toEqual([{ file: "cart.css", value: "#abcdef" }]);
+
+  // The next round has the changed file in its checkout, and still gets the one of the base commit.
+  mkdirSync(inRoot("before"));
+  writeFileSync(inRoot("before/changes.patch"), readFileSync(inRoot("changes.patch")));
+  writeFileSync(inRoot("before/round.json"), JSON.stringify({ left: 1.5, findings: ["x"] }));
+  git("checkout", "--quiet", ".");
+  git("clean", "-qfd");
+  const second = await implement(edit("b.css", "") + report(), undefined, { ROUND: "-2" });
+  expect(designIn(second.seen.prompt)).toEqual(design);
 });

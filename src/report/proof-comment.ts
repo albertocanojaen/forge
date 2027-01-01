@@ -2,6 +2,7 @@ import type { AgentRun } from "../core/agent-run.js";
 import { addCosts, type Cost, costOf, costText, type RunCost, writeCosts } from "../core/cost.js";
 import { type CriterionResult, matchCriteria } from "../core/criteria.js";
 import { codeBlock } from "../core/failure.js";
+import type { FixedValue } from "../core/fixed-values.js";
 import type { LocalNote } from "../core/local-note.js";
 import { compareTools } from "../core/pilot.js";
 import { REVIEW_PROBLEMS, type Review } from "../core/review.js";
@@ -55,7 +56,7 @@ export type Proof = (InCi | OnThisComputer) & {
   /** `undefined` when the list is missing or broken. That is not the same as no screenshots. */
   screenshots: Screenshots | undefined;
   /** `undefined` when `run.json` is missing or broken. */
-  run: Pick<AgentRun, "costUsd" | "costIncomplete" | "durationMs"> | undefined;
+  run: Pick<AgentRun, "costUsd" | "costIncomplete" | "durationMs" | "fixed_values"> | undefined;
   /** The last words of the agent, already cleaned and short. Untrusted text. */
   answer?: string | undefined;
   /** `undefined` when the repo did not ask for one. */
@@ -146,6 +147,7 @@ function render(proof: Proof, rows: CriterionResult[], limit: Limit): string {
     aboutTests(proof),
     aboutChecks(proof, limit),
     aboutPackages(proof, limit),
+    aboutDesign(proof.run?.fixed_values ?? [], limit),
     aboutScreenshots(proof, limit),
     aboutReview(proof.review),
     (proof.local || !proof.verifyOnly) && aboutRun(proof.run),
@@ -285,6 +287,19 @@ function aboutPackages(proof: Proof, limit: Limit): string | undefined {
   });
   return [
     "**New packages in this story.** Look at each one before you merge: is it the right one, and does the project need it?",
+    ["<ul>", ...items, "</ul>"].join("\n"),
+  ].join("\n\n");
+}
+
+/** Only a hint. A person can want a color that the design does not have. */
+function aboutDesign(fixed: FixedValue[], limit: Limit): string | undefined {
+  if (fixed.length === 0) return undefined;
+  const items = fixed.map(
+    ({ file, value }) =>
+      `<li>${plain(file, limit.characters)}: ${plain(value, limit.characters)}</li>`,
+  );
+  return [
+    "**Colors or fonts that the design of this app does not have.** The screens take them from `design/tokens.css`, so look if these are right:",
     ["<ul>", ...items, "</ul>"].join("\n"),
   ].join("\n\n");
 }
