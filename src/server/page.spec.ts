@@ -17,6 +17,7 @@ import { z } from "zod";
 import { createConnections } from "../agent/connections.js";
 import { createTerminals, type Terminals } from "../agent/terminal.js";
 import { writeCosts } from "../core/cost.js";
+import { KIT_CSS } from "../core/design-kit.fake.js";
 import { ExplainedError, failureComment } from "../core/failure.js";
 import { fakeCatalog } from "../core/harness.fake.js";
 import { type RunRecord, writeRecords } from "../core/run-record.js";
@@ -3789,4 +3790,60 @@ test("AC3 of #258 publishes only the patch that the person said they read", asyn
   ]);
   await page.unrouteAll({ behavior: "ignoreErrors" });
   project.remove();
+});
+
+test("AC1 of #448 shows the values of an app in light and dark", async ({ page }) => {
+  withShop();
+  files["design/tokens.css"] = KIT_CSS;
+  files["design/DESIGN.md"] = "# Design\n\n- One main button on each screen.\n";
+  shop = fakeRepo(files);
+  await page.goto(`${url}#/w/o/shop/backlog`);
+  await page.getByRole("navigation").getByRole("link", { name: "Design" }).click();
+  const light = page.getByRole("region", { name: "Light" });
+  const dark = page.getByRole("region", { name: "Dark" });
+  await expect(light).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(dark).toHaveCSS("background-color", "rgb(20, 20, 20)");
+  const save = { name: "Save the order" };
+  await expect(light.getByRole("button", save)).toHaveCSS("background-color", "rgb(31, 90, 69)");
+  await expect(dark.getByRole("button", save)).toHaveCSS("background-color", "rgb(143, 211, 182)");
+  await expect(light.getByRole("button", save)).toHaveCSS("border-radius", "4px");
+  await expect(light.getByRole("heading", { level: 3 })).toHaveCSS("font-size", "30px");
+  for (const role of ["table", "textbox"] as const)
+    await expect(light.getByRole(role)).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("One main button on each screen.");
+  await expect(page.getByRole("heading", { name: "To correct" })).toBeHidden();
+});
+
+test("AC2 of #448 says how a repo gets a design", async ({ page }) => {
+  withShop();
+  await page.goto(`${url}#/w/o/shop/design`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText("This repo has no design kit");
+  await expect(main).toContainText("/design");
+  await main.getByRole("link", { name: "Open the harness" }).click();
+  await expect(page).toHaveURL(/config\/harness$/);
+});
+
+test("AC3 AC4 of #448 names a wrong value, and lets nothing of the repo into its own page", async ({
+  page,
+}) => {
+  withShop();
+  const evil = "</style><script>document.title = 'evil'</script><h1>Evil</h1>";
+  files["design/tokens.css"] = KIT_CSS.replace(
+    /--color-main: .*/,
+    `--color-main: url(https://evil.example/x);\n} body { display: none } ${evil} :root {`,
+  );
+  files["design/DESIGN.md"] = evil;
+  shop = fakeRepo(files);
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await page.goto(`${url}#/w/o/shop/design`);
+  await expect(page.getByRole("listitem").filter({ hasText: "--color-main" })).toContainText(
+    "has a value that Forge cannot show",
+  );
+  await expect(page.getByRole("region", { name: "Light" }).getByRole("table")).toBeVisible();
+  await expect(page.getByRole("main")).toContainText(evil);
+  await expect(page.getByRole("heading", { name: "Evil" })).toHaveCount(0);
+  await expect(page).not.toHaveTitle("evil");
+  expect(asked.filter((one) => one.includes("evil"))).toEqual([]);
 });

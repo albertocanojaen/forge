@@ -21,6 +21,7 @@ import { ConfigTabs } from "./config/config-tabs.js";
 import { KeysPage } from "./config/keys-page.js";
 import { LocalPage } from "./config/local-page.js";
 import { RemovePage } from "./config/remove-page.js";
+import { DesignPage } from "./design/design-page.js";
 import { FilePage } from "./files/file-page.js";
 import { FilesDrawer, FilesPanel } from "./files/files-panel.js";
 import { GroupAgent } from "./groups/group-agent.js";
@@ -247,6 +248,7 @@ const routeTree = root.addChildren([
     )),
     screen("backlog", BacklogPage),
     screen("pulls", PullsPage),
+    screen("design", DesignPage),
     screen("insights", InsightsPage),
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
