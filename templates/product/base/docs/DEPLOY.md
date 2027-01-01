@@ -25,7 +25,7 @@ Take two servers when a mistake on staging must never slow or stop production, o
    ```
 
    If you log in with another user, write `sudo bash`. For two servers, do it on each with only its own domain.
-4. On GitHub, in Settings > Environments, add `staging` and `production`. The script ends with what each one needs: the variables `DEPLOY_TARGET` and `DEPLOY_KNOWN_HOSTS`, and the secret `DEPLOY_KEY`, which is the text of `~/__NAME___deploy_key`. Delete that file after that.
+4. On GitHub, in Settings > Environments, add `staging` and `production`. The script ends with what each one needs: the variables `APP_URL`, `DEPLOY_TARGET` and `DEPLOY_KNOWN_HOSTS`, and the secret `DEPLOY_KEY`, which is the text of `~/__NAME___deploy_key`. Delete that file after that.
 5. In the same place, let only the branch `develop` use `staging`, and only `main` use `production`. If your plan has "Required reviewers", add them to `production`.
 
 ## What `server.sh` does

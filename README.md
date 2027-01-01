@@ -36,6 +36,7 @@ Run `forge ui` to open the local page of Forge in your browser. It uses the logi
 - **Ask.** Start Claude Code or OpenCode on a whole workspace. It gets a new copy of every repo, with its rules, skills, MCP servers, stories and plans, so it can answer about all of them at once. The page shows each MCP server before it starts.
 - **Pull requests.** Each pull request shows the right way to merge it: "Squash" into `develop`, and a merge commit for a release or a sync. The button is there after the checks passed. When no check has run, it asks you once more.
 - **Design.** The colors, type, spacing and corners of `design/tokens.css` on examples in light and dark, with the rules of `design/DESIGN.md`. The bundle `design` of the harness makes both files with you.
+- **Infrastructure.** The version that runs on staging and in production, who deployed it, if the app answers, and the changes that production does not have yet. Forge reads this from the deployments of GitHub, and keeps no password of a server.
 - **Insights.** What was merged in the last 30 days, 90 days or year, and what one merged story cost, with the failed work in it.
 - **Configure.** Group your repos and read the files of a repo. Under Configuration, a checklist says what a repo still needs and does some of it after a click, and tabs have its agents, its harness and its keys. For the harness you choose a template, which is a team of agents with their skills, or save one of your own. Changes of files go into a pull request.
 

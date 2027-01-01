@@ -123,6 +123,7 @@ function RepoSpace({ repo, twice, open, first, path }: RepoProps) {
         { name: "Backlog", href: link("backlog") },
         { name: "Pull requests", href: link("pulls") },
         { name: "Design", href: link("design") },
+        { name: "Infrastructure", href: link("infrastructure") },
         { name: "Insights", href: link("insights") },
         {
           name: "Configuration",

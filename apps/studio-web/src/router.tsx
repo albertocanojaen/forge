@@ -30,6 +30,7 @@ import { GroupFormPage } from "./groups/group-form.js";
 import { GroupPage, GroupPlans, GroupPulls, GroupStories } from "./groups/group-page.js";
 import { HarnessPage } from "./harness/harness-page.js";
 import { HealthPage } from "./health/health-page.js";
+import { InfrastructurePage } from "./infrastructure/infrastructure-page.js";
 import { budgetPath } from "./insights/budget.js";
 import { GroupInsights, InsightsPage } from "./insights/insights-view.js";
 import { ADD_REPO, groupLink, NEW_GROUP } from "./links.js";
@@ -249,6 +250,7 @@ const routeTree = root.addChildren([
     screen("backlog", BacklogPage),
     screen("pulls", PullsPage),
     screen("design", DesignPage),
+    screen("infrastructure", InfrastructurePage),
     screen("insights", InsightsPage),
     screen("plans", ({ repo }) => <PlansPage repo={repo} plan={undefined} />),
     partScreen("plans/$part", ({ repo, part }) => <PlansPage repo={repo} plan={part} />),
