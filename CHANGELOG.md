@@ -26,6 +26,10 @@ To update, run `forge update`. Your repos keep working as they are. The design f
 
 - **A story starts as the tab Agent says,** also when ForgeDev has other advice. A trial that `forge.yml` allows is still chosen first.
 
+### Corrected
+
+- **Saving the settings keeps `format`.** Before, a pull request with settings from the page also removed the line `format` from `forge.yml`. Look if yours is still there, and add it again when it is not.
+
 ## 0.2.0
 
 Stories can run on your own computer, from the page as well as from the terminal, with the same proof as in CI. And ForgeDev can now choose the model of a story by itself, when you allow it.

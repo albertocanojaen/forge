@@ -28,12 +28,13 @@ export function editConfig(source: string | undefined, values: EditableConfig): 
         changed = true;
       }
     }
-    // Another agent has other limits, and those of the old one would not be valid.
-    for (const key of Object.keys(before)) {
-      if (!Object.hasOwn(values[section], key) && document.hasIn([section, key])) {
-        document.deleteIn([section, key]);
-        changed = true;
-      }
+  }
+  // Another agent has other limits, and those of the old one would not be valid. A command that is
+  // missing stays, because the page does not show all of them.
+  for (const key of Object.keys(old.agent)) {
+    if (!Object.hasOwn(values.agent, key) && document.hasIn(["agent", key])) {
+      document.deleteIn(["agent", key]);
+      changed = true;
     }
   }
   const forgedev = { ...NO_FORGEDEV, ...old.forgedev };
