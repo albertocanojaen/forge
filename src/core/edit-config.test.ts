@@ -62,6 +62,17 @@ it("AC1 of #228 keeps the effort, and removes it for an agent without one", () =
   expect(editConfig(source, { agent: copilot, app })).not.toContain("effort");
 });
 
+it("keeps a command that the page does not show", () => {
+  const source = SOURCE.replace(
+    '  test: "npm test"\n',
+    '  test: "npm test"\n  format: npm run format # free\n',
+  );
+  const { agent, app } = valuesOf(source);
+  const { format: _, ...shown } = app;
+  const text = editConfig(source, { agent, app: { ...shown, test: "npm run unit" } });
+  expect(text).toBe(source.replace('"npm test"', '"npm run unit"'));
+});
+
 it("AC2 makes a file with only the changes when there is none", () => {
   const values = valuesOf(undefined);
   Object.assign(values.agent, { max_turns: 20 });
