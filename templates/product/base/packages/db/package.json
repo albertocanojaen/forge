@@ -9,7 +9,7 @@
   "scripts": {
     "generate": "prisma generate",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/*.test.ts",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "db:deploy": "prisma migrate deploy",
     "db:check": "prisma migrate diff --from-config-datasource --to-schema prisma/schema --exit-code"
   },

@@ -6,7 +6,7 @@
   "scripts": {
     "start": "expo start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --import ./src/testing.ts --test src/*.test.tsx",
+    "test": "tsx --import ./src/testing.ts --test \"src/**/*.test.tsx\"",
     "build": "EXPO_NO_TELEMETRY=1 expo export --platform android --platform ios"
   },
   "dependencies": {
