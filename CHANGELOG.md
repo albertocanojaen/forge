@@ -2,21 +2,29 @@
 
 What changed for people who use Forge, the newest first. The release takes its notes from here.
 
-## Next
+## 0.3.0
+
+Forge shows how your app looks and what runs on staging and in production, and a story with a screen follows your design. And you choose who runs a story, or let ForgeDev choose between your agents.
+
+To update, run `forge update`. Your repos keep working as they are. The design for the agent and `brief` need the new Forge in the workflow: run `forge init` again in that repo and merge its files. Do that before you add `brief` to `forge.yml`, because an older Forge stops at a line that it does not know.
 
 ### New
 
-- Each agent has a tab of its own in the setup of a repo and of a workspace, with its model and limits. You turn on the ones that you want, and one is the default.
-- When you start a story, you choose the default agent, another one that is on, or "ForgeDev chooses". Another model for the default agent is in a closed part below.
-- ForgeDev can choose between your agents. It says which one, why and the largest cost before the start. Risky work stays with the default agent.
-- With `brief: true` in `forge.yml`, the agent first gets a short list of the files that fit its story, made without a model. It is off by default, because nothing has shown yet that it saves money. In a repo with a harness, the agent then also gets the rules and the skill of it that fit the story. `forge local compare` runs stories with and without it, to see if it saves money.
-- You can say who runs a story while you plan it. The issue gets a label, such as `agent:forgedev`, and the backlog selects it. Stories that start by themselves follow it too, when it cannot cost more than the default agent.
-- The harness starts from a template, which is a team of agents with their skills. You can change its parts, and save your own choice under a name for your other repos.
-- The page Keys has a tab for GitHub, for this computer and for Notion, and each one says when a key is missing.
+- **See the design of your app.** The page Design shows the colors, type, spacing and corners of `design/tokens.css` on examples in light and dark, with the rules of `design/DESIGN.md`. It names what is missing or wrong there. The bundle `design` of the harness makes both files with you.
+- **Change the design by eye.** You change a color, a font or a size, see it on the examples right away, and read a warning when a text is hard to read. Forge opens a pull request with only the new values.
+- **A story with a screen follows the design.** In a repo with a design, the agent gets its values and rules. The proof names the colors and fonts in the changed screens that the design does not have. That is a hint and fails nothing.
+- **See staging and production.** The page Infrastructure shows the version that runs on each environment, who deployed it, if the app answers, and the changes that production does not have yet. It says when a deployment failed, and in which step, or when it went well but deployed nothing. Forge reads this from GitHub and keeps no password of a server. For "if the app answers", the `environment` in your workflow needs a `url`; new projects have it.
+- **A tab for each agent.** The setup of a repo and of a workspace has the model and limits of each agent in a tab of its own. You turn on the ones that you want, and one is the default.
+- **Choose who runs a story when you start it.** Take the default agent, another one that is on, or "ForgeDev chooses". Another model for the default agent is in a closed part below.
+- **ForgeDev can choose between your agents.** It says which one, why and the largest cost before the start. Risky work stays with the default agent.
+- **Say who runs a story while you plan it.** The issue gets a label, such as `agent:forgedev`, and the backlog selects it. Stories that start by themselves follow it too, when it cannot cost more than the default agent.
+- **The harness starts from a template.** A template is a team of agents with their skills. You can change its parts, and save your own choice under a name for your other repos.
+- **A list of the files that fit a story.** With `brief: true` in `forge.yml`, the agent first gets a short list of them, made without a model. In a repo with a harness, it then also gets the rules and the skill that fit the story. It is off by default, because nothing has shown yet that it saves money. `forge local compare` runs stories with and without it, to see if it does.
+- **Keys in tabs.** The page Keys has a tab for GitHub, for this computer and for Notion, and each one says when a key is missing.
 
 ### Changed
 
-- A story now starts as the tab Agent says, also when ForgeDev has other advice. A trial that `forge.yml` allows is still chosen first.
+- **A story starts as the tab Agent says,** also when ForgeDev has other advice. A trial that `forge.yml` allows is still chosen first.
 
 ## 0.2.0
 
