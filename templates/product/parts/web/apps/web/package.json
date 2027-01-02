@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "next dev --port 3000",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "tsx --test app/*.test.tsx",
+    "test": "tsx --test \"app/**/*.test.tsx\"",
     "build": "next build",
     "start": "next start"
   },

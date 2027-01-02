@@ -90,6 +90,19 @@ it("AC5 of #123 makes the project with its decisions, its tests and the files of
   expect(criteriaIn(read("src/App.test.tsx"))).toEqual([]);
 });
 
+it("runs the tests in every folder of a package", () => {
+  const { base, parts } = createTemplates().read("product");
+  const commands = [base, ...parts.values()]
+    .flatMap((files) => [...files])
+    .filter(([path]) => /^(?:apps|packages)\/.+\/package\.json$|^tests\/package\.json$/.test(path))
+    .map(([, text]) => JSON.parse(String(text)).scripts?.test)
+    .filter((command) => command !== undefined);
+  expect(commands).toHaveLength(8);
+  // With quotes, because a shell reads "**" as one folder.
+  for (const command of commands)
+    expect(command).toMatch(/ --test "(?:src|app)\/\*\*\/\*\.test\.tsx?"$/);
+});
+
 it("AC1 of #194 leaves the files of the harness out of the format check", () => {
   cpSync("templates/product/base/biome.json", join(parent, "biome.json"));
   const biome = join(process.cwd(), "node_modules/.bin/biome");
